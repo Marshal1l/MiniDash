@@ -64,3 +64,4 @@ win_client\build\MiniDash.exe --test-p0-p1
 
 - `win_client/` — Native C++ source (`engine/`, `game/`, `platform/`, `third_party/`), `build.bat`, and `CMakeLists.txt`
 - `analysis/` — Reverse-engineering & asset/level audit scripts
+- `docs/DESIGN.md` — [Architecture & Reverse-Engineering Design Document](docs/DESIGN.md)
