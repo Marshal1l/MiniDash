@@ -2,6 +2,10 @@
 
 A pure native Windows C++ port of **Mini Dash**, faithfully reconstructed from the original game engine and level data with zero external runtime DLL dependencies (`/MT`).
 
+![MiniDash Gameplay](docs/gameplay.png)
+
+![MiniDash World Select](docs/world_select.png)
+
 ## Features
 
 - **Complete Campaign & Bonus Content (180+ Levels)**
