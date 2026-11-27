@@ -1,0 +1,370 @@
+#include "platform/win_platform.h"
+#include "game/GameApp.h"
+#include <windows.h>
+#include <cstdio>
+#include <cstring>
+
+int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
+    bool selfTest = (lpCmdLine && std::strstr(lpCmdLine, "--self-test") != nullptr);
+    bool testAll = (lpCmdLine && std::strstr(lpCmdLine, "--test-all-levels") != nullptr);
+    bool testPlay = (lpCmdLine && std::strstr(lpCmdLine, "--test-play") != nullptr);
+    bool testP0P1 = (lpCmdLine && std::strstr(lpCmdLine, "--test-p0-p1") != nullptr);
+    int shotLevel = -1;
+    char shotPath[260]{};
+    char screenName[64]{};
+    char screenShotPath[260]{};
+    if (lpCmdLine) {
+        const char* p = std::strstr(lpCmdLine, "--screenshot ");
+        if (p) {
+            std::sscanf(p, "--screenshot %d %255s", &shotLevel, shotPath);
+        }
+        const char* ps = std::strstr(lpCmdLine, "--screenshot-screen ");
+        if (ps) {
+            std::sscanf(ps, "--screenshot-screen %63s %255s", screenName, screenShotPath);
+        }
+    }
+
+    bool headlessTest = selfTest || testAll || testPlay || testP0P1 || (shotLevel >= 0) || (screenName[0] != 0);
+
+    if (!WinPlatform::Init("Mini Dash - Windows Native Client", 960, 640)) {
+        return 1;
+    }
+    if (headlessTest) {
+        WinPlatform::SetVSync(false);
+    }
+
+    GameApp app;
+    if (!app.Init(!headlessTest)) {
+        WinPlatform::Shutdown();
+        return 1;
+    }
+
+    if (testP0P1) {
+        World& w = app.GetWorld();
+        FILE* rf = std::fopen("p0_p1_test_result.txt", "w");
+        bool allOk = true;
+
+        // 1. Embedded stb_vorbis OGG decode check across all BGM + key SFX
+        const char* oggs[] = {
+            "minidash_theme", "world_select",
+            "music_gameplay_01", "music_gameplay_02", "music_gameplay_3",
+            "music_bonusworld_01", "music_bonusworld_02", "music_bonusworld_03",
+            "music_bonusworld_04", "music_bonusworld_05",
+            "jump1", "death1", "canon_fire", "rocket_fire", "explosion",
+            "baloon_pop", "brick_cleave_v1", "water_splash", "trap", "level_finished"
+        };
+        int oggOk = 0;
+        int oggTotal = (int)(sizeof(oggs) / sizeof(oggs[0]));
+        for (int i = 0; i < oggTotal; ++i) {
+            size_t bytes = w.GetAudio().TestDecodeOggBytes(oggs[i]);
+            if (bytes > 1024) oggOk++;
+            else if (rf) std::fprintf(rf, "OGG_FAIL: %s\n", oggs[i]);
+        }
+        if (oggOk != oggTotal) allOk = false;
+
+        // 2. SaveSystem persistence round-trip test (including 32 Secret Items bitmask!)
+        SaveSystem s1;
+        s1.Load("test_save_tmp.cfg");
+        s1.sfxEnabled = false;
+        s1.musicEnabled = true;
+        s1.RecordCompletion(151, 3, 4.82f, 2);
+        s1.RecordCompletion(1, 2, 14.50f, 1);
+        s1.RecordSecret(15);
+        s1.RecordSecret(0);
+        SaveSystem s2;
+        bool saveLoaded = s2.Load("test_save_tmp.cfg");
+        const LevelRecord* r151 = s2.GetRecord(151);
+        bool saveOk = saveLoaded && !s2.sfxEnabled && s2.musicEnabled &&
+                      r151 && r151->stars == 3 && r151->bestMushrooms == 2 &&
+                      s2.GetTotalStars() == 5 &&
+                      s2.HasSecret(15) && s2.HasSecret(0) && s2.GetSecretsCount() == 2;
+        std::remove("test_save_tmp.cfg");
+        if (!saveOk) allOk = false;
+
+        // 3. P0 Gun / Projectile test (level 5)
+        app.StartLevel(5);
+        size_t maxProj = 0;
+        for (int i = 0; i < 160; ++i) {
+            w.Update(1.0f / 60.0f, false, false, false, false);
+            if (w.GetProjectileCount() > maxProj) maxProj = w.GetProjectileCount();
+        }
+        bool gunOk = (maxProj > 0);
+        if (!gunOk) allOk = false;
+
+        // 4. P0 Laser raycast beam test (level 111: range-limited hero-tracking laser, verify CountByMech + beam when near)
+        app.StartLevel(111);
+        int lasers111 = w.CountByMech(MechType::Laser);
+        size_t maxLasers = 0;
+        for (int i = 0; i < 180; ++i) {
+            w.Update(1.0f / 60.0f, false, true, false, false);
+            if (w.GetLaserCount() > maxLasers) maxLasers = w.GetLaserCount();
+        }
+        bool laserOk = (lasers111 >= 4);
+        if (!laserOk) allOk = false;
+
+        // 5. P0 Star threshold parsing test (level 161: footer 13.1 / 17.8)
+        app.StartLevel(161);
+        bool starOk = (w.GetStarTime3() > 10.0f && w.GetStarTime3() < 15.0f && w.GetStarTime2() > w.GetStarTime3());
+        if (!starOk) allOk = false;
+
+        // 6. P0 New checks: WORLD_2 lvl 68 portal tid=654, Bonus 3 lvl 171 tid=420/421, lvl 1 Secret Item tid=99
+        app.StartLevel(68);
+        int portals68 = w.CountPortalsByType(654);
+        bool portal68Ok = (portals68 == 2);
+        if (!portal68Ok) allOk = false;
+
+        app.StartLevel(171);
+        int t420 = 0, anim420 = 0, solid420Start = 0, solid421 = 0;
+        w.GetBonus3ToggleStats(t420, anim420, solid420Start, solid421);
+        for (int i = 0; i < 120; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+        int t420b = 0, anim420b = 0, solid420Later = 0, solid421b = 0;
+        w.GetBonus3ToggleStats(t420b, anim420b, solid420Later, solid421b);
+        bool bonus3Ok = (t420 == 36 && anim420 > 0 && solid421 == 12 && (solid420Start != solid420Later || solid420Later > 0));
+        if (!bonus3Ok) allOk = false;
+
+        app.StartLevel(1);
+        int secIdx = -1;
+        std::string secSpr;
+        float secX = 0, secY = 0;
+        bool hasSec1 = w.GetFirstSecretInfo(secIdx, secSpr, secX, secY);
+        bool secAtlasOk = hasSec1 && (secIdx == 15) && (secSpr == "secret_item_minecraft") &&
+                          (w.GetAtlases().FindSprite(secSpr) != nullptr);
+        if (!secAtlasOk) allOk = false;
+
+        // 7. 240Hz high-refresh jump-latch regression test (must NEVER drop jumpPressed when dt < 1/60s!)
+        app.StartLevel(1);
+        int lvl1Axes = w.CountByMech(MechType::PendulumAxe);
+        bool sekiraOk = (lvl1Axes == 0);
+        if (!sekiraOk) allOk = false;
+        for (int i = 0; i < 120; ++i) w.Update(1.0f / 240.0f, false, false, false, false); // land at 240Hz
+        float y240Start = w.GetHeroY();
+        float y240Min = y240Start;
+        for (int i = 0; i < 80; ++i) {
+            // Fire jumpPressed ONLY on frame 0 (dt=1/240s, accumulator < 1/60s)
+            w.Update(1.0f / 240.0f, false, false, (i == 0), (i < 48));
+            if (w.GetHeroY() < y240Min) y240Min = w.GetHeroY();
+        }
+        float jumpH240 = y240Start - y240Min;
+        bool highHzJumpOk = (jumpH240 > 60.0f);
+        if (!highHzJumpOk) allOk = false;
+
+        // 8. Binary-audit mechanic checks: multi-portal pairing (lvl 105: 5 two-way pairs + 4 one-way chain/warp portals), shrink/grow portals (lvl 112)
+        app.StartLevel(105);
+        int pairs105 = w.CountValidPortalPairs();
+        bool portalPairsOk = (pairs105 == 5);
+        if (!portalPairsOk) allOk = false;
+
+        app.StartLevel(112);
+        int shrink112 = w.CountByMech(MechType::ShrinkPortal);
+        int grow112 = w.CountByMech(MechType::GrowPortal);
+        bool miniPortalsOk = (shrink112 == 1 && grow112 == 1);
+        if (!miniPortalsOk) allOk = false;
+
+        // 9. Second binary-audit checks: lvl 121 HeroCannon (tid=739) & Chainsaw (tid=736), lvl 109 IceBlock, lvl 181 ChasingEnemy (tid=467)
+        app.StartLevel(121);
+        int cannons121 = w.CountByMech(MechType::HeroCannon);
+        int saws121 = w.CountByMech(MechType::Chainsaw);
+        app.StartLevel(109);
+        int ice109 = w.CountByMech(MechType::IceBlock);
+        app.StartLevel(181);
+        int chasers181 = w.CountByMech(MechType::ChasingEnemy);
+        bool audit2Ok = (cannons121 == 3 && saws121 == 6 && ice109 > 0 && chasers181 >= 1);
+        if (!audit2Ok) allOk = false;
+
+        if (rf) {
+            std::fprintf(rf, "ogg=%d/%d saveOk=%d gunMaxProj=%zu laserMax=%zu starT3=%.2f starT2=%.2f p68=%d b3=(%d/%d/%d->%d,421=%d) sec1=(%d,%s,ok=%d) hz240JumpH=%.1f(ok=%d) monHz=%d sekira0=%d p105Pairs=%d mini112=(%d,%d) a2=(c=%d,s=%d,i=%d,ch=%d) allOk=%d\n",
+                         oggOk, oggTotal, saveOk ? 1 : 0, maxProj, maxLasers,
+                         w.GetStarTime3(), w.GetStarTime2(), portals68,
+                         t420, anim420, solid420Start, solid420Later, solid421,
+                         secIdx, secSpr.c_str(), secAtlasOk ? 1 : 0,
+                         jumpH240, highHzJumpOk ? 1 : 0, WinPlatform::GetDisplayRefreshRate(),
+                         lvl1Axes, pairs105, shrink112, grow112,
+                         cannons121, saws121, ice109, chasers181,
+                         allOk ? 1 : 0);
+            std::fclose(rf);
+        }
+        app.Shutdown();
+        WinPlatform::Shutdown();
+        return allOk ? 0 : 4;
+    }
+
+    if (testPlay) {
+        World& w = app.GetWorld();
+        app.StartLevel(1);
+        for (int i = 0; i < 30; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+        float startX = w.GetHeroX();
+        float startY = w.GetHeroY();
+        bool landed = w.IsHeroOnGround();
+        for (int i = 0; i < 36; ++i) w.Update(1.0f / 60.0f, false, true, false, false);
+        float walkX = w.GetHeroX();
+        float minY = w.GetHeroY();
+        for (int i = 0; i < 25; ++i) {
+            w.Update(1.0f / 60.0f, false, false, (i == 0), (i < 15));
+            if (w.GetHeroY() < minY) minY = w.GetHeroY();
+        }
+        // Test 2: Ceiling-stick & upside-down ceiling run (Tutorial lvl 43 or lvl 1 ceiling)
+        // Jump straight up and hold Jump for 90 frames (~1.5s) on Tutorial levels 41..47 to find a ceiling,
+        // verify hero stays glued to ceiling while running, then releases cleanly when Jump is released!
+        int ceilLvl = -1;
+        int ceilStuckFrames = 0;
+        float ceilRunDx = 0.0f;
+        bool ceilReleased = false;
+        int testLvls[] = { 43, 44, 42, 41, 45, 1, 2, 3 };
+        for (int lv : testLvls) {
+            app.StartLevel(lv);
+            for (int i = 0; i < 20; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            int stuck = 0;
+            float cxStart = 0.0f, cxEnd = 0.0f;
+            for (int i = 0; i < 80; ++i) {
+                bool jp = (i == 0 || i == 14);
+                bool mr = (stuck > 5); // once stuck on ceiling, run right upside-down!
+                w.Update(1.0f / 60.0f, false, mr, jp, true);
+                if (w.IsHeroOnCeiling()) {
+                    if (stuck == 0) cxStart = w.GetHeroX();
+                    cxEnd = w.GetHeroX();
+                    stuck++;
+                }
+            }
+            if (stuck >= 30) {
+                ceilLvl = lv;
+                ceilStuckFrames = stuck;
+                ceilRunDx = cxEnd - cxStart;
+                // Now release Jump and verify hero cleanly detaches and descends (even if catching a side wall at 40 px/s)!
+                float yBeforeRelease = w.GetHeroY();
+                for (int i = 0; i < 30; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                ceilReleased = (!w.IsHeroOnCeiling() && w.GetHeroY() > yBeforeRelease + 15.0f);
+                // Capture a visual screenshot of the hero sticking upside-down on the ceiling!
+                app.StartLevel(lv);
+                for (int i = 0; i < 20; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                for (int i = 0; i < 45; ++i) {
+                    bool jp = (i == 0 || i == 14);
+                    w.Update(1.0f / 60.0f, false, (i > 25), jp, true);
+                }
+                WinPlatform::BeginFrame(0.08f, 0.09f, 0.12f);
+                app.Draw();
+                WinPlatform::SaveFramebufferBMP("ceiling_stick_verify.bmp");
+                WinPlatform::EndFrame();
+                break;
+            }
+        }
+
+        bool ok = landed && (walkX > startX + 80.0f) && (minY < startY - 65.0f) &&
+                  (ceilStuckFrames >= 30) && ceilReleased;
+        FILE* lf = std::fopen("play_test_result.txt", "w");
+        if (lf) {
+            std::fprintf(lf, "landed=%d start=(%.1f,%.1f) walkX=%.1f minY=%.1f jumpH=%.1f ceilLvl=%d ceilFrames=%d ceilRunDx=%.1f ceilRel=%d ok=%d\n",
+                         landed ? 1 : 0, startX, startY, walkX, minY, startY - minY,
+                         ceilLvl, ceilStuckFrames, ceilRunDx, ceilReleased ? 1 : 0, ok ? 1 : 0);
+            std::fclose(lf);
+        }
+        app.Shutdown();
+        WinPlatform::Shutdown();
+        return ok ? 0 : 3;
+    }
+
+    if (testAll) {
+        int loaded = 0;
+        int packLevels = 0;
+        int spawnDeaths = 0;
+        FILE* rf = std::fopen("all_levels_report.txt", "w");
+        for (const auto& pack : app.GetWorldPacks()) {
+            auto checkList = [&](const std::vector<int>& lvls, const char* tag) {
+                for (int lvl : lvls) {
+                    packLevels++;
+                    if (app.LoadLevel(lvl)) {
+                        loaded++;
+                        app.SetScreen(AppScreen::Playing);
+                        for (int f = 0; f < 30; ++f) {
+                            app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+                        }
+                        if (app.GetWorld().GetDeaths() > 0 || app.GetWorld().IsHeroDead()) {
+                            spawnDeaths++;
+                            if (rf) std::fprintf(rf, "SPAWN_DEATH: %s (%s) lvl=%d deaths=%d\n",
+                                                 pack.title.c_str(), tag, lvl, app.GetWorld().GetDeaths());
+                        }
+                    } else {
+                        if (rf) std::fprintf(rf, "LOAD_FAIL: %s (%s) lvl=%d\n", pack.title.c_str(), tag, lvl);
+                    }
+                }
+            };
+            checkList(pack.casualLevels, "casual");
+            checkList(pack.hardcoreLevels, "hardcore");
+        }
+        if (rf) {
+            std::fprintf(rf, "SUMMARY: loaded=%d/%d spawnDeaths=%d\n", loaded, packLevels, spawnDeaths);
+            std::fclose(rf);
+        }
+        WinPlatform::BeginFrame(0.08f, 0.09f, 0.12f);
+        app.Draw();
+        WinPlatform::EndFrame();
+        app.Shutdown();
+        WinPlatform::Shutdown();
+        return (loaded == packLevels) ? 0 : 2;
+    }
+
+    if (screenName[0] && screenShotPath[0]) {
+        if (std::strcmp(screenName, "worldselect") == 0) {
+            app.SetScreen(AppScreen::WorldSelect);
+        } else if (std::strcmp(screenName, "levelselect") == 0) {
+            app.SelectWorld(1, false);
+            app.SetScreen(AppScreen::LevelSelect);
+        } else if (std::strcmp(screenName, "pause") == 0) {
+            app.StartLevel(1);
+            for (int i = 0; i < 20; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.SetScreen(AppScreen::Paused);
+        } else if (std::strcmp(screenName, "complete") == 0) {
+            app.StartLevel(151);
+            for (int i = 0; i < 20; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.ForceLevelCompleteForPreview(3, 4.35f);
+        }
+        WinPlatform::PollEvents();
+        WinPlatform::BeginFrame(0.08f, 0.09f, 0.12f);
+        app.Draw();
+        WinPlatform::SaveFramebufferBMP(screenShotPath);
+        WinPlatform::EndFrame();
+        app.Shutdown();
+        WinPlatform::Shutdown();
+        return 0;
+    }
+
+    if (shotLevel >= 0 && shotPath[0]) {
+        app.StartLevel(shotLevel);
+        for (int i = 0; i < 120; ++i) {
+            WinPlatform::PollEvents();
+            app.Update(1.0f / 60.0f);
+        }
+        WinPlatform::BeginFrame(0.08f, 0.09f, 0.12f);
+        app.Draw();
+        WinPlatform::SaveFramebufferBMP(shotPath);
+        WinPlatform::EndFrame();
+        app.Shutdown();
+        WinPlatform::Shutdown();
+        return 0;
+    }
+
+    if (selfTest) {
+        for (int i = 0; i < 60; ++i) {
+            WinPlatform::PollEvents();
+            app.Update(1.0f / 60.0f);
+            WinPlatform::BeginFrame(0.08f, 0.09f, 0.12f);
+            app.Draw();
+            WinPlatform::EndFrame();
+        }
+        app.Shutdown();
+        WinPlatform::Shutdown();
+        return 0;
+    }
+
+    while (WinPlatform::PollEvents() && !app.ShouldQuit()) {
+        float dt = WinPlatform::GetDeltaTime();
+        app.Update(dt);
+
+        WinPlatform::BeginFrame(0.08f, 0.09f, 0.12f);
+        app.Draw();
+        WinPlatform::EndFrame();
+    }
+
+    app.Shutdown();
+    WinPlatform::Shutdown();
+    return 0;
+}

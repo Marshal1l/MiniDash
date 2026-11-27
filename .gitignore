@@ -1,0 +1,24 @@
+# Build outputs & release packages
+win_client/build/
+release/
+*.exe
+*.obj
+*.pdb
+*.ilk
+*.zip
+
+# Test artifacts & local saves
+win_client/all_levels_report.txt
+win_client/play_test_result.txt
+win_client/p0_p1_test_result.txt
+win_client/minidash_save.cfg
+minidash_save.cfg
+
+# Extracted APK & original binaries
+binaries/
+extracted/
+
+# Analysis screenshots & cache
+analysis/shots*/
+analysis/__pycache__/
+win_client/*.bmp
