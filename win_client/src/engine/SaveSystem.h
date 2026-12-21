@@ -20,6 +20,7 @@ public:
     const LevelRecord* GetRecord(int levelId) const;
     int GetTotalStars() const;
     int GetCompletedCount() const;
+    int GetThreeStarCount() const;
     int GetStarsForLevels(const std::vector<int>& lvls) const;
 
     // 32 Secret Items (tid=99, index 0..31)
@@ -28,13 +29,47 @@ public:
     int GetSecretsCount() const;
     uint32_t GetSecretsMask() const { return m_secretsMask; }
 
+    // 8 Playable Characters (0=MiniDash, 1=Demon, 2=Jario, 3=Slicker, 4=Superstar, 5=Stickman, 6=Zombie, 7=PossibleGuy)
+    bool IsCharUnlocked(int charId) const;
+    void UnlockChar(int charId);
+    void UnlockAllChars();
+    int GetUnlockedCharsCount() const;
+
+    // 18 Official Missions / Achievements (bitmask 0..17)
+    bool HasMission(int idx) const;
+    bool UnlockMission(int idx);
+    int GetCompletedMissionsCount() const;
+    uint32_t GetMissionsMask() const { return m_missionsMask; }
+
     bool sfxEnabled = true;
     bool musicEnabled = true;
+    float sfxVolume = 0.85f;
+    float musicVolume = 0.50f;
     bool fullscreen = false;
+    bool widescreen = false;
     bool showFps = false;
+
+    int selectedCharacter = 0;
+    uint32_t unlockedCharsMask = 0x01u; // Char 0 unlocked by default
+    int totalMushrooms = 20;            // Currency bank (starter + earned in levels)
+    int lifetimeMushrooms = 0;
+    int shieldCount = 3;
+    int slowMoCount = 3;
+    bool magnetUnlocked = false;
+    bool magnetEnabled = false;
+    int totalShieldUses = 0;
+    int totalDeaths = 0;
+    int totalJumps = 0;
+    int totalBalloons = 0;
+    int totalPortals = 0;
+    int totalFireDeaths = 0;
+    int totalElectricDeaths = 0;
+    int fastClearCount = 0;
+    bool miniGameCleared = false;
 
 private:
     std::string m_path = "minidash_save.cfg";
     std::unordered_map<int, LevelRecord> m_records;
     uint32_t m_secretsMask = 0;
+    uint32_t m_missionsMask = 0;
 };

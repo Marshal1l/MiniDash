@@ -18,13 +18,18 @@ public:
     void Shutdown();
 
     bool LoadSound(const std::string& name);
-    void PlaySoundEffect(const std::string& name);
+    void PlaySoundEffect(const std::string& name, float gain = 1.0f);
+    void PlaySoundVariant(const char* const* names, int count, float gain = 1.0f);
 
     // Looping BGM playback (minidash_theme, world_select, music_gameplay_01..3, music_bonusworld_01..05)
     void PlayMusic(const std::string& name);
     void StopMusic();
     void SetMusicEnabled(bool enabled);
     void SetSfxEnabled(bool enabled);
+    void SetSfxVolume(float vol);
+    void SetMusicVolume(float vol);
+    float GetSfxVolume() const { return m_sfxVolume; }
+    float GetMusicVolume() const { return m_musicVolume; }
     bool IsMusicEnabled() const { return m_musicEnabled; }
     bool IsSfxEnabled() const { return m_sfxEnabled; }
     const std::string& GetCurrentMusic() const { return m_currentMusic; }
@@ -41,5 +46,8 @@ private:
     std::string m_currentMusic;
     bool m_sfxEnabled = true;
     bool m_musicEnabled = true;
+    float m_sfxVolume = 0.85f;
+    float m_musicVolume = 0.50f;
     std::unordered_map<std::string, std::shared_ptr<SoundBuffer>> m_sounds;
+    std::unordered_map<std::string, uint64_t> m_lastPlayMs;
 };

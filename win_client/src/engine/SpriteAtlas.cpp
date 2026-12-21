@@ -135,10 +135,12 @@ void SpriteAtlasManager::DrawSprite(const std::string& name, float x, float y, f
         if (tex.id) {
             float tw = (float)tex.width;
             float th = (float)tex.height;
-            float u0 = (float)sp->x / tw;
-            float v0 = (float)sp->y / th;
-            float u1 = (float)(sp->x + sp->w) / tw;
-            float v1 = (float)(sp->y + sp->h) / th;
+            float insetX = (sp->w > 2) ? 0.5f : 0.0f;
+            float insetY = (sp->h > 2) ? 0.5f : 0.0f;
+            float u0 = ((float)sp->x + insetX) / tw;
+            float v0 = ((float)sp->y + insetY) / th;
+            float u1 = ((float)(sp->x + sp->w) - insetX) / tw;
+            float v1 = ((float)(sp->y + sp->h) - insetY) / th;
             if (flipX) { float t = u0; u0 = u1; u1 = t; }
             if (flipY) { float t = v0; v0 = v1; v1 = t; }
             WinPlatform::DrawTexturedQuad(tex.id, x, y, w, h, u0, v0, u1, v1, col, angleDeg);
@@ -185,10 +187,12 @@ void SpriteAtlasManager::DrawSpriteCentered(const std::string& name, float cx, f
             }
             float tw = (float)tex.width;
             float th = (float)tex.height;
-            float u0 = (float)sp->x / tw;
-            float v0 = (float)sp->y / th;
-            float u1 = (float)(sp->x + sp->w) / tw;
-            float v1 = (float)(sp->y + sp->h) / th;
+            float insetX = (sp->w > 2) ? 0.5f : 0.0f;
+            float insetY = (sp->h > 2) ? 0.5f : 0.0f;
+            float u0 = ((float)sp->x + insetX) / tw;
+            float v0 = ((float)sp->y + insetY) / th;
+            float u1 = ((float)(sp->x + sp->w) - insetX) / tw;
+            float v1 = ((float)(sp->y + sp->h) - insetY) / th;
             if (flipX) { float t = u0; u0 = u1; u1 = t; }
             if (flipY) { float t = v0; v0 = v1; v1 = t; }
             WinPlatform::DrawTexturedQuad(tex.id, cx + rotOffX - w * 0.5f, cy + rotOffY - h * 0.5f,

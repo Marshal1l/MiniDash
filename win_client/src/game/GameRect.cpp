@@ -52,6 +52,10 @@ namespace {
         if (!std::isfinite(v) || std::fabs(v) > maxAbs) return 0.0f;
         return v;
     }
+
+    Color4 MulColor(const Color4& a, const Color4& b) {
+        return { a.r * b.r, a.g * b.g, a.b * b.b, a.a * b.a };
+    }
 }
 
 void GameRect::InitFromRaw(const RawGameRectData& raw, int worldId, SpriteAtlasManager& atlases) {
@@ -117,11 +121,24 @@ void GameRect::InitFromRaw(const RawGameRectData& raw, int worldId, SpriteAtlasM
     param3 = SafeFloat(raw.param3, 100000.0f);
     secretIndex = -1;
 
+    // Exact GameRectDataGet (0x62d28..0x62d4e) & gameRect::Draw (0x55eec..0x55f0c): per-rect RGBA color!
+    auto clampChannel = [](int32_t v) -> float {
+        return (float)std::max(0, std::min(255, (int)v)) / 255.0f;
+    };
+    rectColor = {
+        clampChannel(raw.colorR),
+        clampChannel(raw.colorG),
+        clampChannel(raw.colorB),
+        clampChannel(raw.colorA)
+    };
+    // Exact SetupSprites (0x51b2c) & CustomDrawPre (0x54b46): tid=258 light cones render with GL_SRC_ALPHA, GL_ONE!
+    additiveBlend = (typeId == 258);
+
     vx = 0.0f;
     vy = 0.0f;
     collected = false;
     active = true;
-    visible = (typeId != 199 && typeId != 220);
+    visible = (typeId != 199);
     crumbleTimer = -1.0f;
 
     SetupSpriteAndKind(worldId, atlases);
@@ -137,6 +154,12 @@ void GameRect::InitFromRaw(const RawGameRectData& raw, int worldId, SpriteAtlasM
     prevY1 = y1;
     renderPrevX1 = x1;
     renderPrevY1 = y1;
+    renderPrevRawX1 = rawX1;
+    renderPrevRawY1 = rawY1;
+    renderPrevRawX2 = rawX2;
+    renderPrevRawY2 = rawY2;
+    renderPrevAimAngle = curAimAngle;
+    renderPrevMechTimer = mechTimer;
 
     if (mech == MechType::PendulumAxe) {
         pendulumBaseAngle = std::atan2(rawY2 - rawY1, rawX2 - rawX1);
@@ -155,6 +178,7 @@ void GameRect::InitFromRaw(const RawGameRectData& raw, int worldId, SpriteAtlasM
         case 111: isCircularHazard = true; hazardRadius = 20.0f; break; // r^2=400  w2_circular_40x40
         case 173: isCircularHazard = true; hazardRadius = 15.0f; break; // r^2=225  w2_monstr_30x20
         case 197: isCircularHazard = true; hazardRadius = 25.0f; break; // val_60x60 crusher roller
+        case 501: isCircularHazard = true; hazardRadius = 25.0f; break; // r^2=625 w2_val_60x50 crusher roller (0x4fbe8)
         case 260: isCircularHazard = true; hazardRadius = 15.0f; break; // r^2=225  flamer_flame
         case 262: isCircularHazard = true; hazardRadius = 10.0f; break; // r^2=100  bolter_pod
         case 264: isCircularHazard = true; hazardRadius = 10.0f; break; // r^2=100  bolter_pod_lighting
@@ -216,7 +240,7 @@ void GameRect::ResetMechanicState() {
     isSolid = origSolid;
     collected = false;
     active = true;
-    visible = (typeId != 199 && typeId != 220);
+    visible = (typeId != 199);
     crumbleTimer = -1.0f;
     rawX1 = spawnRawX1; rawY1 = spawnRawY1;
     rawX2 = spawnRawX2; rawY2 = spawnRawY2;
@@ -230,6 +254,12 @@ void GameRect::ResetMechanicState() {
     prevY1 = y1;
     renderPrevX1 = x1;
     renderPrevY1 = y1;
+    renderPrevRawX1 = rawX1;
+    renderPrevRawY1 = rawY1;
+    renderPrevRawX2 = rawX2;
+    renderPrevRawY2 = rawY2;
+    renderPrevAimAngle = curAimAngle;
+    renderPrevMechTimer = mechTimer;
 
     // Exact GameRectDataGet + ProcessAnimation (0x542f2..0x54814):
     // Timers and curMoveDir start at 0 so ping-pong (resetOnLoop==0) flips direction on frame 1!
@@ -261,6 +291,14 @@ void GameRect::ResetMechanicState() {
     cannonHoldTimer = 0.0f;
     laserCharge = 0.0f;
     heroOnThis = false;
+    brickBreaking = false;
+    brickBreakTimer = 0.0f;
+    portalCooldown = 0.0f;
+    fallenTouchFrames = 0;
+    birdState = 0;
+    birdAnimFrame = 0.0f;
+    vx = 0.0f;
+    vy = 0.0f;
 
     if (std::fabs(aimAngle) > 0.01f) {
         curAimAngle = aimAngle;
@@ -270,12 +308,14 @@ void GameRect::ResetMechanicState() {
         curAimAngle = flipX ? 3.1415926f : 0.0f;
     }
 
-    if (mech == MechType::ToggleBlock) {
-        // Exact tid=420 Bonus 3 behavior (0x000591da..0x00059210):
-        // frame 0 = empty (isPassable=1), frame 1 = solid (isPassable=0).
-        // When rawAnimSpeed <= 0.001f, it stays permanently empty outline!
+    if (mech == MechType::Gun || mech == MechType::RocketLauncher) {
+        // Exact UpdateParametersAfterLoad (0x00056662): initial fireTimer = 5.0f - param2 / 10.0f
+        mechTimer = 5.0f - param2 / 10.0f;
+    } else if (mech == MechType::ToggleBlock) {
+        // Exact UpdateParametersAfterLoad (0x000566e2) & ProcessCustom (0x000591da..0x00059210):
+        // initFrame = param1 / 1000.0f + param2 / 100.0f; frame 0 = empty (passable), frame 1 = solid!
         if (rawAnimSpeed > 0.001f) {
-            float initFrame = std::fmod(param1 / 300.0f, 2.0f);
+            float initFrame = std::fmod(param1 / 1000.0f + param2 / 100.0f, 2.0f);
             if (initFrame < 0.0f) initFrame += 2.0f;
             mechTimer = initFrame;
             mechOn = (((int)mechTimer % 2) == 1);
@@ -290,6 +330,8 @@ void GameRect::ResetMechanicState() {
     } else if (mech == MechType::Flamer || mech == MechType::Bolter) {
         mechOn = true;
     }
+    renderPrevAimAngle = curAimAngle;
+    renderPrevMechTimer = mechTimer;
 }
 
 void GameRect::SetupSpriteAndKind(int worldId, SpriteAtlasManager& atlases) {
@@ -313,11 +355,21 @@ void GameRect::SetupSpriteAndKind(int worldId, SpriteAtlasManager& atlases) {
         return;
     }
 
+    if (typeId == 220) {
+        // Exact SetupSprites (0x50a2e) & ProcessCustom (0x583bc): ambient firefly/mote swarm (empty spriteName)!
+        mech = MechType::FireflySwarm;
+        kind = RectKind::Decor;
+        isSolid = false;
+        origSolid = false;
+        return;
+    }
+
     if (const TypeInfo* info = LookupTypeInfo((WorldId)worldId, typeId)) {
         spriteName = info->sprite;
         isAnimated = info->animated;
         if (info->kind == RectKind::Decor) {
             isSolid = false;
+            origSolid = false;
             kind = RectKind::Decor;
         } else if (info->kind == RectKind::Hazard ||
             info->kind == RectKind::ExitDoor ||
@@ -345,6 +397,8 @@ void GameRect::SetupSpriteAndKind(int worldId, SpriteAtlasManager& atlases) {
         if (ContainsCI(spriteName, "laser_gun")) {
             mech = MechType::Laser;
             kind = RectKind::Decor;
+            isSolid = false;
+            origSolid = false;
         } else if (typeId == 739) {
             // Exact SetupSprites (0x50ba0, 0x230=1) & ProcessCustom (0x582ec / 0x59460): friendly hero launcher cannon!
             mech = MechType::HeroCannon;
@@ -354,9 +408,13 @@ void GameRect::SetupSpriteAndKind(int worldId, SpriteAtlasManager& atlases) {
         } else if (ContainsCI(spriteName, "rocket_gun") || ContainsCI(spriteName, "rocket_pod")) {
             mech = MechType::RocketLauncher;
             kind = RectKind::Decor;
+            isSolid = false;
+            origSolid = false;
         } else if (ContainsCI(spriteName, "w2_gun_") || ContainsCI(spriteName, "bonus2_gun_pas")) {
             mech = MechType::Gun;
             kind = RectKind::Decor;
+            isSolid = false;
+            origSolid = false;
         } else if (ContainsCI(spriteName, "flamer_flame")) {
             mech = MechType::Flamer;
             kind = RectKind::Hazard;
@@ -379,8 +437,16 @@ void GameRect::SetupSpriteAndKind(int worldId, SpriteAtlasManager& atlases) {
             kind = RectKind::Decor;
             isSolid = false;
             origSolid = false;
-        } else if (ContainsCI(spriteName, "fan_01") || ContainsCI(spriteName, "fanblock")) {
-            mech = MechType::Fan;
+        } else if (typeId == 602) {
+            // Exact SetupSprites (0x522e8): tid=602 (w3_fanblock_01) is passable spinning decor (0xc8=1, 0x13c=1), NOT wind!
+            mech = MechType::None;
+            kind = RectKind::Decor;
+            isSolid = false;
+            origSolid = false;
+            spinVisual = true;
+        } else if (typeId == 505) {
+            // Exact SetupSprites: tid=505 (w2_val_40x40a) sets visual spin 0xc8=1
+            spinVisual = true;
         } else if (typeId == 476 || typeId == 477 || typeId == 486) {
             // Exact SetupSprites (0x4fd6c, 0x4f88c, 0x51b5e): lethal hazard flag 0x24c = 1!
             mech = MechType::None;
@@ -390,13 +456,15 @@ void GameRect::SetupSpriteAndKind(int worldId, SpriteAtlasManager& atlases) {
         } else if (typeId == 22 || ContainsCI(spriteName, "water_40x40")) {
             mech = MechType::Water;
             kind = RectKind::Decor;
+            isSolid = false;
+            origSolid = false;
         } else if (ContainsCI(spriteName, "sand_40x40")) {
             mech = MechType::Sand;
             kind = RectKind::Decor;
             isSolid = false;
             origSolid = false;
-        } else if (typeId == 679 || typeId == 680 || typeId == 681) {
-            // Exact SetupSprites (0x521f6, 0xd4=1) & Collide (0x56db8): World 3 slippery ice blocks!
+        } else if ((typeId == 679 || typeId == 680 || typeId == 681) && origSolid) {
+            // Exact SetupSprites (0x521f6, 0xd4=1) & Collide (0x56db8): World 3 slippery ice blocks (guard origSolid for pass=1 decor in lvl 126)!
             mech = MechType::IceBlock;
             kind = RectKind::Solid;
             isSolid = true;
@@ -414,7 +482,8 @@ void GameRect::SetupSpriteAndKind(int worldId, SpriteAtlasManager& atlases) {
             kind = RectKind::Hazard;
             isSolid = false;
             origSolid = false;
-        } else if (ContainsCI(spriteName, "brick_40x20") || ContainsCI(spriteName, "bonus2_brick_") || ContainsCI(spriteName, "bonus7_brick_")) {
+        } else if ((typeId == 15 || typeId == 440 || typeId == 481) && origSolid) {
+            // Exact SetupSprites (0x1f0=1): shatterable bricks (tid=15, 440, 481) break 0.15s after any hero touch!
             mech = MechType::BreakBrick;
             kind = RectKind::Solid;
             isSolid = true;
@@ -422,16 +491,24 @@ void GameRect::SetupSpriteAndKind(int worldId, SpriteAtlasManager& atlases) {
         } else if (ContainsCI(spriteName, "baloon_30x50_stay")) {
             mech = MechType::Balloon;
             kind = RectKind::Decor;
+            isSolid = false;
+            origSolid = false;
         } else if (ContainsCI(spriteName, "bubble_stay")) {
             mech = MechType::Bubble;
             kind = RectKind::Decor;
+            isSolid = false;
+            origSolid = false;
         } else if (ContainsCI(spriteName, "kapkan")) {
             mech = MechType::Trap;
             kind = RectKind::Hazard;
+            isSolid = false;
+            origSolid = false;
         } else if (typeId == 179) {
             // Only tid=179 (ufo_70x60) is interactive UFO; tid=180 (ufo_alien) is passive decor (0x51438)
             mech = MechType::Ufo;
             kind = RectKind::Decor;
+            isSolid = false;
+            origSolid = false;
         } else if (typeId == 652) {
             // Exact SetupSprites (0x5195a) & ProcessCustom (0x5912e): Red Shrink Portal (min.ogg)
             mech = MechType::ShrinkPortal;
@@ -456,11 +533,17 @@ void GameRect::SetupSpriteAndKind(int worldId, SpriteAtlasManager& atlases) {
             kind = RectKind::Hazard;
             isSolid = false;
             origSolid = false;
-        } else if (typeId == 197) {
-            // Exact SetupSprites (0x0004ead8): 3-frame cylindrical crusher roller (this[0x24c]=1, isPassable=1)
-            // Must NOT spin around Z axis; its 3 frames animate spikes rolling along the cylinder!
+        } else if (typeId == 197 || typeId == 501) {
+            // Exact SetupSprites (0x0004ead8 & 0x0004fbe8): 3-frame cylindrical crusher rollers (isPassable=1, r=25)
+            // Must NOT spin around Z axis; their 3 frames animate spikes rolling along the cylinder!
             mech = MechType::CrusherRoller;
             kind = RectKind::Hazard;
+            isSolid = false;
+            origSolid = false;
+        } else if (typeId == 204) {
+            // Exact SetupSprites & ProcessCustom (0x59560..0x595da, 0x5b4c0): reactive perched bird!
+            mech = MechType::Bird;
+            kind = RectKind::Decor;
             isSolid = false;
             origSolid = false;
         } else if (typeId == 173) {
@@ -472,20 +555,26 @@ void GameRect::SetupSpriteAndKind(int worldId, SpriteAtlasManager& atlases) {
         } else if (ContainsCI(spriteName, "monstr_") || ContainsCI(spriteName, "monster_")) {
             mech = MechType::Monster;
             kind = RectKind::Hazard;
+            isSolid = false;
+            origSolid = false;
         } else if (typeId == 182) {
             // Only tid=182 (blade) is PendulumAxe; tid=181 (sekira_10x100_1) is passive wooden pole decor (0x4ea50)!
             mech = MechType::PendulumAxe;
             kind = RectKind::Hazard;
+            isSolid = false;
+            origSolid = false;
         } else if (ContainsCI(spriteName, "spikeball")) {
             mech = MechType::Spikeball;
             kind = RectKind::Hazard;
+            isSolid = false;
+            origSolid = false;
             spinVisual = true;
         }
 
         if (isAnimated) {
             animFrames = atlases.ResolveAnimSequence(spriteName);
         }
-        if (ContainsCI(spriteName, "shesterenka") || ContainsCI(spriteName, "circular_")) {
+        if (ContainsCI(spriteName, "shesterenka") || ContainsCI(spriteName, "circular_") || typeId == 505) {
             spinVisual = !ContainsCI(spriteName, "circular_block");
         }
     }
@@ -509,6 +598,9 @@ void GameRect::UpdateCoordinates() {
 
 void GameRect::Draw(SpriteAtlasManager& atlases, float camX, float camY, float globalTime, bool debugOverlay, float alpha) const {
     if (!visible || collected) return;
+    // Exact NDK Display::SetBlending: colorA == 0 rects (e.g., Bonus 6 off-cliff tid=488, lvl 122 tid=677) are invisible!
+    const bool invisibleByAlpha = (rectColor.a <= 0.002f);
+    if (invisibleByAlpha && !debugOverlay) return;
 
     // Smooth sub-step visual interpolation for high-refresh displays (120/144/165/240Hz)
     if (alpha < 0.999f && (!isFreeSize || mech == MechType::Ufo) && mech != MechType::PendulumAxe) {
@@ -533,10 +625,54 @@ void GameRect::Draw(SpriteAtlasManager& atlases, float camX, float camY, float g
         return;
     }
 
+    if (invisibleByAlpha) {
+        Color4 box{0.2f, 1.0f, 0.4f, 0.45f};
+        if (kind == RectKind::Hazard) box = {1.0f, 0.2f, 0.2f, 0.6f};
+        else if (!isSolid) box = {0.4f, 0.6f, 1.0f, 0.25f};
+        WinPlatform::DrawQuad(sx, sy, w, 1.0f, box);
+        WinPlatform::DrawQuad(sx, sy + h - 1.0f, w, 1.0f, box);
+        WinPlatform::DrawQuad(sx, sy, 1.0f, h, box);
+        WinPlatform::DrawQuad(sx + w - 1.0f, sy, 1.0f, h, box);
+        return;
+    }
+
+    if (mech == MechType::FireflySwarm) {
+        // Exact tid=220 ProcessCustom (0x583bc..0x58556): count = clamp((int)(param1 / 10), 1, 20) drifting additive motes!
+        int cnt = std::max(1, std::min(20, (int)(std::fabs(param1) * 0.1f)));
+        WinPlatform::SetAdditiveBlending(true);
+        for (int k = 0; k < cnt; ++k) {
+            float t = globalTime * (1.1f + (float)(k % 4) * 0.25f) + (float)uid * 0.7f + (float)k * 1.9f;
+            float ox = std::sin(t) * (18.0f + (float)(k % 5) * 9.0f) + std::cos(t * 0.6f) * 10.0f;
+            float oy = std::cos(t * 0.85f + (float)k) * (16.0f + (float)(k % 4) * 8.0f);
+            float mx = centerX + ox - camX;
+            float my = centerY + oy - camY;
+            float glow = 0.45f + 0.45f * std::sin(t * 2.5f);
+            WinPlatform::DrawQuad(mx - 2.2f, my - 2.2f, 4.4f, 4.4f, {1.0f, 0.88f, 0.35f, glow * 0.42f * rectColor.a});
+            WinPlatform::DrawQuad(mx - 0.9f, my - 0.9f, 1.8f, 1.8f, {1.0f, 1.0f, 0.82f, glow * 0.90f * rectColor.a});
+        }
+        WinPlatform::SetAdditiveBlending(false);
+        return;
+    }
+
     // Exact 0x00055c24 frame selection: (int)(uid * 4.5 + globalTime * animSpeed) % numFrames
     std::string overrideName;
     const std::string* drawName = &spriteName;
-    if (mech == MechType::ToggleBlock) {
+    if (mech == MechType::Bird) {
+        char buf[32];
+        if (birdState == 1) {
+            int fi = ((int)birdAnimFrame % 7) + 1;
+            std::snprintf(buf, sizeof(buf), "bird_1_fly_%02d", fi);
+        } else if ((((int)(globalTime * 0.45f) + uid) % 6) == 0) {
+            // Exact LoadCommonWorldData: perched bird occasionally chirps (bird_1_chiv_01..04)
+            int fi = ((int)(globalTime * 10.0f) % 4) + 1;
+            std::snprintf(buf, sizeof(buf), "bird_1_chiv_%02d", fi);
+        } else {
+            int fi = ((int)(uid * 4.5 + (double)globalTime * 7.0) % 6) + 1;
+            std::snprintf(buf, sizeof(buf), "bird_1_stay_%02d", fi);
+        }
+        overrideName = buf;
+        drawName = &overrideName;
+    } else if (mech == MechType::ToggleBlock) {
         overrideName = mechOn ? "2x_bonus4_block_30x30a" : "2x_bonus4_block_30x30_empty";
         drawName = &overrideName;
     } else if (mech == MechType::ChasingEnemy && typeId == 195) {
@@ -615,28 +751,37 @@ void GameRect::Draw(SpriteAtlasManager& atlases, float camX, float camY, float g
         }
         float startY = (param2 > 100.0f) ? sy : (sy + h);
         float fillH = (param2 > 100.0f) ? (h + extraH) : extraH;
+        Color4 finalDeepTint = MulColor(deepTint, rectColor);
         const float tileH = 40.0f;
         for (float dy = 0.0f; dy < fillH; dy += tileH) {
             float segH = std::min(tileH, fillH - dy);
-            atlases.DrawSprite(deepSprite, sx, startY + dy, w, segH, false, 0.0f, deepTint, false);
+            atlases.DrawSprite(deepSprite, sx, startY + dy, w, segH, false, 0.0f, finalDeepTint, false);
         }
         if (param2 > 100.0f) {
             return; // Submerged deep zone: surface wave sprite is hidden (0x5b09c / 0x5b0b8)
         }
     }
 
-    // Collectible mushroom glow aura
+    // Exact CustomDrawPre (0x54dd4..0x550ac): dual counter-rotating additive mushroom/secret glow halos (0 deg & 45 deg)!
     if (kind == RectKind::Collectible && spriteName == "2x_mushroom") {
-        float pulse = 0.5f + 0.06f * std::sin(globalTime * 5.0f + (float)uid);
+        float pulse = 0.48f + 0.06f * std::sin(globalTime * 5.0f + (float)uid);
+        WinPlatform::SetAdditiveBlending(true);
         atlases.DrawSpriteCentered("2x_mushroom_fx", centerX - camX, centerY - camY,
-                                   pulse, pulse, globalTime * 45.0f, {1, 1, 1, 0.75f});
+                                   pulse, pulse, globalTime * 45.0f, {1.0f, 0.96f, 0.80f, 0.52f * rectColor.a});
+        atlases.DrawSpriteCentered("2x_mushroom_fx", centerX - camX, centerY - camY,
+                                   pulse * 0.88f, pulse * 0.88f, 45.0f - globalTime * 35.0f, {1.0f, 0.92f, 0.65f, 0.38f * rectColor.a});
+        WinPlatform::SetAdditiveBlending(false);
     } else if (kind == RectKind::SecretItem) {
-        float pulse = 0.55f + 0.10f * std::sin(globalTime * 6.0f + (float)uid);
+        float pulse = 0.54f + 0.10f * std::sin(globalTime * 6.0f + (float)uid);
         float bob = std::sin(globalTime * 4.0f + (float)uid) * 3.0f;
+        WinPlatform::SetAdditiveBlending(true);
         atlases.DrawSpriteCentered("2x_mushroom_fx", centerX - camX, centerY - camY + bob,
-                                   pulse, pulse, globalTime * 65.0f, {1.0f, 0.90f, 0.35f, 0.85f});
+                                   pulse, pulse, globalTime * 65.0f, {1.0f, 0.90f, 0.35f, 0.62f * rectColor.a});
+        atlases.DrawSpriteCentered("2x_mushroom_fx", centerX - camX, centerY - camY + bob,
+                                   pulse * 0.86f, pulse * 0.86f, 45.0f - globalTime * 48.0f, {1.0f, 0.96f, 0.55f, 0.45f * rectColor.a});
+        WinPlatform::SetAdditiveBlending(false);
         if (!drawName->empty() && atlases.FindSprite(*drawName)) {
-            atlases.DrawSpriteCentered(*drawName, centerX - camX, centerY - camY + bob, 0.5f, 0.5f, 0.0f);
+            atlases.DrawSpriteCentered(*drawName, centerX - camX, centerY - camY + bob, 0.5f, 0.5f, 0.0f, rectColor);
             return;
         }
     }
@@ -646,64 +791,95 @@ void GameRect::Draw(SpriteAtlasManager& atlases, float camX, float camY, float g
         (atlases.FindSprite(*drawName) || atlases.LoadStandalone("images/" + *drawName + ".png"))) {
 
         float extraSpin = spinVisual ? (globalTime * 180.0f) : 0.0f;
+        if (additiveBlend) WinPlatform::SetAdditiveBlending(true);
 
         if (mech == MechType::PendulumAxe) {
-            float curAng = pendulumBaseAngle + std::sin(mechTimer * 2.2f) * 0.90f;
+            float interpT = (alpha < 0.999f) ? (renderPrevMechTimer + (mechTimer - renderPrevMechTimer) * alpha) : mechTimer;
+            float curAng = pendulumBaseAngle + std::sin(interpT * 2.2f) * 0.90f;
             float tipX = rawX1 + std::cos(curAng) * pendulumLength;
             float tipY = rawY1 + std::sin(curAng) * pendulumLength;
             float midX = (rawX1 + tipX) * 0.5f;
             float midY = (rawY1 + tipY) * 0.5f;
             float angDeg = (curAng + (rotated90 ? kPiHalf : 0.0f)) * kRadToDeg;
             float s = 0.5f * scale;
-            atlases.DrawSpriteCentered(*drawName, midX - camX, midY - camY, s, flipY ? -s : s, angDeg);
+            atlases.DrawSpriteCentered(*drawName, midX - camX, midY - camY, s, flipY ? -s : s, angDeg, rectColor);
             drewSprite = true;
         } else if (mech == MechType::Ufo) {
             // Exact tid=179 UFO: upright (never rotated 180 deg by editor rawX2 < rawX1), tilts slightly in flight
             float s = 0.5f * scale;
-            float angDeg = (ufoState == 1) ? (curAimAngle * kRadToDeg) : 0.0f;
-            atlases.DrawSpriteCentered(*drawName, centerX - camX, centerY - camY, s, s, angDeg);
+            float ang = curAimAngle;
+            if (alpha < 0.999f) {
+                float d = curAimAngle - renderPrevAimAngle;
+                if (std::fabs(d) < 1.5f) ang = renderPrevAimAngle + d * alpha;
+            }
+            float angDeg = (ufoState == 1) ? (ang * kRadToDeg) : 0.0f;
+            atlases.DrawSpriteCentered(*drawName, centerX - camX, centerY - camY, s, s, angDeg, rectColor);
             drewSprite = true;
         } else if (isFreeSize) {
-            float ang = std::atan2(rawY2 - rawY1, rawX2 - rawX1);
+            float ix1 = rawX1, iy1 = rawY1, ix2 = rawX2, iy2 = rawY2;
+            if (alpha < 0.999f &&
+                std::fabs(rawX1 - renderPrevRawX1) < 80.0f && std::fabs(rawY1 - renderPrevRawY1) < 80.0f &&
+                std::fabs(rawX2 - renderPrevRawX2) < 80.0f && std::fabs(rawY2 - renderPrevRawY2) < 80.0f) {
+                ix1 = renderPrevRawX1 + (rawX1 - renderPrevRawX1) * alpha;
+                iy1 = renderPrevRawY1 + (rawY1 - renderPrevRawY1) * alpha;
+                ix2 = renderPrevRawX2 + (rawX2 - renderPrevRawX2) * alpha;
+                iy2 = renderPrevRawY2 + (rawY2 - renderPrevRawY2) * alpha;
+            }
+            float ang = std::atan2(iy2 - iy1, ix2 - ix1);
             if (rotated90) ang += kPiHalf;
             float angDeg = ang * kRadToDeg + extraSpin;
             float s = 0.5f * scale;
             float scX = flipX ? -s : s;
             float scY = flipY ? -s : s;
-            float drawX = drawAtEndPoint ? (rawX2 - camX) : (centerX - camX);
-            float drawY = drawAtEndPoint ? (rawY2 - camY) : (centerY - camY);
-            atlases.DrawSpriteCentered(*drawName, drawX, drawY, scX, scY, angDeg);
+            float drawX = drawAtEndPoint ? (ix2 - camX) : ((ix1 + ix2) * 0.5f - camX);
+            float drawY = drawAtEndPoint ? (iy2 - camY) : ((iy1 + iy2) * 0.5f - camY);
+            atlases.DrawSpriteCentered(*drawName, drawX, drawY, scX, scY, angDeg, rectColor);
             drewSprite = true;
         } else {
             float angDeg = (rotated90 ? -90.0f : 0.0f) + extraSpin;
             if (typeId == 181) angDeg += 90.0f; // 2x_w2_sekira_10x100_1 is packed 198x21 horizontal for 10x100 vertical rect!
             if (mech == MechType::Gun || mech == MechType::RocketLauncher ||
                 mech == MechType::HeroCannon || mech == MechType::Laser) {
-                angDeg = curAimAngle * kRadToDeg;
+                float ang = curAimAngle;
+                if (alpha < 0.999f) {
+                    float d = curAimAngle - renderPrevAimAngle;
+                    while (d > 3.14159265f) d -= 6.2831853f;
+                    while (d < -3.14159265f) d += 6.2831853f;
+                    if (std::fabs(d) < 1.5f) ang = renderPrevAimAngle + d * alpha;
+                }
+                angDeg = ang * kRadToDeg;
             }
             float s = 0.5f * scale * 1.005f;
             float scX = flipX ? -s : s;
             float scY = flipY ? -s : s;
-            Color4 tint{1, 1, 1, 1};
+            Color4 tint = rectColor;
             float drawY = centerY - camY;
             if (mech == MechType::SwitchButton && buttonPressed) {
                 drawY += 5.0f;
-                tint = {0.65f, 1.0f, 0.65f, 1.0f};
+                tint = MulColor(rectColor, {0.65f, 1.0f, 0.65f, 1.0f});
             } else if (mech == MechType::ToggleBlock && !mechOn) {
-                tint = {1.0f, 1.0f, 1.0f, 0.55f};
+                tint = MulColor(rectColor, {1.0f, 1.0f, 1.0f, 0.55f});
             } else if (mech == MechType::Water) {
-                tint = {1.0f, 1.0f, 1.0f, 0.78f};
-            } else if (kind == RectKind::CrumbleBlock && crumbleTimer >= 0.0f) {
-                float shake = std::sin(globalTime * 80.0f) * 2.0f;
+                tint = MulColor(rectColor, {1.0f, 1.0f, 1.0f, 0.78f});
+            } else if (mech == MechType::BreakBrick && brickBreaking) {
+                float shake = std::sin(globalTime * 90.0f) * 2.0f;
                 atlases.DrawSpriteCentered(*drawName, centerX - camX + shake, drawY,
-                                           scX, scY, angDeg, {1.0f, 0.7f, 0.7f, 1.0f});
+                                           scX, scY, angDeg, MulColor(rectColor, {1.0f, 0.80f, 0.72f, 1.0f}));
                 drewSprite = true;
             }
             if (!drewSprite) {
                 atlases.DrawSpriteCentered(*drawName, centerX - camX, drawY, scX, scY, angDeg, tint);
+                // Exact CustomDraw tid=177 (0x53178..0x531f2): draw balloon glossy highlight overlay!
+                if (mech == MechType::Balloon && typeId == 177) {
+                    int bi = ((int)(uid * 4.5 + (double)globalTime * 8.0) % 4) + 1;
+                    char blik[48];
+                    std::snprintf(blik, sizeof(blik), "2x_w2_baloon_30x50_stay_blik_%02d", bi);
+                    atlases.DrawSpriteCentered(blik, centerX - camX, drawY, scX, scY, angDeg, {1.0f, 1.0f, 1.0f, 0.85f * rectColor.a});
+                }
                 drewSprite = true;
             }
         }
+        if (additiveBlend) WinPlatform::SetAdditiveBlending(false);
     }
 
     if (!drewSprite && (isSolid || kind == RectKind::Hazard || kind == RectKind::ExitDoor ||

@@ -28,13 +28,34 @@ namespace {
     int g_vpH = 640;
     float g_virtW = 480.0f;
     float g_virtH = 320.0f;
+    float g_baseVirtW = 480.0f;
+    float g_baseVirtH = 320.0f;
+    bool g_widescreen = false;
     bool g_fullscreen = false;
+    bool g_additiveBlend = false;
+    bool g_cursorVisible = true;
+    bool g_focusLostFlag = false;
     WINDOWPLACEMENT g_savedPlacement{ sizeof(WINDOWPLACEMENT) };
+
+    void EnableDpiAwareness() {
+        HMODULE user32 = GetModuleHandleA("user32.dll");
+        if (!user32) return;
+        typedef BOOL(WINAPI* PFNSETPROCESSDPIAWARENESSCONTEXT)(HANDLE);
+        auto setCtx = (PFNSETPROCESSDPIAWARENESSCONTEXT)GetProcAddress(user32, "SetProcessDpiAwarenessContext");
+        if (setCtx) {
+            // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = (HANDLE)-4, fallback SYSTEM_AWARE = (HANDLE)-2
+            if (setCtx((HANDLE)(intptr_t)-4)) return;
+            if (setCtx((HANDLE)(intptr_t)-2)) return;
+        }
+        typedef BOOL(WINAPI* PFNSETPROCESSDPIAWARE)(void);
+        auto setAware = (PFNSETPROCESSDPIAWARE)GetProcAddress(user32, "SetProcessDPIAware");
+        if (setAware) setAware();
+    }
 
     void UpdateViewportRect() {
         if (g_winW < 1) g_winW = 1;
         if (g_winH < 1) g_winH = 1;
-        const float targetAspect = 1.5f; // 480x320 = 3:2
+        const float targetAspect = g_baseVirtW / g_baseVirtH; // 480x320 (3:2) or 568x320 (~16:9)
         float curAspect = (float)g_winW / (float)g_winH;
         if (curAspect > targetAspect + 0.001f) {
             g_vpH = g_winH;
@@ -84,10 +105,188 @@ namespace {
 
     bool g_keysDown[256]{};
     bool g_keysPrev[256]{};
+    bool g_keysPressed[256]{};
     bool g_mouseDown[3]{};
     bool g_mousePrev[3]{};
+    bool g_mousePressed[3]{};
     float g_mouseX = 0.0f;
     float g_mouseY = 0.0f;
+    float g_mouseWheelDelta = 0.0f;
+
+    void UpdateMousePosFromLParam(LPARAM lParam) {
+        int mx = (short)LOWORD(lParam);
+        int my = (short)HIWORD(lParam);
+        if (g_vpW > 0 && g_vpH > 0) {
+            g_mouseX = (float)(mx - g_vpX) * g_baseVirtW / (float)g_vpW;
+            g_mouseY = (float)(my - g_vpY) * g_baseVirtH / (float)g_vpH;
+        }
+    }
+
+    // Zero-DLL dynamic XInput loader (supports xinput1_4 / xinput1_3 / xinput9_1_0)
+    struct MiniXInputGamepad {
+        WORD wButtons;
+        BYTE bLeftTrigger;
+        BYTE bRightTrigger;
+        SHORT sThumbLX;
+        SHORT sThumbLY;
+        SHORT sThumbRX;
+        SHORT sThumbRY;
+    };
+    struct MiniXInputState {
+        DWORD dwPacketNumber;
+        MiniXInputGamepad Gamepad;
+    };
+    typedef DWORD(WINAPI* PFNXINPUTGETSTATE)(DWORD dwUserIndex, MiniXInputState* pState);
+    HMODULE g_xinputDll = nullptr;
+    PFNXINPUTGETSTATE g_xinputGetState = nullptr;
+    GamepadState g_gamepad{};
+    GamepadState g_gamepadPrev{};
+    bool g_gpPrevPause = false;
+    bool g_gpPrevRestart = false;
+    bool g_gpPrevBack = false;
+    bool g_gpPrevShield = false;
+    bool g_gpPrevSlow = false;
+
+    void InitXInput() {
+        const char* dlls[] = { "xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll" };
+        for (const char* name : dlls) {
+            g_xinputDll = LoadLibraryA(name);
+            if (g_xinputDll) {
+                g_xinputGetState = (PFNXINPUTGETSTATE)GetProcAddress(g_xinputDll, "XInputGetState");
+                if (g_xinputGetState) return;
+                FreeLibrary(g_xinputDll);
+                g_xinputDll = nullptr;
+            }
+        }
+    }
+
+    void PollXInput() {
+        g_gamepadPrev = g_gamepad;
+        g_gamepad = GamepadState{};
+        if (!g_xinputGetState) return;
+        MiniXInputState st{};
+        if (g_xinputGetState(0, &st) != 0) {
+            g_gpPrevPause = g_gpPrevRestart = g_gpPrevBack = g_gpPrevShield = g_gpPrevSlow = false;
+            return;
+        }
+
+        g_gamepad.connected = true;
+        const WORD b = st.Gamepad.wButtons;
+        constexpr SHORT kDeadzone = 10000;
+        g_gamepad.left  = ((b & 0x0004) != 0) || (st.Gamepad.sThumbLX < -kDeadzone);
+        g_gamepad.right = ((b & 0x0008) != 0) || (st.Gamepad.sThumbLX >  kDeadzone);
+        g_gamepad.up    = ((b & 0x0001) != 0) || (st.Gamepad.sThumbLY >  kDeadzone);
+        g_gamepad.down  = ((b & 0x0002) != 0) || (st.Gamepad.sThumbLY < -kDeadzone);
+
+        bool jumpNow    = ((b & 0x1000) != 0); // A
+        bool specialNow = ((b & 0x4000) != 0) || ((b & 0x8000) != 0) || ((b & 0x2000) != 0) || (st.Gamepad.bRightTrigger > 80); // X / Y / B / RT
+        bool pauseNow   = ((b & 0x0010) != 0); // Start
+        bool restartNow = ((b & 0x0020) != 0); // Back
+        bool backNow    = ((b & 0x2000) != 0); // B
+        bool shieldNow  = ((b & 0x0100) != 0) || (st.Gamepad.bLeftTrigger > 80); // LB / LT
+        bool slowNow    = ((b & 0x0200) != 0); // RB
+
+        g_gamepad.leftPressed    = g_gamepad.left  && !g_gamepadPrev.left;
+        g_gamepad.rightPressed   = g_gamepad.right && !g_gamepadPrev.right;
+        g_gamepad.upPressed      = g_gamepad.up    && !g_gamepadPrev.up;
+        g_gamepad.downPressed    = g_gamepad.down  && !g_gamepadPrev.down;
+        g_gamepad.jumpDown       = jumpNow;
+        g_gamepad.jumpPressed    = jumpNow && !g_gamepadPrev.jumpDown;
+        g_gamepad.specialDown    = specialNow;
+        g_gamepad.specialPressed = specialNow && !g_gamepadPrev.specialDown;
+        g_gamepad.pausePressed   = pauseNow   && !g_gpPrevPause;
+        g_gamepad.restartPressed = restartNow && !g_gpPrevRestart;
+        g_gamepad.backPressed    = backNow    && !g_gpPrevBack;
+        g_gamepad.shieldPressed  = shieldNow  && !g_gpPrevShield;
+        g_gamepad.slowMoPressed  = slowNow    && !g_gpPrevSlow;
+
+        g_gpPrevPause   = pauseNow;
+        g_gpPrevRestart = restartNow;
+        g_gpPrevBack    = backNow;
+        g_gpPrevShield  = shieldNow;
+        g_gpPrevSlow    = slowNow;
+    }
+
+    // OpenGL 2D SpriteBatch (batches consecutive textured/untextured quads via vertex arrays!)
+    struct BatchVertex {
+        float x, y;
+        float u, v;
+        float r, g, b, a;
+    };
+    constexpr int kMaxBatchQuads = 1024;
+    BatchVertex g_batchVerts[kMaxBatchQuads * 4];
+    uint16_t g_batchIndices[kMaxBatchQuads * 6];
+    bool g_batchIndicesReady = false;
+    int g_batchQuadCount = 0;
+    uint32_t g_batchTexId = 0;
+    bool g_batchTextured = false;
+
+    void EnsureBatchIndices() {
+        if (g_batchIndicesReady) return;
+        for (int i = 0; i < kMaxBatchQuads; ++i) {
+            uint16_t base = (uint16_t)(i * 4);
+            g_batchIndices[i * 6 + 0] = base + 0;
+            g_batchIndices[i * 6 + 1] = base + 1;
+            g_batchIndices[i * 6 + 2] = base + 2;
+            g_batchIndices[i * 6 + 3] = base + 0;
+            g_batchIndices[i * 6 + 4] = base + 2;
+            g_batchIndices[i * 6 + 5] = base + 3;
+        }
+        g_batchIndicesReady = true;
+    }
+
+    void FlushBatchInternal() {
+        if (g_batchQuadCount <= 0) return;
+        EnsureBatchIndices();
+        if (g_batchTextured) {
+            if (!g_tex2dEnabled) {
+                glEnable(GL_TEXTURE_2D);
+                g_tex2dEnabled = true;
+            }
+            if (g_boundTexId != g_batchTexId) {
+                glBindTexture(GL_TEXTURE_2D, g_batchTexId);
+                g_boundTexId = g_batchTexId;
+            }
+            glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+            glTexCoordPointer(2, GL_FLOAT, sizeof(BatchVertex), &g_batchVerts[0].u);
+        } else {
+            if (g_tex2dEnabled) {
+                glDisable(GL_TEXTURE_2D);
+                g_tex2dEnabled = false;
+            }
+            glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+        }
+        glEnableClientState(GL_VERTEX_ARRAY);
+        glEnableClientState(GL_COLOR_ARRAY);
+        glVertexPointer(2, GL_FLOAT, sizeof(BatchVertex), &g_batchVerts[0].x);
+        glColorPointer(4, GL_FLOAT, sizeof(BatchVertex), &g_batchVerts[0].r);
+        glDrawElements(GL_TRIANGLES, g_batchQuadCount * 6, GL_UNSIGNED_SHORT, g_batchIndices);
+        glDisableClientState(GL_COLOR_ARRAY);
+        glDisableClientState(GL_VERTEX_ARRAY);
+        if (g_batchTextured) {
+            glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+        }
+        g_batchQuadCount = 0;
+    }
+
+    void PushQuadToBatch(bool textured, uint32_t texId,
+                         float x0, float y0, float x1, float y1,
+                         float x2, float y2, float x3, float y3,
+                         float u0, float v0, float u1, float v1,
+                         const Color4& col) {
+        if (g_batchQuadCount > 0 &&
+            (g_batchTextured != textured || (textured && g_batchTexId != texId) || g_batchQuadCount >= kMaxBatchQuads)) {
+            FlushBatchInternal();
+        }
+        g_batchTextured = textured;
+        g_batchTexId = textured ? texId : 0;
+        BatchVertex* v = &g_batchVerts[g_batchQuadCount * 4];
+        v[0] = { x0, y0, u0, v0, col.r, col.g, col.b, col.a };
+        v[1] = { x1, y1, u1, v0, col.r, col.g, col.b, col.a };
+        v[2] = { x2, y2, u1, v1, col.r, col.g, col.b, col.a };
+        v[3] = { x3, y3, u0, v1, col.r, col.g, col.b, col.a };
+        g_batchQuadCount++;
+    }
 
     LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         switch (msg) {
@@ -96,6 +295,16 @@ namespace {
             g_running = false;
             PostQuitMessage(0);
             return 0;
+        case WM_GETMINMAXINFO: {
+            if (!g_fullscreen) {
+                MINMAXINFO* mmi = (MINMAXINFO*)lParam;
+                RECT rc = { 0, 0, 480, 320 };
+                AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
+                mmi->ptMinTrackSize.x = rc.right - rc.left;
+                mmi->ptMinTrackSize.y = rc.bottom - rc.top;
+            }
+            return 0;
+        }
         case WM_SIZE:
             g_winW = LOWORD(lParam);
             g_winH = HIWORD(lParam);
@@ -105,26 +314,46 @@ namespace {
             return 0;
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN:
-            if (wParam < 256) g_keysDown[wParam] = true;
+            // Preserve Alt+F4 close & Alt+Space system menu!
+            if (msg == WM_SYSKEYDOWN && (wParam == VK_F4 || wParam == VK_SPACE)) {
+                return DefWindowProcA(hwnd, msg, wParam, lParam);
+            }
+            if (wParam < 256) {
+                if ((lParam & (1 << 30)) == 0) {
+                    g_keysPressed[wParam] = true;
+                }
+                g_keysDown[wParam] = true;
+            }
             return 0;
         case WM_KEYUP:
         case WM_SYSKEYUP:
             if (wParam < 256) g_keysDown[wParam] = false;
             return 0;
-        case WM_MOUSEMOVE: {
-            int mx = (short)LOWORD(lParam);
-            int my = (short)HIWORD(lParam);
-            if (g_vpW > 0 && g_vpH > 0) {
-                g_mouseX = (float)(mx - g_vpX) * 480.0f / (float)g_vpW;
-                g_mouseY = (float)(my - g_vpY) * 320.0f / (float)g_vpH;
-            }
+        case WM_MOUSEMOVE:
+            UpdateMousePosFromLParam(lParam);
+            return 0;
+        case WM_MOUSEWHEEL: {
+            short delta = (short)HIWORD(wParam);
+            g_mouseWheelDelta += (float)delta / 120.0f;
             return 0;
         }
-        case WM_LBUTTONDOWN: g_mouseDown[0] = true; return 0;
+        case WM_LBUTTONDOWN:
+            UpdateMousePosFromLParam(lParam);
+            g_mouseDown[0] = true;
+            g_mousePressed[0] = true;
+            return 0;
         case WM_LBUTTONUP:   g_mouseDown[0] = false; return 0;
-        case WM_RBUTTONDOWN: g_mouseDown[1] = true; return 0;
+        case WM_RBUTTONDOWN:
+            UpdateMousePosFromLParam(lParam);
+            g_mouseDown[1] = true;
+            g_mousePressed[1] = true;
+            return 0;
         case WM_RBUTTONUP:   g_mouseDown[1] = false; return 0;
-        case WM_MBUTTONDOWN: g_mouseDown[2] = true; return 0;
+        case WM_MBUTTONDOWN:
+            UpdateMousePosFromLParam(lParam);
+            g_mouseDown[2] = true;
+            g_mousePressed[2] = true;
+            return 0;
         case WM_MBUTTONUP:   g_mouseDown[2] = false; return 0;
         case WM_DISPLAYCHANGE:
             g_displayHz = QueryDisplayHz();
@@ -133,20 +362,35 @@ namespace {
         case WM_EXITSIZEMOVE:
             std::memset(g_keysDown, 0, sizeof(g_keysDown));
             std::memset(g_keysPrev, 0, sizeof(g_keysPrev));
+            std::memset(g_keysPressed, 0, sizeof(g_keysPressed));
             QueryPerformanceCounter(&g_lastTime);
             return 0;
         case WM_KILLFOCUS:
             std::memset(g_keysDown, 0, sizeof(g_keysDown));
             std::memset(g_keysPrev, 0, sizeof(g_keysPrev));
+            std::memset(g_keysPressed, 0, sizeof(g_keysPressed));
             std::memset(g_mouseDown, 0, sizeof(g_mouseDown));
             std::memset(g_mousePrev, 0, sizeof(g_mousePrev));
+            std::memset(g_mousePressed, 0, sizeof(g_mousePressed));
+            g_focusLostFlag = true;
+            if (!g_cursorVisible) {
+                g_cursorVisible = true;
+                ShowCursor(TRUE);
+            }
             return 0;
         case WM_ACTIVATEAPP:
             if (wParam == FALSE) {
                 std::memset(g_keysDown, 0, sizeof(g_keysDown));
                 std::memset(g_keysPrev, 0, sizeof(g_keysPrev));
+                std::memset(g_keysPressed, 0, sizeof(g_keysPressed));
                 std::memset(g_mouseDown, 0, sizeof(g_mouseDown));
                 std::memset(g_mousePrev, 0, sizeof(g_mousePrev));
+                std::memset(g_mousePressed, 0, sizeof(g_mousePressed));
+                g_focusLostFlag = true;
+                if (!g_cursorVisible) {
+                    g_cursorVisible = true;
+                    ShowCursor(TRUE);
+                }
             }
             return 0;
         }
@@ -165,8 +409,12 @@ namespace {
 namespace WinPlatform {
 
 bool Init(const char* title, int width, int height) {
+    EnableDpiAwareness();
     g_winW = width;
     g_winH = height;
+    g_focusLostFlag = false;
+    g_cursorVisible = true;
+    g_additiveBlend = false;
 
     Gdiplus::GdiplusStartupInput gdiplusStartupInput;
     Gdiplus::GdiplusStartup(&g_gdiplusToken, &gdiplusStartupInput, nullptr);
@@ -224,10 +472,22 @@ bool Init(const char* title, int width, int height) {
     QueryPerformanceCounter(&g_startTime);
     g_lastTime = g_startTime;
     g_frameStart = g_startTime;
+    InitXInput();
+    EnsureBatchIndices();
     return true;
 }
 
 void Shutdown() {
+    FlushBatchInternal();
+    if (!g_cursorVisible) {
+        g_cursorVisible = true;
+        ShowCursor(TRUE);
+    }
+    if (g_xinputDll) {
+        FreeLibrary(g_xinputDll);
+        g_xinputDll = nullptr;
+        g_xinputGetState = nullptr;
+    }
     if (g_timerPeriodSet) {
         timeEndPeriod(1);
         g_timerPeriodSet = false;
@@ -254,6 +514,9 @@ void Shutdown() {
 bool PollEvents() {
     std::memcpy(g_keysPrev, g_keysDown, sizeof(g_keysDown));
     std::memcpy(g_mousePrev, g_mouseDown, sizeof(g_mouseDown));
+    std::memset(g_keysPressed, 0, sizeof(g_keysPressed));
+    std::memset(g_mousePressed, 0, sizeof(g_mousePressed));
+    g_mouseWheelDelta = 0.0f;
 
     MSG msg;
     while (PeekMessageA(&msg, nullptr, 0, 0, PM_REMOVE)) {
@@ -288,10 +551,12 @@ bool PollEvents() {
     if (rawDt < 0.0001) rawDt = 0.0001;
     g_dt = (float)rawDt;
 
+    PollXInput();
     return g_running;
 }
 
 void BeginFrame(float r, float g, float b) {
+    g_batchQuadCount = 0;
     UpdateViewportRect();
     glViewport(0, 0, g_winW, g_winH);
     glClearColor(0.02f, 0.02f, 0.04f, 1.0f);
@@ -311,10 +576,17 @@ void BeginFrame(float r, float g, float b) {
     glLoadIdentity();
     g_boundTexId = 0;
     g_tex2dEnabled = false;
+    g_additiveBlend = false;
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glDisable(GL_TEXTURE_2D);
 }
 
+void FlushBatch() {
+    FlushBatchInternal();
+}
+
 void EndFrame() {
+    FlushBatchInternal();
     SwapBuffers(g_hdc);
     // When VSync is active and wglSwapIntervalEXT is available, SwapBuffers paces cleanly to the monitor refresh rate.
     // Fallback precision pacing to monitor Hz if the GL driver lacks wglSwapIntervalEXT.
@@ -340,6 +612,46 @@ int GetWindowHeight() { return g_winH; }
 void SetVirtualResolution(float vw, float vh) { g_virtW = vw; g_virtH = vh; }
 float GetVirtualWidth() { return g_virtW; }
 float GetVirtualHeight() { return g_virtH; }
+float GetBaseVirtualWidth() { return g_baseVirtW; }
+float GetBaseVirtualHeight() { return g_baseVirtH; }
+
+void SetWidescreen(bool enabled, bool resizeWindow) {
+    g_widescreen = enabled;
+    g_baseVirtW = enabled ? 568.0f : 480.0f;
+    g_baseVirtH = 320.0f;
+    g_virtW = g_baseVirtW;
+    g_virtH = g_baseVirtH;
+    if (resizeWindow && g_hwnd && !g_fullscreen && !IsZoomed(g_hwnd) && !IsIconic(g_hwnd)) {
+        int desiredClientW = (int)(g_winH * (g_baseVirtW / g_baseVirtH) + 0.5f);
+        if (desiredClientW < 480) desiredClientW = 480;
+        RECT rc = { 0, 0, desiredClientW, g_winH };
+        AdjustWindowRect(&rc, (DWORD)GetWindowLongA(g_hwnd, GWL_STYLE), FALSE);
+        SetWindowPos(g_hwnd, nullptr, 0, 0, rc.right - rc.left, rc.bottom - rc.top,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOOWNERZORDER);
+    }
+    UpdateViewportRect();
+}
+
+bool IsWidescreen() { return g_widescreen; }
+
+void SetAdditiveBlending(bool additive) {
+    if (g_additiveBlend == additive) return;
+    FlushBatchInternal();
+    g_additiveBlend = additive;
+    glBlendFunc(GL_SRC_ALPHA, additive ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
+}
+
+void SetCursorVisible(bool visible) {
+    if (g_cursorVisible == visible) return;
+    g_cursorVisible = visible;
+    ShowCursor(visible ? TRUE : FALSE);
+}
+
+bool PopFocusLostFlag() {
+    bool f = g_focusLostFlag;
+    g_focusLostFlag = false;
+    return f;
+}
 
 void SetFullscreen(bool fullscreen) {
     if (!g_hwnd || g_fullscreen == fullscreen) return;
@@ -388,10 +700,12 @@ double GetTimeSeconds() {
 }
 
 bool IsKeyDown(int vk) { return (vk >= 0 && vk < 256) ? g_keysDown[vk] : false; }
-bool WasKeyPressed(int vk) { return (vk >= 0 && vk < 256) ? (g_keysDown[vk] && !g_keysPrev[vk]) : false; }
+bool WasKeyPressed(int vk) { return (vk >= 0 && vk < 256) ? (g_keysPressed[vk] || (g_keysDown[vk] && !g_keysPrev[vk])) : false; }
 void GetMousePos(float& vx, float& vy) { vx = g_mouseX; vy = g_mouseY; }
 bool IsMouseDown(int button) { return (button >= 0 && button < 3) ? g_mouseDown[button] : false; }
-bool WasMousePressed(int button) { return (button >= 0 && button < 3) ? (g_mouseDown[button] && !g_mousePrev[button]) : false; }
+bool WasMousePressed(int button) { return (button >= 0 && button < 3) ? (g_mousePressed[button] || (g_mouseDown[button] && !g_mousePrev[button])) : false; }
+float GetMouseWheelDelta() { return g_mouseWheelDelta; }
+const GamepadState& GetGamepad() { return g_gamepad; }
 
 Texture LoadTexture(const std::string& path) {
     Texture tex{};
@@ -409,6 +723,7 @@ Texture LoadTexture(const std::string& path) {
 
     std::vector<uint8_t> rgba((size_t)w * (size_t)h * 4);
     const uint8_t* src = (const uint8_t*)bd.Scan0;
+    bool hasTransparent = false;
     for (int y = 0; y < h; ++y) {
         const uint8_t* row = src + y * bd.Stride;
         uint8_t* dst = rgba.data() + (size_t)y * w * 4;
@@ -416,18 +731,57 @@ Texture LoadTexture(const std::string& path) {
             dst[x * 4 + 0] = row[x * 4 + 2]; // R
             dst[x * 4 + 1] = row[x * 4 + 1]; // G
             dst[x * 4 + 2] = row[x * 4 + 0]; // B
-            dst[x * 4 + 3] = row[x * 4 + 3]; // A
+            uint8_t a = row[x * 4 + 3];
+            dst[x * 4 + 3] = a; // A
+            if (a == 0) hasTransparent = true;
         }
     }
     bmp.UnlockBits(&bd);
+
+    // Alpha-edge RGB bleed: original PNGs store (255,255,255,0) in transparent borders.
+    // Under straight-alpha GL_LINEAR filtering, sampling across opaque/transparent edges
+    // interpolates toward white and creates bright seams (e.g., Bonus 6 tiles & lava).
+    // Propagate adjacent opaque RGB into a==0 pixels while keeping alpha==0 unchanged!
+    if (hasTransparent && w >= 2 && h >= 2) {
+        std::vector<uint8_t> copy = rgba;
+        for (int y = 0; y < h; ++y) {
+            int y0 = (y > 0) ? (y - 1) : 0;
+            int y1 = (y + 1 < h) ? (y + 1) : (h - 1);
+            for (int x = 0; x < w; ++x) {
+                size_t idx = ((size_t)y * w + x) * 4;
+                if (copy[idx + 3] != 0) continue;
+                int x0 = (x > 0) ? (x - 1) : 0;
+                int x1 = (x + 1 < w) ? (x + 1) : (w - 1);
+                int rSum = 0, gSum = 0, bSum = 0, cnt = 0;
+                for (int ny = y0; ny <= y1; ++ny) {
+                    const uint8_t* nrow = copy.data() + (size_t)ny * w * 4;
+                    for (int nx = x0; nx <= x1; ++nx) {
+                        uint8_t na = nrow[nx * 4 + 3];
+                        if (na > 16) {
+                            rSum += nrow[nx * 4 + 0];
+                            gSum += nrow[nx * 4 + 1];
+                            bSum += nrow[nx * 4 + 2];
+                            ++cnt;
+                        }
+                    }
+                }
+                if (cnt > 0) {
+                    rgba[idx + 0] = (uint8_t)(rSum / cnt);
+                    rgba[idx + 1] = (uint8_t)(gSum / cnt);
+                    rgba[idx + 2] = (uint8_t)(bSum / cnt);
+                }
+            }
+        }
+    }
 
     GLuint id = 0;
     glGenTextures(1, &id);
     glBindTexture(GL_TEXTURE_2D, id);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
+    constexpr GLenum kClampToEdge = 0x812F; // GL_CLAMP_TO_EDGE (eliminates legacy GL_CLAMP border seams)
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, kClampToEdge);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, kClampToEdge);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
 
     tex.id = id;
@@ -438,6 +792,7 @@ Texture LoadTexture(const std::string& path) {
 
 void FreeTexture(Texture& tex) {
     if (tex.id) {
+        FlushBatchInternal();
         if (g_boundTexId == tex.id) g_boundTexId = 0;
         GLuint id = tex.id;
         glDeleteTextures(1, &id);
@@ -447,75 +802,50 @@ void FreeTexture(Texture& tex) {
 }
 
 void DrawQuad(float x, float y, float w, float h, const Color4& col) {
-    if (g_tex2dEnabled) {
-        glDisable(GL_TEXTURE_2D);
-        g_tex2dEnabled = false;
-    }
-    glColor4f(col.r, col.g, col.b, col.a);
-    glBegin(GL_QUADS);
-    glVertex2f(x, y);
-    glVertex2f(x + w, y);
-    glVertex2f(x + w, y + h);
-    glVertex2f(x, y + h);
-    glEnd();
+    PushQuadToBatch(false, 0,
+                    x, y, x + w, y, x + w, y + h, x, y + h,
+                    0.0f, 0.0f, 0.0f, 0.0f, col);
 }
 
 void DrawRotatedQuad(float cx, float cy, float w, float h, float angleDeg, const Color4& col) {
-    if (g_tex2dEnabled) {
-        glDisable(GL_TEXTURE_2D);
-        g_tex2dEnabled = false;
-    }
-    glColor4f(col.r, col.g, col.b, col.a);
-    glPushMatrix();
-    glTranslatef(cx, cy, 0.0f);
-    glRotatef(angleDeg, 0.0f, 0.0f, 1.0f);
-    glBegin(GL_QUADS);
-    glVertex2f(-w * 0.5f, -h * 0.5f);
-    glVertex2f( w * 0.5f, -h * 0.5f);
-    glVertex2f( w * 0.5f,  h * 0.5f);
-    glVertex2f(-w * 0.5f,  h * 0.5f);
-    glEnd();
-    glPopMatrix();
+    float hw = w * 0.5f;
+    float hh = h * 0.5f;
+    float rad = angleDeg * 0.0174532925f;
+    float c = std::cos(rad);
+    float s = std::sin(rad);
+    float x0 = cx + (-hw * c - -hh * s), y0 = cy + (-hw * s + -hh * c);
+    float x1 = cx + ( hw * c - -hh * s), y1 = cy + ( hw * s + -hh * c);
+    float x2 = cx + ( hw * c -  hh * s), y2 = cy + ( hw * s +  hh * c);
+    float x3 = cx + (-hw * c -  hh * s), y3 = cy + (-hw * s +  hh * c);
+    PushQuadToBatch(false, 0, x0, y0, x1, y1, x2, y2, x3, y3, 0.0f, 0.0f, 0.0f, 0.0f, col);
 }
 
 void DrawTexturedQuad(uint32_t texId, float x, float y, float w, float h,
                       float u0, float v0, float u1, float v1,
                       const Color4& col, float angleDeg) {
     if (!texId) return;
-    if (!g_tex2dEnabled) {
-        glEnable(GL_TEXTURE_2D);
-        g_tex2dEnabled = true;
-    }
-    if (g_boundTexId != texId) {
-        glBindTexture(GL_TEXTURE_2D, texId);
-        g_boundTexId = texId;
-    }
-    glColor4f(col.r, col.g, col.b, col.a);
-
     if (std::fabs(angleDeg) > 0.001f) {
-        glPushMatrix();
-        float cx = x + w * 0.5f;
-        float cy = y + h * 0.5f;
-        glTranslatef(cx, cy, 0.0f);
-        glRotatef(angleDeg, 0.0f, 0.0f, 1.0f);
-        glBegin(GL_QUADS);
-        glTexCoord2f(u0, v0); glVertex2f(-w * 0.5f, -h * 0.5f);
-        glTexCoord2f(u1, v0); glVertex2f( w * 0.5f, -h * 0.5f);
-        glTexCoord2f(u1, v1); glVertex2f( w * 0.5f,  h * 0.5f);
-        glTexCoord2f(u0, v1); glVertex2f(-w * 0.5f,  h * 0.5f);
-        glEnd();
-        glPopMatrix();
+        float hw = w * 0.5f;
+        float hh = h * 0.5f;
+        float cx = x + hw;
+        float cy = y + hh;
+        float rad = angleDeg * 0.0174532925f;
+        float c = std::cos(rad);
+        float s = std::sin(rad);
+        float x0 = cx + (-hw * c - -hh * s), y0 = cy + (-hw * s + -hh * c);
+        float x1 = cx + ( hw * c - -hh * s), y1 = cy + ( hw * s + -hh * c);
+        float x2 = cx + ( hw * c -  hh * s), y2 = cy + ( hw * s +  hh * c);
+        float x3 = cx + (-hw * c -  hh * s), y3 = cy + (-hw * s +  hh * c);
+        PushQuadToBatch(true, texId, x0, y0, x1, y1, x2, y2, x3, y3, u0, v0, u1, v1, col);
     } else {
-        glBegin(GL_QUADS);
-        glTexCoord2f(u0, v0); glVertex2f(x, y);
-        glTexCoord2f(u1, v0); glVertex2f(x + w, y);
-        glTexCoord2f(u1, v1); glVertex2f(x + w, y + h);
-        glTexCoord2f(u0, v1); glVertex2f(x, y + h);
-        glEnd();
+        PushQuadToBatch(true, texId,
+                        x, y, x + w, y, x + w, y + h, x, y + h,
+                        u0, v0, u1, v1, col);
     }
 }
 
 void SetScissor(bool enable, int x, int y, int w, int h) {
+    FlushBatchInternal();
     if (enable) {
         glEnable(GL_SCISSOR_TEST);
         glScissor(x, g_winH - (y + h), w, h);
@@ -525,6 +855,7 @@ void SetScissor(bool enable, int x, int y, int w, int h) {
 }
 
 void SetOrthoProjection(float vw, float vh) {
+    FlushBatchInternal();
     g_virtW = vw;
     g_virtH = vh;
     glMatrixMode(GL_PROJECTION);
@@ -534,10 +865,13 @@ void SetOrthoProjection(float vw, float vh) {
     glLoadIdentity();
     g_boundTexId = 0;
     g_tex2dEnabled = false;
+    g_additiveBlend = false;
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glDisable(GL_TEXTURE_2D);
 }
 
 bool SaveFramebufferBMP(const std::string& path) {
+    FlushBatchInternal();
     int w = g_winW;
     int h = g_winH;
     int rowStride = ((w * 3 + 3) & ~3);

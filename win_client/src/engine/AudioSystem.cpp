@@ -45,6 +45,8 @@ namespace {
     std::vector<ActiveVoice> g_sfxVoices;
     ActiveVoice g_bgmVoice{};
     bool g_bgmPlaying = false;
+    std::atomic<float> g_masterSfxVol{ 0.85f };
+    std::atomic<float> g_masterBgmVol{ 0.50f };
 
     HWAVEOUT g_hwo = nullptr;
     HANDLE g_waveEvent = nullptr;
@@ -99,9 +101,9 @@ namespace {
         {
             std::lock_guard<std::mutex> lk(g_mixMutex);
 
-            // 1. Mix looping BGM
+            // 1. Mix looping BGM with live master BGM volume
             if (g_bgmPlaying && g_bgmVoice.samples && g_bgmVoice.totalFrames > 0) {
-                const int volQ8 = (int)(g_bgmVoice.volume * 256.0f);
+                const int volQ8 = (int)(std::max(0.0f, std::min(1.0f, g_masterBgmVol.load())) * 256.0f);
                 for (int i = 0; i < numFrames; ++i) {
                     size_t f = g_bgmVoice.posFrames++;
                     if (g_bgmVoice.posFrames >= g_bgmVoice.totalFrames) {
@@ -112,14 +114,15 @@ namespace {
                 }
             }
 
-            // 2. Mix active SFX voices
+            // 2. Mix active SFX voices with live master SFX volume
+            const float sfxGain = std::max(0.0f, std::min(1.0f, g_masterSfxVol.load()));
             for (size_t v = 0; v < g_sfxVoices.size();) {
                 ActiveVoice& vc = g_sfxVoices[v];
                 if (!vc.samples || vc.posFrames >= vc.totalFrames) {
                     g_sfxVoices.erase(g_sfxVoices.begin() + v);
                     continue;
                 }
-                const int volQ8 = (int)(vc.volume * 256.0f);
+                const int volQ8 = (int)(std::min(1.25f, vc.volume * sfxGain) * 256.0f);
                 size_t avail = vc.totalFrames - vc.posFrames;
                 int count = (int)std::min<size_t>((size_t)numFrames, avail);
                 for (int i = 0; i < count; ++i) {
@@ -233,6 +236,7 @@ bool AudioSystem::Init(const std::string& assetsRoot) {
 void AudioSystem::Shutdown() {
     StopMixer();
     m_sounds.clear();
+    m_lastPlayMs.clear();
     m_currentMusic.clear();
     g_preloadedCommonSfx = false;
 }
@@ -302,9 +306,17 @@ size_t AudioSystem::TestDecodeOggBytes(const std::string& name) {
     return (it != m_sounds.end() && it->second) ? it->second->pcm.size() : 0;
 }
 
-void AudioSystem::PlaySoundEffect(const std::string& name) {
-    if (!m_sfxEnabled || name.empty()) return;
+void AudioSystem::PlaySoundEffect(const std::string& name, float gain) {
+    if (!m_sfxEnabled || name.empty() || m_sfxVolume <= 0.005f) return;
     if (!EnsureMixerStarted()) return;
+
+    // Duplicate SFX throttle (35ms window) prevents clipping when multiple turrets/hazards trigger simultaneously
+    uint64_t nowMs = GetTickCount64();
+    auto lastIt = m_lastPlayMs.find(name);
+    if (lastIt != m_lastPlayMs.end() && (nowMs - lastIt->second) < 35) {
+        return;
+    }
+    m_lastPlayMs[name] = nowMs;
 
     if (!m_sounds.count(name)) {
         LoadSound(name);
@@ -318,14 +330,20 @@ void AudioSystem::PlaySoundEffect(const std::string& name) {
     vc.samples = reinterpret_cast<const int16_t*>(buf->pcm.data());
     vc.totalFrames = buf->pcm.size() / (sizeof(int16_t) * kMixChannels);
     vc.posFrames = 0;
-    vc.volume = 0.85f;
+    vc.volume = std::max(0.05f, std::min(1.2f, gain));
     vc.loop = false;
 
     std::lock_guard<std::mutex> lk(g_mixMutex);
-    if (g_sfxVoices.size() >= 16) {
+    if (g_sfxVoices.size() >= 18) {
         g_sfxVoices.erase(g_sfxVoices.begin());
     }
     g_sfxVoices.push_back(std::move(vc));
+}
+
+void AudioSystem::PlaySoundVariant(const char* const* names, int count, float gain) {
+    if (!names || count <= 0 || !m_sfxEnabled) return;
+    int idx = std::rand() % count;
+    PlaySoundEffect(names[idx], gain);
 }
 
 void AudioSystem::StartLoopingMusicBuffer(const std::shared_ptr<SoundBuffer>& buf) {
@@ -337,16 +355,31 @@ void AudioSystem::StartLoopingMusicBuffer(const std::shared_ptr<SoundBuffer>& bu
     }
     if (!EnsureMixerStarted()) return;
 
-    // Preload common gameplay SFX once on first music start so first jump/death NEVER stutters!
+    // Preload all common gameplay SFX variants once on first music start so first jump/death NEVER stutters!
     if (!g_preloadedCommonSfx) {
         g_preloadedCommonSfx = true;
         static const char* kCommonSfx[] = {
-            "jump1", "jump2", "jump3", "double_jump2", "land1", "stick_wall1",
-            "death1", "death_fire", "death_electric", "character_fall1",
-            "take_mushroom", "take_secret", "level_finished",
+            "jump1", "jump2", "jump3", "jump4", "jump5",
+            "jump_voice1", "jump_voice2", "jump_voice3", "jump_voice4", "jump_voice5", "jump_voice6", "jump_voice7",
+            "double_jump1", "double_jump2", "double_jump3", "double_jump4",
+            "double_jump_voice1", "double_jump_voice2", "double_jump_voice3", "double_jump_voice4",
+            "double_jump_voice5", "double_jump_voice6", "double_jump_voice7",
+            "land1", "land2", "land3",
+            "stick_wall1", "stick_wall2", "stick_wall3",
+            "run_grass", "run_solid", "character_appearance", "shield_disappear",
+            "death1", "death2", "death3", "death_light1", "death_light2", "death_light3", "death_fire", "death_electric",
+            "character_fall1", "character_fall2", "character_fall3", "character_fall4", "character_fall5",
+            "take_mushroom", "take_secret", "level_finished", "level_finished_idle_time",
+            "world_complete", "world_complete_with_applause", "world_select",
+            "teeth_panel", "teeth_panel1", "teeth_panel2",
+            "achievment_unlock", "buy", "panel_move",
             "baloon_pop", "bubble_pop", "teleport_in", "teleport_out",
             "min", "max", "canon_fire", "canon_bonus", "rocket_fire", "explosion",
-            "brick_cleave_v1", "brick_cleave_v2", "water_splash", "sand_splash1", "trap"
+            "brick_cleave_v1", "brick_cleave_v2",
+            "water_splash", "water_splash1", "water_splash2",
+            "sand_splash1", "sand_splash2", "sand_splash3",
+            "trap", "teeth_monster", "teeth_monster1", "teeth_monster2", "jump_into_flying_saucer", "bonus_ufo",
+            "bird1", "bird2", "bird3", "bird5", "bird7", "bird9", "bird10", "bird1x", "bird2x", "bird3x"
         };
         for (const char* sfx : kCommonSfx) {
             LoadSound(sfx);
@@ -358,7 +391,7 @@ void AudioSystem::StartLoopingMusicBuffer(const std::shared_ptr<SoundBuffer>& bu
     g_bgmVoice.samples = reinterpret_cast<const int16_t*>(buf->pcm.data());
     g_bgmVoice.totalFrames = buf->pcm.size() / (sizeof(int16_t) * kMixChannels);
     g_bgmVoice.posFrames = 0;
-    g_bgmVoice.volume = 0.50f;
+    g_bgmVoice.volume = m_musicVolume;
     g_bgmVoice.loop = true;
     g_bgmPlaying = true;
 }
@@ -399,4 +432,14 @@ void AudioSystem::SetMusicEnabled(bool enabled) {
 
 void AudioSystem::SetSfxEnabled(bool enabled) {
     m_sfxEnabled = enabled;
+}
+
+void AudioSystem::SetSfxVolume(float vol) {
+    m_sfxVolume = std::max(0.0f, std::min(1.0f, vol));
+    g_masterSfxVol.store(m_sfxVolume);
+}
+
+void AudioSystem::SetMusicVolume(float vol) {
+    m_musicVolume = std::max(0.0f, std::min(1.0f, vol));
+    g_masterBgmVol.store(m_musicVolume);
 }

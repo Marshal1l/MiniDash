@@ -12,21 +12,50 @@ struct Color4 {
     float r = 1.0f, g = 1.0f, b = 1.0f, a = 1.0f;
 };
 
+struct GamepadState {
+    bool connected = false;
+    bool left = false;
+    bool right = false;
+    bool up = false;
+    bool down = false;
+    bool leftPressed = false;
+    bool rightPressed = false;
+    bool upPressed = false;
+    bool downPressed = false;
+    bool jumpDown = false;
+    bool jumpPressed = false;
+    bool specialDown = false;
+    bool specialPressed = false;
+    bool pausePressed = false;
+    bool restartPressed = false;
+    bool backPressed = false;
+    bool shieldPressed = false;
+    bool slowMoPressed = false;
+};
+
 namespace WinPlatform {
     bool Init(const char* title, int width, int height);
     void Shutdown();
     bool PollEvents();
     void BeginFrame(float r = 0.08f, float g = 0.09f, float b = 0.12f);
     void EndFrame();
+    void FlushBatch();
 
     int GetWindowWidth();
     int GetWindowHeight();
     void SetVirtualResolution(float vw, float vh);
     float GetVirtualWidth();
     float GetVirtualHeight();
+    float GetBaseVirtualWidth();
+    float GetBaseVirtualHeight();
+    void SetWidescreen(bool enabled, bool resizeWindow = false);
+    bool IsWidescreen();
     void SetFullscreen(bool fullscreen);
     void ToggleFullscreen();
     bool IsFullscreen();
+    void SetAdditiveBlending(bool additive);
+    void SetCursorVisible(bool visible);
+    bool PopFocusLostFlag();
 
     float GetDeltaTime();
     double GetTimeSeconds();
@@ -41,6 +70,8 @@ namespace WinPlatform {
     void GetMousePos(float& vx, float& vy);
     bool IsMouseDown(int button);
     bool WasMousePressed(int button);
+    float GetMouseWheelDelta();
+    const GamepadState& GetGamepad();
 
     Texture LoadTexture(const std::string& path);
     void FreeTexture(Texture& tex);

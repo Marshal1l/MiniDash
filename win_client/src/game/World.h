@@ -11,17 +11,42 @@ struct Particle {
     float x = 0, y = 0, vx = 0, vy = 0;
     float life = 0, maxLife = 0.4f;
     float scale = 0.5f;
+    float angleDeg = 0.0f;
+    float angularVel = 0.0f;
     std::string sprite;
+    std::string animPrefix;
+    int animCount = 0;
+    float animFps = 24.0f;
+    float animFrame = 0.0f;
     bool gravity = false;
+    bool fadeOut = true;
+    bool additive = false;
+    Color4 tint{ 1.0f, 1.0f, 1.0f, 1.0f };
+};
+
+struct WeatherParticle {
+    float x = 0, y = 0, vx = 0, vy = 0;
+    float scale = 0.4f;
+    float angleDeg = 0.0f;
+    float angularVel = 0.0f;
+    float life = 0.0f;
+    float animFrame = 0.0f;
+    std::string sprite;
+    bool isBird = false;
+    bool flipX = false;
 };
 
 struct Projectile {
     float x = 0, y = 0;
     float prevX = 0, prevY = 0;
     float vx = 0, vy = 0;
+    float speed = 280.0f;
+    float turnRate = 0.0f;     // >0 for homing World 2 rockets (tid=207, 0x1a0=1.0 -> 2.0 rad/s)
     float radius = 7.0f;
-    float life = 5.0f;
+    float splashRadius = 18.0f; // Exact Die() splash radius (0x234: 18/18/21/71)
+    float life = 3.0f;
     bool isRocket = false;
+    bool isBonusRocket = false;
     std::string sprite;
 };
 
@@ -40,8 +65,31 @@ public:
     bool LoadNextValidLevel(int dir);
     void RestartLevel();
 
-    void Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bool jumpHeld);
+    void Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bool jumpHeld, bool specialPressed = false);
     void Draw(bool debugOverlay);
+
+    // Character & Powerup controls (0=MiniDash, 1=Demon, 2=Jario, 3=Slicker, 4=Superstar, 5=Stickman, 6=Zombie, 7=PossibleGuy)
+    void SetCharacter(int charId);
+    int GetCharacter() const { return m_selectedCharacter; }
+    static const char* GetCharacterName(int charId);
+    static const char* GetCharacterAbilityDesc(int charId);
+    bool ActivateShield();
+    bool ActivateTimeSlow();
+    void SetMagnetEnabled(bool enabled) { m_magnetEnabled = enabled; }
+    bool IsMagnetEnabled() const { return m_magnetEnabled; }
+    bool HasActiveShield() const { return m_hero.hasShield; }
+    bool IsTimeSlowActive() const { return m_timeSlowTimer > 0.0f; }
+    float GetTimeSlowRemaining() const { return m_timeSlowTimer; }
+    float GetSpecialCooldown() const { return m_hero.specialCooldown; }
+    float GetSpecialMaxCooldown() const { return m_hero.specialMaxCooldown; }
+    bool PopShieldConsumedFlag() { bool f = m_shieldConsumedFlag; m_shieldConsumedFlag = false; return f; }
+    int PopJumpsDelta() { int n = m_deltaJumps; m_deltaJumps = 0; return n; }
+    int PopBalloonsDelta() { int n = m_deltaBalloons; m_deltaBalloons = 0; return n; }
+    int PopPortalsDelta() { int n = m_deltaPortals; m_deltaPortals = 0; return n; }
+    int PopFireDeathsDelta() { int n = m_deltaFireDeaths; m_deltaFireDeaths = 0; return n; }
+    int PopElectricDeathsDelta() { int n = m_deltaElectricDeaths; m_deltaElectricDeaths = 0; return n; }
+    Color4 GetBgTint() const { return m_bgTint; }
+    bool IsMiniGameVictory() const { return m_miniGameVictory; }
 
     int GetCurrentLevel() const { return m_levelIndex; }
     int GetDeaths() const { return m_deaths; }
@@ -61,15 +109,28 @@ public:
     int CountPortalsByType(int typeId) const;
     int CountByMech(MechType m) const;
     int CountValidPortalPairs() const;
+    int CountSolidByType(int typeId) const;
+    bool HasExitDoor() const;
     void GetBonus3ToggleStats(int& outTotal420, int& outAnim420, int& outSolid420, int& outSolid421) const;
+    bool GetFirstRectColorByType(int typeId, Color4& outCol) const;
+    bool AreRectsSortedByLayer() const;
+    int CountHiddenAlphaZero() const;
 
     bool IsLevelComplete() const { return m_levelComplete; }
     float GetCompleteTimer() const { return m_completeTimer; }
     float GetHeroX() const { return m_hero.CenterX(); }
     float GetHeroY() const { return m_hero.CenterY(); }
+    float GetHeroVx() const { return m_hero.vx; }
+    float GetHeroVy() const { return m_hero.vy; }
+    float GetHeroWidth() const { return m_hero.Width(); }
+    float GetHeroHeight() const { return m_hero.Height(); }
+    int GetHeroJumpsRemaining() const { return m_hero.jumpsRemaining; }
+    int GetHeroAnimId() const { return m_hero.heroAnimId; }
     bool IsHeroOnGround() const { return m_hero.onGround; }
     bool IsHeroOnCeiling() const { return m_hero.onCeiling; }
-    bool IsHeroOnWall() const { return m_hero.onWallFrames > 0 && !m_hero.onGround && !m_hero.onCeiling; }
+    bool IsHeroOnWall() const { return m_hero.onWallJumpSubsteps > 0 && !m_hero.onGround && !m_hero.onCeiling; }
+    void DebugSetHeroMini(bool mini) { SetHeroMini(mini); }
+    void DebugTriggerBalloonBounce();
     bool IsHeroDead() const { return m_hero.dead; }
     bool IsHeroInWater() const { return m_hero.inWater; }
     bool IsHeroInSand() const { return m_hero.inSand; }
@@ -86,14 +147,23 @@ public:
 private:
     void ApplyInitialTrackPositions();
     void ApplyMiniGameOverrides();
-    void StepFixed(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bool jumpHeld);
+    void RebuildBuckets();
+    void ApplyCharacterStats();
+    void PerformCharacterSpecial();
+    void StepFixed(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bool jumpHeld, bool specialPressed);
     void UpdateMechanics(float dt);
     void UpdateProjectiles(float dt);
-    void UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bool jumpHeld);
+    void UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bool jumpHeld, bool specialPressed);
     void ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jumpHeld);
-    void KillHero(const char* sfxName = "death1");
+    void UpdateHeroAnimation(float dt);
+    void UpdateWeather(float dt);
+    void KillHero(const char* sfxName = "death1", int deathKind = 1);
     void SetHeroMini(bool mini);
     void SpawnBurst(float x, float y, int count, bool isBlood);
+    void SpawnAnimatedFx(float x, float y, const char* prefix, int count, float fps, float scale = 0.5f, float life = 0.35f, bool additive = false);
+    void SpawnBrickDebris(const GameRect& r);
+    void TriggerShake(float mag, float duration);
+    void TriggerHitFlash(const Color4& col, float duration);
     void CastLaserRay(float ox, float oy, float dx, float dy, float maxDist, float& outX, float& outY) const;
     bool SegmentHitsBox(float x1, float y1, float x2, float y2,
                         float bx1, float by1, float bx2, float by2) const;
@@ -103,13 +173,39 @@ private:
     HgeFont m_font;
     AudioSystem m_audio;
     Texture m_bgTex{};
+    Color4 m_bgTint{ 1.0f, 1.0f, 1.0f, 1.0f };
     float m_portalCooldown = 0.0f;
     float m_physAccum = 0.0f;
+    float m_physTime = 0.0f;      // Dedicated deterministic 360Hz substep clock for orbits/pendulums
     float m_renderAlpha = 1.0f;
     bool m_queuedJumpPress = false;
+    bool m_queuedSpecialPress = false;
     float m_heroPrevX1 = 0.0f;
     float m_heroPrevY1 = 0.0f;
     float m_globalTime = 0.0f;
+    float m_shakeTimer = 0.0f;
+    float m_shakeMag = 0.0f;
+    float m_hitFlashTimer = 0.0f;
+    float m_hitFlashMax = 0.12f;
+    Color4 m_hitFlashColor{ 1.0f, 0.18f, 0.12f, 0.28f };
+    int m_selectedCharacter = 0;  // 0..7
+    bool m_magnetEnabled = false;
+    float m_timeSlowTimer = 0.0f;
+    bool m_shieldConsumedFlag = false;
+    float m_shieldPixX = 0.0f, m_shieldPixY = 0.0f;
+    bool m_shieldPixFacingRight = true;
+    float m_timePixX = 0.0f, m_timePixY = 0.0f;
+    bool m_timePixFacingRight = true;
+    float m_runDustTimer = 0.0f;
+    float m_waterBubbleTimer = 0.0f;
+    float m_ufoSmokeTimer = 0.0f;
+    int m_deltaJumps = 0;
+    int m_deltaBalloons = 0;
+    int m_deltaPortals = 0;
+    int m_deltaFireDeaths = 0;
+    int m_deltaElectricDeaths = 0;
+    float m_weatherSpawnTimer = 0.0f;
+    float m_birdSpawnTimer = 4.0f;
     int m_standingRectIdx = -1;
     int m_ceilingRectIdx = -1;
     int m_wallRectIdx = -1;
@@ -121,8 +217,16 @@ private:
     std::string m_secretToastSprite;
 
     std::vector<Particle> m_particles;
+    std::vector<WeatherParticle> m_weather;
     std::vector<Projectile> m_projectiles;
     std::vector<LaserBeam> m_lasers;
+
+    // Pre-built category buckets rebuilt on LoadLevel (skips static Decor during 360Hz substeps!)
+    std::vector<size_t> m_solidIndices;
+    std::vector<size_t> m_mechIndices;
+    std::vector<size_t> m_triggerIndices;
+    std::vector<size_t> m_waterSandIndices;
+    std::vector<size_t> m_parentedIndices;
 
     int m_levelIndex = 1;
     std::vector<GameRect> m_rects;

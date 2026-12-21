@@ -48,7 +48,10 @@ struct RawGameRectData {
     float   f0b0;               // 0x0B0 (176)
     float   orbitSpeed;         // 0x0B4 (180) -> this+1276 (orbit angular speed)
     float   orbitRadius;        // 0x0B8 (184) -> this+1280 (orbit radius px)
-    uint8_t padbc[204 - 188];
+    int32_t colorR;             // 0x0BC (188) -> this+0x278 (0..255 vertex tint R)
+    int32_t colorG;             // 0x0C0 (192) -> this+0x27C (0..255 vertex tint G)
+    int32_t colorB;             // 0x0C4 (196) -> this+0x280 (0..255 vertex tint B)
+    int32_t colorA;             // 0x0C8 (200) -> this+0x284 (0..255 vertex tint A)
     float   param1;             // 0x0CC (204) -> this+0x25c (secretIdx*6 / toggle phase / etc.)
     float   param2;             // 0x0D0 (208) -> this+0x260
     float   param3;             // 0x0D4 (212) -> this+0x264
