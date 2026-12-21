@@ -2,9 +2,9 @@
 
 ## 1. Goals & Constraints
 
-- **1:1 Behavioral Fidelity**: Reconstruct the original *Mini Dash* gameplay, physics, level mechanics, and hidden mini-game based on reverse-engineered behavior from `lib_mini_dash_ndk.so` and the original binary level/atlas assets.
-- **Zero External Runtime Dependencies**: Built with MSVC (`/MT`) targeting native Win32, OpenGL, and XAudio2, requiring no third-party DLLs at runtime.
-- **Standalone Verification**: Provide deterministic headless/automated verification (`--test-all-levels`, `--test-play`, `--test-p0-p1`) alongside interactive play.
+- **1:1 Behavioral & Visual Fidelity**: Reconstruct the original *Mini Dash* gameplay, 360 Hz substep physics, all 8 playable characters, power-ups, missions, rendering pipeline, and hidden mini-game based on reverse-engineered behavior from `lib_mini_dash_ndk.so` and the original binary level/atlas assets.
+- **Zero External Runtime Dependencies**: Built with MSVC (`/MT`) targeting native Win32, OpenGL, XAudio2, GDI+, and dynamically loaded XInput (`xinput1_4`/`1_3`/`9_1_0`) + DPI awareness APIs, requiring no third-party DLLs at runtime.
+- **Standalone Verification**: Provide deterministic headless automated verification (`--test-all-levels`, `--test-play`, `--test-p0-p1`) plus scripted screenshot capture (`--screenshot`, `--screenshot-screen`, `--wide`).
 
 ---
 
@@ -12,75 +12,96 @@
 
 ```text
 win_client/src/
-├── main.cpp                    # Entry point, window loop, automated test runners
+├── main.cpp                    # Entry point, window loop, CLI screenshot & test runners
 ├── platform/
-│   └── win_platform.{h,cpp}    # Win32 windowing, input, OpenGL 2D quads/textures, XAudio2
+│   └── win_platform.{h,cpp}    # Win32 windowing, DPI awareness, batched OpenGL 2D + additive blending,
+│                               # lossless input latching, mouse wheel, dynamic XInput, 16:9 widescreen
 ├── engine/
-│   ├── LevelData.{h,cpp}       # Binary level*.txt loader (284-byte RawGameRectData + footer)
-│   ├── SpriteAtlas.{h,cpp}     # Multi-page .cfg/.png atlas loader & standalone image loader
-│   ├── TypeMap.h               # World-specific typeId -> (sprite, RectKind, animated) tables
+│   ├── LevelData.{h,cpp}       # Binary level*.txt loader (284-byte RawGameRectData + 176-byte footer)
+│   ├── SpriteAtlas.{h,cpp}     # Multi-page .cfg/.png atlas loader, standalone loader, sequence resolver
+│   ├── TypeMap.h               # World-specific typeId -> (sprite, RectKind, animated) lookup tables
 │   ├── HgeFont.{h,cpp}         # Bitmap font (.fnt/.png) renderer
-│   ├── AudioSystem.{h,cpp}     # stb_vorbis OGG decoder & XAudio2 BGM/SFX mixer
-│   └── SaveSystem.{h,cpp}      # minidash_save.cfg persistence (stars, times, 32 secrets)
+│   ├── AudioSystem.{h,cpp}     # stb_vorbis OGG decoder, XAudio2 BGM/SFX mixer, randomized SFX variants
+│   └── SaveSystem.{h,cpp}      # Atomic minidash_save.cfg persistence (stars, times, 32 secrets,
+│                               # 8 heroes, power-ups, 18 missions, audio/video preferences)
 └── game/
-    ├── GameApp.{h,cpp}         # AppScreen state machine, WorldPack definitions, HUD/UI
-    ├── GameRect.{h,cpp}        # Entity state, mechanics (MechType), animation, rendering
-    └── World.{h,cpp}           # 60 Hz physics simulation, collision resolution, camera, mini-game
+    ├── GameApp.{h,cpp}         # AppScreen state machine (9 screens), SOCD input, auto-pause, HUD/menus
+    ├── GameRect.{h,cpp}        # Entity state, MechType mechanics, per-rect RGBA & additive draw
+    └── World.{h,cpp}           # 360 Hz substep physics, collisions, 8 characters, particles, weather, mini-game
 ```
 
 ---
 
-## 3. Data & Asset Pipeline
+## 3. Data, Rendering & Asset Pipeline
 
 ### 3.1 Level Format (`level*.txt`)
-- Header: `int32_t rectCount`.
-- Body: `rectCount` × `284`-byte `RawGameRectData` records containing `typeId`, `layer`, `rawX1/Y1/X2/Y2`, `flipX/Y`, `isPassable`, `rotated90`, `scale`, `isFreeSize`, `parentUid`, `portalPartnerUid`, and mechanic parameters (`param1/2/3`, `period`, `speed`, etc.).
-- Footer: `540` bytes containing `bgId` (offset `36`), `spawnX/spawnY` (offsets `56`/`60`), and 3-star time thresholds (`160..172`).
+- **Header**: `int32_t rectCount`.
+- **Body**: `rectCount` × `284`-byte packed `RawGameRectData` records (`static_assert(sizeof == 284)`), including `typeId`, `uid`, `layer`, `x1/y1/x2/y2`, `flipX/Y`, `isPassable`, `rotated90`, `scale`, `isFreeSize`, `aimAngle`, `angle`, `parentUid`, linear/orbit motion tracks (`moveDuration*`, `movePause*`, `moveVel*`, `orbitPhase/Speed/Radius/Amp`), **per-rect authored RGBA** (`0x0BC..0x0C8` -> `colorR/G/B/A`, `0..255`), `param1/2/3`, and `drawAtEndPoint`.
+- **Footer**: `176` bytes containing `bgId` (offset `36`), per-level background atmospheric RGB tint (`40..48`), `spawnX/spawnY` (`56`/`60`), and 3-star / 2-star / 1-star par time thresholds (`160..172`).
 
-### 3.2 Sprite Atlases & Type Mapping (`TypeMap.h`)
+### 3.2 Sprite Atlases, Anti-Seam Filtering & Type Mapping (`TypeMap.h`)
 - World selection maps each `levelIndex` to a `WorldId` (`WORLD_LEVEL0`, `WORLD_TUTORIAL`, `WORLD_1`, `WORLD_2`, `WORLD_3`, `WORLD_BONUS`).
-- Assets are authored at `2x` resolution and drawn at `0.5f * scale`.
+- Assets are authored at `2x` resolution and drawn at `0.5f * scale` (with `1.005f` tile seam overlap matching original `gameRect::Draw`).
+- **Alpha-Edge RGB Bleed** (`win_platform.cpp` `LoadTexture`): Original PNGs store `(255,255,255,0)` in transparent pixels; propagating adjacent opaque RGB into `alpha == 0` pixels combined with `GL_CLAMP_TO_EDGE` eliminates bright linear-filtering seams (e.g., Bonus 6 tiles and lava).
 - **Decor vs Solid Rule** (`GameRect::SetupSpriteAndKind`):
-  - Original `SetupSprites` forces `isPassable = 1` on decorative `typeId`s even when the level editor serialized `raw.isPassable == 0`.
-  - `RectKind::Decor` entries therefore force `isSolid = false` and `kind = RectKind::Decor`, while tilesets that act as either solid or background depending on `raw.isPassable` (e.g., `WORLD_1` `186..194`, `WORLD_BONUS` `422..423`) are mapped as `RectKind::Solid` so `raw.isPassable` governs solidity.
+  - Original `SetupSprites` forces `isPassable = 1` on decorative `typeId`s even when the editor serialized `raw.isPassable == 0`.
+  - `RectKind::Decor` entries therefore force `isSolid = false` and `origSolid = false`, while tilesets whose solidity varies per-instance remain governed by `raw.isPassable`.
+
+### 3.3 Rendering Pipeline, Z-Order & Additive Lighting
+- **Per-Rect Authored RGBA** (`GameRectDataGet` `0x62d28..0x62d4e` & `Display::SetBlending` `0x8e01d`): Every entity multiplies its authored `rectColor` into sprite/deep-fill vertex colors; `colorA == 0` entities (e.g., Bonus 6 off-cliff template deathballs `tid=488`, hidden slope colliders `tid=677`) skip visual rendering while retaining debug hitbox visibility (`F1`).
+- **2-Pass Z-Order Foreground Depth** (`SortAllObjects` `0x840dd`, hero `layer == 10`): `m_rects` is stably sorted by `layer` on load. `World::Draw()` draws `layer <= 10` terrain/entities → lasers, projectiles, particles, hero, companion pixies → `layer > 10` foreground elements (perched birds, grass blades, vines, light cones, World 2 C-18 runaway rocket).
+- **OpenGL Additive Blending** (`WinPlatform::SetAdditiveBlending`, `GL_SRC_ALPHA, GL_ONE`): Flushes the vertex-array sprite batch and switches blend mode for `tid=258` spotlight beams (`SetupSprites 0x51b2c`), dual counter-rotating `2x_mushroom_fx` halos (`CustomDrawPre 0x54dd4..0x550ac`), firefly swarms (`tid=220`), laser beams, rocket flames/explosions, blink lightning, and level-complete sunbeams (`2x_fxend_beams`).
+- **High-DPI & 16:9 Widescreen**: Dynamically enables Per-Monitor DPI Aware V2 before window creation. Optional `[F10]` widescreen switches base virtual width from `480×320` (3:2) to `568×320` (16:9, matching NDK iPhone 5 layout) with seamless background tiling, right-anchored HUD controls, and centered menu coordinates.
 
 ---
 
-## 4. Physics & Collision Simulation (`World`)
+## 4. Physics, Characters & Mechanics (`World`)
 
-### 4.1 Fixed-Timestep Simulation & High-Refresh Interpolation
-- Physics runs at a fixed **60 Hz** (`kFixedDt = 1/60s`, accumulator clamped to avoid spiral-of-death), while rendering interpolates entity/hero positions at the monitor's refresh rate (e.g., **240 Hz**).
-- Frame-based counters (`onGroundFrames`, `onCeilingFrames`, `onWallFrames`, `iceFrames`) are decremented **once per 60 Hz physics tick** rather than per render frame so coyote time and wall-cling windows remain refresh-rate independent.
+### 4.1 360 Hz Substep Simulation & High-Refresh Interpolation
+- Fixed **60 Hz** outer ticks (`kFixedDt = 1/60s`) run **6 internal substeps** (**360 Hz**, matching NDK `ProcessAllRects`), while rendering linearly interpolates hero, moving mechanics, parented children, and projectiles at the monitor refresh rate (up to 240 Hz+).
+- All contact/coyote/environment windows (`onGroundSubsteps = 6`, `onCeilingSubsteps = 6`, `onWallJumpSubsteps = 13`, `onWallSlideSubsteps = 6`, `coyoteSubsteps = 60`, `iceSubsteps = 10`, `waterSubsteps = 15`, `sandSubsteps = 15`) decrement once per 360 Hz substep for exact refresh-rate independence.
+- Horizontal acceleration steps `inputVx` by `±90 px/s` per 60 Hz frame (`±350 * speedMul` in 4 frames), while `wallJumpVx` decays by `*0.97` per substep (zeroed `< 100`). Jump input is latched outside the accumulator so 240 Hz frames never drop inputs.
 
-### 4.2 Collision Resolution (`World::ResolveCollisions`)
-1. **Horizontal step first**: Integrates `vx + wallJumpVx` (plus ice carry when grounded), resolves solid AABBs, updates `onWallLeft`/`onWallRight`/`onWallFrames`, and records `m_wallRectIdx` for moving-platform wall-cling carry.
-2. **Vertical step second**: Integrates `vy` (and quicksand sink), resolves floor/ceiling collisions with MTV depenetration so moving-block squeezes push out cleanly or crush-kill when pinned from both sides instead of teleporting.
-3. **Interactive Mechanics & Triggers**:
-   - **Moving platforms & parent chains**: Multi-pass parent offset propagation (`ApplyInitialTrackPositions` + `UpdateMechanics`).
-   - **Conveyors (`tid=116`)**: Directional surface velocity (`flipX ? -|param1| : param1`).
-   - **Water (`tid=22`) & Quicksand (`tid=118`)**: Deep-fill rendering and `y2 + param1` hitbox extension.
-   - **Bear Trap (`tid=196`)**: `0.10s` dwell trigger, inset hitbox, frame-3 lethal window, and frame-6 re-arm.
-   - **UFO (`tid=179`)**: 3-state capture / flight (`jumpHoldTimer = 0.1s`) / jump-dismount state machine.
-   - **Exit Door (`tid=58`)**: Static idle frame `door_01`, circular `< ~28px` proximity trigger, and `door_01..29` exit animation.
+### 4.2 Playable Characters (0–7) & Power-Ups
+- **0 — Mini Dash**: `13×23` (mini `8×15`), `g = 1600`, `vJump = -300` (~85.2 px single / ~170.3 px double jump).
+- **1 — Demon**: `12×19`, `1.1×` speed, horizontal fire dash (`dashVx = ±1000`, `2.5s` CD).
+- **2 — Mr. Jario**: `12×18`, `g = 2400`, `vJump = -350`, hold-jump flutter hover (`vy <= 100`).
+- **3 — Slicker**: `13×19`, `g = 1400`, `0.9×` speed, sky-rocket upward burst (`dashVy = -2000`, `2.0s` CD).
+- **4 — Superstar**: `13×23`, `g = 800`, `vJump = -200`, instant slam dive (`dashVy = +2000`).
+- **5 — Stickman**: `13×19`, `g = 1700`, `1.4×` speed, wall-phasing blink teleport up to `204px` (`1.0s` CD).
+- **6 — Zombie Boy**: `13×20`, `g = 4000`, `0.9×` speed, instant gravity inversion on jump/special.
+- **7 — Possible Guy**: `20×15` (normal levels) / `13×15` (mini-game), `g = 3900` (`3500` in mini-game), unlocked by clearing *The Possible Game* or via Shop.
+- **Power-Ups**: Shield (`[E]`, absorbs 1 lethal hit + `2.0s` invulnerability + cyan hit flash), Slow Motion (`[F]`, `0.5×` simulation dt for `8.0s`), Shroom Magnet (pulls nearby mushrooms), and spring-lag Shield/Time Pixie companions.
 
----
-
-## 5. Hidden Mini-Game (*The Possible Game*, `level20.txt`)
-
-- **Trigger & Entry**: Accessible from `MainMenu` (**H** key or button) or `EXTRA` pack (`level20`).
-- **Level Overrides (`World::ApplyMiniGameOverrides`)**:
-  - Re-applied on both `LoadLevel(20)` and `RestartLevel()` (because `ResetMechanicState()` would otherwise revert `tid=472` back to `MechType::Sand` / `isSolid = false`).
-  - Maps `tid=472..478` to `2x_hidgame_*` sprites with `isSolid = true` and `mech = MechType::None` on solid blocks, `RectKind::Hazard` on `476` (spikes) and `477` (water), and disables `tid=58`.
-  - Synthesizes the continuous `y = 5040..5080` solid floor (`origSolid = true`) and tiles `2x_hidgame_line` along `y = 5040`.
-- **Auto-Runner Physics**:
-  - Constant rightward velocity `vx = 290.0f` (`facingRight = true`).
-  - Wall-slide slow-fall (`kWallSlideVy`) is disabled in mini-game mode.
-  - Matches original `miniGame::StylusUp` (no-op) by preserving the full `0.20s` `jumpHoldTimer` on tap/click (`!m_isMiniGame` guard on release cut).
-- **Victory**: Triggered when `hero.x1 > m_miniGameMaxX + 200.0f`, fading to black with `VICTORY!` before completing the level.
+### 4.3 Collision Resolution & Interactive Mechanics
+1. **Category Buckets** (`RebuildBuckets`): Separates static decor from `m_solidIndices`, `m_mechIndices`, `m_triggerIndices`, `m_waterSandIndices`, and `m_parentedIndices` so 360 Hz substeps skip non-interactive decor.
+2. **Horizontal → Vertical MTV Resolution + Crush Check**: Resolves solid AABBs cleanly and kills cleanly when squeezed between opposing blocks instead of teleporting.
+3. **Interactive Mechanics**:
+   - **Moving platforms & multi-depth parent chains**: 4-pass parent offset sync (`ApplyInitialTrackPositions` + `UpdateMechanics`).
+   - **Multi-portals (`tid=654`)**: Pre-sort adjacency pairing (`param1 >= 0 -> i+1`, `< 0 -> i-1`), `r^2 <= 440` trigger, `0.70s` cooldown; plus Red Shrink (`tid=652`) & Green Grow (`tid=653`) portals.
+   - **Combat & Traps**: Homing rockets (`tid=207`) & turrets, range-limited hero-tracking lasers (`tid=651`), friendly `HeroCannon` (`tid=739`), capsule `Chainsaw` (`tid=736`), cylindrical `CrusherRoller` (`tid=197/501`), circular saws/deathballs, `BearTrap` (`tid=196`), `ChasingEnemy` (`tid=195/467`), `ToggleBlock` (`tid=420`), `SwitchButton` (`tid=485`), `BreakBrick` (`tid=15/440/481`).
+   - **Environment & Ambiance**: `Conveyor` (`tid=116`), `IceBlock` (`tid=679..681`), `Water` (`tid=22`) & `Quicksand` (`tid=118`) deep-fill zones, `Balloon` (`tid=177`) with forced bounce boost, `Bubble` (`tid=205`), `UFO` (`tid=179`), startled `Bird` (`tid=204`), `FireflySwarm` (`tid=220`), `ExitDoor` (`tid=58`, `< ~28px` radius), and world-themed weather particles.
 
 ---
 
-## 6. Build & Automated Tests
+## 5. Input & Window UX (`WinPlatform` + `GameApp`)
+
+- **Lossless Micro-Tap Input Latching**: `g_keysPressed[256]` and `g_mousePressed[3]` latch edges on `WM_KEYDOWN`/`WM_*BUTTONDOWN` (ignoring OS repeat bit 30), preventing dropped sub-frame taps while forwarding `Alt+F4` and `Alt+Space` to `DefWindowProcA`.
+- **Gamepad Edge Detection**: Tracks raw XInput held button states separately from edge outputs to prevent repeat toggling on Start/Back/B/LB/RB.
+- **SOCD Last-Input Priority** (`GameApp::ResolveSocd`): Overlapping Left + Right resolves to the most-recently-pressed direction so rapid direction reversals and wall-jumps never stall.
+- **Window Ergonomics**: Auto-pause on `WM_KILLFOCUS` / `WM_ACTIVATEAPP(FALSE)` during active play, 2.5 s gameplay cursor auto-hide, `WM_MOUSEWHEEL` navigation across all menus and mission pages, and `WM_GETMINMAXINFO` `480×320` minimum client clamp.
+
+---
+
+## 6. Hidden Mini-Game (*The Possible Game*, `level20.txt`)
+
+- **Entry**: Main Menu (`H` or button) or `EXTRA` pack (`level20`).
+- **Level Overrides (`World::ApplyMiniGameOverrides`)**: Re-applied on `LoadLevel(20)` and `RestartLevel()`, mapping `tid=472..478` to `2x_hidgame_*` sprites, hazards on `476`/`477`, disabling `tid=58`, and synthesizing the `y = 5040..5080` solid floor with `2x_hidgame_line`.
+- **Physics & Reward**: `vx = 290 px/s`, `g = 3500`, `13×15` hitbox, single-jump only (`jumpsRemaining = 0`), full `0.20s` jump hold preserved on tap/click, shattering into 20 tumbling cubes on death. Reaching `m_miniGameMaxX + 200` fades to `VICTORY!`, completes mission #18, and unlocks **Possible Guy** (Character 7).
+
+---
+
+## 7. Build & Automated Tests
 
 ```bat
 cd win_client
@@ -90,6 +111,6 @@ build\MiniDash.exe --test-play
 build\MiniDash.exe --test-p0-p1
 ```
 
-- `--test-all-levels`: Verifies all 180 levels load with `spawnDeaths=0`.
-- `--test-play`: Simulates walking, jumping, and ceiling-running physics.
-- `--test-p0-p1`: Verifies audio decoding, save round-trip, projectiles, star times, portals, secret items, and 240 Hz jump parity.
+- `--test-all-levels`: Verifies all 180 levels load cleanly with `spawnDeaths=0`.
+- `--test-play`: Simulates walking, jumping, ceiling-clinging/running, and flight tilt visual capture.
+- `--test-p0-p1`: Verifies 20 OGG decodes, full `SaveSystem` round-trip (incl. 8 heroes, 32 secrets, 18 missions, widescreen), projectiles, lasers, star par times, multi-portals, shrink/grow portals, HeroCannon/Chainsaw/Ice/Chasers/Rollers/Birds/Fireflies, 240 Hz jump latching, full physics parity across all 8 characters + MiniGame, footer RGB `bgTint`, per-rect authored RGBA, Z-order sorting, SOCD resolution, and 16:9 widescreen switching.
