@@ -44,9 +44,15 @@ public:
     void StartWorldRush();
     void AbortWorldRush();
     bool IsRushActive() const { return m_rushActive; }
+    bool IsEditorPlaytest() const { return m_editorPlaytest; }
     bool QuickSwitchHero();
     static int GetSecretIndexForLevel(int lvl);
     void ForceLevelCompleteForPreview(int earnedStars, float clearTime);
+    void SetFontModalOpen(bool open) { m_fontModalOpen = open; }
+    bool IsFontModalOpen() const { return m_fontModalOpen; }
+    void ToggleLanguage();
+    void SetTuningModalOpen(bool open, int tab = -1);
+    bool IsTuningModalOpen() const { return m_tuningModalOpen; }
     World& GetWorld() { return m_world; }
     LevelEditor& GetEditor() { return m_editor; }
     SaveSystem& GetSave() { return m_save; }
@@ -91,6 +97,13 @@ private:
     void DrawSecretsGallery();
     void DrawMissionsList();
     void DrawPausedOverlay();
+    void DrawFontModal();
+    void OpenFontModal();
+    void UpdateFontModal();
+    void OpenTuningModal();
+    void UpdateTuningModal();
+    void DrawTuningModal();
+    void DrawTelemetryHud();
     void DrawLevelCompleteOverlay();
     void DrawMissionToast();
 
@@ -120,9 +133,11 @@ private:
     bool m_lastWasNewBest = false;
     bool m_lastWasWorldComplete = false;
     bool m_lastWasPracticeRun = false;
+    bool m_lastWasModdedRun = false;
     float m_lastPrevBestTime = 0.0f;
     int m_prevLevelDeaths = 0;
     float m_endAnimTimer = 0.0f;
+    float m_uiAnimTimer = 0.0f;
 
     // Definitive Edition: World Rush Speedrun Gauntlet & Action Toast
     bool m_rushActive = false;
@@ -139,6 +154,11 @@ private:
     int m_maxEarnableStars = 528;
     LevelEditor m_editor;
     bool m_editorPlaytest = false;
+    bool m_fontModalOpen = false;
+    int m_fontCursor = 0;
+    bool m_tuningModalOpen = false;
+    int m_tuningTab = 0;
+    int m_tuningCursor = 0;
 
     float m_missionToastTimer = 0.0f;
     std::string m_missionToastTitle;
@@ -159,5 +179,7 @@ private:
     Texture m_levelBgTex{};
     Texture m_shopBgTex{};
     Texture m_achBgTex{};
+    Texture m_menuPodTex{};
+    Texture m_menuBirdTex{};
     std::string m_loadedLevelBgPath;
 };

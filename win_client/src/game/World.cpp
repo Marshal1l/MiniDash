@@ -1,4 +1,5 @@
 #include "game/World.h"
+#include "engine/Loc.h"
 #include "engine/TypeMap.h"
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -34,6 +35,10 @@ namespace {
     constexpr float kRadToDeg = 57.2957795f;
     constexpr float kHeroBaseScale = 0.48f;        // SetupSprites tid=199 (0x00050c86): hero[0x478] = 0.48f
     constexpr float kHeroMiniScaleMul = 0.70f;     // ProcessCustom (0x0005b18c): hero[0xb8] = 0.70f -> 0.336f
+    constexpr float kHeroGiantScaleMul = 1.45f;    // Symmetric reciprocal of 0.70f for Giant (GrowPortal / Tuning)
+    inline float GetHeroScaleMul(int sizeState) {
+        return (sizeState < 0) ? kHeroMiniScaleMul : ((sizeState > 0) ? kHeroGiantScaleMul : 1.0f);
+    }
     constexpr float kSaltoAngularVel = 23.0f;      // ProcessCharacter (0x0005bb08): 23.0 rad/s (~0.273s 360-deg flip)
 
     // Exact NDK LoadCharacter(0..7) & SetupSprites(199) specs verified from lib_mini_dash_ndk.so & binary .cfg atlases
@@ -248,7 +253,8 @@ bool World::Init(const std::string& assetsRoot) {
     m_atlases.LoadAtlas("missions");
     m_atlases.LoadAtlas("options");
 
-    m_font.Load(assetsRoot, "2x_font_map_help");
+    RefreshFontPresets();
+    ApplyFontConfig("nunito", 1.0f, 1);
     m_audio.Init(assetsRoot);
     m_atlases.LoadStandalone("images/2x_hidgame_hero_b_boo.png");
     m_atlases.LoadStandalone("images/2x_hidgame_hero_b_boo_eye.png");
@@ -262,11 +268,141 @@ bool World::Init(const std::string& assetsRoot) {
     return true;
 }
 
+void World::RefreshFontPresets() {
+    auto resolveBundledFont = [&](const char* fileName) -> std::string {
+        std::string cands[4] = {
+            m_assetsRoot + "/fonts/" + fileName,
+            WinPlatform::GetExeDir() + "/../assets/fonts/" + fileName,
+            std::string("assets/fonts/") + fileName,
+            std::string("win_client/assets/fonts/") + fileName
+        };
+        for (const auto& c : cands) {
+            DWORD attr = GetFileAttributesA(c.c_str());
+            if (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+                return c;
+            }
+        }
+        return "";
+    };
+
+    m_fontPresets.clear();
+    m_fontPresets.push_back({ "nunito",      "NUNITO",         resolveBundledFont("Nunito-Bold.ttf"),        "",            false, false });
+    m_fontPresets.push_back({ "outfit",      "OUTFIT",         resolveBundledFont("Outfit-Bold.ttf"),        "",            false, false });
+    m_fontPresets.push_back({ "bahnschrift", "BAHNSCHRIFT",    "",                                           "Bahnschrift",        false, false });
+    m_fontPresets.push_back({ "yahei",       "YAHEI / 微软雅黑", "",                                          "Microsoft YaHei UI", false, false });
+    m_fontPresets.push_back({ "wenkai",      "WENKAI / 霞鹜文楷", resolveBundledFont("LXGWWenKaiLite-Medium.ttf"), "LXGW WenKai", false, false });
+    m_fontPresets.push_back({ "fredoka",     "FREDOKA",        resolveBundledFont("Fredoka-SemiBold.ttf"),   "",            false, false });
+    m_fontPresets.push_back({ "mono",        "JETBRAINS MONO", resolveBundledFont("JetBrainsMono-Bold.ttf"), "",            false, false });
+    m_fontPresets.push_back({ "pixel",       "PIXEL ARCADE",   resolveBundledFont("Silkscreen-Regular.ttf"), "",            true,  false });
+    m_fontPresets.push_back({ "classic",     "CLASSIC ORIG",   "",                                           "",            false, true  });
+
+    // Discover user-dropped custom .ttf / .otf fonts in userdata/fonts/
+    std::string customDir = WinPlatform::GetCustomFontsDir();
+    std::string pattern = customDir + "\\*";
+    WIN32_FIND_DATAA fd{};
+    HANDLE h = FindFirstFileA(pattern.c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            std::string fname = fd.cFileName;
+            std::string low = fname;
+            for (char& ch : low) if (ch >= 'A' && ch <= 'Z') ch = (char)(ch + 32);
+            bool isFont = (low.size() >= 4 && (low.compare(low.size() - 4, 4, ".ttf") == 0 ||
+                                               low.compare(low.size() - 4, 4, ".otf") == 0));
+            if (!isFont) continue;
+            std::string stem = fname.substr(0, fname.size() - 4);
+            std::string label = stem;
+            for (char& ch : label) {
+                if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 32);
+                else if (ch == '_' || ch == '-') ch = ' ';
+            }
+            if (label.size() > 16) label = label.substr(0, 16);
+            m_fontPresets.push_back({ "custom:" + fname, label, customDir + "/" + fname, "", false, false });
+        } while (FindNextFileA(h, &fd));
+        FindClose(h);
+    }
+}
+
+void World::ApplyFontConfig(const std::string& presetId, float userScale, int effectMode) {
+    if (m_fontPresets.empty()) RefreshFontPresets();
+    m_font.SetUserScale(userScale);
+    m_font.SetEffectMode(effectMode);
+
+    const FontPresetOption* chosen = nullptr;
+    for (const auto& p : m_fontPresets) {
+        if (p.id == presetId) { chosen = &p; break; }
+    }
+    if (!chosen) chosen = &m_fontPresets[0];
+
+    bool ok = false;
+    if (chosen->isClassic) {
+        ok = m_font.IsClassicLoaded() || m_font.Load(m_assetsRoot, "2x_font_map_help");
+    } else if (!chosen->ttfPath.empty() || !chosen->systemFamily.empty()) {
+        ok = m_font.MatchesTrueType(chosen->ttfPath, chosen->systemFamily, chosen->pixelCrisp) ||
+             m_font.LoadTrueType(chosen->ttfPath, chosen->systemFamily, chosen->pixelCrisp);
+    }
+    if (!ok) {
+        // Fallback chain: Nunito -> Classic bitmap
+        if (presetId != "nunito" && !m_fontPresets[0].ttfPath.empty()) {
+            ok = m_font.LoadTrueType(m_fontPresets[0].ttfPath, "", false);
+        }
+        if (!ok) m_font.Load(m_assetsRoot, "2x_font_map_help");
+    }
+}
+
+bool World::ImportCustomFontFile(const std::string& srcPath, std::string& outPresetId) {
+    std::vector<uint8_t> rgba;
+    int w = 0, h = 0;
+    std::vector<FontBakedGlyph> baked;
+    if (!WinPlatform::RasterizeTrueTypeAtlas(srcPath, "", 20, 1, false, rgba, w, h, baked)) {
+        return false;
+    }
+    std::string dir = WinPlatform::GetCustomFontsDir();
+    WinPlatform::EnsureDirectoryTree(dir);
+    size_t pos = srcPath.find_last_of("\\/");
+    std::string fname = (pos == std::string::npos) ? srcPath : srcPath.substr(pos + 1);
+    std::string dst = dir + "/" + fname;
+    char srcFull[MAX_PATH * 2]{}, dstFull[MAX_PATH * 2]{};
+    DWORD srcLen = GetFullPathNameA(srcPath.c_str(), MAX_PATH * 2, srcFull, nullptr);
+    DWORD dstLen = GetFullPathNameA(dst.c_str(), MAX_PATH * 2, dstFull, nullptr);
+    bool sameFile = (srcLen > 0 && srcLen < MAX_PATH * 2 &&
+                     dstLen > 0 && dstLen < MAX_PATH * 2 &&
+                     _stricmp(srcFull, dstFull) == 0);
+    if (!sameFile && !CopyFileA(srcPath.c_str(), dst.c_str(), FALSE)) {
+        return false;
+    }
+    RefreshFontPresets();
+    outPresetId = "custom:" + fname;
+    return true;
+}
+
 const char* World::GetCharacterName(int charId) {
+    if (Loc::IsZh()) {
+        static constexpr const char* kNamesZh[8] = {
+            "迷你冲刺", "恶魔小子", "马里奥先生", "粘液小子",
+            "超级巨星", "火柴人", "僵尸男孩", "可能小子"
+        };
+        if (charId >= 0 && charId < 8) return kNamesZh[charId];
+        return kNamesZh[0];
+    }
     return GetCharSpec(charId).name;
 }
 
 const char* World::GetCharacterAbilityDesc(int charId) {
+    if (Loc::IsZh()) {
+        static constexpr const char* kDescZh[8] = {
+            "均衡全能型角色",
+            "火焰冲刺 [X/SHIFT] + 1.1x 移速",
+            "按住跳跃滑翔浮空 + 高跳",
+            "冲天火箭突进 [X/SHIFT] + 零速贴墙",
+            "半倍重力 + 空中极速下砸 [X]",
+            "穿墙瞬移闪现 [X] + 1.4x 移速",
+            "重型重力 + 跳跃翻转重力",
+            "隐藏小游戏角色 (高重力跳跃)"
+        };
+        if (charId >= 0 && charId < 8) return kDescZh[charId];
+        return kDescZh[0];
+    }
     return GetCharSpec(charId).abilityDesc;
 }
 
@@ -275,6 +411,49 @@ void World::SetCharacter(int charId) {
     m_selectedCharacter = charId;
     m_hero.characterId = charId;
     ApplyCharacterStats();
+}
+
+void World::SetTuning(const WorldTuning& t) {
+    int prevSizeOverride = m_tuning.sizeOverride;
+    m_tuning = t;
+    m_tuning.gameSpeed = std::max(0.25f, std::min(2.00f, m_tuning.gameSpeed));
+    m_tuning.runSpeedMul = std::max(0.50f, std::min(2.00f, m_tuning.runSpeedMul));
+    m_tuning.jumpPowerMul = std::max(0.60f, std::min(1.80f, m_tuning.jumpPowerMul));
+    m_tuning.gravityMul = std::max(0.25f, std::min(2.00f, m_tuning.gravityMul));
+    m_tuning.cameraZoom = std::max(0.40f, std::min(1.25f, m_tuning.cameraZoom));
+    m_tuning.airJumps = std::max(0, std::min(99, m_tuning.airJumps));
+    m_tuning.sizeOverride = std::max(0, std::min(3, m_tuning.sizeOverride));
+
+    if (m_tuning.HasGameplayModifiers()) {
+        m_usedTuningModifiers = true;
+    }
+    if (m_tuning.noCooldown) {
+        m_hero.specialCooldown = 0.0f;
+    }
+    if (!m_isMiniGame && !m_hero.dead) {
+        if (m_tuning.sizeOverride == 1) {
+            SetHeroSize(-1, true);
+        } else if (m_tuning.sizeOverride == 2) {
+            SetHeroSize(0, true);
+        } else if (m_tuning.sizeOverride == 3) {
+            SetHeroSize(1, true);
+        } else if (prevSizeOverride == 1 || prevSizeOverride == 3) {
+            SetHeroSize(0, true);
+        }
+    }
+    if (m_hero.onGround || m_hero.onCeiling || m_tuning.airJumps >= 99) {
+        m_hero.jumpsRemaining = GetMaxAirJumps();
+    } else {
+        m_hero.jumpsRemaining = std::min(m_hero.jumpsRemaining, GetMaxAirJumps());
+    }
+    if (m_timeSlowTimer <= 0.0f && std::fabs(m_tuning.gameSpeed - 1.0f) < 0.001f) {
+        m_audio.SetMusicPitchScale(1.0f);
+    }
+}
+
+void World::ResetTuning() {
+    WorldTuning def;
+    SetTuning(def);
 }
 
 void World::DepenetrateHeroFromSolids(bool avoidHazards) {
@@ -342,8 +521,8 @@ void World::DepenetrateHeroFromSolids(bool avoidHazards) {
 void World::ApplyCharacterStats() {
     m_hero.characterId = m_selectedCharacter;
     const CharacterSpec& spec = GetCharSpec(m_selectedCharacter);
-    float newW = m_isMiniGame ? 13.0f : (m_hero.isMini ? spec.miniWidth : spec.width);
-    float newH = m_isMiniGame ? 15.0f : (m_hero.isMini ? spec.miniHeight : spec.height);
+    float newW = 0.0f, newH = 0.0f;
+    GetHeroDimsForSize(m_hero.sizeState, newW, newH);
     float cx = m_hero.CenterX();
     float bottomY = m_hero.y2;
     if (m_hero.Width() > 1.0f && m_hero.Height() > 1.0f) {
@@ -486,7 +665,7 @@ void World::SpawnHeroAfterimage(const Color4& tint, bool additive) {
         m_afterimages.erase(m_afterimages.begin());
     }
     const CharacterSpec& cspec = GetCharSpec(m_selectedCharacter);
-    const float miniMul = m_hero.isMini ? kHeroMiniScaleMul : 1.0f;
+    const float sizeMul = GetHeroScaleMul(m_hero.sizeState);
     const bool onSurface = (m_hero.onGround || m_hero.onCeiling ||
                             m_hero.onGroundSubsteps > 0 || m_hero.onCeilingSubsteps > 0);
     const bool onWall = (!onSurface && m_hero.onWallSlideSubsteps > 0);
@@ -500,13 +679,13 @@ void World::SpawnHeroAfterimage(const Color4& tint, bool additive) {
     ai.tint = tint;
     ai.additive = additive;
     if (m_isMiniGame || m_selectedCharacter == 7) {
-        float sc = m_isMiniGame ? 0.34f : (0.40f * miniMul);
+        float sc = m_isMiniGame ? 0.34f : (0.40f * sizeMul);
         ai.sprite = "2x_hidgame_hero_b_boo";
         ai.sx = sc;
         ai.sy = (!m_isMiniGame && onCeil) ? -sc : sc;
         ai.angleDeg = m_miniGameAngle;
     } else {
-        float sc = cspec.baseScale * miniMul;
+        float sc = cspec.baseScale * sizeMul;
         ai.sprite = ResolveHeroSpriteName(m_selectedCharacter, m_hero.heroAnimId, (int)m_hero.heroAnimFrame,
                                           onSurface, onWall, m_hero.inBubbleRectIdx >= 0,
                                           m_hero.mushroomHappyTimer > 0.0f, m_hero.jarioFloatTimer,
@@ -599,7 +778,7 @@ bool World::LoadPbGhost(int levelIndex, const std::string& customPath) {
 }
 
 void World::RecordGhostSample() {
-    if (m_usedPracticeCheckpoint || m_hero.dead || m_currentRunGhost.size() >= 6000) return;
+    if (m_usedPracticeCheckpoint || m_usedTuningModifiers || m_hero.dead || m_currentRunGhost.size() >= 6000) return;
     const bool onSurface = (m_hero.onGround || m_hero.onCeiling ||
                             m_hero.onGroundSubsteps > 0 || m_hero.onCeilingSubsteps > 0);
     const bool onWall = (!onSurface && m_hero.onWallSlideSubsteps > 0);
@@ -624,11 +803,12 @@ void World::RecordGhostSample() {
     gf.animId = (uint8_t)std::max(0, std::min(255, m_hero.heroAnimId));
     gf.animFrame = (uint8_t)std::max(0, std::min(255, (int)m_hero.heroAnimFrame));
     gf.flags = (m_hero.facingRight ? 1u : 0u) |
-               (m_hero.isMini ? 2u : 0u) |
+               (m_hero.sizeState < 0 ? 2u : 0u) |
                (onCeil ? 4u : 0u) |
                (onWall ? 8u : 0u) |
                ((!onSurface && !onWall) ? 16u : 0u) |
-               ((m_hero.inCannonRectIdx >= 0) ? 32u : 0u);
+               ((m_hero.inCannonRectIdx >= 0) ? 32u : 0u) |
+               (m_hero.sizeState > 0 ? 64u : 0u);
     m_currentRunGhost.push_back(gf);
 }
 
@@ -661,15 +841,16 @@ void World::DrawGhost(float drawCamX, float drawCamY) {
     bool onCeil  = (a.flags & 4u) != 0;
     bool onWall  = (a.flags & 8u) != 0;
     bool inAir   = (a.flags & 16u) != 0;
+    bool isGiant = (a.flags & 64u) != 0;
     int cid = std::min(7, (int)a.charId);
     const CharacterSpec& cspec = GetCharSpec(cid);
-    float miniMul = isMini ? kHeroMiniScaleMul : 1.0f;
-    float sc = (m_isMiniGame ? 0.34f : ((cid == 7) ? 0.40f * miniMul : cspec.baseScale * miniMul));
+    float sizeMul = isMini ? kHeroMiniScaleMul : (isGiant ? kHeroGiantScaleMul : 1.0f);
+    float sc = (m_isMiniGame ? 0.34f : ((cid == 7) ? 0.40f * sizeMul : cspec.baseScale * sizeMul));
     std::string spr = ResolveHeroSpriteName(cid, a.animId, a.animFrame, !inAir && !onWall, onWall, false, false, 0.0f, 0.0f, 0);
 
     float fade = (t > m_pbGhost.back().t) ? std::max(0.0f, 1.0f - (t - m_pbGhost.back().t) / 0.6f) : 1.0f;
     WinPlatform::SetAdditiveBlending(true);
-    m_atlases.DrawSpriteCentered("2x_mushroom_fx", gx, gy, 0.36f * miniMul, 0.36f * miniMul,
+    m_atlases.DrawSpriteCentered("2x_mushroom_fx", gx, gy, 0.36f * sizeMul, 0.36f * sizeMul,
                                  m_globalTime * 55.0f, {0.32f, 0.92f, 1.0f, 0.24f * fade});
     WinPlatform::SetAdditiveBlending(false);
 
@@ -678,7 +859,7 @@ void World::DrawGhost(float drawCamX, float drawCamY) {
     float sy = onCeil ? -sc : sc;
     m_atlases.DrawSpriteCentered(spr, gx, gy - 2.0f, sx, sy, gAng, ghostCol);
     if (m_isMiniGame || cid == 7) {
-        float eyeDx = m_isMiniGame ? 0.0f : (facingR ? 1.5f : -1.5f);
+        float eyeDx = m_isMiniGame ? 0.0f : (facingR ? 1.5f : -1.5f) * sizeMul;
         m_atlases.DrawSpriteCentered("2x_hidgame_hero_b_boo_eye", gx + eyeDx, gy - 2.0f, sx, sy, gAng, ghostCol);
     }
     m_font.Render(gx - 8.0f, gy - 22.0f, "PB", 0.22f, {0.42f, 0.96f, 1.0f, 0.72f * fade});
@@ -686,14 +867,15 @@ void World::DrawGhost(float drawCamX, float drawCamY) {
 
 bool World::PlaceCheckpoint() {
     if (m_isMiniGame || m_hero.dead || m_levelComplete ||
-        m_hero.inCannonRectIdx >= 0 || m_hero.cannonFlightRectIdx >= 0 || m_hero.teleporting) {
+        m_hero.inCannonRectIdx >= 0 || m_hero.cannonFlightRectIdx >= 0 ||
+        m_hero.inUfoRectIdx >= 0 || m_hero.inBubbleRectIdx >= 0 || m_hero.teleporting) {
         return false;
     }
     m_cpActive = true;
     m_usedPracticeCheckpoint = true;
     m_cpX = m_hero.x1;
     m_cpY = m_hero.y1;
-    m_cpMini = m_hero.isMini;
+    m_cpSizeState = m_hero.sizeState;
     m_cpGravDir = m_hero.gravityDir;
     m_cpSwitchActivated = m_switchActivated;
     m_cpPhysTime = m_physTime;
@@ -957,6 +1139,7 @@ bool World::LoadLevelFromData(const LevelFileData& data, int worldThemeLevelInde
     int32_t spawnX = 5000;
     int32_t spawnY = 5000;
     std::memcpy(&bgId, data.footer + 36, sizeof(int32_t));
+    m_bgId = (int)bgId;
     std::memcpy(&bgR, data.footer + 40, sizeof(int32_t));
     std::memcpy(&bgG, data.footer + 44, sizeof(int32_t));
     std::memcpy(&bgB, data.footer + 48, sizeof(int32_t));
@@ -1119,6 +1302,9 @@ bool World::LoadLevelFromData(const LevelFileData& data, int worldThemeLevelInde
     m_hero.x2 = m_hero.x1 + heroW;
     m_hero.y2 = m_hero.y1 + heroH;
     m_hero.isMini = false;
+    m_hero.sizeState = 0;
+    m_overlapSizePortalIdx = -1;
+    m_sizePortalCooldown = 0.0f;
     m_hero.inBubbleRectIdx = -1;
     m_hero.inCannonRectIdx = -1;
     m_hero.cannonFlightRectIdx = -1;
@@ -1139,10 +1325,19 @@ bool World::LoadLevelFromData(const LevelFileData& data, int worldThemeLevelInde
     m_heroPrevX1 = m_hero.x1;
     m_heroPrevY1 = m_hero.y1;
     m_hero.kind = RectKind::PlayerSpawn;
-    m_hero.jumpsRemaining = 1;
+    m_usedTuningModifiers = m_tuning.HasGameplayModifiers();
+    if (!m_isMiniGame && m_tuning.sizeOverride == 1) {
+        SetHeroSize(-1, true);
+    } else if (!m_isMiniGame && m_tuning.sizeOverride == 2) {
+        SetHeroSize(0, true);
+    } else if (!m_isMiniGame && m_tuning.sizeOverride == 3) {
+        SetHeroSize(1, true);
+    }
+    m_hero.jumpsRemaining = GetMaxAirJumps();
 
-    float viewW = WinPlatform::GetBaseVirtualWidth() / kCameraZoom;
-    float viewH = WinPlatform::GetBaseVirtualHeight() / kCameraZoom;
+    const float camZoom = GetEffectiveZoom();
+    float viewW = WinPlatform::GetBaseVirtualWidth() / camZoom;
+    float viewH = WinPlatform::GetBaseVirtualHeight() / camZoom;
     m_camX = m_hero.CenterX() - viewW * 0.5f;
     m_camY = m_hero.CenterY() - viewH * 0.5f;
     m_levelTime = 0.0f;
@@ -1340,11 +1535,14 @@ void World::RestartLevel() {
     }
 
     const CharacterSpec& cspec = GetCharSpec(m_selectedCharacter);
-    const bool cpMiniActive = (!m_isMiniGame && m_cpActive && m_cpMini);
-    const float heroW = m_isMiniGame ? 13.0f : (cpMiniActive ? cspec.miniWidth : cspec.width);
-    const float heroH = m_isMiniGame ? 15.0f : (cpMiniActive ? cspec.miniHeight : cspec.height);
+    const int cpSz = (!m_isMiniGame && m_cpActive) ? m_cpSizeState : 0;
+    float heroW = 0.0f, heroH = 0.0f;
+    GetHeroDimsForSize(cpSz, heroW, heroH);
     m_hero.characterId = m_selectedCharacter;
-    m_hero.isMini = cpMiniActive;
+    m_hero.sizeState = cpSz;
+    m_hero.isMini = (cpSz < 0);
+    m_overlapSizePortalIdx = -1;
+    m_sizePortalCooldown = 0.0f;
     m_hero.x1 = m_cpActive ? m_cpX : m_rawSpawnX;
     m_hero.y1 = m_cpActive ? m_cpY : m_rawSpawnY;
     m_hero.x2 = m_hero.x1 + heroW;
@@ -1399,7 +1597,15 @@ void World::RestartLevel() {
     m_hero.coyoteSubsteps = 0;
     m_hero.surfaceJumpUsed = false;
     m_hero.lastWallNormal = 0;
-    m_hero.jumpsRemaining = 1;
+    m_usedTuningModifiers = m_tuning.HasGameplayModifiers();
+    if (!m_isMiniGame && m_tuning.sizeOverride == 1) {
+        SetHeroSize(-1, true);
+    } else if (!m_isMiniGame && m_tuning.sizeOverride == 2) {
+        SetHeroSize(0, true);
+    } else if (!m_isMiniGame && m_tuning.sizeOverride == 3) {
+        SetHeroSize(1, true);
+    }
+    m_hero.jumpsRemaining = GetMaxAirJumps();
     m_hero.inWater = false;
     m_hero.waterSubsteps = 0;
     m_hero.inSand = false;
@@ -1453,8 +1659,9 @@ void World::RestartLevel() {
     }
 
     // If hero died far from spawn (e.g., high vertical climb or huge level), snap camera closer so hero is immediately visible
-    float viewW = WinPlatform::GetBaseVirtualWidth() / kCameraZoom;
-    float viewH = WinPlatform::GetBaseVirtualHeight() / kCameraZoom;
+    const float camZoom = GetEffectiveZoom();
+    float viewW = WinPlatform::GetBaseVirtualWidth() / camZoom;
+    float viewH = WinPlatform::GetBaseVirtualHeight() / camZoom;
     float targetCamX = m_hero.CenterX() - viewW * 0.5f;
     float targetCamY = m_hero.CenterY() - viewH * 0.5f;
     if (std::hypot(targetCamX - m_camX, targetCamY - m_camY) > 420.0f) {
@@ -1570,6 +1777,36 @@ void World::SpawnBrickDebris(const GameRect& r) {
 void World::KillHero(const char* sfxName, int deathKind) {
     if (m_hero.dead) return;
 
+    if (m_tuning.invincible) {
+        if (deathKind != 4) {
+            if (m_hero.invulnTimer <= 0.0f) {
+                m_hero.invulnTimer = 0.20f;
+                SpawnBurst(m_hero.CenterX(), m_hero.CenterY(), 4, false);
+            }
+            return;
+        }
+        // Pitfall rescue bounce when Invincible is enabled
+        if (m_hero.y1 > m_worldBottom + 120.0f) {
+            m_hero.y1 = m_worldBottom + 90.0f;
+            m_hero.y2 = m_hero.y1 + m_hero.Height();
+            m_hero.vy = -560.0f;
+            m_hero.jumpHoldTimer = 0.16f;
+            m_hero.onGround = false;
+            m_hero.onCeiling = false;
+            m_hero.inCannonRectIdx = -1;
+            m_hero.cannonFlightRectIdx = -1;
+            m_hero.jumpsRemaining = std::max(1, GetMaxAirJumps());
+            SpawnBurst(m_hero.CenterX(), m_hero.CenterY(), 8, false);
+            m_audio.PlaySoundEffect("jump3");
+        } else {
+            m_hero.y1 = m_worldTop - 750.0f;
+            m_hero.y2 = m_hero.y1 + m_hero.Height();
+            m_hero.vy = 120.0f;
+        }
+        m_heroPrevY1 = m_hero.y1;
+        return;
+    }
+
     // Exact gameRect::Die (0x53f32): Shield & post-shield invuln / Stickman blink protect against non-pitfall hits!
     if (deathKind != 4) {
         if (m_hero.invulnTimer > 0.0f || m_hero.teleporting) {
@@ -1613,6 +1850,9 @@ void World::KillHero(const char* sfxName, int deathKind) {
     m_hero.inUfoRectIdx = -1;
     m_hero.iceSubsteps = 0;
     m_hero.isMini = false;
+    m_hero.sizeState = 0;
+    m_overlapSizePortalIdx = -1;
+    m_sizePortalCooldown = 0.0f;
     m_hero.deathKind = deathKind;
     m_hero.deathAnimFrame = 0.0f;
     m_hero.dead = true;
@@ -1672,22 +1912,49 @@ void World::KillHero(const char* sfxName, int deathKind) {
     }
 }
 
-void World::SetHeroMini(bool mini) {
-    if (m_hero.isMini == mini) return;
+void World::GetHeroDimsForSize(int sizeState, float& outW, float& outH) const {
+    if (m_isMiniGame) {
+        outW = 13.0f;
+        outH = 15.0f;
+        return;
+    }
+    const CharacterSpec& cspec = GetCharSpec(m_selectedCharacter);
+    if (sizeState < 0) {
+        outW = cspec.miniWidth;
+        outH = cspec.miniHeight;
+    } else if (sizeState > 0) {
+        outW = std::round(cspec.width * kHeroGiantScaleMul);
+        outH = std::round(cspec.height * kHeroGiantScaleMul);
+    } else {
+        outW = cspec.width;
+        outH = cspec.height;
+    }
+}
+
+void World::SetHeroSize(int newSizeState, bool silent) {
+    newSizeState = std::max(-1, std::min(1, newSizeState));
+    if (m_hero.sizeState == newSizeState) return;
+    int oldSize = m_hero.sizeState;
     float cx = m_hero.CenterX();
     float bottomY = m_hero.y2;
-    m_hero.isMini = mini;
-    const CharacterSpec& cspec = GetCharSpec(m_selectedCharacter);
-    // Exact ProcessCustom (0x5b18c): Char 0 mini hitbox is 8.0 x 15.0 (normal 13.0 x 23.0)
-    float newW = mini ? cspec.miniWidth : cspec.width;
-    float newH = mini ? cspec.miniHeight : cspec.height;
+    float topY = m_hero.y1;
+    bool onCeil = m_hero.onCeiling || (m_hero.gravityDir < 0.0f);
+    m_hero.sizeState = newSizeState;
+    m_hero.isMini = (newSizeState < 0);
+    float newW = 0.0f, newH = 0.0f;
+    GetHeroDimsForSize(newSizeState, newW, newH);
     m_hero.x1 = cx - newW * 0.5f;
     m_hero.x2 = m_hero.x1 + newW;
-    m_hero.y2 = bottomY;
-    m_hero.y1 = m_hero.y2 - newH;
+    if (onCeil) {
+        m_hero.y1 = topY;
+        m_hero.y2 = m_hero.y1 + newH;
+    } else {
+        m_hero.y2 = bottomY;
+        m_hero.y1 = m_hero.y2 - newH;
+    }
 
-    // Safely depenetrate when growing back to full size near ceilings/floors/walls
-    if (!mini) {
+    // Safely depenetrate when growing larger near ceilings/floors/walls
+    if (newSizeState > oldSize) {
         for (int iter = 0; iter < 4; ++iter) {
             bool moved = false;
             for (size_t idx : m_solidIndices) {
@@ -1713,12 +1980,22 @@ void World::SetHeroMini(bool mini) {
 
     m_heroPrevX1 = m_hero.x1;
     m_heroPrevY1 = m_hero.y1;
-    SpawnBurst(m_hero.CenterX(), m_hero.CenterY(), 8, false);
-    m_audio.PlaySoundEffect(mini ? "min" : "max");
+    if (!silent) {
+        SpawnBurst(m_hero.CenterX(), m_hero.CenterY(), (newSizeState > oldSize) ? 12 : 8, false);
+        m_audio.PlaySoundEffect((newSizeState > oldSize) ? "max" : "min");
+        if (newSizeState > 0) {
+            TriggerSquash(1.22f, 1.22f);
+            if (m_juiceEnabled) TriggerShake(2.2f, 0.10f);
+        }
+    }
+}
+
+void World::SetHeroMini(bool mini, bool silent) {
+    SetHeroSize(mini ? -1 : 0, silent);
 }
 
 void World::DebugTriggerBalloonBounce() {
-    m_hero.vy = kJumpVel;
+    m_hero.vy = kJumpVel * m_tuning.jumpPowerMul;
     m_hero.jumpHoldTimer = kJumpHoldDuration;
     m_hero.forcedJumpTimer = kJumpHoldDuration;
     m_hero.onGround = false;
@@ -1729,7 +2006,7 @@ void World::DebugTriggerBalloonBounce() {
     m_hero.coyoteSubsteps = 0;
     m_hero.didDoubleJump = false;
     m_hero.saltoRemaining = 0.0f;
-    m_hero.jumpsRemaining = 1;
+    m_hero.jumpsRemaining = GetMaxAirJumps();
     m_hero.heroAnimId = 28;
     m_hero.heroAnimFrame = 0.0f;
 }
@@ -1821,6 +2098,16 @@ bool World::SegmentHitsBox(float x1, float y1, float x2, float y2,
 }
 
 void World::Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bool jumpHeld, bool specialPressed) {
+    // Latch jumpPressed & specialPressed BEFORE hitstop and fixed-step accumulator so inputs are never dropped!
+    if (!m_hero.dead && !m_levelComplete) {
+        if (jumpPressed) {
+            m_queuedJumpPress = true;
+        }
+        if (specialPressed) {
+            m_queuedSpecialPress = true;
+        }
+    }
+
     // Tactile micro-hitstop on shield break & lethal impact (interactive mode only)
     if (m_hitstopTimer > 0.0f) {
         m_hitstopTimer = std::max(0.0f, m_hitstopTimer - dt);
@@ -1834,11 +2121,16 @@ void World::Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bo
         return;
     }
 
-    float simDt = dt;
+    float speedScale = m_tuning.gameSpeed;
     if (m_timeSlowTimer > 0.0f) {
         m_timeSlowTimer = std::max(0.0f, m_timeSlowTimer - dt);
-        simDt = dt * 0.50f; // Exact ProcessAllRects (0x5cbf6): SlowMo scales simulation dt by 0.5!
-        m_audio.SetMusicPitchScale(0.78f);
+        speedScale *= 0.50f; // Exact ProcessAllRects (0x5cbf6): SlowMo scales simulation dt by 0.5!
+    }
+    float simDt = dt * speedScale;
+    if (speedScale < 0.92f) {
+        m_audio.SetMusicPitchScale(std::max(0.65f, 0.56f + 0.44f * speedScale));
+    } else if (speedScale > 1.08f) {
+        m_audio.SetMusicPitchScale(std::min(1.25f, 1.0f + (speedScale - 1.0f) * 0.25f));
     } else {
         m_audio.SetMusicPitchScale(1.0f);
     }
@@ -1934,18 +2226,10 @@ void World::Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bo
     m_levelTime += simDt;
     m_heroAnimTimer += simDt;
 
-    // Latch jumpPressed & specialPressed OUTSIDE fixed-step accumulator so 120/144/240Hz NEVER drop inputs!
-    if (jumpPressed) {
-        m_queuedJumpPress = true;
-    }
-    if (specialPressed) {
-        m_queuedSpecialPress = true;
-    }
-
     m_physAccum += simDt;
     int physSteps = 0;
     const CharacterSpec& cspec = GetCharSpec(m_selectedCharacter);
-    while (m_physAccum >= kFixedDt && physSteps < 4) {
+    while (m_physAccum >= kFixedDt && physSteps < 6) {
         ++physSteps;
         // Snapshot pre-step positions & angles for smooth high-refresh visual interpolation
         m_heroPrevX1 = m_hero.x1;
@@ -1981,20 +2265,22 @@ void World::Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bo
         m_queuedSpecialPress = false;
         // Exact ProcessKeyboardControls (0x86a10..0x86bd6): runs ONCE per 60Hz frame before ProcessAllRects!
         // Steps inputVx by +/-90 px/s per frame (reaches +/-350*speedMul in 4 frames), or syncs inputVx = base vx on release.
-        const float maxRun = kMaxRunSpeed * cspec.speedMul;
+        const float maxRun = kMaxRunSpeed * cspec.speedMul * m_tuning.runSpeedMul;
+        const float dpadAccel = kDpadAccelPerFrame * std::max(1.0f, m_tuning.runSpeedMul);
         if (!m_isMiniGame && m_hero.inCannonRectIdx < 0) {
             if (moveLeft && !moveRight) {
                 m_hero.inputActive = true;
                 m_hero.facingRight = false;
-                m_hero.inputVx = std::max(-maxRun, m_hero.inputVx - kDpadAccelPerFrame);
+                m_hero.inputVx = std::max(-maxRun, m_hero.inputVx - dpadAccel);
             } else if (moveRight && !moveLeft) {
                 m_hero.inputActive = true;
                 m_hero.facingRight = true;
-                m_hero.inputVx = std::min(maxRun, m_hero.inputVx + kDpadAccelPerFrame);
+                m_hero.inputVx = std::min(maxRun, m_hero.inputVx + dpadAccel);
             } else {
                 m_hero.inputActive = false;
                 float envMul = 1.0f;
-                if (m_hero.isMini)  envMul *= 1.50f;
+                if (m_hero.sizeState < 0)      envMul *= 1.50f;
+                else if (m_hero.sizeState > 0) envMul *= 0.86f;
                 if (m_hero.inWater) envMul *= 0.33f;
                 if (m_hero.inSand)  envMul *= 0.50f;
                 float baseVx = (envMul > 0.01f) ? (m_hero.vx / envMul) : m_hero.vx;
@@ -2067,8 +2353,9 @@ void World::Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bo
     float interpCX = interpHeroX1 + m_hero.Width() * 0.5f;
     float interpCY = interpHeroY1 + m_hero.Height() * 0.5f;
 
-    float viewW = WinPlatform::GetBaseVirtualWidth() / kCameraZoom;
-    float viewH = WinPlatform::GetBaseVirtualHeight() / kCameraZoom;
+    const float camZoom = GetEffectiveZoom();
+    float viewW = WinPlatform::GetBaseVirtualWidth() / camZoom;
+    float viewH = WinPlatform::GetBaseVirtualHeight() / camZoom;
     // Exact DrawQuestMode (0x86fb2..0x87046): smooth velocity-based camera lead (0.16 * vx, 0.10 * vy)
     float lookX = std::max(-60.0f, std::min(60.0f, m_hero.vx * 0.16f + (m_hero.facingRight ? 18.0f : -18.0f)));
     float lookY = std::max(-48.0f, std::min(48.0f, m_hero.vy * 0.10f));
@@ -2311,7 +2598,7 @@ void World::UpdateMechanics(float dt) {
                     m_hero.jumpBufferTimer = 0.0f;
                     m_hero.onGround = false;
                     m_hero.onCeiling = false;
-                    m_hero.jumpsRemaining = 1;
+                    m_hero.jumpsRemaining = GetMaxAirJumps();
                     m_hero.heroAnimId = 28;
                     m_hero.heroAnimFrame = 0.0f;
                     r.cannonCooldown = 2.5f;
@@ -2669,9 +2956,9 @@ void World::UpdateMechanics(float dt) {
                         r.ufoAnimFrame = 0.0f;
                         m_hero.inUfoRectIdx = (int)i;
                         m_hero.cannonFlightRectIdx = -1;
-                        m_hero.jumpsRemaining = 1;
+                        m_hero.jumpsRemaining = GetMaxAirJumps();
                         m_hero.jumpHoldTimer = kJumpHoldDuration;
-                        m_hero.vy = kJumpVel;
+                        m_hero.vy = kJumpVel * m_tuning.jumpPowerMul;
                         m_hero.onGround = false;
                         m_hero.onCeiling = false;
                         m_hero.surfaceYDir = 1;
@@ -2935,6 +3222,7 @@ void World::StepFixed(float dt, bool moveLeft, bool moveRight, bool jumpPressed,
 void World::PerformCharacterSpecial() {
     if (m_isMiniGame || m_hero.dead || m_hero.inCannonRectIdx >= 0 || m_hero.cannonFlightRectIdx >= 0 || m_hero.inBubbleRectIdx >= 0) return;
     const CharacterSpec& cspec = GetCharSpec(m_selectedCharacter);
+    if (m_tuning.noCooldown) m_hero.specialCooldown = 0.0f;
     if (m_hero.specialCooldown > 0.0f) return;
 
     switch (m_selectedCharacter) {
@@ -3057,6 +3345,7 @@ void World::PerformCharacterSpecial() {
         default:
             break;
     }
+    if (m_tuning.noCooldown) m_hero.specialCooldown = 0.0f;
 }
 
 void World::UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bool jumpHeld, bool specialPressed) {
@@ -3072,6 +3361,7 @@ void World::UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jump
     if (m_hero.sandSubsteps > 0)        m_hero.sandSubsteps--;
     if (m_hero.forcedJumpTimer > 0.0f)  m_hero.forcedJumpTimer = std::max(0.0f, m_hero.forcedJumpTimer - dt);
     if (m_hero.specialCooldown > 0.0f)  m_hero.specialCooldown = std::max(0.0f, m_hero.specialCooldown - dt);
+    if (m_tuning.noCooldown)            m_hero.specialCooldown = 0.0f;
     if (m_hero.invulnTimer > 0.0f)      m_hero.invulnTimer = std::max(0.0f, m_hero.invulnTimer - dt);
     if (m_hero.mushroomHappyTimer > 0.0f) m_hero.mushroomHappyTimer = std::max(0.0f, m_hero.mushroomHappyTimer - dt);
     if (m_hero.saltoRemaining > 0.0f) {
@@ -3157,7 +3447,7 @@ void World::UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jump
     }
 
     if (m_hero.inSand) {
-        m_hero.jumpsRemaining = 2; // Exact gameRect::Process (0x0005c538): quicksand restores jumps=2 every substep
+        m_hero.jumpsRemaining = std::max(2, GetMaxAirJumps()); // Exact gameRect::Process (0x0005c538): quicksand restores jumps=2 every substep
     }
 
     // Validate Bubble capture state (tid=205, 0x5b720)
@@ -3239,7 +3529,8 @@ void World::UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jump
 
     // Exact environmental horizontal multiplier (Process 0x0005c946..0x0005c9a8): mini 1.5x, water 0.33x, sand 0.50x
     float envMul = 1.0f;
-    if (m_hero.isMini)  envMul *= 1.50f;
+    if (m_hero.sizeState < 0)      envMul *= 1.50f;
+    else if (m_hero.sizeState > 0) envMul *= 0.86f;
     if (m_hero.inWater) envMul *= 0.33f;
     if (m_hero.inSand)  envMul *= 0.50f;
     if (m_hero.inBubbleRectIdx >= 0) envMul *= 0.70f;
@@ -3247,8 +3538,9 @@ void World::UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jump
     auto applyHorizontalVelocity = [&]() {
         if (m_isMiniGame) {
             m_hero.facingRight = true;
-            m_hero.vx = 290.0f;
-            m_hero.inputVx = 290.0f;
+            float mgSpd = 290.0f * m_tuning.runSpeedMul;
+            m_hero.vx = mgSpd;
+            m_hero.inputVx = mgSpd;
             m_hero.wallJumpVx = 0.0f;
             return;
         }
@@ -3314,7 +3606,7 @@ void World::UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jump
     }
 
     const CharacterSpec& cspecPhys = GetCharSpec(m_selectedCharacter);
-    const float heroJumpVel = m_isMiniGame ? kJumpVel : cspecPhys.jumpVel;
+    const float heroJumpVel = (m_isMiniGame ? kJumpVel : cspecPhys.jumpVel) * m_tuning.jumpPowerMul;
 
     // Exact Bubble (tid=205, ProcessCustom 0x59854..0x598a8):
     // Carries hero at vx = param2 + inputVx * 0.1f, vy = -param1 * 0.5f until Jump pops it!
@@ -3335,7 +3627,7 @@ void World::UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jump
             m_hero.surfaceJumpUsed = true;
             m_hero.didDoubleJump = false;
             m_hero.saltoRemaining = 0.0f;
-            m_hero.jumpsRemaining = 1;
+            m_hero.jumpsRemaining = GetMaxAirJumps();
             m_hero.jumpBufferTimer = 0.0f;
             m_hero.heroAnimId = 28;
             m_hero.heroAnimFrame = 0.0f;
@@ -3355,7 +3647,7 @@ void World::UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jump
             m_hero.jumpHoldTimer = -1.0f;
             m_hero.forcedJumpTimer = 0.0f;
             m_hero.onGround = false;
-            m_hero.jumpsRemaining = 1;
+            m_hero.jumpsRemaining = GetMaxAirJumps();
             return;
         }
     }
@@ -3398,7 +3690,7 @@ void World::UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jump
             m_hero.surfaceJumpUsed = true;
             m_hero.didDoubleJump = false;
             m_hero.saltoRemaining = 0.0f;
-            m_hero.jumpsRemaining = 1;
+            m_hero.jumpsRemaining = GetMaxAirJumps();
             m_hero.jumpBufferTimer = 0.0f;
             m_hero.heroAnimId = 28;
             m_hero.heroAnimFrame = 0.0f;
@@ -3422,7 +3714,11 @@ void World::UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jump
             m_hero.surfaceYDir = (m_hero.gravityDir > 0.0f) ? 1 : -1;
             m_standingRectIdx = -1;
             m_ceilingRectIdx = -1;
-            m_hero.jumpsRemaining = fromAir ? 0 : 1;
+            if (fromAir) {
+                m_hero.jumpsRemaining = (m_tuning.airJumps >= 99) ? 99 : std::max(0, m_hero.jumpsRemaining - 1);
+            } else {
+                m_hero.jumpsRemaining = GetMaxAirJumps();
+            }
             m_hero.jumpBufferTimer = 0.0f;
             m_hero.heroAnimId = 27;
             m_hero.heroAnimFrame = 0.0f;
@@ -3438,7 +3734,8 @@ void World::UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jump
                 float refVx = std::fabs(m_hero.inputVx);
                 float speedFactor = (refVx / 300.0f) * 0.66f + 0.33f;
                 m_hero.wallJumpVx = (float)m_hero.lastWallNormal * kWallJumpBase * speedFactor;
-                if (m_hero.isMini) m_hero.wallJumpVx *= 0.75f;
+                if (m_hero.sizeState < 0)      m_hero.wallJumpVx *= 0.75f;
+                else if (m_hero.sizeState > 0) m_hero.wallJumpVx *= 1.12f;
             }
             m_hero.facingRight = (m_hero.lastWallNormal > 0);
             m_hero.jumpHoldTimer = kJumpHoldDuration;
@@ -3457,7 +3754,7 @@ void World::UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jump
             m_ceilingRectIdx = -1;
             m_hero.didDoubleJump = false;
             m_hero.saltoRemaining = 0.0f;
-            m_hero.jumpsRemaining = 1;
+            m_hero.jumpsRemaining = GetMaxAirJumps();
             m_hero.jumpBufferTimer = 0.0f;
             m_hero.heroAnimId = 28;
             m_hero.heroAnimFrame = 0.0f;
@@ -3484,7 +3781,7 @@ void World::UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jump
             m_ceilingRectIdx = -1;
             m_hero.didDoubleJump = false;
             m_hero.saltoRemaining = 0.0f;
-            m_hero.jumpsRemaining = 1;
+            m_hero.jumpsRemaining = GetMaxAirJumps();
             m_hero.jumpBufferTimer = 0.0f;
             m_hero.heroAnimId = 28;
             m_hero.heroAnimFrame = 0.0f;
@@ -3505,7 +3802,7 @@ void World::UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jump
             m_ceilingRectIdx = -1;
             m_hero.didDoubleJump = false;
             m_hero.saltoRemaining = 0.0f;
-            m_hero.jumpsRemaining = 1;
+            m_hero.jumpsRemaining = GetMaxAirJumps();
             m_hero.jumpBufferTimer = 0.0f;
             m_hero.heroAnimId = 28;
             m_hero.heroAnimFrame = 0.0f;
@@ -3522,7 +3819,7 @@ void World::UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jump
             m_hero.surfaceYDir = 1;
             m_ceilingRectIdx = -1;
             m_hero.didDoubleJump = true;
-            m_hero.jumpsRemaining = 0;
+            m_hero.jumpsRemaining = (m_tuning.airJumps >= 99) ? 99 : std::max(0, m_hero.jumpsRemaining - 1);
             m_hero.jumpBufferTimer = 0.0f;
             m_hero.saltoRemaining = m_isMiniGame ? 0.0f : (2.0f * kPi);
             m_hero.saltoSpinDir = (m_hero.vx < 0.0f) ? -1.0f : 1.0f;
@@ -3563,8 +3860,9 @@ void World::UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jump
     }
     {
         const CharacterSpec& cspec = GetCharSpec(m_selectedCharacter);
-        float g = m_isMiniGame ? kMiniGameGravity : cspec.gravity;
-        if (m_hero.isMini)  g *= 2.0f;
+        float g = (m_isMiniGame ? kMiniGameGravity : cspec.gravity) * m_tuning.gravityMul;
+        if (m_hero.sizeState < 0)      g *= 2.0f;
+        else if (m_hero.sizeState > 0) g *= 0.85f;
         if (m_hero.inWater) g *= kWaterGravityMul;
         if (m_hero.inSand)  g *= kSandGravityMul;
         m_hero.vy += g * m_hero.gravityDir * dt;
@@ -3610,6 +3908,19 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
     auto isSolidRect = [](const GameRect& r) {
         return r.active && r.isSolid;
     };
+    auto smashBreakBrickIfGiant = [&](GameRect& r) -> bool {
+        if (m_hero.sizeState > 0 && r.mech == MechType::BreakBrick && r.active) {
+            r.active = false;
+            r.visible = false;
+            r.isSolid = false;
+            r.brickBreaking = false;
+            SpawnBrickDebris(r);
+            m_audio.PlaySoundEffect((std::rand() & 1) ? "brick_cleave_v2" : "brick_cleave_v1");
+            if (m_juiceEnabled) TriggerShake(2.6f, 0.10f);
+            return true;
+        }
+        return false;
+    };
 
     bool wasGrounded = m_hero.onGround;
     bool wasOnCeiling = m_hero.onCeiling;
@@ -3639,6 +3950,7 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
             float minX   = std::min(dLeft, dRight);
             float minY   = std::min(dUp, dDown);
             if (minX <= minY + 1.0f || minX < 4.5f) {
+                if (smashBreakBrickIfGiant(r)) continue;
                 if (r.mech == MechType::BreakBrick) r.brickBreaking = true;
                 if (r.kind == RectKind::CrumbleBlock) r.fallenTouchFrames = 2;
                 if (totalVx > 0.0f && dLeft <= dRight + 2.0f) {
@@ -3654,7 +3966,7 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
                     m_hero.surfaceJumpUsed = false;
                     m_hero.lastWallNormal = -1;
                     m_wallRectIdx = (int)i;
-                    if (!m_isMiniGame) m_hero.jumpsRemaining = std::max(m_hero.jumpsRemaining, 1);
+                    if (!m_isMiniGame) m_hero.jumpsRemaining = std::max(m_hero.jumpsRemaining, GetMaxAirJumps());
                     m_hero.saltoRemaining = 0.0f;
                     if (!wasOnWall && !wasGrounded && !wasOnCeiling) {
                         m_hero.heroAnimId = (std::fabs(impactVx) > 70.0f) ? 8 : 7;
@@ -3674,7 +3986,7 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
                     m_hero.surfaceJumpUsed = false;
                     m_hero.lastWallNormal = 1;
                     m_wallRectIdx = (int)i;
-                    if (!m_isMiniGame) m_hero.jumpsRemaining = std::max(m_hero.jumpsRemaining, 1);
+                    if (!m_isMiniGame) m_hero.jumpsRemaining = std::max(m_hero.jumpsRemaining, GetMaxAirJumps());
                     m_hero.saltoRemaining = 0.0f;
                     if (!wasOnWall && !wasGrounded && !wasOnCeiling) {
                         m_hero.heroAnimId = (std::fabs(impactVx) > 70.0f) ? 8 : 7;
@@ -3705,6 +4017,7 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
                 if (!isSolidRect(r)) continue;
                 if (checkRight && Overlaps(m_hero.x2, m_hero.y1 + 2.0f, m_hero.x2 + 1.5f, m_hero.y2 - 2.0f,
                                            r.x1, r.y1, r.x2, r.y2)) {
+                    if (smashBreakBrickIfGiant(r)) continue;
                     if (r.mech == MechType::BreakBrick) r.brickBreaking = true;
                     if (r.kind == RectKind::CrumbleBlock) r.fallenTouchFrames = 2;
                     m_hero.onWallRight = true;
@@ -3714,7 +4027,7 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
                     m_hero.surfaceJumpUsed = false;
                     m_hero.lastWallNormal = -1;
                     m_wallRectIdx = (int)i;
-                    if (!m_isMiniGame) m_hero.jumpsRemaining = std::max(m_hero.jumpsRemaining, 1);
+                    if (!m_isMiniGame) m_hero.jumpsRemaining = std::max(m_hero.jumpsRemaining, GetMaxAirJumps());
                     m_hero.saltoRemaining = 0.0f;
                     if (!wasOnWall) {
                         m_hero.heroAnimId = (std::fabs(impactVx) > 70.0f) ? 8 : 7;
@@ -3725,6 +4038,7 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
                 }
                 if (checkLeft && Overlaps(m_hero.x1 - 1.5f, m_hero.y1 + 2.0f, m_hero.x1, m_hero.y2 - 2.0f,
                                           r.x1, r.y1, r.x2, r.y2)) {
+                    if (smashBreakBrickIfGiant(r)) continue;
                     if (r.mech == MechType::BreakBrick) r.brickBreaking = true;
                     if (r.kind == RectKind::CrumbleBlock) r.fallenTouchFrames = 2;
                     m_hero.onWallLeft = true;
@@ -3734,7 +4048,7 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
                     m_hero.surfaceJumpUsed = false;
                     m_hero.lastWallNormal = 1;
                     m_wallRectIdx = (int)i;
-                    if (!m_isMiniGame) m_hero.jumpsRemaining = std::max(m_hero.jumpsRemaining, 1);
+                    if (!m_isMiniGame) m_hero.jumpsRemaining = std::max(m_hero.jumpsRemaining, GetMaxAirJumps());
                     m_hero.saltoRemaining = 0.0f;
                     if (!wasOnWall) {
                         m_hero.heroAnimId = (std::fabs(impactVx) > 70.0f) ? 8 : 7;
@@ -3753,7 +4067,7 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
         moveVy += kSandSinkVy;
     }
     if (!m_isMiniGame && wasOnCeiling && jumpHeld && !m_hero.inWater && m_selectedCharacter != 6) {
-        const float ceilJumpVel = GetCharSpec(m_selectedCharacter).jumpVel;
+        const float ceilJumpVel = GetCharSpec(m_selectedCharacter).jumpVel * m_tuning.jumpPowerMul;
         moveVy = std::min(moveVy, ceilJumpVel);
     }
     m_hero.y1 += moveVy * dt;
@@ -3784,6 +4098,7 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
                 continue;
             }
             bool resolveTop = (moveVy >= 0.0f) ? (dUp <= dDown + 2.0f) : (dUp + 2.0f < dDown);
+            if (smashBreakBrickIfGiant(r)) continue;
             if (r.mech == MechType::BreakBrick) {
                 r.brickBreaking = true;
             }
@@ -3805,7 +4120,7 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
                 m_hero.didDoubleJump = false;
                 m_hero.saltoRemaining = 0.0f;
                 m_hero.jarioFloatTimer = 0.0f;
-                m_hero.jumpsRemaining = 1;
+                m_hero.jumpsRemaining = GetMaxAirJumps();
                 m_standingRectIdx = (int)i;
 
                 if (!wasGrounded) {
@@ -3813,7 +4128,9 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
                     m_hero.heroAnimFrame = 0.0f;
                     TriggerSquash(1.26f, 0.76f);
                     if (!m_isMiniGame) {
-                        SpawnAnimatedFx(m_hero.CenterX(), m_hero.y2, "smoke_land_", 10, 32.0f, 0.45f, 0.30f);
+                        SpawnAnimatedFx(m_hero.CenterX(), m_hero.y2, "smoke_land_", 10, 32.0f,
+                                        (m_hero.sizeState > 0) ? 0.62f : 0.45f, 0.30f);
+                        if (m_hero.sizeState > 0 && m_juiceEnabled) TriggerShake(2.0f, 0.08f);
                     }
                     m_audio.PlaySoundVariant(kLandSfx, 3);
                 }
@@ -3848,7 +4165,7 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
                 m_hero.didDoubleJump = false;
                 m_hero.saltoRemaining = 0.0f;
                 m_hero.jarioFloatTimer = 0.0f;
-                if (!m_isMiniGame) m_hero.jumpsRemaining = std::max(m_hero.jumpsRemaining, 1);
+                if (!m_isMiniGame) m_hero.jumpsRemaining = std::max(m_hero.jumpsRemaining, GetMaxAirJumps());
                 m_ceilingRectIdx = (int)i;
                 if (!jumpHeld || m_selectedCharacter == 6 || m_isMiniGame) {
                     m_hero.vy = 0.0f;
@@ -3886,6 +4203,8 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
     }
 
     // 3. Triggers: hazards, circular saws/rollers/deathballs, portals, shrink/grow, balloons, bubbles, traps, collectibles, secrets, exit
+    if (m_sizePortalCooldown > 0.0f) m_sizePortalCooldown = std::max(0.0f, m_sizePortalCooldown - dt);
+    int touchedSizePortalIdx = -1;
     for (size_t i : m_triggerIndices) {
         auto& r = m_rects[i];
         if (!r.active || r.collected) continue;
@@ -3918,15 +4237,41 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
             continue;
         }
         if (r.mech == MechType::ShrinkPortal) {
-            SetHeroMini(true);
-            hw = m_hero.Width();
-            hh = m_hero.Height();
+            if (m_tuning.sizeOverride == 0 && (int)i != m_overlapSizePortalIdx) {
+                if (m_sizePortalCooldown <= 0.0f) {
+                    int nextSz = std::max(-1, m_hero.sizeState - 1);
+                    if (nextSz != m_hero.sizeState) {
+                        SetHeroSize(nextSz);
+                        hw = m_hero.Width();
+                        hh = m_hero.Height();
+                        m_sizePortalCooldown = 0.35f;
+                    }
+                    touchedSizePortalIdx = (int)i;
+                } else {
+                    touchedSizePortalIdx = m_overlapSizePortalIdx;
+                }
+            } else {
+                touchedSizePortalIdx = (int)i;
+            }
             continue;
         }
         if (r.mech == MechType::GrowPortal) {
-            SetHeroMini(false);
-            hw = m_hero.Width();
-            hh = m_hero.Height();
+            if (m_tuning.sizeOverride == 0 && (int)i != m_overlapSizePortalIdx) {
+                if (m_sizePortalCooldown <= 0.0f) {
+                    int nextSz = std::min(1, m_hero.sizeState + 1);
+                    if (nextSz != m_hero.sizeState) {
+                        SetHeroSize(nextSz);
+                        hw = m_hero.Width();
+                        hh = m_hero.Height();
+                        m_sizePortalCooldown = 0.35f;
+                    }
+                    touchedSizePortalIdx = (int)i;
+                } else {
+                    touchedSizePortalIdx = m_overlapSizePortalIdx;
+                }
+            } else {
+                touchedSizePortalIdx = (int)i;
+            }
             continue;
         }
         if (r.mech == MechType::Balloon) {
@@ -3934,7 +4279,7 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
             r.active = false;
             r.visible = false;
             r.respawnTimer = 2.8f;
-            m_hero.vy = m_isMiniGame ? kJumpVel : GetCharSpec(m_selectedCharacter).jumpVel;
+            m_hero.vy = (m_isMiniGame ? kJumpVel : GetCharSpec(m_selectedCharacter).jumpVel) * m_tuning.jumpPowerMul;
             m_hero.jumpHoldTimer = kJumpHoldDuration;
             m_hero.forcedJumpTimer = kJumpHoldDuration;
             m_hero.onGround = false;
@@ -3945,7 +4290,7 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
             m_hero.surfaceJumpUsed = true;
             m_hero.didDoubleJump = false;
             m_hero.saltoRemaining = 0.0f;
-            m_hero.jumpsRemaining = 1;
+            m_hero.jumpsRemaining = GetMaxAirJumps();
             m_hero.heroAnimId = 28;
             m_hero.heroAnimFrame = 0.0f;
             m_deltaBalloons++;
@@ -3967,7 +4312,7 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
                 m_hero.onGround = false;
                 m_hero.didDoubleJump = false;
                 m_hero.saltoRemaining = 0.0f;
-                m_hero.jumpsRemaining = 1;
+                m_hero.jumpsRemaining = GetMaxAirJumps();
                 m_hero.heroAnimId = 26;
                 m_hero.heroAnimFrame = 0.0f;
             }
@@ -4004,14 +4349,14 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
             if (m_hero.dead) return;
             continue;
         } else if (r.kind == RectKind::BouncePad) {
-            m_hero.vy = -520.0f;
+            m_hero.vy = -520.0f * m_tuning.jumpPowerMul;
             m_hero.jumpHoldTimer = 0.12f;
             m_hero.forcedJumpTimer = 0.12f;
             m_hero.onGround = false;
             m_hero.onGroundSubsteps = 0;
             m_hero.didDoubleJump = false;
             m_hero.saltoRemaining = 0.0f;
-            m_hero.jumpsRemaining = 1;
+            m_hero.jumpsRemaining = GetMaxAirJumps();
             m_hero.heroAnimId = 28;
             m_hero.heroAnimFrame = 0.0f;
             m_audio.PlaySoundEffect("jump3");
@@ -4088,6 +4433,7 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
             }
         }
     }
+    m_overlapSizePortalIdx = touchedSizePortalIdx;
 
     if (m_hero.y1 > m_worldBottom + 200.0f || m_hero.y2 < m_worldTop - 800.0f) {
         KillHero("character_fall1", 4);
@@ -4097,8 +4443,9 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
 void World::UpdateWeather(float dt) {
     if (m_isMiniGame) return;
     WorldId wid = GetWorldIdForLevel(m_levelIndex);
-    const float viewW = WinPlatform::GetBaseVirtualWidth() / kCameraZoom;
-    const float viewH = WinPlatform::GetBaseVirtualHeight() / kCameraZoom;
+    const float camZoom = GetEffectiveZoom();
+    const float viewW = WinPlatform::GetBaseVirtualWidth() / camZoom;
+    const float viewH = WinPlatform::GetBaseVirtualHeight() / camZoom;
 
     // Advance & cull weather particles
     for (size_t i = 0; i < m_weather.size();) {
@@ -4326,12 +4673,25 @@ void World::Draw(bool debugOverlay) {
                 0.0f, 0.0f, 1.0f, 1.0f, m_bgTint);
         } else {
             const float tileW = 480.0f;
-            float scroll = std::fmod(m_camX * 0.15f, tileW);
-            if (scroll < 0.0f) scroll += tileW;
-            for (float x = -scroll; x < baseW; x += tileW) {
-                WinPlatform::DrawTexturedQuad(
-                    m_bgTex.id, x, 0.0f, tileW, baseH,
-                    0.0f, 0.0f, 1.0f, 1.0f, m_bgTint);
+            float rawScroll = m_camX * 0.15f;
+            if (m_bgId >= 40) {
+                float baseIdx = std::floor(rawScroll / tileW);
+                float scroll = rawScroll - baseIdx * tileW;
+                int idx = (int)baseIdx;
+                for (float x = -scroll; x < baseW; x += tileW, ++idx) {
+                    bool flip = ((idx & 1) != 0);
+                    WinPlatform::DrawTexturedQuad(
+                        m_bgTex.id, x, 0.0f, tileW, baseH,
+                        flip ? 1.0f : 0.0f, 0.0f, flip ? 0.0f : 1.0f, 1.0f, m_bgTint);
+                }
+            } else {
+                float scroll = std::fmod(rawScroll, tileW);
+                if (scroll < 0.0f) scroll += tileW;
+                for (float x = -scroll; x < baseW; x += tileW) {
+                    WinPlatform::DrawTexturedQuad(
+                        m_bgTex.id, x, 0.0f, tileW, baseH,
+                        0.0f, 0.0f, 1.0f, 1.0f, m_bgTint);
+                }
             }
         }
     }
@@ -4345,8 +4705,9 @@ void World::Draw(bool debugOverlay) {
     }
 
     // 2. World objects drawn at exact DrawQuestMode GlScale(0.7, 0.7) with high-refresh interpolation
-    const float worldViewW = baseW / kCameraZoom;
-    const float worldViewH = baseH / kCameraZoom;
+    const float camZoom = GetEffectiveZoom();
+    const float worldViewW = baseW / camZoom;
+    const float worldViewH = baseH / camZoom;
     WinPlatform::SetOrthoProjection(worldViewW, worldViewH);
 
     // Ambient background weather & birds
@@ -4480,8 +4841,8 @@ void World::Draw(bool debugOverlay) {
         }
         float hcx = hx1 + m_hero.Width() * 0.5f - drawCamX;
         float hcy = hy1 + m_hero.Height() * 0.5f - drawCamY;
-        const float miniMul = m_hero.isMini ? kHeroMiniScaleMul : 1.0f;
-        const float heroScale = cspec.baseScale * miniMul;
+        const float sizeMul = GetHeroScaleMul(m_hero.sizeState);
+        const float heroScale = cspec.baseScale * sizeMul;
 
         Color4 heroTint{1.0f, 1.0f, 1.0f, 1.0f};
         if (m_hero.invulnTimer > 0.0f) {
@@ -4491,10 +4852,10 @@ void World::Draw(bool debugOverlay) {
         }
 
         if (m_isMiniGame || m_selectedCharacter == 7) {
-            float pgScale = m_isMiniGame ? 0.34f : (0.40f * miniMul);
+            float pgScale = m_isMiniGame ? 0.34f : (0.40f * sizeMul);
             float pgSx = pgScale * m_squashX;
             float pgSy = ((!m_isMiniGame && (m_hero.onCeiling || (m_hero.onCeilingSubsteps > 0 && m_hero.surfaceYDir < 0))) ? -pgScale : pgScale) * m_squashY;
-            float eyeDx = m_isMiniGame ? 0.0f : (m_hero.facingRight ? 1.5f : -1.5f);
+            float eyeDx = m_isMiniGame ? 0.0f : (m_hero.facingRight ? 1.5f : -1.5f) * sizeMul;
             m_atlases.DrawSpriteCentered("2x_hidgame_hero_b_boo", hcx, hcy, pgSx, pgSy, m_miniGameAngle, heroTint);
             m_atlases.DrawSpriteCentered("2x_hidgame_hero_b_boo_eye", hcx + eyeDx, hcy, pgSx, pgSy, m_miniGameAngle, heroTint);
         } else {
@@ -4554,7 +4915,7 @@ void World::Draw(bool debugOverlay) {
                 float stretch = std::max(-0.06f, std::min(-0.01f, speed * 0.0006f - 0.2f));
                 if (m_hero.inWater || m_hero.inSand) stretch = -0.03f;
                 sx = m_hero.facingRight ? heroScale : -heroScale;
-                sy = (cspec.baseScale + stretch) * miniMul;
+                sy = (cspec.baseScale + stretch) * sizeMul;
                 if (m_selectedCharacter == 6 && m_hero.gravityDir < 0.0f) {
                     sy = -sy;
                 }
@@ -4613,7 +4974,7 @@ void World::Draw(bool debugOverlay) {
                 sx = m_hero.facingRight ? heroScale : -heroScale;
                 sy = onCeilVis ? -heroScale : heroScale;
                 hcx += (m_hero.facingRight ? -1.0f : 1.0f);
-                hcy += (onCeilVis ? 3.0f : -3.0f);
+                hcy += (onCeilVis ? 3.0f : -3.0f) * sizeMul;
             }
 
             m_atlases.DrawSpriteCentered(heroSprite, hcx, hcy, sx * m_squashX, sy * m_squashY, angleDeg, heroTint);
@@ -4621,16 +4982,17 @@ void World::Draw(bool debugOverlay) {
 
         // Exact ProcessCharacter (0x5bd36..0x5be68): spring-lag Shield Pixie & Time-Slow Pixie companions
         if (!m_isMiniGame) {
+            const float pixMul = std::min(1.25f, sizeMul);
             if (m_hero.hasShield) {
                 std::string shSpr = FormatSpriteFrame("2x_pix_shield_", 10, (int)(m_globalTime * 20.0f), false);
-                float shScale = 0.42f * miniMul;
+                float shScale = 0.42f * pixMul;
                 float px = m_shieldPixX - drawCamX;
                 float py = m_shieldPixY - drawCamY + std::sin(m_globalTime * 5.2f) * 3.0f;
                 m_atlases.DrawSpriteCentered(shSpr, px, py, m_shieldPixFacingRight ? shScale : -shScale, shScale, 0.0f, {1.0f, 1.0f, 1.0f, 0.96f});
             }
             if (m_timeSlowTimer > 0.0f) {
                 std::string tmSpr = FormatSpriteFrame("2x_pix_time_", 10, (int)(m_globalTime * 20.0f), false);
-                float tmScale = 0.42f * miniMul;
+                float tmScale = 0.42f * pixMul;
                 float px = m_timePixX - drawCamX;
                 float py = m_timePixY - drawCamY + std::sin(m_globalTime * 4.4f + 1.5f) * 3.0f;
                 m_atlases.DrawSpriteCentered(tmSpr, px, py, m_timePixFacingRight ? tmScale : -tmScale, tmScale, 0.0f, {1.0f, 1.0f, 1.0f, 0.96f});
@@ -4676,16 +5038,20 @@ void World::Draw(bool debugOverlay) {
 
     const float uiOffX = (baseW - 480.0f) * 0.5f;
     if (m_isMiniGame) {
-        m_font.Render(uiOffX + 166.0f, 8.0f, "THE POSSIBLE GAME", 0.30f, {1.0f, 0.96f, 0.55f, 1.0f});
+        const char* mgTitle = Loc::L("THE POSSIBLE GAME", "不可能的游戏");
+        float mtW = m_font.GetStringWidth(mgTitle, 0.30f);
+        m_font.Render(uiOffX + (480.0f - mtW) * 0.5f, 8.0f, mgTitle, 0.30f, {1.0f, 0.96f, 0.55f, 1.0f});
         if (m_miniGameBannerY > -49.0f) {
             char dBuf[32];
-            std::snprintf(dBuf, sizeof(dBuf), "DEATHS: %d", m_deaths);
+            std::snprintf(dBuf, sizeof(dBuf), Loc::L("DEATHS: %d", "死亡: %d"), m_deaths);
             m_font.Render(14.0f, 28.0f + m_miniGameBannerY, dBuf, 0.28f, {1.0f, 0.85f, 0.40f, 1.0f});
         }
         if (m_miniGameVictory) {
             float alpha = std::min(1.0f, m_miniGameVictoryBlend / 255.0f);
             WinPlatform::DrawQuad(0.0f, 0.0f, baseW, baseH, {0.0f, 0.0f, 0.0f, alpha});
-            m_font.Render(uiOffX + 198.0f, 148.0f, "VICTORY!", 0.55f, {1.0f, 0.95f, 0.30f, 1.0f});
+            const char* vic = Loc::L("VICTORY!", "通关胜利!");
+            float vw = m_font.GetStringWidth(vic, 0.55f);
+            m_font.Render(uiOffX + (480.0f - vw) * 0.5f, 148.0f, vic, 0.55f, {1.0f, 0.95f, 0.30f, 1.0f});
         }
     }
 
@@ -4698,6 +5064,6 @@ void World::Draw(bool debugOverlay) {
         if (!m_secretToastSprite.empty() && m_atlases.FindSprite(m_secretToastSprite)) {
             m_atlases.DrawSpriteCentered(m_secretToastSprite, uiOffX + 138.0f, 48.0f, 0.42f, 0.42f, 0.0f, {1, 1, 1, alpha});
         }
-        m_font.Render(uiOffX + 160.0f, 41.0f, "SECRET ITEM FOUND!", 0.34f, {1.0f, 0.92f, 0.30f, alpha});
+        m_font.Render(uiOffX + 160.0f, 41.0f, Loc::L("SECRET ITEM FOUND!", "发现隐藏彩蛋!"), 0.34f, {1.0f, 0.92f, 0.30f, alpha});
     }
 }

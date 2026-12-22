@@ -9,10 +9,19 @@
 #include <gl/GL.h>
 #include <objidl.h>
 #include <gdiplus.h>
+#ifdef min
+#undef min
+#endif
+#ifdef max
+#undef max
+#endif
 #include <cstring>
 #include <cstdio>
 #include <vector>
+#include <algorithm>
 #include <cmath>
+#include <memory>
+#include <unordered_map>
 
 namespace {
     HWND g_hwnd = nullptr;
@@ -87,9 +96,21 @@ namespace {
     int g_fpsFrameCount = 0;
     double g_fpsAccumSec = 0.0;
     int g_displayHz = 60;
+    HMONITOR g_lastMonitor = nullptr;
+    bool g_inSizeMove = false;
+    bool g_windowFocused = true;
+    uint64_t g_frameIndex = 0;
+    bool g_frameCapEnabled = true;
+    bool g_fontBakeBudgetEnabled = true;
     bool g_vsyncEnabled = true;
     bool g_hasWglSwapInterval = false;
     bool g_timerPeriodSet = false;
+
+    struct CachedPrivateFont {
+        std::vector<uint8_t> bytes;
+        std::unique_ptr<Gdiplus::PrivateFontCollection> collection;
+    };
+    std::unordered_map<std::string, CachedPrivateFont> g_privFontCache;
 
     typedef BOOL(WINAPI* PFNWGLSWAPINTERVALEXTPROC)(int interval);
     PFNWGLSWAPINTERVALEXTPROC g_wglSwapIntervalEXT = nullptr;
@@ -112,6 +133,14 @@ namespace {
             return (int)dm.dmDisplayFrequency;
         }
         return 60;
+    }
+
+    void RefreshDisplayHz(bool force) {
+        HMONITOR hMon = g_hwnd ? MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTONEAREST) : nullptr;
+        if (force || (hMon && hMon != g_lastMonitor)) {
+            g_lastMonitor = hMon;
+            g_displayHz = QueryDisplayHz();
+        }
     }
 
     bool g_keysDown[256]{};
@@ -328,6 +357,22 @@ namespace {
         g_batchQuadCount++;
     }
 
+    void PushGradientQuadToBatch(float x, float y, float w, float h,
+                                 const Color4& c0, const Color4& c1,
+                                 const Color4& c2, const Color4& c3) {
+        if (g_batchQuadCount > 0 && (g_batchTextured || g_batchQuadCount >= kMaxBatchQuads)) {
+            FlushBatchInternal();
+        }
+        g_batchTextured = false;
+        g_batchTexId = 0;
+        BatchVertex* v = &g_batchVerts[g_batchQuadCount * 4];
+        v[0] = { x,     y,     0.0f, 0.0f, c0.r, c0.g, c0.b, c0.a };
+        v[1] = { x + w, y,     0.0f, 0.0f, c1.r, c1.g, c1.b, c1.a };
+        v[2] = { x + w, y + h, 0.0f, 0.0f, c2.r, c2.g, c2.b, c2.a };
+        v[3] = { x,     y + h, 0.0f, 0.0f, c3.r, c3.g, c3.b, c3.a };
+        g_batchQuadCount++;
+    }
+
     LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         switch (msg) {
         case WM_CLOSE:
@@ -345,12 +390,20 @@ namespace {
             }
             return 0;
         }
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_PAINT:
+            ValidateRect(hwnd, nullptr);
+            return 0;
         case WM_SIZE:
             g_winW = LOWORD(lParam);
             g_winH = HIWORD(lParam);
             if (g_winW < 1) g_winW = 1;
             if (g_winH < 1) g_winH = 1;
             UpdateViewportRect();
+            if (!g_inSizeMove && (wParam == SIZE_MAXIMIZED || wParam == SIZE_RESTORED) && g_hwnd) {
+                RefreshDisplayHz(false);
+            }
             return 0;
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN:
@@ -395,36 +448,63 @@ namespace {
             g_mousePressed[0] = true;
             return 0;
         case WM_LBUTTONUP:
-            if (GetCapture() == hwnd) ReleaseCapture();
             g_mouseDown[0] = false;
+            if (!g_mouseDown[0] && !g_mouseDown[1] && !g_mouseDown[2] && GetCapture() == hwnd) {
+                ReleaseCapture();
+            }
             return 0;
         case WM_RBUTTONDOWN:
             UpdateMousePosFromLParam(lParam);
+            SetCapture(hwnd);
             g_mouseDown[1] = true;
             g_mousePressed[1] = true;
             return 0;
-        case WM_RBUTTONUP:   g_mouseDown[1] = false; return 0;
+        case WM_RBUTTONUP:
+            g_mouseDown[1] = false;
+            if (!g_mouseDown[0] && !g_mouseDown[1] && !g_mouseDown[2] && GetCapture() == hwnd) {
+                ReleaseCapture();
+            }
+            return 0;
         case WM_MBUTTONDOWN:
             UpdateMousePosFromLParam(lParam);
+            SetCapture(hwnd);
             g_mouseDown[2] = true;
             g_mousePressed[2] = true;
             return 0;
-        case WM_MBUTTONUP:   g_mouseDown[2] = false; return 0;
+        case WM_MBUTTONUP:
+            g_mouseDown[2] = false;
+            if (!g_mouseDown[0] && !g_mouseDown[1] && !g_mouseDown[2] && GetCapture() == hwnd) {
+                ReleaseCapture();
+            }
+            return 0;
         case WM_CAPTURECHANGED:
             g_mouseDown[0] = false;
+            g_mouseDown[1] = false;
+            g_mouseDown[2] = false;
             return 0;
         case WM_DISPLAYCHANGE:
-            g_displayHz = QueryDisplayHz();
+            RefreshDisplayHz(true);
             return 0;
         case WM_ENTERSIZEMOVE:
-        case WM_EXITSIZEMOVE:
+            g_inSizeMove = true;
             std::memset(g_keysDown, 0, sizeof(g_keysDown));
             std::memset(g_keysPrev, 0, sizeof(g_keysPrev));
             std::memset(g_keysPressed, 0, sizeof(g_keysPressed));
-            g_displayHz = QueryDisplayHz();
             QueryPerformanceCounter(&g_lastTime);
             return 0;
+        case WM_EXITSIZEMOVE:
+            g_inSizeMove = false;
+            std::memset(g_keysDown, 0, sizeof(g_keysDown));
+            std::memset(g_keysPrev, 0, sizeof(g_keysPrev));
+            std::memset(g_keysPressed, 0, sizeof(g_keysPressed));
+            RefreshDisplayHz(true);
+            QueryPerformanceCounter(&g_lastTime);
+            return 0;
+        case WM_SETFOCUS:
+            g_windowFocused = true;
+            return 0;
         case WM_KILLFOCUS:
+            g_windowFocused = false;
             std::memset(g_keysDown, 0, sizeof(g_keysDown));
             std::memset(g_keysPrev, 0, sizeof(g_keysPrev));
             std::memset(g_keysPressed, 0, sizeof(g_keysPressed));
@@ -438,6 +518,7 @@ namespace {
             }
             return 0;
         case WM_ACTIVATEAPP:
+            g_windowFocused = (wParam != FALSE);
             if (wParam == FALSE) {
                 std::memset(g_keysDown, 0, sizeof(g_keysDown));
                 std::memset(g_keysPrev, 0, sizeof(g_keysPrev));
@@ -478,6 +559,177 @@ namespace {
         }
         return acp;
     }
+
+    struct CjkScratchState {
+        std::unique_ptr<Gdiplus::Font> font;
+        std::unique_ptr<Gdiplus::Bitmap> scratch;
+        std::unique_ptr<Gdiplus::Graphics> gfx;
+        std::unique_ptr<Gdiplus::StringFormat> sf;
+        std::unique_ptr<Gdiplus::SolidBrush> brush;
+        std::string familyKey;
+        int targetPxH = 0;
+        int effectMode = -1;
+        bool pixelCrisp = false;
+        int outlineR = 0;
+        int shDx = 0, shDy = 0;
+        float shMul = 0.0f;
+        float outlineMaxA = 0.0f;
+        int pad = 0;
+        int scratchW = 0;
+        int finalGlyphH = 0;
+        float drawY = 0.0f;
+        std::vector<std::pair<int, int>> disk;
+        void Reset() {
+            gfx.reset();
+            scratch.reset();
+            font.reset();
+            sf.reset();
+            brush.reset();
+            familyKey.clear();
+            targetPxH = 0;
+            effectMode = -1;
+            disk.clear();
+        }
+    };
+    CjkScratchState g_cjkScratch;
+    std::unordered_map<std::string, bool> g_cjkSupportCache;
+    std::string g_resolvedCjkFamily;
+    bool g_cjkFamilyResolved = false;
+
+    std::string ResolveWindowsCjkFamily() {
+        if (g_cjkFamilyResolved) return g_resolvedCjkFamily;
+        g_cjkFamilyResolved = true;
+        const wchar_t* cands[4] = {
+            L"Microsoft YaHei UI",
+            L"Microsoft YaHei",
+            L"SimHei",
+            L"SimSun"
+        };
+        const char* names[4] = {
+            "Microsoft YaHei UI",
+            "Microsoft YaHei",
+            "SimHei",
+            "SimSun"
+        };
+        for (int i = 0; i < 4; ++i) {
+            Gdiplus::FontFamily fam(cands[i]);
+            if (fam.IsAvailable()) {
+                g_resolvedCjkFamily = names[i];
+                return g_resolvedCjkFamily;
+            }
+        }
+        g_resolvedCjkFamily = "Arial";
+        return g_resolvedCjkFamily;
+    }
+
+    bool CheckFontSupportsCjk(const std::string& ttfPath, const std::string& systemFamily, Gdiplus::FontFamily* fam) {
+        if (!fam || !fam->IsAvailable()) return false;
+        if (!ttfPath.empty()) {
+            const char* latinOnly[5] = {
+                "Nunito-Bold.ttf", "Outfit-Bold.ttf", "Fredoka-SemiBold.ttf",
+                "JetBrainsMono-Bold.ttf", "Silkscreen-Regular.ttf"
+            };
+            for (const char* lo : latinOnly) {
+                if (ttfPath.find(lo) != std::string::npos) return false;
+            }
+        } else {
+            if (systemFamily == "Bahnschrift") return false;
+            if (systemFamily == "Microsoft YaHei UI" || systemFamily == "Microsoft YaHei" ||
+                systemFamily == "SimHei" || systemFamily == "SimSun") return true;
+        }
+        std::string key = ttfPath.empty() ? ("sys:" + systemFamily) : ("file:" + ttfPath);
+        auto it = g_cjkSupportCache.find(key);
+        if (it != g_cjkSupportCache.end()) return it->second;
+
+        int testStyle = Gdiplus::FontStyleRegular;
+        if (fam->IsStyleAvailable(Gdiplus::FontStyleRegular)) testStyle = Gdiplus::FontStyleRegular;
+        else if (fam->IsStyleAvailable(Gdiplus::FontStyleBold)) testStyle = Gdiplus::FontStyleBold;
+        Gdiplus::Font testFont(fam, 16.0f, testStyle, Gdiplus::UnitPixel);
+        if (testFont.GetLastStatus() != Gdiplus::Ok) {
+            g_cjkSupportCache[key] = false;
+            return false;
+        }
+        Gdiplus::Bitmap bm1(24, 24, PixelFormat32bppARGB);
+        Gdiplus::Bitmap bm2(24, 24, PixelFormat32bppARGB);
+        Gdiplus::Graphics g1(&bm1), g2(&bm2);
+        Gdiplus::SolidBrush wb(Gdiplus::Color(255, 255, 255, 255));
+        Gdiplus::StringFormat sf(Gdiplus::StringFormat::GenericTypographic());
+        wchar_t chA[2] = { L'\u4E2D', 0 };
+        wchar_t chB[2] = { L'\u0378', 0 };
+        g1.Clear(Gdiplus::Color(255, 0, 0, 0));
+        g2.Clear(Gdiplus::Color(255, 0, 0, 0));
+        g1.DrawString(chA, 1, &testFont, Gdiplus::PointF(2.0f, 2.0f), &sf, &wb);
+        g2.DrawString(chB, 1, &testFont, Gdiplus::PointF(2.0f, 2.0f), &sf, &wb);
+        Gdiplus::Rect rc(0, 0, 24, 24);
+        Gdiplus::BitmapData d1{}, d2{};
+        bool diff = false;
+        if (bm1.LockBits(&rc, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &d1) == Gdiplus::Ok &&
+            bm2.LockBits(&rc, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &d2) == Gdiplus::Ok) {
+            int nonZero1 = 0;
+            for (int y = 0; y < 24; ++y) {
+                const uint8_t* r1 = (const uint8_t*)d1.Scan0 + y * d1.Stride;
+                const uint8_t* r2 = (const uint8_t*)d2.Scan0 + y * d2.Stride;
+                for (int x = 0; x < 24; ++x) {
+                    if (r1[x * 4 + 2] > 16) nonZero1++;
+                    if (std::abs((int)r1[x * 4 + 2] - (int)r2[x * 4 + 2]) > 8) diff = true;
+                }
+            }
+            if (nonZero1 == 0) diff = false;
+            bm1.UnlockBits(&d1);
+            bm2.UnlockBits(&d2);
+        }
+        g_cjkSupportCache[key] = diff;
+        return diff;
+    }
+
+    Gdiplus::FontFamily* CreatePrivateOrSystemFamily(const std::string& ttfPath, const std::string& systemFamily,
+                                                     Gdiplus::FontFamily& privOut, bool& isPrivOut) {
+        isPrivOut = false;
+        if (!ttfPath.empty()) {
+            auto cit = g_privFontCache.find(ttfPath);
+            if (cit == g_privFontCache.end()) {
+                std::wstring wPath = ToWide(ttfPath);
+                FILE* ff = _wfopen(wPath.c_str(), L"rb");
+                if (!ff) return nullptr;
+                std::fseek(ff, 0, SEEK_END);
+                long fsz = std::ftell(ff);
+                std::fseek(ff, 0, SEEK_SET);
+                if (fsz <= 0 || fsz > 64 * 1024 * 1024) {
+                    std::fclose(ff);
+                    return nullptr;
+                }
+                CachedPrivateFont entry;
+                entry.bytes.resize((size_t)fsz);
+                size_t got = std::fread(entry.bytes.data(), 1, (size_t)fsz, ff);
+                std::fclose(ff);
+                if (got != (size_t)fsz) return nullptr;
+                entry.collection = std::make_unique<Gdiplus::PrivateFontCollection>();
+                if (entry.collection->AddMemoryFont(entry.bytes.data(), (INT)entry.bytes.size()) != Gdiplus::Ok) {
+                    return nullptr;
+                }
+                if (entry.collection->GetFamilyCount() <= 0) return nullptr;
+                if (g_privFontCache.size() >= 32) {
+                    g_privFontCache.clear();
+                }
+                auto res = g_privFontCache.emplace(ttfPath, std::move(entry));
+                cit = res.first;
+            }
+            int found = 0;
+            if (cit->second.collection->GetFamilies(1, &privOut, &found) != Gdiplus::Ok || found <= 0 || !privOut.IsAvailable()) {
+                return nullptr;
+            }
+            isPrivOut = true;
+            return &privOut;
+        }
+        std::wstring wFam = ToWide(systemFamily.empty() ? "Segoe UI" : systemFamily);
+        Gdiplus::FontFamily cand(wFam.c_str());
+        if (cand.IsAvailable()) return cand.Clone();
+        Gdiplus::FontFamily fb1(L"Segoe UI");
+        if (fb1.IsAvailable()) return fb1.Clone();
+        Gdiplus::FontFamily fb2(L"Arial");
+        if (fb2.IsAvailable()) return fb2.Clone();
+        return nullptr;
+    }
 }
 
 namespace WinPlatform {
@@ -489,6 +741,10 @@ bool Init(const char* title, int width, int height) {
     g_focusLostFlag = false;
     g_cursorVisible = true;
     g_additiveBlend = false;
+    g_inSizeMove = false;
+    g_windowFocused = true;
+    g_lastMonitor = nullptr;
+    g_frameIndex = 0;
 
     Gdiplus::GdiplusStartupInput gdiplusStartupInput;
     Gdiplus::GdiplusStartup(&g_gdiplusToken, &gdiplusStartupInput, nullptr);
@@ -537,7 +793,7 @@ bool Init(const char* title, int width, int height) {
     if (timeBeginPeriod(1) == TIMERR_NOERROR) {
         g_timerPeriodSet = true;
     }
-    g_displayHz = QueryDisplayHz();
+    RefreshDisplayHz(true);
     g_wglSwapIntervalEXT = (PFNWGLSWAPINTERVALEXTPROC)wglGetProcAddress("wglSwapIntervalEXT");
     g_hasWglSwapInterval = (g_wglSwapIntervalEXT != nullptr);
     SetVSync(true);
@@ -579,6 +835,8 @@ void Shutdown() {
         DestroyWindow(g_hwnd);
         g_hwnd = nullptr;
     }
+    g_cjkScratch.Reset();
+    g_privFontCache.clear();
     if (g_gdiplusToken) {
         Gdiplus::GdiplusShutdown(g_gdiplusToken);
         g_gdiplusToken = 0;
@@ -631,6 +889,7 @@ bool PollEvents() {
 }
 
 void BeginFrame(float r, float g, float b) {
+    g_frameIndex++;
     g_batchQuadCount = 0;
     UpdateViewportRect();
     glViewport(0, 0, g_winW, g_winH);
@@ -663,21 +922,43 @@ void FlushBatch() {
 void EndFrame() {
     FlushBatchInternal();
     SwapBuffers(g_hdc);
-    // When VSync is active and wglSwapIntervalEXT is available, SwapBuffers paces cleanly to the monitor refresh rate.
-    // Fallback precision pacing to monitor Hz if the GL driver lacks wglSwapIntervalEXT.
-    if (g_vsyncEnabled && !g_hasWglSwapInterval && g_displayHz > 0) {
-        const double targetSec = 1.0 / (double)g_displayHz;
+    if (!g_frameCapEnabled) return;
+
+    double targetSec = 0.0;
+    if (!g_windowFocused) {
+        targetSec = 1.0 / 30.0;
+    } else if (g_vsyncEnabled && !g_hasWglSwapInterval && g_displayHz > 0) {
+        targetSec = 1.0 / (double)g_displayHz;
+    } else if (g_vsyncEnabled && g_hasWglSwapInterval && g_displayHz > 0) {
+        targetSec = 1.0 / (double)(g_displayHz + 4);
+    } else if (!g_vsyncEnabled) {
+        int capHz = std::max(300, g_displayHz);
+        targetSec = 1.0 / (double)capHz;
+    }
+    if (targetSec <= 0.0) return;
+
+    if (!g_windowFocused) {
         LARGE_INTEGER now;
-        for (;;) {
-            QueryPerformanceCounter(&now);
-            double elapsed = double(now.QuadPart - g_frameStart.QuadPart) / double(g_freq.QuadPart);
-            double rem = targetSec - elapsed;
-            if (rem <= 0.0) break;
-            if (rem > 0.002) {
-                Sleep(1);
-            } else {
-                YieldProcessor();
-            }
+        QueryPerformanceCounter(&now);
+        double elapsed = double(now.QuadPart - g_frameStart.QuadPart) / double(g_freq.QuadPart);
+        double rem = targetSec - elapsed;
+        if (rem > 0.001) {
+            DWORD ms = (DWORD)(rem * 1000.0);
+            if (ms >= 1) Sleep(ms);
+        }
+        return;
+    }
+
+    LARGE_INTEGER now;
+    for (;;) {
+        QueryPerformanceCounter(&now);
+        double elapsed = double(now.QuadPart - g_frameStart.QuadPart) / double(g_freq.QuadPart);
+        double rem = targetSec - elapsed;
+        if (rem <= 0.0) break;
+        if (rem > 0.002) {
+            Sleep(1);
+        } else {
+            YieldProcessor();
         }
     }
 }
@@ -689,6 +970,8 @@ float GetVirtualWidth() { return g_virtW; }
 float GetVirtualHeight() { return g_virtH; }
 float GetBaseVirtualWidth() { return g_baseVirtW; }
 float GetBaseVirtualHeight() { return g_baseVirtH; }
+float GetViewportScaleX() { return (g_virtW > 0.0f) ? ((float)g_vpW / g_virtW) : 1.0f; }
+float GetViewportScaleY() { return (g_virtH > 0.0f) ? ((float)g_vpH / g_virtH) : 1.0f; }
 
 void SetWidescreen(bool enabled, bool resizeWindow) {
     g_widescreen = enabled;
@@ -728,13 +1011,21 @@ bool PopFocusLostFlag() {
     return f;
 }
 
+bool IsMinimized() { return g_hwnd && IsIconic(g_hwnd); }
+bool IsWindowFocused() { return g_windowFocused; }
+bool IsInSizeMove() { return g_inSizeMove; }
+uint64_t GetFrameIndex() { return g_frameIndex; }
+void SetFrameCapEnabled(bool enabled) { g_frameCapEnabled = enabled; }
+void SetFontBakeBudgetEnabled(bool enabled) { g_fontBakeBudgetEnabled = enabled; }
+bool IsFontBakeBudgetEnabled() { return g_fontBakeBudgetEnabled; }
+
 void SetFullscreen(bool fullscreen) {
     if (!g_hwnd || g_fullscreen == fullscreen) return;
     DWORD style = (DWORD)GetWindowLongA(g_hwnd, GWL_STYLE);
     if (fullscreen) {
         MONITORINFO mi{ sizeof(MONITORINFO) };
         if (GetWindowPlacement(g_hwnd, &g_savedPlacement) &&
-            GetMonitorInfoA(MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTOPRIMARY), &mi)) {
+            GetMonitorInfoA(MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTONEAREST), &mi)) {
             SetWindowLongA(g_hwnd, GWL_STYLE, style & ~WS_OVERLAPPEDWINDOW);
             SetWindowPos(g_hwnd, HWND_TOP,
                          mi.rcMonitor.left, mi.rcMonitor.top,
@@ -750,7 +1041,7 @@ void SetFullscreen(bool fullscreen) {
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
         g_fullscreen = false;
     }
-    g_displayHz = QueryDisplayHz();
+    RefreshDisplayHz(true);
 }
 
 void ToggleFullscreen() { SetFullscreen(!g_fullscreen); }
@@ -873,6 +1164,667 @@ Texture LoadTexture(const std::string& path) {
     return tex;
 }
 
+Texture CreateTextureFromRGBA(const uint8_t* rgba, int w, int h, bool nearestFilter) {
+    Texture tex{};
+    if (!rgba || w <= 0 || h <= 0) return tex;
+    FlushBatchInternal();
+    GLuint id = 0;
+    glGenTextures(1, &id);
+    glBindTexture(GL_TEXTURE_2D, id);
+    g_boundTexId = id;
+    GLint filt = nearestFilter ? GL_NEAREST : GL_LINEAR;
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filt);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filt);
+    constexpr GLenum kClampToEdge = 0x812F;
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, kClampToEdge);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, kClampToEdge);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    tex.id = id;
+    tex.width = w;
+    tex.height = h;
+    return tex;
+}
+
+void UpdateTextureSubRect(const Texture& tex, int x, int y, int w, int h, const uint8_t* rgba) {
+    if (!tex.id || !rgba || w <= 0 || h <= 0) return;
+    if (x < 0 || y < 0 || x + w > tex.width || y + h > tex.height) return;
+    FlushBatchInternal();
+    glBindTexture(GL_TEXTURE_2D, tex.id);
+    g_boundTexId = tex.id;
+    glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+}
+
+bool RasterizeTrueTypeAtlas(const std::string& ttfPath, const std::string& systemFamily,
+                            int targetPxH, int effectMode, bool pixelCrisp,
+                            std::vector<uint8_t>& outRgba, int& outW, int& outH,
+                            std::vector<FontBakedGlyph>& outGlyphs) {
+    outRgba.clear();
+    outGlyphs.clear();
+    outW = 0;
+    outH = 0;
+    if (!g_gdiplusToken) return false;
+
+    targetPxH = std::max(9, std::min(128, targetPxH));
+    effectMode = std::max(0, std::min(3, effectMode));
+
+    Gdiplus::FontFamily* pFamily = nullptr;
+    Gdiplus::FontFamily privFamily;
+
+    if (!ttfPath.empty()) {
+        auto cit = g_privFontCache.find(ttfPath);
+        if (cit == g_privFontCache.end()) {
+            std::wstring wPath = ToWide(ttfPath);
+            FILE* ff = _wfopen(wPath.c_str(), L"rb");
+            if (!ff) return false;
+            std::fseek(ff, 0, SEEK_END);
+            long fsz = std::ftell(ff);
+            std::fseek(ff, 0, SEEK_SET);
+            if (fsz <= 0 || fsz > 64 * 1024 * 1024) {
+                std::fclose(ff);
+                return false;
+            }
+            CachedPrivateFont entry;
+            entry.bytes.resize((size_t)fsz);
+            size_t got = std::fread(entry.bytes.data(), 1, (size_t)fsz, ff);
+            std::fclose(ff);
+            if (got != (size_t)fsz) return false;
+            entry.collection = std::make_unique<Gdiplus::PrivateFontCollection>();
+            if (entry.collection->AddMemoryFont(entry.bytes.data(), (INT)entry.bytes.size()) != Gdiplus::Ok) {
+                return false;
+            }
+            if (entry.collection->GetFamilyCount() <= 0) return false;
+            if (g_privFontCache.size() >= 32) {
+                g_privFontCache.clear();
+            }
+            auto res = g_privFontCache.emplace(ttfPath, std::move(entry));
+            cit = res.first;
+        }
+        int found = 0;
+        if (cit->second.collection->GetFamilies(1, &privFamily, &found) != Gdiplus::Ok || found <= 0 || !privFamily.IsAvailable()) {
+            return false;
+        }
+        pFamily = &privFamily;
+    } else {
+        std::wstring wFam = ToWide(systemFamily.empty() ? "Segoe UI" : systemFamily);
+        Gdiplus::FontFamily cand(wFam.c_str());
+        if (cand.IsAvailable()) {
+            // Copy via clone into heap or construct directly below
+            pFamily = cand.Clone();
+        } else {
+            Gdiplus::FontFamily fb1(L"Segoe UI");
+            if (fb1.IsAvailable()) pFamily = fb1.Clone();
+            else {
+                Gdiplus::FontFamily fb2(L"Arial");
+                if (fb2.IsAvailable()) pFamily = fb2.Clone();
+            }
+        }
+    }
+    if (!pFamily || !pFamily->IsAvailable()) {
+        if (pFamily && pFamily != &privFamily) delete pFamily;
+        return false;
+    }
+
+    int chosenStyle = Gdiplus::FontStyleRegular;
+    if (!ttfPath.empty()) {
+        if (pFamily->IsStyleAvailable(Gdiplus::FontStyleRegular)) chosenStyle = Gdiplus::FontStyleRegular;
+        else if (pFamily->IsStyleAvailable(Gdiplus::FontStyleBold)) chosenStyle = Gdiplus::FontStyleBold;
+    } else {
+        if (pFamily->IsStyleAvailable(Gdiplus::FontStyleBold)) chosenStyle = Gdiplus::FontStyleBold;
+        else if (pFamily->IsStyleAvailable(Gdiplus::FontStyleRegular)) chosenStyle = Gdiplus::FontStyleRegular;
+    }
+
+    const float emPx = std::max(6.0f, (float)targetPxH * (pixelCrisp ? 0.64f : 0.80f));
+    Gdiplus::Font font(pFamily, emPx, chosenStyle, Gdiplus::UnitPixel);
+    if (pFamily != &privFamily) delete pFamily;
+    if (font.GetLastStatus() != Gdiplus::Ok) return false;
+
+    int outlineR = 0;
+    int shDx = 0, shDy = 0;
+    float shMul = 0.0f;
+    float outlineMaxA = 0.0f;
+    if (effectMode == 1) { // SHADOW
+        shDx = std::max(1, targetPxH / 18);
+        shDy = std::max(1, targetPxH / 14);
+        shMul = 0.78f;
+    } else if (effectMode == 2) { // THIN
+        outlineR = std::max(1, targetPxH / 15);
+        outlineMaxA = 235.0f;
+    } else if (effectMode == 3) { // BOLD
+        outlineR = std::max(2, targetPxH / 10);
+        outlineMaxA = 245.0f;
+        shDx = std::max(1, targetPxH / 18);
+        shDy = std::max(1, targetPxH / 14);
+        shMul = 0.62f;
+    }
+    const int pad = std::max(outlineR, std::max(shDx, shDy)) + 1;
+    const float lineH = font.GetHeight((float)96.0f);
+    const int scratchW = std::max(24, targetPxH * 2 + pad * 2);
+    const int scratchH = std::max(targetPxH + 4, (int)std::ceil(lineH) + pad * 2 + 2);
+    const int finalGlyphH = std::max(targetPxH, scratchH);
+    const float drawY = std::max((float)pad, std::floor(((float)finalGlyphH - lineH) * 0.5f));
+
+    // Precompute circular disk offsets for outline dilation
+    struct Off { int dx, dy; };
+    std::vector<Off> disk;
+    if (outlineR > 0) {
+        for (int dy = -outlineR; dy <= outlineR; ++dy) {
+            for (int dx = -outlineR; dx <= outlineR; ++dx) {
+                if (dx * dx + dy * dy <= outlineR * outlineR) disk.push_back({ dx, dy });
+            }
+        }
+        std::sort(disk.begin(), disk.end(), [](const Off& a, const Off& b) {
+            return (a.dx * a.dx + a.dy * a.dy) < (b.dx * b.dx + b.dy * b.dy);
+        });
+    }
+
+    Gdiplus::StringFormat sf(Gdiplus::StringFormat::GenericTypographic());
+    sf.SetFormatFlags(sf.GetFormatFlags() | Gdiplus::StringFormatFlagsMeasureTrailingSpaces);
+    Gdiplus::SolidBrush whiteBrush(Gdiplus::Color(255, 255, 255, 255));
+
+    Gdiplus::Bitmap scratch(scratchW, finalGlyphH, PixelFormat32bppARGB);
+    Gdiplus::Graphics g(&scratch);
+    g.SetTextRenderingHint(pixelCrisp ? Gdiplus::TextRenderingHintSingleBitPerPixelGridFit
+                                      : Gdiplus::TextRenderingHintAntiAliasGridFit);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeNone);
+    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+
+    struct RawGlyph {
+        char ch = 0;
+        bool isSpace = false;
+        int w = 0;
+        int h = 0;
+        int pre = 0;
+        int post = 0;
+        int advPx = 0;
+        std::vector<uint8_t> rgba;
+    };
+    std::vector<RawGlyph> raws;
+    raws.reserve(95);
+
+    int maxDigitAdv = 0;
+    for (int code = 32; code <= 126; ++code) {
+        RawGlyph rg;
+        rg.ch = (char)code;
+        rg.h = finalGlyphH;
+        wchar_t wch[2] = { (wchar_t)code, 0 };
+
+        Gdiplus::RectF box;
+        g.MeasureString(wch, 1, &font, Gdiplus::PointF(0.0f, 0.0f), &sf, &box);
+        rg.advPx = std::max(1, (int)std::round(box.Width));
+
+        if (code == 32) {
+            rg.isSpace = true;
+            rg.advPx = std::max(2, (int)std::round(box.Width));
+            rg.post = rg.advPx;
+            raws.push_back(std::move(rg));
+            continue;
+        }
+
+        g.Clear(Gdiplus::Color(255, 0, 0, 0));
+        g.DrawString(wch, 1, &font, Gdiplus::PointF((float)pad, drawY), &sf, &whiteBrush);
+
+        Gdiplus::Rect rect(0, 0, scratchW, finalGlyphH);
+        Gdiplus::BitmapData bd{};
+        if (scratch.LockBits(&rect, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &bd) != Gdiplus::Ok) {
+            continue;
+        }
+
+        int minX = scratchW, maxX = -1;
+        int minY = finalGlyphH, maxY = -1;
+        std::vector<uint8_t> mask((size_t)scratchW * (size_t)finalGlyphH, 0);
+        std::vector<uint8_t> rowMax((size_t)finalGlyphH, 0);
+        const uint8_t* src = (const uint8_t*)bd.Scan0;
+        for (int y = 0; y < finalGlyphH; ++y) {
+            const uint8_t* row = src + y * bd.Stride;
+            uint8_t rMax = 0;
+            for (int x = 0; x < scratchW; ++x) {
+                uint8_t cov = row[x * 4 + 2]; // R channel on pure-white-over-black
+                mask[(size_t)y * scratchW + x] = cov;
+                if (cov > rMax) rMax = cov;
+                if (cov > 4) {
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+            rowMax[(size_t)y] = rMax;
+        }
+        scratch.UnlockBits(&bd);
+
+        if (maxX < minX || maxY < minY) {
+            rg.isSpace = true;
+            rg.post = rg.advPx;
+            raws.push_back(std::move(rg));
+            continue;
+        }
+
+        int cropX0 = std::max(0, minX - pad);
+        int cropX1 = std::min(scratchW - 1, maxX + pad);
+        int cropY0 = std::max(0, minY - pad);
+        int cropY1 = std::min(finalGlyphH - 1, maxY + pad);
+        int gw = cropX1 - cropX0 + 1;
+        rg.w = gw;
+        rg.rgba.assign((size_t)gw * (size_t)finalGlyphH * 4, 0);
+
+        for (int y = cropY0; y <= cropY1; ++y) {
+            for (int x = 0; x < gw; ++x) {
+                int sx = cropX0 + x;
+                uint8_t fillU8 = mask[(size_t)y * scratchW + sx];
+                size_t di = ((size_t)y * gw + x) * 4;
+                if (fillU8 == 255) {
+                    rg.rgba[di + 0] = 255;
+                    rg.rgba[di + 1] = 255;
+                    rg.rgba[di + 2] = 255;
+                    rg.rgba[di + 3] = 255;
+                    continue;
+                }
+                float fillA = (float)fillU8;
+
+                float shA = 0.0f;
+                if (shMul > 0.0f) {
+                    int ssx = sx - shDx;
+                    int ssy = y - shDy;
+                    if (ssx >= 0 && ssx < scratchW && ssy >= 0 && ssy < finalGlyphH) {
+                        shA = (float)mask[(size_t)ssy * scratchW + ssx] * shMul;
+                    }
+                }
+
+                float outA = 0.0f;
+                if (outlineR > 0) {
+                    uint8_t m = 0;
+                    for (const auto& o : disk) {
+                        int oy = y + o.dy;
+                        if (oy < 0 || oy >= finalGlyphH || rowMax[(size_t)oy] <= m) continue;
+                        int ox = sx + o.dx;
+                        if (ox >= 0 && ox < scratchW) {
+                            uint8_t v = mask[(size_t)oy * scratchW + ox];
+                            if (v > m) {
+                                m = v;
+                                if (m == 255) break;
+                            }
+                        }
+                    }
+                    outA = (float)m * (outlineMaxA / 255.0f);
+                }
+
+                if (shA <= 0.5f && outA <= 0.5f && fillA <= 0.5f) continue;
+
+                float r = 0, gc = 0, b = 0, a = 0;
+                auto blendOver = [&](float sr, float sg, float sb, float sa255) {
+                    float sa = sa255 / 255.0f;
+                    float oa = sa + a * (1.0f - sa);
+                    if (oa > 1e-5f) {
+                        r = (sr * sa + r * a * (1.0f - sa)) / oa;
+                        gc = (sg * sa + gc * a * (1.0f - sa)) / oa;
+                        b = (sb * sa + b * a * (1.0f - sa)) / oa;
+                    }
+                    a = oa;
+                };
+                if (shA > 0.5f)  blendOver(8.0f, 12.0f, 20.0f, shA);
+                if (outA > 0.5f) blendOver(10.0f, 14.0f, 24.0f, outA);
+                if (fillA > 0.5f) blendOver(255.0f, 255.0f, 255.0f, fillA);
+
+                if (a > 0.002f) {
+                    rg.rgba[di + 0] = (uint8_t)std::min(255.0f, std::max(0.0f, r));
+                    rg.rgba[di + 1] = (uint8_t)std::min(255.0f, std::max(0.0f, gc));
+                    rg.rgba[di + 2] = (uint8_t)std::min(255.0f, std::max(0.0f, b));
+                    rg.rgba[di + 3] = (uint8_t)std::min(255.0f, std::max(0.0f, a * 255.0f));
+                }
+            }
+        }
+
+        // Align glyph origin relative to pad
+        rg.pre = cropX0 - pad;
+        rg.post = rg.advPx - (rg.pre + gw);
+        if (code >= '0' && code <= '9') {
+            int inkW = maxX - minX + 1;
+            int candAdv = std::max(rg.advPx, inkW + 1);
+            if (candAdv > maxDigitAdv) maxDigitAdv = candAdv;
+        }
+        raws.push_back(std::move(rg));
+    }
+
+    // Enforce tabular fixed advance for digits '0'..'9' so speedrun timers never jitter
+    if (maxDigitAdv > 0) {
+        for (auto& rg : raws) {
+            if (rg.ch >= '0' && rg.ch <= '9' && !rg.isSpace) {
+                int shift = (maxDigitAdv - rg.advPx) / 2;
+                rg.pre += shift;
+                rg.post = maxDigitAdv - rg.pre - rg.w;
+                rg.advPx = maxDigitAdv;
+            }
+        }
+    }
+
+    // Pack into tight RGBA atlas with 2px transparent gutter
+    const int gutter = 2;
+    int atlasW = (targetPxH >= 36) ? 1024 : 512;
+    int cx = gutter, cy = gutter;
+    std::vector<int> pxX(raws.size(), 0), pxY(raws.size(), 0);
+    for (size_t i = 0; i < raws.size(); ++i) {
+        if (raws[i].isSpace || raws[i].w <= 0) continue;
+        if (cx + raws[i].w + gutter > atlasW) {
+            cx = gutter;
+            cy += finalGlyphH + gutter;
+        }
+        pxX[i] = cx;
+        pxY[i] = cy;
+        cx += raws[i].w + gutter;
+    }
+    int atlasH = 64;
+    int needH = cy + finalGlyphH + gutter;
+    while (atlasH < needH && atlasH < 2048) atlasH *= 2;
+    if (atlasH < needH) atlasH = needH;
+
+    outW = atlasW;
+    outH = atlasH;
+    outRgba.assign((size_t)atlasW * (size_t)atlasH * 4, 0);
+    outGlyphs.reserve(raws.size());
+
+    for (size_t i = 0; i < raws.size(); ++i) {
+        const auto& rg = raws[i];
+        FontBakedGlyph bg;
+        bg.cp = (uint32_t)(unsigned char)rg.ch;
+        bg.h = finalGlyphH;
+        bg.pre = rg.pre;
+        bg.post = rg.post;
+        if (!rg.isSpace && rg.w > 0) {
+            bg.x = pxX[i];
+            bg.y = pxY[i];
+            bg.w = rg.w;
+            for (int y = 0; y < finalGlyphH; ++y) {
+                std::memcpy(outRgba.data() + ((size_t)(bg.y + y) * atlasW + bg.x) * 4,
+                            rg.rgba.data() + (size_t)y * rg.w * 4,
+                            (size_t)rg.w * 4);
+            }
+        }
+        outGlyphs.push_back(bg);
+    }
+    return !outGlyphs.empty();
+}
+
+bool RasterizeSingleGlyph(const std::string& ttfPath, const std::string& systemFamily,
+                          uint32_t codepoint, int targetPxH, int effectMode, bool pixelCrisp,
+                          std::vector<uint8_t>& outRgba, FontBakedGlyph& outGlyph) {
+    outRgba.clear();
+    outGlyph = FontBakedGlyph{};
+    outGlyph.cp = codepoint;
+    if (!g_gdiplusToken) return false;
+
+    targetPxH = std::max(9, std::min(128, targetPxH));
+    effectMode = std::max(0, std::min(3, effectMode));
+
+    bool useRequested = false;
+    std::string chosenKey;
+    if (codepoint >= 128) {
+        if (!ttfPath.empty()) {
+            const char* latinOnly[5] = {
+                "Nunito-Bold.ttf", "Outfit-Bold.ttf", "Fredoka-SemiBold.ttf",
+                "JetBrainsMono-Bold.ttf", "Silkscreen-Regular.ttf"
+            };
+            bool knownLatin = false;
+            for (const char* lo : latinOnly) {
+                if (ttfPath.find(lo) != std::string::npos) { knownLatin = true; break; }
+            }
+            if (!knownLatin) {
+                Gdiplus::FontFamily privF;
+                bool isPriv = false;
+                Gdiplus::FontFamily* pF = CreatePrivateOrSystemFamily(ttfPath, systemFamily, privF, isPriv);
+                if (pF && CheckFontSupportsCjk(ttfPath, systemFamily, pF)) useRequested = true;
+                if (pF && !isPriv) delete pF;
+            }
+        } else if (!systemFamily.empty() && systemFamily != "Bahnschrift") {
+            if (systemFamily == "Microsoft YaHei UI" || systemFamily == "Microsoft YaHei" ||
+                systemFamily == "SimHei" || systemFamily == "SimSun") {
+                useRequested = true;
+            } else {
+                Gdiplus::FontFamily privF;
+                bool isPriv = false;
+                Gdiplus::FontFamily* pF = CreatePrivateOrSystemFamily("", systemFamily, privF, isPriv);
+                if (pF && CheckFontSupportsCjk("", systemFamily, pF)) useRequested = true;
+                if (pF && !isPriv) delete pF;
+            }
+        }
+    } else {
+        useRequested = true;
+    }
+
+    const std::string resolvedTtf = useRequested ? ttfPath : "";
+    const std::string resolvedSys = useRequested ? systemFamily : ResolveWindowsCjkFamily();
+    chosenKey = resolvedTtf.empty() ? ("sys:" + resolvedSys) : ("file:" + resolvedTtf);
+
+    if (g_cjkScratch.familyKey != chosenKey || g_cjkScratch.targetPxH != targetPxH ||
+        g_cjkScratch.effectMode != effectMode || g_cjkScratch.pixelCrisp != pixelCrisp ||
+        !g_cjkScratch.font || !g_cjkScratch.scratch || !g_cjkScratch.gfx) {
+        g_cjkScratch.Reset();
+        Gdiplus::FontFamily privF;
+        bool isPriv = false;
+        Gdiplus::FontFamily* pFamily = CreatePrivateOrSystemFamily(resolvedTtf, resolvedSys, privF, isPriv);
+        if (!pFamily || !pFamily->IsAvailable()) {
+            if (pFamily && !isPriv) delete pFamily;
+            return false;
+        }
+        int chosenStyle = Gdiplus::FontStyleRegular;
+        if (!resolvedTtf.empty()) {
+            if (pFamily->IsStyleAvailable(Gdiplus::FontStyleRegular)) chosenStyle = Gdiplus::FontStyleRegular;
+            else if (pFamily->IsStyleAvailable(Gdiplus::FontStyleBold)) chosenStyle = Gdiplus::FontStyleBold;
+        } else {
+            if (pFamily->IsStyleAvailable(Gdiplus::FontStyleBold)) chosenStyle = Gdiplus::FontStyleBold;
+            else if (pFamily->IsStyleAvailable(Gdiplus::FontStyleRegular)) chosenStyle = Gdiplus::FontStyleRegular;
+        }
+        const float emPx = std::max(6.0f, (float)targetPxH * (pixelCrisp ? 0.64f : 0.78f));
+        g_cjkScratch.font = std::make_unique<Gdiplus::Font>(pFamily, emPx, chosenStyle, Gdiplus::UnitPixel);
+        if (!isPriv) delete pFamily;
+        if (g_cjkScratch.font->GetLastStatus() != Gdiplus::Ok) {
+            g_cjkScratch.Reset();
+            return false;
+        }
+
+        int outlineR = 0, shDx = 0, shDy = 0;
+        float shMul = 0.0f, outlineMaxA = 0.0f;
+        if (effectMode == 1) {
+            shDx = std::max(1, targetPxH / 18);
+            shDy = std::max(1, targetPxH / 14);
+            shMul = 0.78f;
+        } else if (effectMode == 2) {
+            outlineR = std::max(1, targetPxH / 15);
+            outlineMaxA = 235.0f;
+        } else if (effectMode == 3) {
+            outlineR = std::max(2, targetPxH / 10);
+            outlineMaxA = 245.0f;
+            shDx = std::max(1, targetPxH / 18);
+            shDy = std::max(1, targetPxH / 14);
+            shMul = 0.62f;
+        }
+        const int pad = std::max(outlineR, std::max(shDx, shDy)) + 1;
+        const float lineH = g_cjkScratch.font->GetHeight(96.0f);
+        const int scratchW = std::max(28, targetPxH * 2 + pad * 2);
+        const int scratchH = std::max(targetPxH + 4, (int)std::ceil(lineH) + pad * 2 + 2);
+        const int finalGlyphH = std::max(targetPxH, scratchH);
+
+        g_cjkScratch.outlineR = outlineR;
+        g_cjkScratch.shDx = shDx;
+        g_cjkScratch.shDy = shDy;
+        g_cjkScratch.shMul = shMul;
+        g_cjkScratch.outlineMaxA = outlineMaxA;
+        g_cjkScratch.pad = pad;
+        g_cjkScratch.scratchW = scratchW;
+        g_cjkScratch.finalGlyphH = finalGlyphH;
+        g_cjkScratch.drawY = std::max((float)pad, std::floor(((float)finalGlyphH - lineH) * 0.5f));
+        g_cjkScratch.familyKey = chosenKey;
+        g_cjkScratch.targetPxH = targetPxH;
+        g_cjkScratch.effectMode = effectMode;
+        g_cjkScratch.pixelCrisp = pixelCrisp;
+
+        if (outlineR > 0) {
+            for (int dy = -outlineR; dy <= outlineR; ++dy) {
+                for (int dx = -outlineR; dx <= outlineR; ++dx) {
+                    if (dx * dx + dy * dy <= outlineR * outlineR) g_cjkScratch.disk.push_back({ dx, dy });
+                }
+            }
+            std::sort(g_cjkScratch.disk.begin(), g_cjkScratch.disk.end(), [](const auto& a, const auto& b) {
+                return (a.first * a.first + a.second * a.second) < (b.first * b.first + b.second * b.second);
+            });
+        }
+
+        g_cjkScratch.scratch = std::make_unique<Gdiplus::Bitmap>(scratchW, finalGlyphH, PixelFormat32bppARGB);
+        g_cjkScratch.gfx = std::make_unique<Gdiplus::Graphics>(g_cjkScratch.scratch.get());
+        g_cjkScratch.gfx->SetTextRenderingHint(pixelCrisp ? Gdiplus::TextRenderingHintSingleBitPerPixelGridFit
+                                                          : Gdiplus::TextRenderingHintAntiAliasGridFit);
+        g_cjkScratch.gfx->SetSmoothingMode(Gdiplus::SmoothingModeNone);
+        g_cjkScratch.gfx->SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+        g_cjkScratch.sf = std::make_unique<Gdiplus::StringFormat>(Gdiplus::StringFormat::GenericTypographic());
+        g_cjkScratch.sf->SetFormatFlags(g_cjkScratch.sf->GetFormatFlags() | Gdiplus::StringFormatFlagsMeasureTrailingSpaces);
+        g_cjkScratch.brush = std::make_unique<Gdiplus::SolidBrush>(Gdiplus::Color(255, 255, 255, 255));
+    }
+
+    wchar_t wch[3]{};
+    int wlen = 0;
+    if (codepoint <= 0xFFFFu) {
+        wch[0] = (wchar_t)codepoint;
+        wlen = 1;
+    } else if (codepoint <= 0x10FFFFu) {
+        uint32_t v = codepoint - 0x10000u;
+        wch[0] = (wchar_t)(0xD800u + (v >> 10));
+        wch[1] = (wchar_t)(0xDC00u + (v & 0x3FFu));
+        wlen = 2;
+    } else {
+        return false;
+    }
+
+    const int scratchW = g_cjkScratch.scratchW;
+    const int finalGlyphH = g_cjkScratch.finalGlyphH;
+    const int pad = g_cjkScratch.pad;
+    Gdiplus::RectF box;
+    g_cjkScratch.gfx->MeasureString(wch, wlen, g_cjkScratch.font.get(), Gdiplus::PointF(0.0f, 0.0f), g_cjkScratch.sf.get(), &box);
+    int advPx = std::max(2, (int)std::round(box.Width));
+    if (codepoint == 0x3000u || codepoint == 32u) {
+        outGlyph.h = finalGlyphH;
+        outGlyph.post = advPx;
+        return true;
+    }
+
+    g_cjkScratch.gfx->Clear(Gdiplus::Color(255, 0, 0, 0));
+    g_cjkScratch.gfx->DrawString(wch, wlen, g_cjkScratch.font.get(), Gdiplus::PointF((float)pad, g_cjkScratch.drawY),
+                                 g_cjkScratch.sf.get(), g_cjkScratch.brush.get());
+
+    Gdiplus::Rect rect(0, 0, scratchW, finalGlyphH);
+    Gdiplus::BitmapData bd{};
+    if (g_cjkScratch.scratch->LockBits(&rect, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &bd) != Gdiplus::Ok) {
+        return false;
+    }
+    int minX = scratchW, maxX = -1, minY = finalGlyphH, maxY = -1;
+    std::vector<uint8_t> mask((size_t)scratchW * (size_t)finalGlyphH, 0);
+    std::vector<uint8_t> rowMax((size_t)finalGlyphH, 0);
+    const uint8_t* src = (const uint8_t*)bd.Scan0;
+    for (int y = 0; y < finalGlyphH; ++y) {
+        const uint8_t* row = src + y * bd.Stride;
+        uint8_t rMax = 0;
+        for (int x = 0; x < scratchW; ++x) {
+            uint8_t cov = row[x * 4 + 2];
+            mask[(size_t)y * scratchW + x] = cov;
+            if (cov > rMax) rMax = cov;
+            if (cov > 4) {
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+            }
+        }
+        rowMax[(size_t)y] = rMax;
+    }
+    g_cjkScratch.scratch->UnlockBits(&bd);
+
+    if (maxX < minX || maxY < minY) {
+        outGlyph.h = finalGlyphH;
+        outGlyph.post = advPx;
+        return true;
+    }
+
+    int cropX0 = std::max(0, minX - pad);
+    int cropX1 = std::min(scratchW - 1, maxX + pad);
+    int cropY0 = std::max(0, minY - pad);
+    int cropY1 = std::min(finalGlyphH - 1, maxY + pad);
+    int gw = cropX1 - cropX0 + 1;
+    outRgba.assign((size_t)gw * (size_t)finalGlyphH * 4, 0);
+
+    const int outlineR = g_cjkScratch.outlineR;
+    const int shDx = g_cjkScratch.shDx;
+    const int shDy = g_cjkScratch.shDy;
+    const float shMul = g_cjkScratch.shMul;
+    const float outlineMaxA = g_cjkScratch.outlineMaxA;
+
+    for (int y = cropY0; y <= cropY1; ++y) {
+        for (int x = 0; x < gw; ++x) {
+            int sx = cropX0 + x;
+            uint8_t fillU8 = mask[(size_t)y * scratchW + sx];
+            size_t di = ((size_t)y * gw + x) * 4;
+            if (fillU8 == 255) {
+                outRgba[di + 0] = 255;
+                outRgba[di + 1] = 255;
+                outRgba[di + 2] = 255;
+                outRgba[di + 3] = 255;
+                continue;
+            }
+            float fillA = (float)fillU8;
+            float shA = 0.0f;
+            if (shMul > 0.0f) {
+                int ssx = sx - shDx;
+                int ssy = y - shDy;
+                if (ssx >= 0 && ssx < scratchW && ssy >= 0 && ssy < finalGlyphH) {
+                    shA = (float)mask[(size_t)ssy * scratchW + ssx] * shMul;
+                }
+            }
+            float outA = 0.0f;
+            if (outlineR > 0) {
+                uint8_t m = 0;
+                for (const auto& o : g_cjkScratch.disk) {
+                    int oy = y + o.second;
+                    if (oy < 0 || oy >= finalGlyphH || rowMax[(size_t)oy] <= m) continue;
+                    int ox = sx + o.first;
+                    if (ox >= 0 && ox < scratchW) {
+                        uint8_t v = mask[(size_t)oy * scratchW + ox];
+                        if (v > m) {
+                            m = v;
+                            if (m == 255) break;
+                        }
+                    }
+                }
+                outA = (float)m * (outlineMaxA / 255.0f);
+            }
+            if (shA <= 0.5f && outA <= 0.5f && fillA <= 0.5f) continue;
+
+            float r = 0, gc = 0, b = 0, a = 0;
+            auto blendOver = [&](float sr, float sg, float sb, float sa255) {
+                float sa = sa255 / 255.0f;
+                float oa = sa + a * (1.0f - sa);
+                if (oa > 1e-5f) {
+                    r = (sr * sa + r * a * (1.0f - sa)) / oa;
+                    gc = (sg * sa + gc * a * (1.0f - sa)) / oa;
+                    b = (sb * sa + b * a * (1.0f - sa)) / oa;
+                }
+                a = oa;
+            };
+            if (shA > 0.5f)  blendOver(8.0f, 12.0f, 20.0f, shA);
+            if (outA > 0.5f) blendOver(10.0f, 14.0f, 24.0f, outA);
+            if (fillA > 0.5f) blendOver(255.0f, 255.0f, 255.0f, fillA);
+            if (a > 0.002f) {
+                outRgba[di + 0] = (uint8_t)std::min(255.0f, std::max(0.0f, r));
+                outRgba[di + 1] = (uint8_t)std::min(255.0f, std::max(0.0f, gc));
+                outRgba[di + 2] = (uint8_t)std::min(255.0f, std::max(0.0f, b));
+                outRgba[di + 3] = (uint8_t)std::min(255.0f, std::max(0.0f, a * 255.0f));
+            }
+        }
+    }
+
+    outGlyph.w = gw;
+    outGlyph.h = finalGlyphH;
+    outGlyph.pre = cropX0 - pad;
+    outGlyph.post = advPx - (outGlyph.pre + gw);
+    return true;
+}
+
 void FreeTexture(Texture& tex) {
     if (tex.id) {
         FlushBatchInternal();
@@ -888,6 +1840,14 @@ void DrawQuad(float x, float y, float w, float h, const Color4& col) {
     PushQuadToBatch(false, 0,
                     x, y, x + w, y, x + w, y + h, x, y + h,
                     0.0f, 0.0f, 0.0f, 0.0f, col);
+}
+
+void DrawGradientQuad(float x, float y, float w, float h, const Color4& topCol, const Color4& botCol) {
+    PushGradientQuadToBatch(x, y, w, h, topCol, topCol, botCol, botCol);
+}
+
+void DrawGradientQuadH(float x, float y, float w, float h, const Color4& leftCol, const Color4& rightCol) {
+    PushGradientQuadToBatch(x, y, w, h, leftCol, rightCol, rightCol, leftCol);
 }
 
 void DrawRotatedQuad(float cx, float cy, float w, float h, float angleDeg, const Color4& col) {
@@ -1109,6 +2069,10 @@ std::string GetCustomLevelsDir() {
     return GetUserDataDir() + "/levels";
 }
 
+std::string GetCustomFontsDir() {
+    return GetUserDataDir() + "/fonts";
+}
+
 bool EnsureDirectoryTree(const std::string& dirPath) {
     if (dirPath.empty()) return false;
     std::string norm = dirPath;
@@ -1172,9 +2136,11 @@ bool MigrateLegacyUserDataFrom(const std::string& legacyRoot, const std::string&
     std::string savesDir = targetUserDataDir + "/saves";
     std::string ghostsDir = targetUserDataDir + "/ghosts";
     std::string levelsDir = targetUserDataDir + "/levels";
+    std::string fontsDir = targetUserDataDir + "/fonts";
     EnsureDirectoryTree(savesDir);
     EnsureDirectoryTree(ghostsDir);
     EnsureDirectoryTree(levelsDir);
+    EnsureDirectoryTree(fontsDir);
 
     bool any = false;
     std::string oldSave = legacyRoot + "/minidash_save.cfg";
@@ -1201,6 +2167,7 @@ void InitUserDataStorage() {
     EnsureDirectoryTree(GetSavesDir());
     EnsureDirectoryTree(GetGhostsDir());
     EnsureDirectoryTree(GetCustomLevelsDir());
+    EnsureDirectoryTree(GetCustomFontsDir());
 
     std::string exeDir = GetExeDir();
     MigrateLegacyUserDataFrom(exeDir, ud);

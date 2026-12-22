@@ -14,6 +14,7 @@ struct SoundBuffer {
 
 class AudioSystem {
 public:
+    ~AudioSystem() { Shutdown(); }
     bool Init(const std::string& assetsRoot);
     void Shutdown();
 

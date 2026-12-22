@@ -68,7 +68,38 @@ inline const char* GetBackgroundFilename(int bgId) {
     case 37: return "images/background_w3_960x640_11.jpg";
     case 38: return "images/background_w3_960x640_12.jpg";
     case 39: return "images/background_w3_960x640_13.jpg";
+    // Newly excavated original Mini Dash 960x640 map/hardcore/mini-game/UI backgrounds (17)
+    case 40: return "images/2x_map_back_world1_casual.jpg";
+    case 41: return "images/2x_map_back_world1_hardcore.jpg";
+    case 42: return "images/2x_map_back_world2_casual.jpg";
+    case 43: return "images/2x_map_back_world2_hardcore.jpg";
+    case 44: return "images/2x_map_back_world3_casual.jpg";
+    case 45: return "images/2x_map_back_world3_hardcore.jpg";
+    case 46: return "images/2x_map_back_world_bonus1.jpg";
+    case 47: return "images/2x_map_back_world_bonus2.jpg";
+    case 48: return "images/2x_map_back_world_bonus3.jpg";
+    case 49: return "images/2x_map_back_world_bonus4.jpg";
     case 50: return "images/background_w2_960x640_03.jpg";
+    case 51: return "images/2x_map_back_world_bonus5.jpg";
+    case 52: return "images/2x_map_back_world_bonus6.png";
+    case 53: return "images/2x_hidgame_background.png";
+    case 54: return "images/2x_hidgame_background_gradient.png";
+    case 55: return "images/2x_global_map_background.jpg";
+    case 56: return "images/2x_shop_background.jpg";
+    case 57: return "images/2x_achsecrets_background.png";
+    // Curated open-license 960x640 2D platformer web backgrounds (12, CC0 / OGA-BY 3.0)
+    case 100: return "backgrounds/bg_web_meadow.jpg";
+    case 101: return "backgrounds/bg_web_desert.jpg";
+    case 102: return "backgrounds/bg_web_shroom.jpg";
+    case 103: return "backgrounds/bg_web_clouds.jpg";
+    case 104: return "backgrounds/bg_web_sunrise.jpg";
+    case 105: return "backgrounds/bg_web_milkyway.jpg";
+    case 106: return "backgrounds/bg_web_nebula.jpg";
+    case 107: return "backgrounds/bg_web_deepspace.jpg";
+    case 108: return "backgrounds/bg_web_candy.jpg";
+    case 109: return "backgrounds/bg_web_fantasy.jpg";
+    case 110: return "backgrounds/bg_web_mystic.jpg";
+    case 111: return "backgrounds/bg_web_beach.jpg";
     default: return "images/background_w2_960x640_03.jpg";
     }
 }

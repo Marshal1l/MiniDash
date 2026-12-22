@@ -4,8 +4,52 @@
 #include "engine/HgeFont.h"
 #include "engine/AudioSystem.h"
 #include "game/GameRect.h"
+#include <algorithm>
+#include <cmath>
 #include <string>
 #include <vector>
+
+struct WorldTuning {
+    float gameSpeed = 1.0f;       // 0.25 .. 2.00 (default 1.00)
+    int   airJumps = 1;           // 0, 1 (default), 2, 3, 5, 99 (INF)
+    float runSpeedMul = 1.0f;     // 0.50 .. 2.00 (default 1.00)
+    float jumpPowerMul = 1.0f;    // 0.60 .. 1.80 (default 1.00)
+    float gravityMul = 1.0f;      // 0.25 .. 2.00 (default 1.00)
+    bool  invincible = false;     // Hazard/crush immunity + pitfall rescue bounce
+    bool  noCooldown = false;     // Instant hero special cooldown = 0
+    int   sizeOverride = 0;       // 0=AUTO, 1=MINI, 2=NORMAL, 3=GIANT
+    bool  mirrorControls = false; // Swap Left <-> Right
+    bool  infPowerups = false;    // Free [E] Shield & [F] Slow-Mo
+    float cameraZoom = 0.70f;     // 0.40 .. 1.25 (default 0.70)
+    bool  showTelemetry = false;  // Live POS/VEL/JMP/STATE HUD readout
+
+    void ResetDefaults() { *this = WorldTuning{}; }
+    bool HasGameplayModifiers() const {
+        return std::fabs(gameSpeed - 1.0f) > 0.001f ||
+               airJumps != 1 ||
+               std::fabs(runSpeedMul - 1.0f) > 0.001f ||
+               std::fabs(jumpPowerMul - 1.0f) > 0.001f ||
+               std::fabs(gravityMul - 1.0f) > 0.001f ||
+               invincible || noCooldown || sizeOverride != 0 ||
+               mirrorControls || infPowerups;
+    }
+    int CountModified() const {
+        int c = 0;
+        if (std::fabs(gameSpeed - 1.0f) > 0.001f) c++;
+        if (airJumps != 1) c++;
+        if (std::fabs(runSpeedMul - 1.0f) > 0.001f) c++;
+        if (std::fabs(jumpPowerMul - 1.0f) > 0.001f) c++;
+        if (std::fabs(gravityMul - 1.0f) > 0.001f) c++;
+        if (invincible) c++;
+        if (noCooldown) c++;
+        if (sizeOverride != 0) c++;
+        if (mirrorControls) c++;
+        if (infPowerups) c++;
+        if (std::fabs(cameraZoom - 0.70f) > 0.001f) c++;
+        if (showTelemetry) c++;
+        return c;
+    }
+};
 
 struct Particle {
     float x = 0, y = 0, vx = 0, vy = 0;
@@ -65,7 +109,7 @@ struct GhostFrame {
     uint8_t charId = 0;
     uint8_t animId = 0;
     uint8_t animFrame = 0;
-    uint8_t flags = 0; // bit0=facingRight, bit1=isMini, bit2=onCeiling, bit3=onWall, bit4=inAir
+    uint8_t flags = 0; // bit0=facingRight, bit1=isMini, bit2=onCeiling, bit3=onWall, bit4=inAir, bit5=inCannon, bit6=isGiant
 };
 
 struct Afterimage {
@@ -158,17 +202,22 @@ public:
     bool IsHeroOnCeiling() const { return m_hero.onCeiling; }
     bool IsHeroOnWall() const { return m_hero.onWallJumpSubsteps > 0 && !m_hero.onGround && !m_hero.onCeiling; }
     void DebugSetHeroMini(bool mini) { SetHeroMini(mini); }
+    void DebugSetHeroSize(int sizeState) { SetHeroSize(sizeState); }
     void DebugTriggerBalloonBounce();
     void DebugTeleportHero(float cx, float cy);
+    void DebugTriggerHitstop(float sec) { m_hitstopTimer = sec; }
     bool IsHeroInCannonFlight() const { return m_hero.cannonFlightRectIdx >= 0; }
     bool CanQuickSwitchHero() const {
         return !m_isMiniGame && !m_levelComplete && !m_hero.dead &&
-               m_hero.inCannonRectIdx < 0 && m_hero.cannonFlightRectIdx < 0 && !m_hero.teleporting;
+               m_hero.inCannonRectIdx < 0 && m_hero.cannonFlightRectIdx < 0 &&
+               m_hero.inUfoRectIdx < 0 && m_hero.inBubbleRectIdx < 0 && !m_hero.teleporting;
     }
     bool IsHeroDead() const { return m_hero.dead; }
     bool IsHeroInWater() const { return m_hero.inWater; }
     bool IsHeroInSand() const { return m_hero.inSand; }
-    bool IsHeroMini() const { return m_hero.isMini; }
+    bool IsHeroMini() const { return m_hero.sizeState < 0; }
+    bool IsHeroGiant() const { return m_hero.sizeState > 0; }
+    int GetHeroSizeState() const { return m_hero.sizeState; }
     bool IsMiniGame() const { return m_isMiniGame; }
     bool IsCustomLevel() const { return m_isCustomLevel; }
     bool IsSwitchActivated() const { return m_switchActivated; }
@@ -190,6 +239,18 @@ public:
 
     void SetJuiceEnabled(bool enabled) { m_juiceEnabled = enabled; }
     bool IsJuiceEnabled() const { return m_juiceEnabled; }
+    struct FontPresetOption {
+        std::string id;
+        std::string label;
+        std::string ttfPath;
+        std::string systemFamily;
+        bool pixelCrisp = false;
+        bool isClassic = false;
+    };
+    void RefreshFontPresets();
+    const std::vector<FontPresetOption>& GetFontPresets() const { return m_fontPresets; }
+    void ApplyFontConfig(const std::string& presetId, float userScale, int effectMode);
+    bool ImportCustomFontFile(const std::string& srcPath, std::string& outPresetId);
     void SetHitstopEnabled(bool enabled) { m_hitstopEnabled = enabled; }
     size_t GetAfterimageCount() const { return m_afterimages.size(); }
     size_t GetDeathMarkerCount() const { return m_deathMarkers.size(); }
@@ -198,6 +259,14 @@ public:
     void ClearCheckpoint();
     bool HasCheckpoint() const { return m_cpActive; }
     bool UsedPracticeCheckpoint() const { return m_usedPracticeCheckpoint; }
+
+    // Real-Time Debug & Gameplay Tuning Control Panel
+    const WorldTuning& GetTuning() const { return m_tuning; }
+    void SetTuning(const WorldTuning& t);
+    void ResetTuning();
+    bool UsedTuningModifiers() const { return m_usedTuningModifiers; }
+    int GetMaxAirJumps() const { return (m_tuning.airJumps >= 99) ? 99 : std::max(0, m_tuning.airJumps); }
+    float GetEffectiveZoom() const { return std::max(0.40f, std::min(1.25f, m_tuning.cameraZoom)); }
 
     const HgeFont& GetFont() const { return m_font; }
     SpriteAtlasManager& GetAtlases() { return m_atlases; }
@@ -218,7 +287,9 @@ private:
     void UpdateHeroAnimation(float dt);
     void UpdateWeather(float dt);
     void KillHero(const char* sfxName = "death1", int deathKind = 1);
-    void SetHeroMini(bool mini);
+    void SetHeroMini(bool mini, bool silent = false);
+    void SetHeroSize(int sizeState, bool silent = false);
+    void GetHeroDimsForSize(int sizeState, float& outW, float& outH) const;
     void SpawnBurst(float x, float y, int count, bool isBlood);
     void SpawnAnimatedFx(float x, float y, const char* prefix, int count, float fps, float scale = 0.5f, float life = 0.35f, bool additive = false);
     void SpawnBrickDebris(const GameRect& r);
@@ -239,6 +310,7 @@ private:
     HgeFont m_font;
     AudioSystem m_audio;
     Texture m_bgTex{};
+    int m_bgId = 10;
     Color4 m_bgTint{ 1.0f, 1.0f, 1.0f, 1.0f };
     float m_portalCooldown = 0.0f;
     float m_physAccum = 0.0f;
@@ -334,6 +406,7 @@ private:
 
     // Definitive Edition: Dynamic Game Feel & Juice (visual-only squash/stretch, afterimages, hitstop, death markers)
     bool m_juiceEnabled = true;
+    std::vector<FontPresetOption> m_fontPresets;
     bool m_hitstopEnabled = true;
     float m_hitstopTimer = 0.0f;
     float m_squashX = 1.0f;
@@ -364,9 +437,15 @@ private:
     bool m_usedPracticeCheckpoint = false;
     float m_cpX = 0.0f;
     float m_cpY = 0.0f;
-    bool m_cpMini = false;
+    int m_cpSizeState = 0;
     float m_cpGravDir = 1.0f;
     bool m_cpSwitchActivated = false;
     float m_cpPhysTime = 0.0f;
     std::vector<RectCpState> m_cpRectStates;
+
+    int m_overlapSizePortalIdx = -1;
+    float m_sizePortalCooldown = 0.0f;
+
+    WorldTuning m_tuning;
+    bool m_usedTuningModifiers = false;
 };

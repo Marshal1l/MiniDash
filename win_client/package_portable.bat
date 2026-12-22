@@ -14,6 +14,7 @@ if exist "%DIST%\userdata" rmdir /S /Q "%DIST%\userdata"
 mkdir "%DIST%\userdata\saves"
 mkdir "%DIST%\userdata\ghosts"
 mkdir "%DIST%\userdata\levels"
+mkdir "%DIST%\userdata\fonts"
 
 copy /Y "build\MiniDash.exe" "%DIST%\MiniDash.exe" >nul
 if errorlevel 1 exit /b 1
@@ -21,6 +22,20 @@ if errorlevel 1 exit /b 1
 robocopy "..\extracted\assets\game" "%DIST%\assets\game" /MIR /NFL /NDL /NJH /NJS /NP >nul
 if %ERRORLEVEL% GEQ 8 (
   echo Asset mirror failed with exit code %ERRORLEVEL%
+  exit /b 1
+)
+
+if not exist "%DIST%\assets\game\fonts" mkdir "%DIST%\assets\game\fonts"
+robocopy "assets\fonts" "%DIST%\assets\game\fonts" /MIR /NFL /NDL /NJH /NJS /NP >nul
+if %ERRORLEVEL% GEQ 8 (
+  echo Font mirror failed with exit code %ERRORLEVEL%
+  exit /b 1
+)
+
+if not exist "%DIST%\assets\game\backgrounds" mkdir "%DIST%\assets\game\backgrounds"
+robocopy "assets\backgrounds" "%DIST%\assets\game\backgrounds" /MIR /NFL /NDL /NJH /NJS /NP >nul
+if %ERRORLEVEL% GEQ 8 (
+  echo Background mirror failed with exit code %ERRORLEVEL%
   exit /b 1
 )
 

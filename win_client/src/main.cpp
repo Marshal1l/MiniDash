@@ -1,8 +1,15 @@
 #include "platform/win_platform.h"
+#include "engine/Loc.h"
+#include "engine/TypeMap.h"
 #include "game/GameApp.h"
 #include <windows.h>
 #include <cstdio>
 #include <cstring>
+
+extern "C" {
+    __declspec(dllexport) unsigned long NvOptimusEnablement = 0x00000001;
+    __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
 
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
     bool selfTest = (lpCmdLine && std::strstr(lpCmdLine, "--self-test") != nullptr);
@@ -10,6 +17,9 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
     bool testPlay = (lpCmdLine && std::strstr(lpCmdLine, "--test-play") != nullptr);
     bool testP0P1 = (lpCmdLine && std::strstr(lpCmdLine, "--test-p0-p1") != nullptr);
     bool wideMode = (lpCmdLine && std::strstr(lpCmdLine, "--wide") != nullptr);
+    bool zhMode = (lpCmdLine && std::strstr(lpCmdLine, "--zh") != nullptr);
+    bool enMode = (lpCmdLine && std::strstr(lpCmdLine, "--en") != nullptr);
+    char fontOverride[64]{};
     int shotLevel = -1;
     char shotPath[260]{};
     char screenName[64]{};
@@ -23,6 +33,10 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
         if (ps) {
             std::sscanf(ps, "--screenshot-screen %63s %255s", screenName, screenShotPath);
         }
+        const char* pf = std::strstr(lpCmdLine, "--font ");
+        if (pf) {
+            std::sscanf(pf, "--font %63s", fontOverride);
+        }
     }
 
     bool headlessTest = selfTest || testAll || testPlay || testP0P1 || (shotLevel >= 0) || (screenName[0] != 0);
@@ -35,6 +49,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
     }
     if (headlessTest) {
         WinPlatform::SetVSync(false);
+        WinPlatform::SetFrameCapEnabled(false);
+        WinPlatform::SetFontBakeBudgetEnabled(false);
     }
 
     GameApp app;
@@ -44,6 +60,15 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
     }
     if (wideMode) {
         WinPlatform::SetWidescreen(true, false);
+    }
+    if (zhMode) {
+        Loc::SetLang(GameLang::Chinese);
+    } else if (enMode) {
+        Loc::SetLang(GameLang::English);
+    }
+    if (fontOverride[0]) {
+        app.GetSave().fontPreset = fontOverride;
+        app.GetWorld().ApplyFontConfig(app.GetSave().fontPreset, app.GetSave().fontScale, app.GetSave().fontEffect);
     }
 
     if (testP0P1) {
@@ -937,11 +962,522 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
             pathsOk = suffixOk && mig1 && copiedOk && noOverwrite;
         }
 
-        bool audit6Ok = metaOk && legacyGoldOk && editorOk && edLibOk && pathsOk && cpMechOk && ghostCannonOk && rushRuleOk;
+        bool fontOk = false;
+        {
+            w.RefreshFontPresets();
+            w.ApplyFontConfig("nunito", 1.0f, 1);
+            bool modOn = w.GetFont().IsTrueType() &&
+                         (std::fabs(w.GetFont().GetStringWidth("1", 0.25f) - w.GetFont().GetStringWidth("8", 0.25f)) < 0.25f);
+            float w100 = w.GetFont().GetStringWidth("PLAY", 0.25f);
+            w.ApplyFontConfig("nunito", 1.15f, 1);
+            float w115 = w.GetFont().GetStringWidth("PLAY", 0.25f);
+            bool scaleOk = (w115 > w100 + 0.5f);
+
+            bool presetsOk = true;
+            const char* presetIds[] = { "outfit", "bahnschrift", "yahei", "wenkai", "fredoka", "mono", "pixel", "classic" };
+            for (const char* pid : presetIds) {
+                w.ApplyFontConfig(pid, 1.0f, 2);
+                if (w.GetFont().GetStringWidth("TEST", 0.25f) <= 1.0f) presetsOk = false;
+            }
+            bool effOk = true;
+            for (int em = 0; em <= 3; ++em) {
+                w.ApplyFontConfig("nunito", 1.0f, em);
+                if (!w.GetFont().IsTrueType() || w.GetFont().GetEffectMode() != em) effOk = false;
+            }
+            SaveSystem svF;
+            svF.Load("test_font_save_tmp.cfg");
+            svF.fontPreset = "mono";
+            svF.fontScale = 1.15f;
+            svF.fontEffect = 2;
+            svF.Save();
+            SaveSystem svF2;
+            bool svFOk = svF2.Load("test_font_save_tmp.cfg") &&
+                         svF2.fontPreset == "mono" &&
+                         (std::fabs(svF2.fontScale - 1.15f) < 0.01f) &&
+                         (svF2.fontEffect == 2);
+            std::remove("test_font_save_tmp.cfg");
+            w.ApplyFontConfig("nunito", 1.0f, 1);
+            fontOk = modOn && scaleOk && presetsOk && effOk && svFOk;
+        }
+
+        bool edBatchOk = false;
+        {
+            LevelEditor& ed = app.GetEditor();
+            ed.Init(w.GetAtlases(), assetsRoot);
+            ed.InitStarterLevel(w.GetAtlases());
+            size_t origN = ed.GetLevelData().rects.size();
+            ed.SelectBoxWorld(4910.0f, 4990.0f, 5130.0f, 5070.0f, false);
+            size_t selN = ed.GetSelectedCount();
+            ed.CloneSelected(w.GetAtlases());
+            bool clonedOk = (ed.GetLevelData().rects.size() == origN + selN) && (ed.GetSelectedCount() == selN);
+            ed.FlipSelected(w.GetAtlases());
+            ed.DeleteSelected(w.GetAtlases());
+            bool delOk = (ed.GetLevelData().rects.size() == origN) && (ed.GetSelectedCount() == 0);
+            ed.UndoPublic(w.GetAtlases());
+            bool undoDelOk = (ed.GetLevelData().rects.size() == origN + selN);
+            ed.ClearCanvas(w.GetAtlases());
+            bool clrOk = ed.GetLevelData().rects.empty();
+            ed.UndoPublic(w.GetAtlases());
+            bool undoClrOk = (ed.GetLevelData().rects.size() == origN + selN);
+            edBatchOk = (selN >= 5) && clonedOk && delOk && undoDelOk && clrOk && undoClrOk;
+        }
+
+        bool audit6Ok = metaOk && legacyGoldOk && editorOk && edLibOk && pathsOk && fontOk && edBatchOk && cpMechOk && ghostCannonOk && rushRuleOk;
         if (!audit6Ok) allOk = false;
 
+        // 17. Round 5 (UI / Editor / Font / Hitstop audit) regression tests
+        bool playtestCleanOk = false;
+        {
+            app.SetScreen(AppScreen::LevelEditor);
+            app.StartLevel(1);
+            bool c1 = !app.IsEditorPlaytest();
+            app.SetScreen(AppScreen::MainMenu);
+            playtestCleanOk = c1 && !app.IsEditorPlaytest();
+        }
+
+        bool fontSelfImpOk = false;
+        {
+            std::string customDir = WinPlatform::GetCustomFontsDir();
+            WinPlatform::EnsureDirectoryTree(customDir);
+            std::string srcFont = assetsRoot + "/fonts/Nunito-Bold.ttf";
+            std::string selfPath = customDir + "/_test_self_imp_tmp.ttf";
+            if (CopyFileA(srcFont.c_str(), selfPath.c_str(), FALSE)) {
+                std::string outId;
+                bool impOk = w.ImportCustomFontFile(selfPath, outId);
+                DeleteFileA(selfPath.c_str());
+                w.RefreshFontPresets();
+                fontSelfImpOk = impOk && (outId == "custom:_test_self_imp_tmp.ttf");
+            }
+        }
+
+        bool edUndoThemeOk = false;
+        {
+            LevelEditor& ed = app.GetEditor();
+            ed.Init(w.GetAtlases(), assetsRoot);
+            ed.InitStarterLevel(w.GetAtlases());
+            int startTheme = ed.GetThemeIndex();
+            int startWorldLvl = ed.GetThemeWorldLevel();
+            ed.SelectAll();
+            ed.FlipSelected(w.GetAtlases()); // pushes undo with theme 0
+            ed.SelectTheme(2, w.GetAtlases());
+            bool changedTheme = (ed.GetThemeIndex() == 2);
+            ed.UndoPublic(w.GetAtlases());
+            bool restoredTheme = (ed.GetThemeIndex() == startTheme && ed.GetThemeWorldLevel() == startWorldLvl);
+
+            // Single-turret flip mirrors aimAngle
+            LevelFileData gunData;
+            gunData.valid = true;
+            std::memset(gunData.footer, 0, sizeof(gunData.footer));
+            RawGameRectData g{};
+            g.magic = 2096; g.typeId = 183; g.uid = 500;
+            g.x1 = 5000.0f; g.y1 = 5000.0f; g.x2 = 5060.0f; g.y2 = 5060.0f;
+            g.isPassable = 1; g.scale = 1.0f; g.aimAngle = 0.0f;
+            g.colorR = g.colorG = g.colorB = g.colorA = 255;
+            gunData.rects.push_back(g);
+            const char* tmpGun = "test_gun_flip_tmp.mdlvl";
+            bool gunSaved = LevelLoader::SaveLevelToPath(tmpGun, gunData);
+            bool gunLoaded = gunSaved && ed.LoadFromFile(tmpGun, w.GetAtlases());
+            std::remove(tmpGun);
+            ed.SelectAll();
+            ed.FlipSelected(w.GetAtlases());
+            float flippedAim = ed.GetLevelData().rects.empty() ? 0.0f : ed.GetLevelData().rects[0].aimAngle;
+            bool gunFlipOk = gunLoaded && (std::fabs(std::fabs(flippedAim) - 3.1415926f) < 0.02f);
+            ed.InitStarterLevel(w.GetAtlases());
+            edUndoThemeOk = changedTheme && restoredTheme && gunFlipOk;
+        }
+
+        bool edScrollOk = false;
+        {
+            const char* tmpScrollLib = "test_scroll_lib_tmp";
+            auto clearDir = [](const char* dir) {
+                std::string pat = std::string(dir) + "\\*";
+                WIN32_FIND_DATAA fd{};
+                HANDLE h = FindFirstFileA(pat.c_str(), &fd);
+                if (h != INVALID_HANDLE_VALUE) {
+                    do {
+                        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+                            DeleteFileA((std::string(dir) + "/" + fd.cFileName).c_str());
+                        }
+                    } while (FindNextFileA(h, &fd));
+                    FindClose(h);
+                }
+                RemoveDirectoryA(dir);
+            };
+            clearDir(tmpScrollLib);
+            LevelEditor& ed = app.GetEditor();
+            ed.Init(w.GetAtlases(), assetsRoot);
+            ed.SetManagedDir(tmpScrollLib);
+            for (int i = 0; i < 8; ++i) {
+                ed.InitStarterLevel(w.GetAtlases());
+                ed.SaveCurrentToLibrary();
+                ed.RenameLibraryEntry(ed.GetLibCursor(), "zz_item_" + std::to_string(i));
+            }
+            bool countOk = (ed.GetLibrary().size() == 8);
+            bool loadedLast = countOk && ed.LoadManagedLevel(7, w.GetAtlases());
+            bool renamedTop = loadedLast && ed.RenameLibraryEntry(7, "aaa_top_tmp");
+            ed.SetLibraryOpen(true);
+            int cur = ed.GetLibCursor();
+            int scr = ed.GetLibScroll();
+            edScrollOk = countOk && loadedLast && renamedTop && (cur >= scr && cur < scr + 6);
+            ed.SetLibraryOpen(false);
+            ed.SetManagedDir("");
+            clearDir(tmpScrollLib);
+        }
+
+        bool hitstopJumpOk = false;
+        {
+            app.GetSave().selectedCharacter = 0;
+            app.StartLevel(3);
+            for (int i = 0; i < 30; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            float hsY0 = w.GetHeroY(), hsYMin = hsY0;
+            w.DebugTriggerHitstop(0.03f);
+            w.Update(1.0f / 60.0f, false, false, true, true);
+            for (int i = 0; i < 35; ++i) {
+                w.Update(1.0f / 60.0f, false, false, false, (i < 16));
+                if (w.GetHeroY() < hsYMin) hsYMin = w.GetHeroY();
+            }
+            hitstopJumpOk = ((hsY0 - hsYMin) > 60.0f);
+            app.GetSave().selectedCharacter = origSaveChar;
+        }
+
+        bool edTmplOk = false;
+        {
+            const char* tmpTmplLib = "test_tmpl_lib_tmp";
+            auto clearDir = [](const char* dir) {
+                std::string pat = std::string(dir) + "\\*";
+                WIN32_FIND_DATAA fd{};
+                HANDLE h = FindFirstFileA(pat.c_str(), &fd);
+                if (h != INVALID_HANDLE_VALUE) {
+                    do {
+                        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+                            DeleteFileA((std::string(dir) + "/" + fd.cFileName).c_str());
+                        }
+                    } while (FindNextFileA(h, &fd));
+                    FindClose(h);
+                }
+                RemoveDirectoryA(dir);
+            };
+            clearDir(tmpTmplLib);
+            LevelEditor& ed = app.GetEditor();
+            ed.Init(w.GetAtlases(), assetsRoot);
+            ed.SetManagedDir(tmpTmplLib);
+            bool catOk = (LevelEditor::GetTemplatePackCount() == 11) && (LevelEditor::GetTotalTemplateLevelCount() == 180);
+            bool tutOk = ed.LoadOfficialTemplate(41, w.GetAtlases()) &&
+                         GetWorldIdForLevel(ed.GetThemeWorldLevel()) == WORLD_TUTORIAL &&
+                         ed.GetThemeIndex() == 9;
+            bool w3Loaded = ed.LoadOfficialTemplate(105, w.GetAtlases());
+            int w3Bg = LevelEditor::ReadFooterInt(ed.GetLevelData().footer, 36);
+            bool w3InitOk = w3Loaded && (GetWorldIdForLevel(ed.GetThemeWorldLevel()) == WORLD_3);
+            bool w3Saved = w3InitOk && ed.SaveCurrentToLibrary();
+            ed.InitStarterLevel(w.GetAtlases());
+            bool w3Reloaded = w3Saved && ed.LoadManagedLevel(0, w.GetAtlases()) &&
+                              GetWorldIdForLevel(ed.GetThemeWorldLevel()) == WORLD_3 &&
+                              LevelEditor::ReadFooterInt(ed.GetLevelData().footer, 36) == w3Bg;
+            bool b4Ok = ed.LoadOfficialTemplate(181, w.GetAtlases()) &&
+                        GetWorldIdForLevel(ed.GetThemeWorldLevel()) == WORLD_BONUS &&
+                        w.LoadLevelFromData(ed.GetLevelData(), ed.GetThemeWorldLevel(), true);
+            bool l0Ok = ed.LoadOfficialTemplate(0, w.GetAtlases()) &&
+                        GetWorldIdForLevel(ed.GetThemeWorldLevel()) == WORLD_LEVEL0;
+            ed.InitStarterLevel(w.GetAtlases());
+            ed.SetManagedDir("");
+            clearDir(tmpTmplLib);
+            edTmplOk = catOk && tutOk && w3Reloaded && b4Ok && l0Ok;
+        }
+
+        bool edBgOk = false;
+        {
+            const char* tmpBgLib = "test_bg_lib_tmp";
+            auto clearDir = [](const char* dir) {
+                std::string pat = std::string(dir) + "\\*";
+                WIN32_FIND_DATAA fd{};
+                HANDLE h = FindFirstFileA(pat.c_str(), &fd);
+                if (h != INVALID_HANDLE_VALUE) {
+                    do {
+                        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+                            DeleteFileA((std::string(dir) + "/" + fd.cFileName).c_str());
+                        }
+                    } while (FindNextFileA(h, &fd));
+                    FindClose(h);
+                }
+                RemoveDirectoryA(dir);
+            };
+            clearDir(tmpBgLib);
+            int totalBg = LevelEditor::GetTotalBackgroundCount();
+            int webBg = LevelEditor::GetCuratedWebBackgroundCount();
+            int foundFiles = 0;
+            for (int i = 0; i < totalBg; ++i) {
+                int bgId = LevelEditor::GetBackgroundIdAtCatalogIndex(i);
+                const char* fn = GetBackgroundFilename(bgId);
+                std::string c1 = assetsRoot + "/" + fn;
+                std::string c2 = WinPlatform::GetExeDir() + "/../assets/" + fn;
+                DWORD a1 = GetFileAttributesA(c1.c_str());
+                DWORD a2 = GetFileAttributesA(c2.c_str());
+                bool ok1 = (a1 != INVALID_FILE_ATTRIBUTES && !(a1 & FILE_ATTRIBUTE_DIRECTORY));
+                bool ok2 = (a2 != INVALID_FILE_ATTRIBUTES && !(a2 & FILE_ATTRIBUTE_DIRECTORY));
+                if (ok1 || ok2) foundFiles++;
+            }
+            const int texSampleIds[] = { 10, 0, 35, 6, 41, 52, 100, 105, 108 };
+            bool texAllOk = true;
+            for (int sid : texSampleIds) {
+                const Texture* tx = w.GetAtlases().LoadStandalone(GetBackgroundFilename(sid));
+                if (!tx || !tx->id) texAllOk = false;
+            }
+            LevelEditor& ed = app.GetEditor();
+            ed.Init(w.GetAtlases(), assetsRoot);
+            ed.SetManagedDir(tmpBgLib);
+            ed.InitStarterLevel(w.GetAtlases());
+            ed.ApplyBackgroundById(105, w.GetAtlases());
+            ed.SetWorldTilesetOnly(2, w.GetAtlases());
+            bool saved = ed.SaveCurrentToLibrary();
+            ed.InitStarterLevel(w.GetAtlases());
+            bool reloaded = saved && ed.LoadManagedLevel(0, w.GetAtlases()) &&
+                            LevelEditor::ReadFooterInt(ed.GetLevelData().footer, 36) == 105 &&
+                            GetWorldIdForLevel(ed.GetThemeWorldLevel()) == WORLD_3 &&
+                            w.LoadLevelFromData(ed.GetLevelData(), ed.GetThemeWorldLevel(), true);
+            ed.InitStarterLevel(w.GetAtlases());
+            ed.SetManagedDir("");
+            clearDir(tmpBgLib);
+            edBgOk = (totalBg == 69) && (webBg == 12) && (foundFiles == 69) && texAllOk && reloaded;
+        }
+
+        bool audit7Ok = playtestCleanOk && fontSelfImpOk && edUndoThemeOk && edScrollOk && edTmplOk && edBgOk && hitstopJumpOk;
+        if (!audit7Ok) allOk = false;
+
+        // 18. Round 6 (HDMI/DWM freeze hardening: font cache anti-thrash, scale preservation, per-frame bake budget)
+        bool fontAntiThrashOk = false;
+        bool fontScalePreserveOk = false;
+        bool fontBudgetOk = false;
+        unsigned long long bakeMs = 0;
+        size_t bucketCntAfter25 = 0;
+        size_t bucketCntBudget = 0;
+        {
+            w.RefreshFontPresets();
+            w.ApplyFontConfig("fredoka", 1.0f, 3); // BOLD (heaviest dilation path)
+            ULONGLONG t0 = GetTickCount64();
+            for (int i = 0; i < 25; ++i) {
+                float s = 0.14f + (float)i * 0.03f;
+                (void)w.GetFont().GetStringWidth("MINIDASH 0123456789", s);
+            }
+            bakeMs = (unsigned long long)(GetTickCount64() - t0);
+            bucketCntAfter25 = w.GetFont().GetBucketCount();
+            fontAntiThrashOk = (bucketCntAfter25 >= 20) && (bakeMs < 2500);
+
+            w.ApplyFontConfig("fredoka", 1.20f, 3);
+            fontScalePreserveOk = (w.GetFont().GetBucketCount() >= 20);
+
+            WinPlatform::SetFontBakeBudgetEnabled(true);
+            w.ApplyFontConfig("nunito", 1.0f, 1);
+            WinPlatform::BeginFrame(0.08f, 0.09f, 0.12f);
+            bool widthPos = true;
+            for (int i = 0; i < 10; ++i) {
+                float s = 0.16f + (float)i * 0.05f;
+                float ww = w.GetFont().GetStringWidth("BUDGET CHECK", s);
+                if (ww <= 1.0f) widthPos = false;
+            }
+            bucketCntBudget = w.GetFont().GetBucketCount();
+            WinPlatform::SetFontBakeBudgetEnabled(false);
+            fontBudgetOk = (bucketCntBudget <= 3) && widthPos;
+
+            w.ApplyFontConfig(app.GetSave().fontPreset, app.GetSave().fontScale, app.GetSave().fontEffect);
+        }
+        bool audit8Ok = fontAntiThrashOk && fontScalePreserveOk && fontBudgetOk;
+        if (!audit8Ok) allOk = false;
+
+        // Audit 9: Real-time Debug & Gameplay Tuning Control Panel (WorldTuning)
+        bool tDefOk = false, tJmpOk = false, tSpdOk = false, tGravOk = false;
+        bool tGodOk = false, tCdOk = false, tMiniOk = false, tGiantOk = false, tGrowPortalOk = false, tRstOk = false;
+        {
+            w.ResetTuning();
+            tDefOk = (w.GetTuning().CountModified() == 0) && !w.GetTuning().HasGameplayModifiers();
+
+            // Multi air jumps (3) and infinite air jumps (99)
+            WorldTuning tj;
+            tj.airJumps = 3;
+            w.SetTuning(tj);
+            app.StartLevel(1);
+            for (int i = 0; i < 30; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            w.Update(1.0f / 60.0f, false, false, true, true); // ground jump
+            for (int i = 0; i < 10; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            w.Update(1.0f / 60.0f, false, false, true, true); // air 1
+            int rem1 = w.GetHeroJumpsRemaining();
+            for (int i = 0; i < 8; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            w.Update(1.0f / 60.0f, false, false, true, true); // air 2
+            int rem2 = w.GetHeroJumpsRemaining();
+            for (int i = 0; i < 8; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            w.Update(1.0f / 60.0f, false, false, true, true); // air 3
+            int rem3 = w.GetHeroJumpsRemaining();
+
+            tj.airJumps = 99;
+            w.SetTuning(tj);
+            bool infStay = true;
+            for (int k = 0; k < 5; ++k) {
+                w.Update(1.0f / 60.0f, false, false, true, true);
+                if (w.GetHeroJumpsRemaining() <= 0) infStay = false;
+                for (int i = 0; i < 6; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            }
+            tJmpOk = (rem1 == 2) && (rem2 == 1) && (rem3 == 0) && infStay;
+
+            // Global gameSpeed 0.5x halves level timer progression
+            WorldTuning ts;
+            ts.gameSpeed = 0.5f;
+            w.SetTuning(ts);
+            app.StartLevel(1);
+            float tStart = w.GetLevelTime();
+            for (int i = 0; i < 60; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            float elapsedHalf = w.GetLevelTime() - tStart;
+            tSpdOk = (elapsedHalf >= 0.45f && elapsedHalf <= 0.55f);
+
+            // Low gravity + high jump power produces substantially higher apex (Level 3 open sky)
+            w.ResetTuning();
+            app.StartLevel(3);
+            for (int i = 0; i < 30; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            float baseY = w.GetHeroY(), minYDef = baseY;
+            for (int i = 0; i < 40; ++i) {
+                w.Update(1.0f / 60.0f, false, false, (i == 0), (i < 15));
+                if (w.GetHeroY() < minYDef) minYDef = w.GetHeroY();
+            }
+            float defApex = baseY - minYDef;
+
+            WorldTuning tg;
+            tg.gravityMul = 0.4f;
+            tg.jumpPowerMul = 1.4f;
+            w.SetTuning(tg);
+            app.StartLevel(3);
+            for (int i = 0; i < 30; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            float baseY2 = w.GetHeroY(), minYMoon = baseY2;
+            for (int i = 0; i < 60; ++i) {
+                w.Update(1.0f / 60.0f, false, false, (i == 0), (i < 15));
+                if (w.GetHeroY() < minYMoon) minYMoon = w.GetHeroY();
+            }
+            float moonApex = baseY2 - minYMoon;
+            tGravOk = (moonApex > defApex + 60.0f);
+
+            // Invincible pitfall rescue + UsedTuningModifiers latch
+            WorldTuning tGod;
+            tGod.invincible = true;
+            w.SetTuning(tGod);
+            app.StartLevel(1);
+            for (int i = 0; i < 10; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            w.DebugTeleportHero(w.GetHeroX(), 6200.0f);
+            for (int i = 0; i < 5; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            tGodOk = !w.IsHeroDead() && (w.GetDeaths() == 0) && (w.GetHeroY() < 6100.0f) && w.UsedTuningModifiers();
+
+            // No special cooldown (Demon dash)
+            WorldTuning tCd;
+            tCd.noCooldown = true;
+            w.SetTuning(tCd);
+            w.SetCharacter(1);
+            app.StartLevel(1);
+            for (int i = 0; i < 15; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            w.Update(1.0f / 60.0f, false, true, false, false, true);
+            tCdOk = (w.GetSpecialCooldown() <= 0.001f);
+
+            // Size override MINI
+            WorldTuning tMini;
+            tMini.sizeOverride = 1;
+            w.SetTuning(tMini);
+            tMiniOk = w.IsHeroMini();
+
+            // Size override GIANT (1.45x scale, 19x33 hitbox, floatier mighty jump apex > 92px)
+            WorldTuning tGiant;
+            tGiant.sizeOverride = 3;
+            w.SetTuning(tGiant);
+            w.SetCharacter(0);
+            app.StartLevel(3);
+            for (int i = 0; i < 30; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            bool gDimsOk = w.IsHeroGiant() && !w.IsHeroMini() &&
+                           std::fabs(w.GetHeroWidth() - 19.0f) < 0.01f &&
+                           std::fabs(w.GetHeroHeight() - 33.0f) < 0.01f;
+            float gBaseY = w.GetHeroY(), gMinY = gBaseY;
+            for (int i = 0; i < 50; ++i) {
+                w.Update(1.0f / 60.0f, false, false, (i == 0), (i < 16));
+                if (w.GetHeroY() < gMinY) gMinY = w.GetHeroY();
+            }
+            float giantJumpH = gBaseY - gMinY;
+            tGiantOk = gDimsOk && (giantJumpH > 89.0f);
+
+            // Full reset
+            w.ResetTuning();
+            w.SetCharacter(app.GetSave().selectedCharacter);
+            tRstOk = (w.GetTuning().CountModified() == 0) &&
+                     !w.GetTuning().HasGameplayModifiers() &&
+                     (std::fabs(w.GetEffectiveZoom() - 0.70f) < 0.001f) &&
+                     !w.IsHeroMini() && !w.IsHeroGiant();
+
+            // Level 112 3-stage portal stepping: 652 (Mini) -> 653 (Normal, no dbl-trigger) -> away+653 (Giant) -> away+652 (Normal)
+            w.SetCharacter(0);
+            app.StartLevel(112);
+            for (int i = 0; i < 10; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            bool step1Mini = w.IsHeroMini() && !w.IsHeroGiant();
+            w.DebugTeleportHero(5124.0f, 5634.0f); // center of tid=653 GrowPortal on Level 112
+            for (int i = 0; i < 15; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            bool step2Norm = !w.IsHeroMini() && !w.IsHeroGiant();
+            w.DebugTeleportHero(4800.0f, 5000.0f); // leave portal for >0.35s cooldown
+            for (int i = 0; i < 25; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            w.DebugTeleportHero(5124.0f, 5634.0f); // re-enter tid=653 GrowPortal -> Giant!
+            for (int i = 0; i < 5; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            bool step3Giant = w.IsHeroGiant() && !w.IsHeroMini() &&
+                              std::fabs(w.GetHeroWidth() - 19.0f) < 0.01f &&
+                              std::fabs(w.GetHeroHeight() - 33.0f) < 0.01f;
+            w.DebugTeleportHero(4800.0f, 5000.0f); // leave portal for >0.35s cooldown
+            for (int i = 0; i < 25; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            w.DebugTeleportHero(4616.0f, 5104.0f); // re-enter tid=652 ShrinkPortal -> Normal!
+            for (int i = 0; i < 5; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            bool step4Norm = !w.IsHeroMini() && !w.IsHeroGiant();
+            tGrowPortalOk = step1Mini && step2Norm && step3Giant && step4Norm;
+            w.SetCharacter(app.GetSave().selectedCharacter);
+        }
+        bool audit9Ok = tDefOk && tJmpOk && tSpdOk && tGravOk && tGodOk && tCdOk && tMiniOk && tGiantOk && tGrowPortalOk && tRstOk;
+        if (!audit9Ok) allOk = false;
+
+        // Audit 10: Bilingual Localization (EN/ZH), SaveSystem persistence & CJK font fallback + native WenKai
+        bool locToggleOk = false, langSaveOk = false, wkNativeOk = false;
+        float cjkTtW = 0.0f, cjkClsW = 0.0f, wkW = 0.0f;
+        {
+            Loc::SetLang(GameLang::English);
+            bool e1 = !Loc::IsZh() && std::strcmp(Loc::L("EN", "中"), "EN") == 0;
+            Loc::ToggleLang();
+            bool z1 = Loc::IsZh() && std::strcmp(Loc::L("EN", "中"), "中") == 0;
+            Loc::ToggleLang();
+            bool e2 = !Loc::IsZh();
+            locToggleOk = e1 && z1 && e2;
+
+            SaveSystem ls1, ls2;
+            ls1.Load("test_lang_save_tmp.cfg");
+            ls1.language = "zh";
+            ls1.Save();
+            bool loaded = ls2.Load("test_lang_save_tmp.cfg");
+            langSaveOk = loaded && (ls2.language == "zh");
+            std::remove("test_lang_save_tmp.cfg");
+
+            w.ApplyFontConfig("nunito", 1.0f, 1);
+            cjkTtW = w.GetFont().GetStringWidth("开始冒险 迷你冲刺", 0.25f);
+            w.ApplyFontConfig("classic", 1.0f, 1);
+            cjkClsW = w.GetFont().GetStringWidth("开始冒险 迷你冲刺", 0.25f);
+
+            std::string wkPath;
+            for (const auto& p : w.GetFontPresets()) {
+                if (p.id == "wenkai") { wkPath = p.ttfPath; break; }
+            }
+            bool wkPathOk = !wkPath.empty() && wkPath.find("LXGWWenKaiLite-Medium.ttf") != std::string::npos;
+            w.ApplyFontConfig("wenkai", 1.0f, 1);
+            if (wkPathOk && w.GetFont().IsTrueType()) {
+                wkW = w.GetFont().GetStringWidth("开始冒险 霞鹜文楷", 0.25f);
+                std::vector<uint8_t> rgbaWk, rgbaYh;
+                FontBakedGlyph gWk{}, gYh{};
+                bool okWk = WinPlatform::RasterizeSingleGlyph(wkPath, "", 0x6977, 28, 0, false, rgbaWk, gWk);
+                bool okYh = WinPlatform::RasterizeSingleGlyph("", "Microsoft YaHei UI", 0x6977, 28, 0, false, rgbaYh, gYh);
+                wkNativeOk = okWk && okYh && !rgbaWk.empty() && !rgbaYh.empty() && (rgbaWk != rgbaYh);
+            }
+
+            w.ApplyFontConfig(app.GetSave().fontPreset, app.GetSave().fontScale, app.GetSave().fontEffect);
+            Loc::SetLang(GameLang::English);
+        }
+        bool audit10Ok = locToggleOk && langSaveOk && (cjkTtW > 35.0f) && (cjkClsW > 35.0f) && wkNativeOk && (wkW > 35.0f);
+        if (!audit10Ok) allOk = false;
+
         if (rf) {
-            std::fprintf(rf, "ogg=%d/%d saveOk=%d gunMaxProj=%zu laserMax=%zu starT3=%.2f starT2=%.2f p68=%d b3=(%d/%d/%d->%d,421=%d) sec1=(%d,%s,ok=%d) hz240JumpH=%.1f(ok=%d) monHz=%d sekira0=%d p105Pairs=%d mini112=(%d,%d) a2=(c=%d,s=%d,i=%d,ch=%d) a3=(sd53=%d,f53=%d,f101=%d,s68=%d,ok=%d) charPhys=(j1=%.1f,tap=%.1f,j2=%.1f,mini=%.0fx%.0f/%.1f,vx4=%.1f,bal=%.1f,wjIn=%.1f,wjOutVx=%.1f,ceilCoyJ=%d,ok=%d) ext=(demon=%.1f,jario=%.1f/%.1f,slick=%.1f,star=%.1f,stick=%.1f,zCeil=%d,pg=%.0fx%.0f/%.1f,sh=%d,slow=%.2f,mg=%.0fx%.0f/%.1f/%.1f/j=%d/s=%d/rv=%d,bgTint=%d,ok=%d) p3=(c191=%.2f/%.2f,c68=%.2f/%.2f,h201=%d,sort=%d,socd=%d,wide=%d,ok=%d) a4=(hc=%d/%d,c121=%d/%.1f/fin=%d,puLk=%d,slkClg=%d,fMul=%d,svSan=%d,ok=%d) a5=(gh=%d,cp=%d,qs=%d,rush=%d,sv=%d,rad=%d,fx=%d/%zu/%zu,ok=%d) a6=(meta=%d,lGold=%d,ed=%d,edLib=%d,paths=%d,cpM=%d,ghC=%d,rshR=%d,maxS=%d,ok=%d) allOk=%d\n",
+            std::fprintf(rf, "ogg=%d/%d saveOk=%d gunMaxProj=%zu laserMax=%zu starT3=%.2f starT2=%.2f p68=%d b3=(%d/%d/%d->%d,421=%d) sec1=(%d,%s,ok=%d) hz240JumpH=%.1f(ok=%d) monHz=%d sekira0=%d p105Pairs=%d mini112=(%d,%d) a2=(c=%d,s=%d,i=%d,ch=%d) a3=(sd53=%d,f53=%d,f101=%d,s68=%d,ok=%d) charPhys=(j1=%.1f,tap=%.1f,j2=%.1f,mini=%.0fx%.0f/%.1f,vx4=%.1f,bal=%.1f,wjIn=%.1f,wjOutVx=%.1f,ceilCoyJ=%d,ok=%d) ext=(demon=%.1f,jario=%.1f/%.1f,slick=%.1f,star=%.1f,stick=%.1f,zCeil=%d,pg=%.0fx%.0f/%.1f,sh=%d,slow=%.2f,mg=%.0fx%.0f/%.1f/%.1f/j=%d/s=%d/rv=%d,bgTint=%d,ok=%d) p3=(c191=%.2f/%.2f,c68=%.2f/%.2f,h201=%d,sort=%d,socd=%d,wide=%d,ok=%d) a4=(hc=%d/%d,c121=%d/%.1f/fin=%d,puLk=%d,slkClg=%d,fMul=%d,svSan=%d,ok=%d) a5=(gh=%d,cp=%d,qs=%d,rush=%d,sv=%d,rad=%d,fx=%d/%zu/%zu,ok=%d) a6=(meta=%d,lGold=%d,ed=%d,edLib=%d,paths=%d,font=%d,edB=%d,cpM=%d,ghC=%d,rshR=%d,maxS=%d,ok=%d) a7=(ptC=%d,fSelf=%d,edUT=%d,edScr=%d,edTmpl=%d,edBg=%d,hsJ=%d,ok=%d) a8=(cnt=%zu,ms=%llu,thr=%d,keep=%d,bgt=%zu/%d,ok=%d) a9=(def=%d,jmp=%d,spd=%d,grav=%d,god=%d,cd=%d,mini=%d,giant=%d,gp=%d,rst=%d,ok=%d) a10=(loc=%d,sv=%d,ttW=%.1f,clsW=%.1f,wkW=%.1f,wkNat=%d,ok=%d) allOk=%d\n",
                          oggOk, oggTotal, saveOk ? 1 : 0, maxProj, maxLasers,
                          w.GetStarTime3(), w.GetStarTime2(), portals68,
                          t420, anim420, solid420Start, solid420Later, solid421,
@@ -964,8 +1500,12 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
                          powerupLockedOnComplete ? 1 : 0, slickerClingZeroVy ? 1 : 0, fontMultiOk ? 1 : 0, saveSanitizeOk ? 1 : 0, audit4Ok ? 1 : 0,
                          ghostRoundTripOk ? 1 : 0, checkpointOk ? 1 : 0, quickSwitched ? 1 : 0, rushOk ? 1 : 0,
                          deSaveOk ? 1 : 0, secretRadarOk ? 1 : 0, juiceOk ? 1 : 0, aiCountOn, aiCountOff, audit5Ok ? 1 : 0,
-                         metaOk ? 1 : 0, legacyGoldOk ? 1 : 0, editorOk ? 1 : 0, edLibOk ? 1 : 0, pathsOk ? 1 : 0, cpMechOk ? 1 : 0, ghostCannonOk ? 1 : 0, rushRuleOk ? 1 : 0,
+                         metaOk ? 1 : 0, legacyGoldOk ? 1 : 0, editorOk ? 1 : 0, edLibOk ? 1 : 0, pathsOk ? 1 : 0, fontOk ? 1 : 0, edBatchOk ? 1 : 0, cpMechOk ? 1 : 0, ghostCannonOk ? 1 : 0, rushRuleOk ? 1 : 0,
                          app.GetMaxEarnableStars(), audit6Ok ? 1 : 0,
+                         playtestCleanOk ? 1 : 0, fontSelfImpOk ? 1 : 0, edUndoThemeOk ? 1 : 0, edScrollOk ? 1 : 0, edTmplOk ? 1 : 0, edBgOk ? 1 : 0, hitstopJumpOk ? 1 : 0, audit7Ok ? 1 : 0,
+                         bucketCntAfter25, bakeMs, fontAntiThrashOk ? 1 : 0, fontScalePreserveOk ? 1 : 0, bucketCntBudget, fontBudgetOk ? 1 : 0, audit8Ok ? 1 : 0,
+                         tDefOk ? 1 : 0, tJmpOk ? 1 : 0, tSpdOk ? 1 : 0, tGravOk ? 1 : 0, tGodOk ? 1 : 0, tCdOk ? 1 : 0, tMiniOk ? 1 : 0, tGiantOk ? 1 : 0, tGrowPortalOk ? 1 : 0, tRstOk ? 1 : 0, audit9Ok ? 1 : 0,
+                         locToggleOk ? 1 : 0, langSaveOk ? 1 : 0, cjkTtW, cjkClsW, wkW, wkNativeOk ? 1 : 0, audit10Ok ? 1 : 0,
                          allOk ? 1 : 0);
             std::fclose(rf);
         }
@@ -1165,6 +1705,100 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
             app.Shutdown();
             WinPlatform::Shutdown();
             return 0;
+        } else if (std::strcmp(screenName, "font_settings") == 0) {
+            app.SetScreen(AppScreen::MainMenu);
+            app.SetFontModalOpen(true);
+        } else if (std::strcmp(screenName, "font_settings_125") == 0) {
+            app.SetScreen(AppScreen::MainMenu);
+            app.GetSave().fontScale = 1.25f;
+            app.GetWorld().ApplyFontConfig(app.GetSave().fontPreset, 1.25f, app.GetSave().fontEffect);
+            app.SetFontModalOpen(true);
+        } else if (std::strcmp(screenName, "editor_batch") == 0) {
+            app.SetScreen(AppScreen::LevelEditor);
+            LevelEditor& ed = app.GetEditor();
+            ed.InitStarterLevel(app.GetWorld().GetAtlases());
+            ed.SelectBoxWorld(4910.0f, 4990.0f, 5110.0f, 5070.0f, false);
+        } else if (std::strcmp(screenName, "editor_prop") == 0) {
+            app.SetScreen(AppScreen::LevelEditor);
+            LevelEditor& ed = app.GetEditor();
+            ed.InitStarterLevel(app.GetWorld().GetAtlases());
+            ed.SelectBoxWorld(5185.0f, 4962.0f, 5230.0f, 4978.0f, false);
+        } else if (std::strcmp(screenName, "editor_template") == 0) {
+            app.SetScreen(AppScreen::LevelEditor);
+            LevelEditor& ed = app.GetEditor();
+            ed.InitStarterLevel(app.GetWorld().GetAtlases());
+            ed.SetTemplateOpen(true);
+            ed.SelectTemplatePackForPreview(2, true, 4);
+        } else if (std::strcmp(screenName, "editor_bg_vault") == 0) {
+            app.SetScreen(AppScreen::LevelEditor);
+            LevelEditor& ed = app.GetEditor();
+            ed.InitStarterLevel(app.GetWorld().GetAtlases());
+            ed.SetBgPickerOpen(true);
+            ed.SelectBgPickerForPreview(4, 1);
+        } else if (std::strcmp(screenName, "editor_bg_web") == 0) {
+            app.SetScreen(AppScreen::LevelEditor);
+            LevelEditor& ed = app.GetEditor();
+            ed.InitStarterLevel(app.GetWorld().GetAtlases());
+            ed.SetBgPickerOpen(true);
+            ed.SelectBgPickerForPreview(5, 5);
+        } else if (std::strcmp(screenName, "editor_bg_web_p2") == 0) {
+            app.SetScreen(AppScreen::LevelEditor);
+            LevelEditor& ed = app.GetEditor();
+            ed.InitStarterLevel(app.GetWorld().GetAtlases());
+            ed.SetBgPickerOpen(true);
+            ed.SelectBgPickerForPreview(5, 8);
+        } else if (std::strcmp(screenName, "editor_bg_canvas") == 0) {
+            app.SetScreen(AppScreen::LevelEditor);
+            LevelEditor& ed = app.GetEditor();
+            ed.InitStarterLevel(app.GetWorld().GetAtlases());
+            ed.ApplyBackgroundById(105, app.GetWorld().GetAtlases());
+        } else if (std::strcmp(screenName, "tuning_physics") == 0) {
+            app.StartLevel(1);
+            WorldTuning t;
+            t.gameSpeed = 0.75f;
+            t.airJumps = 3;
+            app.GetWorld().SetTuning(t);
+            for (int i = 0; i < 20; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.SetTuningModalOpen(true, 0);
+        } else if (std::strcmp(screenName, "tuning_assists") == 0) {
+            app.StartLevel(1);
+            WorldTuning t;
+            t.invincible = true;
+            t.noCooldown = true;
+            t.sizeOverride = 1;
+            app.GetWorld().SetTuning(t);
+            for (int i = 0; i < 20; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.SetTuningModalOpen(true, 1);
+        } else if (std::strcmp(screenName, "tuning_debug") == 0) {
+            app.StartLevel(1);
+            WorldTuning t;
+            t.cameraZoom = 0.50f;
+            t.showTelemetry = true;
+            app.GetWorld().SetTuning(t);
+            for (int i = 0; i < 20; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.SetTuningModalOpen(true, 2);
+        } else if (std::strcmp(screenName, "tuning_hud") == 0) {
+            app.StartLevel(1);
+            WorldTuning t;
+            t.airJumps = 3;
+            t.showTelemetry = true;
+            app.GetWorld().SetTuning(t);
+            for (int i = 0; i < 20; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "tuning_giant") == 0) {
+            app.StartLevel(1);
+            WorldTuning t;
+            t.sizeOverride = 3;
+            t.showTelemetry = true;
+            app.GetWorld().SetTuning(t);
+            for (int i = 0; i < 20; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.SetTuningModalOpen(true, 1);
+        } else if (std::strcmp(screenName, "giant_hud") == 0) {
+            app.StartLevel(1);
+            WorldTuning t;
+            t.sizeOverride = 3;
+            t.showTelemetry = true;
+            app.GetWorld().SetTuning(t);
+            for (int i = 0; i < 20; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
         } else if (std::strcmp(screenName, "monster") == 0) {
             app.StartLevel(6);
             app.GetWorld().ActivateShield();
@@ -1229,6 +1863,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
     }
 
     while (WinPlatform::PollEvents() && !app.ShouldQuit()) {
+        if (WinPlatform::IsMinimized()) continue;
         float dt = WinPlatform::GetDeltaTime();
         app.Update(dt);
 

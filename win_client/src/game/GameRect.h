@@ -206,7 +206,8 @@ struct GameRect {
     int waterSubsteps = 0;        // NDK [0x154]: 15 substeps (42ms) on water overlap
     bool inSand = false;
     int sandSubsteps = 0;         // NDK [0x164]: 15 substeps (42ms) on quicksand overlap
-    bool isMini = false;          // World 3 red/green portal mini state (NDK [0xd3])
+    bool isMini = false;          // World 3 red/green portal mini state (NDK [0xd3], synced as sizeState < 0)
+    int sizeState = 0;            // -1=Mini, 0=Normal, +1=Giant (green GrowPortal steps up, purple ShrinkPortal steps down)
     int inBubbleRectIdx = -1;     // Captured inside tid=205 bubble
     int inCannonRectIdx = -1;     // Captured inside tid=739 HeroCannon (goodturret)
     int cannonFlightRectIdx = -1; // Ballistic zero-G flight after HeroCannon launch (0.90s, NDK hero[0x74])

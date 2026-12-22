@@ -1,0 +1,33 @@
+Bundled UI Fonts — SIL Open Font License 1.1
+=============================================
+
+All bundled TrueType fonts in this directory are licensed under the
+SIL Open Font License, Version 1.1 (https://scripts.sil.org/OFL):
+
+1. Nunito-Bold.ttf (Default)
+   Copyright (c) The Nunito Project Authors (Vernon Adams, Cyreal, Jacques Le Bailly)
+   Source: Google Fonts / Fontsource (latin-700-normal)
+
+2. Outfit-Bold.ttf
+   Copyright (c) The Outfit Project Authors (Rodrigo Fuenzalida)
+   Source: Google Fonts / Fontsource (latin-700-normal)
+
+3. Fredoka-SemiBold.ttf
+   Copyright (c) The Fredoka Project Authors (Milena Brandao, Hafontia)
+   Source: Google Fonts / Fontsource (latin-600-normal)
+
+4. Silkscreen-Regular.ttf
+   Copyright (c) The Silkscreen Project Authors (Jason Kottke)
+   Source: Google Fonts (ofl/silkscreen)
+
+5. JetBrainsMono-Bold.ttf
+   Copyright (c) 2020 JetBrains s.r.o. (https://www.jetbrains.com/lp/mono/)
+   Source: JetBrains Mono GitHub repository
+
+6. LXGWWenKaiLite-Medium.ttf
+   Copyright (c) 2021-2025 LXGW (https://github.com/lxgw/LxgwWenKai-Lite, v1.530)
+   Derived from Klee One by Fontworks Inc.
+
+These fonts may be used, modified, and redistributed freely with this software
+under the terms of the SIL Open Font License 1.1. The font files themselves may
+not be sold by themselves.

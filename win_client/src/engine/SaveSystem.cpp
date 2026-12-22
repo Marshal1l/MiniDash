@@ -41,6 +41,20 @@ bool SaveSystem::Load(const std::string& path) {
             ghostEnabled = (iv != 0);
         } else if (std::sscanf(line, "fx_juice=%d", &iv) == 1) {
             fxJuiceEnabled = (iv != 0);
+        } else if (std::strncmp(line, "font_preset=", 12) == 0) {
+            std::string val(line + 12);
+            while (!val.empty() && (val.back() == '\r' || val.back() == '\n' || val.back() == ' ')) val.pop_back();
+            if (!val.empty()) fontPreset = val;
+        } else if (std::strncmp(line, "language=", 9) == 0) {
+            std::string val(line + 9);
+            while (!val.empty() && (val.back() == '\r' || val.back() == '\n' || val.back() == ' ')) val.pop_back();
+            language = (val == "zh" || val == "zh-CN" || val == "zh_CN" || val == "cn") ? "zh" : "en";
+        } else if (std::sscanf(line, "font_scale=%f", &fv) == 1) {
+            fontScale = std::max(0.85f, std::min(1.25f, fv));
+        } else if (std::sscanf(line, "font_effect=%d", &iv) == 1) {
+            fontEffect = std::max(0, std::min(3, iv));
+        } else if (std::sscanf(line, "modern_font=%d", &iv) == 1) {
+            if (fontPreset == "nunito" && iv == 0) fontPreset = "classic";
         } else if (std::sscanf(line, "secrets=%x", &uv) == 1) {
             m_secretsMask = (uint32_t)uv;
         } else if (std::sscanf(line, "missions=%x", &uv) == 1) {
@@ -128,6 +142,10 @@ bool SaveSystem::Save() const {
     std::fprintf(f, "show_fps=%d\n", showFps ? 1 : 0);
     std::fprintf(f, "ghost_enabled=%d\n", ghostEnabled ? 1 : 0);
     std::fprintf(f, "fx_juice=%d\n", fxJuiceEnabled ? 1 : 0);
+    std::fprintf(f, "font_preset=%s\n", fontPreset.c_str());
+    std::fprintf(f, "language=%s\n", (language == "zh") ? "zh" : "en");
+    std::fprintf(f, "font_scale=%.2f\n", fontScale);
+    std::fprintf(f, "font_effect=%d\n", fontEffect);
     std::fprintf(f, "secrets=%08x\n", (unsigned int)m_secretsMask);
     std::fprintf(f, "missions=%08x\n", (unsigned int)m_missionsMask);
     std::fprintf(f, "char=%d\n", selectedCharacter);

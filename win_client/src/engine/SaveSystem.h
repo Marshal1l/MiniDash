@@ -57,6 +57,10 @@ public:
     bool showFps = false;
     bool ghostEnabled = true;
     bool fxJuiceEnabled = true;
+    std::string fontPreset = "nunito";
+    float fontScale = 1.0f;
+    int fontEffect = 1; // 0=OFF, 1=SHADOW, 2=THIN, 3=BOLD
+    std::string language = "en"; // "en" or "zh"
 
     int selectedCharacter = 0;
     uint32_t unlockedCharsMask = 0x01u; // Char 0 unlocked by default

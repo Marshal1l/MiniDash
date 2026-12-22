@@ -1,0 +1,45 @@
+Curated Level Editor Backgrounds — Open Licenses
+=================================================
+
+All backgrounds in this directory were converted to 960x640 JPEG from the
+openai/procgen public asset collection (https://github.com/openai/procgen/blob/master/ASSET_LICENSES.md):
+
+1. bg_web_meadow.jpg   (kenney/Backgrounds/colored_grass.png)
+   Author: Kenney  |  License: CC0 1.0  |  https://www.kenney.nl/assets
+
+2. bg_web_desert.jpg   (kenney/Backgrounds/colored_desert.png)
+   Author: Kenney  |  License: CC0 1.0  |  https://www.kenney.nl/assets
+
+3. bg_web_shroom.jpg   (kenney/Backgrounds/colored_shroom.png)
+   Author: Kenney  |  License: CC0 1.0  |  https://www.kenney.nl/assets
+
+4. bg_web_clouds.jpg   (kenney/Backgrounds/colored_land.png)
+   Author: Kenney  |  License: CC0 1.0  |  https://www.kenney.nl/assets
+
+5. bg_web_sunrise.jpg  (platform_backgrounds/sunrise.png)
+   Author: tgfcoder  |  License: CC0 1.0  |  https://opengameart.org/content/morning-sunrise-background
+
+6. bg_web_milkyway.jpg (space_backgrounds/milky_way_01.png)
+   Author: Rawdanitsu  |  License: CC0 1.0  |  https://opengameart.org/content/space-backgrounds-3
+
+7. bg_web_nebula.jpg   (space_backgrounds/space_nebula_01.png)
+   Author: Rawdanitsu  |  License: CC0 1.0  |  https://opengameart.org/content/space-backgrounds-3
+
+8. bg_web_deepspace.jpg (space_backgrounds/deep_space_01.png)
+   Author: Rawdanitsu  |  License: CC0 1.0  |  https://opengameart.org/content/space-backgrounds-3
+
+9. bg_web_candy.jpg    (platform_backgrounds_2/candy1.png)
+   Author: CraftPix.net 2D Game Assets  |  License: OGA-BY 3.0
+   Source: https://opengameart.org/content/fantasy-cartoon-game-backgrounds
+
+10. bg_web_fantasy.jpg (platform_backgrounds_2/fantasy1.png)
+    Author: CraftPix.net 2D Game Assets  |  License: OGA-BY 3.0
+    Source: https://opengameart.org/content/fantasy-cartoon-game-backgrounds
+
+11. bg_web_mystic.jpg  (platform_backgrounds_2/fantasy2.png)
+    Author: CraftPix.net 2D Game Assets  |  License: OGA-BY 3.0
+    Source: https://opengameart.org/content/fantasy-cartoon-game-backgrounds
+
+12. bg_web_beach.jpg   (platform_backgrounds_2/beach1.png)
+    Author: CraftPix.net 2D Game Assets  |  License: OGA-BY 3.0
+    Source: https://opengameart.org/content/beach-2d-backgrounds

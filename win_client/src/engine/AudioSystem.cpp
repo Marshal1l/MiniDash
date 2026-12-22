@@ -56,6 +56,7 @@ namespace {
     HWAVEOUT g_hwo = nullptr;
     HANDLE g_waveEvent = nullptr;
     std::atomic<bool> g_mixerRunning{ false };
+    std::atomic<uint64_t> g_lastMixerFailMs{ 0 };
     std::thread g_mixerThread;
     WAVEHDR g_hdrs[kNumBuffers]{};
     int16_t g_ringBufs[kNumBuffers][kBufferFrames * kMixChannels]{};
@@ -194,6 +195,7 @@ namespace {
                     FillMixBuffer(g_ringBufs[b], kBufferFrames);
                     if (waveOutWrite(g_hwo, &g_hdrs[b], sizeof(WAVEHDR)) != MMSYSERR_NOERROR) {
                         // Audio device disconnected/reset: exit mixer cleanly instead of spinning
+                        g_lastMixerFailMs.store(GetTickCount64());
                         g_mixerRunning.store(false);
                         return;
                     }
@@ -234,8 +236,13 @@ namespace {
     bool EnsureMixerStarted() {
         if (g_hwo) {
             if (g_mixerRunning.load()) return true;
+            uint64_t failMs = g_lastMixerFailMs.load();
+            if (failMs != 0 && (GetTickCount64() - failMs) < 1500) return false;
             // Previous mixer thread exited (e.g. audio device disconnected); clean up before re-opening
             StopMixer();
+        } else {
+            uint64_t failMs = g_lastMixerFailMs.load();
+            if (failMs != 0 && (GetTickCount64() - failMs) < 1500) return false;
         }
 
         WAVEFORMATEX wfx{};
@@ -247,14 +254,19 @@ namespace {
         wfx.nAvgBytesPerSec = wfx.nSamplesPerSec * wfx.nBlockAlign;
 
         g_waveEvent = CreateEventA(nullptr, FALSE, FALSE, nullptr);
-        if (!g_waveEvent) return false;
+        if (!g_waveEvent) {
+            g_lastMixerFailMs.store(GetTickCount64());
+            return false;
+        }
 
         if (waveOutOpen(&g_hwo, WAVE_MAPPER, &wfx, (DWORD_PTR)g_waveEvent, 0, CALLBACK_EVENT) != MMSYSERR_NOERROR) {
             CloseHandle(g_waveEvent);
             g_waveEvent = nullptr;
             g_hwo = nullptr;
+            g_lastMixerFailMs.store(GetTickCount64());
             return false;
         }
+        g_lastMixerFailMs.store(0);
 
         for (int b = 0; b < kNumBuffers; ++b) {
             std::memset(&g_hdrs[b], 0, sizeof(WAVEHDR));
@@ -276,11 +288,16 @@ namespace {
 }
 
 bool AudioSystem::Init(const std::string& assetsRoot) {
+    if (g_preloadThread.joinable()) {
+        g_preloadCancel.store(true);
+        g_preloadThread.join();
+    }
     m_assetsRoot = assetsRoot;
     g_masterSfxVol.store(m_sfxVolume);
     g_masterBgmVol.store(m_musicVolume);
     g_preloadedCommonSfx.store(false);
     g_preloadCancel.store(false);
+    g_lastMixerFailMs.store(0);
     return true;
 }
 
@@ -297,6 +314,7 @@ void AudioSystem::Shutdown() {
     m_lastPlayMs.clear();
     m_currentMusic.clear();
     g_preloadedCommonSfx.store(false);
+    g_lastMixerFailMs.store(0);
 }
 
 bool AudioSystem::DecodeWav(const std::string& path, SoundBuffer& out) {

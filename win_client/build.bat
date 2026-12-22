@@ -8,7 +8,7 @@ if not exist build\obj mkdir build\obj
 set OUTEXE=build\MiniDash.exe
 if not "%~1"=="" set OUTEXE=build\%~1
 
-cl /nologo /MT /EHsc /O2 /std:c++17 /W3 /D_CRT_SECURE_NO_WARNINGS ^
+cl /nologo /MT /EHsc /O2 /std:c++17 /W3 /utf-8 /D_CRT_SECURE_NO_WARNINGS ^
   /Isrc ^
   src\main.cpp ^
   src\platform\win_platform.cpp ^

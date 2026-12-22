@@ -1,6 +1,13 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <vector>
+
+struct FontBakedGlyph {
+    uint32_t cp = 0;
+    int x = 0, y = 0, w = 0, h = 0;
+    int pre = 0, post = 0;
+};
 
 struct Texture {
     uint32_t id = 0;
@@ -48,6 +55,8 @@ namespace WinPlatform {
     float GetVirtualHeight();
     float GetBaseVirtualWidth();
     float GetBaseVirtualHeight();
+    float GetViewportScaleX();
+    float GetViewportScaleY();
     void SetWidescreen(bool enabled, bool resizeWindow = false);
     bool IsWidescreen();
     void SetFullscreen(bool fullscreen);
@@ -56,6 +65,13 @@ namespace WinPlatform {
     void SetAdditiveBlending(bool additive);
     void SetCursorVisible(bool visible);
     bool PopFocusLostFlag();
+    bool IsMinimized();
+    bool IsWindowFocused();
+    bool IsInSizeMove();
+    uint64_t GetFrameIndex();
+    void SetFrameCapEnabled(bool enabled);
+    void SetFontBakeBudgetEnabled(bool enabled);
+    bool IsFontBakeBudgetEnabled();
 
     float GetDeltaTime();
     double GetTimeSeconds();
@@ -75,9 +91,20 @@ namespace WinPlatform {
     const GamepadState& GetGamepad();
 
     Texture LoadTexture(const std::string& path);
+    Texture CreateTextureFromRGBA(const uint8_t* rgba, int w, int h, bool nearestFilter = false);
+    void UpdateTextureSubRect(const Texture& tex, int x, int y, int w, int h, const uint8_t* rgba);
+    bool RasterizeTrueTypeAtlas(const std::string& ttfPath, const std::string& systemFamily,
+                                int targetPxH, int effectMode, bool pixelCrisp,
+                                std::vector<uint8_t>& outRgba, int& outW, int& outH,
+                                std::vector<FontBakedGlyph>& outGlyphs);
+    bool RasterizeSingleGlyph(const std::string& ttfPath, const std::string& systemFamily,
+                              uint32_t codepoint, int targetPxH, int effectMode, bool pixelCrisp,
+                              std::vector<uint8_t>& outRgba, FontBakedGlyph& outGlyph);
     void FreeTexture(Texture& tex);
 
     void DrawQuad(float x, float y, float w, float h, const Color4& col);
+    void DrawGradientQuad(float x, float y, float w, float h, const Color4& topCol, const Color4& botCol);
+    void DrawGradientQuadH(float x, float y, float w, float h, const Color4& leftCol, const Color4& rightCol);
     void DrawRotatedQuad(float cx, float cy, float w, float h, float angleDeg, const Color4& col);
     void DrawTexturedQuad(uint32_t texId, float x, float y, float w, float h,
                           float u0, float v0, float u1, float v1,
@@ -96,6 +123,7 @@ namespace WinPlatform {
     std::string GetDefaultSavePath();
     std::string GetGhostsDir();
     std::string GetCustomLevelsDir();
+    std::string GetCustomFontsDir();
     bool EnsureDirectoryTree(const std::string& dirPath);
     void InitUserDataStorage();
     bool MigrateLegacyUserDataFrom(const std::string& legacyRoot, const std::string& targetUserDataDir);

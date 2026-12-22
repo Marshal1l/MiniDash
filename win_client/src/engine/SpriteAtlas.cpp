@@ -79,6 +79,17 @@ const Texture* SpriteAtlasManager::LoadStandalone(const std::string& relPath) {
 
     Texture tex = WinPlatform::LoadTexture(m_root + "/" + relPath);
     if (!tex.id) {
+        std::string fallbacks[3] = {
+            WinPlatform::GetExeDir() + "/../assets/" + relPath,
+            "assets/" + relPath,
+            "win_client/assets/" + relPath
+        };
+        for (const auto& fb : fallbacks) {
+            tex = WinPlatform::LoadTexture(fb);
+            if (tex.id) break;
+        }
+    }
+    if (!tex.id) {
         m_failedStandalone.insert(relPath);
         return nullptr;
     }

@@ -1,4 +1,5 @@
 #include "game/GameApp.h"
+#include "engine/Loc.h"
 #include "platform/win_platform.h"
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -40,6 +41,184 @@ namespace {
         "MINI DASH", "DEMON", "MR. JARIO", "SLICKER",
         "SUPERSTAR", "STICKMAN", "ZOMBIE", "POSSIBLE"
     };
+
+    const char* GetShopShortName(int idx) {
+        if (Loc::IsZh()) {
+            static constexpr const char* kZh[8] = {
+                "迷你冲刺", "恶魔小子", "马里奥", "粘液小子",
+                "超级巨星", "火柴人", "僵尸男孩", "可能小子"
+            };
+            return kZh[std::max(0, std::min(7, idx))];
+        }
+        return kShopShortNames[std::max(0, std::min(7, idx))];
+    }
+
+    const char* GetPackTitle(const WorldPack& p) {
+        if (!Loc::IsZh()) return p.title.c_str();
+        if (p.id == "tutorial") return "教学关";
+        if (p.id == "world1")   return "世界 1";
+        if (p.id == "world2")   return "世界 2";
+        if (p.id == "world3")   return "世界 3";
+        if (p.id == "extra")    return "隐藏包";
+        if (p.id == "bonus1")   return "奖励 1";
+        if (p.id == "bonus2")   return "奖励 2";
+        if (p.id == "bonus3")   return "奖励 3";
+        if (p.id == "bonus4")   return "奖励 4";
+        if (p.id == "bonus5")   return "奖励 5";
+        if (p.id == "bonus6")   return "奖励 6";
+        return p.title.c_str();
+    }
+
+    const char* GetPackSubtitle(const WorldPack& p) {
+        if (!Loc::IsZh()) return p.subtitle.c_str();
+        if (p.id == "tutorial") return "新兵训练 (7)";
+        if (p.id == "world1")   return "涂鸦大陆 (18+18)";
+        if (p.id == "world2")   return "工业禁区 (18+18)";
+        if (p.id == "world3")   return "粘土小镇 (18+18)";
+        if (p.id == "extra")    return "11 个隐藏关卡";
+        if (p.id == "bonus1")   return "复古都市";
+        if (p.id == "bonus2")   return "迷你男孩";
+        if (p.id == "bonus3")   return "8位像素";
+        if (p.id == "bonus4")   return "黑白世界";
+        if (p.id == "bonus5")   return "掌机风";
+        if (p.id == "bonus6")   return "唯一之光";
+        return p.subtitle.c_str();
+    }
+
+    constexpr const char* kHeroBannerSprites[8] = {
+        "2x_name_ico_minidash",
+        "2x_name_ico_demon",
+        "2x_name_ico_jario",
+        "2x_name_ico_slicker",
+        "2x_name_ico_superstar",
+        "2x_name_ico_stickman",
+        "2x_name_ico_zombie",
+        "2x_name_ico_possibleguy"
+    };
+
+    // Shared Indie-Arcade Beveled UI Kit (single-batch gradients, 2-step font fit to prevent bucket churn)
+    float FitFontScale(const HgeFont& font, const std::string& text, float baseScale, float maxW, float maxH = 0.0f) {
+        if (text.empty()) return baseScale;
+        float sc = baseScale;
+        if (maxH > 1.0f) {
+            float lh1 = font.GetLineHeight(1.0f);
+            if (lh1 > 0.01f && sc * lh1 > maxH) {
+                sc = std::max(0.11f, maxH / lh1);
+            }
+        }
+        if (maxW <= 1.0f) return sc;
+        float w = font.GetStringWidth(text, sc);
+        if (w <= maxW) return sc;
+        if (font.GetStringWidth(text, sc * 0.86f) <= maxW) return sc * 0.86f;
+        if (font.GetStringWidth(text, sc * 0.74f) <= maxW) return sc * 0.74f;
+        return std::max(0.11f, sc * (maxW / std::max(1.0f, w)) * 0.98f);
+    }
+
+    void DrawTextCenteredInBox(const HgeFont& font, float x, float y, float w, float h,
+                               const std::string& text, float baseScale, const Color4& col,
+                               float padX = 8.0f, float padY = 2.5f) {
+        float sc = FitFontScale(font, text, baseScale, std::max(4.0f, w - padX), std::max(4.0f, h - padY));
+        float tw = font.GetStringWidth(text, sc);
+        float th = font.GetLineHeight(sc);
+        font.Render(x + (w - tw) * 0.5f, y + (h - th) * 0.5f, text, sc, col);
+    }
+
+    void DrawTextLeftInBox(const HgeFont& font, float x, float y, float w, float h,
+                           const std::string& text, float baseScale, const Color4& col,
+                           float padL = 8.0f, float padR = 6.0f, float padY = 2.5f) {
+        float sc = FitFontScale(font, text, baseScale, std::max(4.0f, w - padL - padR), std::max(4.0f, h - padY));
+        float th = font.GetLineHeight(sc);
+        font.Render(x + padL, y + (h - th) * 0.5f, text, sc, col);
+    }
+
+    void DrawArcadePanel(float x, float y, float w, float h,
+                         const Color4& topBg, const Color4& botBg,
+                         const Color4& borderCol, float shadowOff = 3.0f, bool strongGlow = false) {
+        if (shadowOff > 0.01f) {
+            WinPlatform::DrawQuad(x + shadowOff, y + shadowOff, w, h, {0.0f, 0.0f, 0.0f, 0.42f});
+        }
+        if (strongGlow) {
+            WinPlatform::DrawQuad(x - 3.5f, y - 3.5f, w + 7.0f, h + 7.0f,
+                                  {borderCol.r, borderCol.g, borderCol.b, 0.24f});
+        }
+        WinPlatform::DrawQuad(x - 2.0f, y - 2.0f, w + 4.0f, h + 4.0f, {0.02f, 0.04f, 0.08f, 0.90f});
+        WinPlatform::DrawQuad(x - 1.0f, y - 1.0f, w + 2.0f, h + 2.0f, borderCol);
+        WinPlatform::DrawGradientQuad(x, y, w, h, topBg, botBg);
+        float glossH = std::max(2.0f, h * 0.34f);
+        WinPlatform::DrawGradientQuad(x, y, w, glossH, {1.0f, 1.0f, 1.0f, 0.11f}, {1.0f, 1.0f, 1.0f, 0.0f});
+        WinPlatform::DrawQuad(x, y, w, 1.0f, {1.0f, 1.0f, 1.0f, 0.24f});
+        WinPlatform::DrawQuad(x, y + h - 1.0f, w, 1.0f, {0.0f, 0.0f, 0.0f, 0.28f});
+    }
+
+    void DrawArcadeButton(float x, float y, float w, float h,
+                          const Color4& topBg, const Color4& botBg,
+                          const Color4& borderCol, bool selected, float pulse = 0.0f) {
+        float lift = selected ? 1.5f : 0.0f;
+        float by = y - lift;
+        Color4 bCol = borderCol;
+        if (selected) {
+            float g = 0.85f + 0.15f * pulse;
+            bCol = {
+                std::min(1.0f, 0.92f + 0.08f * g),
+                std::min(1.0f, 0.80f + 0.18f * g),
+                0.24f,
+                1.0f
+            };
+        }
+        DrawArcadePanel(x, by, w, h, topBg, botBg, bCol, selected ? 3.5f : 2.0f, selected);
+        if (selected) {
+            WinPlatform::DrawQuad(x + 2.0f, by + h - 2.5f, w - 4.0f, 1.5f, {bCol.r, bCol.g, bCol.b, 0.72f});
+        }
+    }
+
+    void DrawTopBar(float baseW, float h) {
+        WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, h,
+                                      {0.03f, 0.06f, 0.13f, 0.92f},
+                                      {0.05f, 0.09f, 0.18f, 0.80f});
+        WinPlatform::DrawGradientQuadH(0.0f, h - 1.5f, baseW * 0.5f, 1.5f,
+                                       {0.20f, 0.68f, 0.92f, 0.18f},
+                                       {1.0f, 0.88f, 0.34f, 0.82f});
+        WinPlatform::DrawGradientQuadH(baseW * 0.5f, h - 1.5f, baseW * 0.5f, 1.5f,
+                                       {1.0f, 0.88f, 0.34f, 0.82f},
+                                       {0.20f, 0.68f, 0.92f, 0.18f});
+        WinPlatform::DrawGradientQuad(0.0f, h, baseW, 5.0f, {0.0f, 0.0f, 0.0f, 0.32f}, {0.0f, 0.0f, 0.0f, 0.0f});
+    }
+
+    void DrawBottomBar(float baseW, float y, float h) {
+        WinPlatform::DrawGradientQuad(0.0f, y, baseW, h,
+                                      {0.04f, 0.07f, 0.15f, 0.84f},
+                                      {0.02f, 0.04f, 0.09f, 0.94f});
+        WinPlatform::DrawGradientQuadH(0.0f, y, baseW * 0.5f, 1.0f,
+                                       {0.24f, 0.72f, 0.96f, 0.16f},
+                                       {1.0f, 0.88f, 0.38f, 0.65f});
+        WinPlatform::DrawGradientQuadH(baseW * 0.5f, y, baseW * 0.5f, 1.0f,
+                                       {1.0f, 0.88f, 0.38f, 0.65f},
+                                       {0.24f, 0.72f, 0.96f, 0.16f});
+    }
+
+    void DrawProgressBar(float x, float y, float w, float h, float pct,
+                         const Color4& fillTop, const Color4& fillBot) {
+        float p = std::max(0.0f, std::min(1.0f, pct));
+        WinPlatform::DrawQuad(x - 1.0f, y - 1.0f, w + 2.0f, h + 2.0f, {0.02f, 0.04f, 0.08f, 0.86f});
+        WinPlatform::DrawQuad(x, y, w, h, {0.10f, 0.15f, 0.24f, 0.95f});
+        if (p > 0.005f) {
+            float fw = std::max(2.0f, w * p);
+            WinPlatform::DrawGradientQuad(x, y, fw, h, fillTop, fillBot);
+            WinPlatform::DrawQuad(x, y, fw, std::max(1.0f, h * 0.32f), {1.0f, 1.0f, 1.0f, 0.28f});
+        }
+    }
+
+    void GetMainMenuCardRect(int idx, float ox, float& x, float& y, float& w, float& h) {
+        if (idx == 0) {
+            x = ox + 104.0f; y = 104.0f; w = 272.0f; h = 50.0f;
+        } else if (idx >= 1 && idx <= 3) {
+            int c = idx - 1;
+            x = ox + 12.0f + (float)c * 155.0f; y = 162.0f; w = 146.0f; h = 50.0f;
+        } else {
+            int c = idx - 4;
+            x = ox + 12.0f + (float)c * 155.0f; y = 220.0f; w = 146.0f; h = 48.0f;
+        }
+    }
 
     struct SecretCatalogItem {
         const char* sprite;
@@ -110,6 +289,40 @@ namespace {
         { "HUMAN TORCH",         "DIE TO FIRE OR SHOCK 10 TIMES",    "2x_ach_ico_torch",             10 },
         { "POSSIBLE IMPOSSIBLE", "CLEAR THE POSSIBLE GAME",          "2x_ach_ico_possibleimpossible", 1 }
     };
+
+    const char* GetSecretTitle(int idx) {
+        int i = std::max(0, std::min(31, idx));
+        if (!Loc::IsZh()) return kSecretCatalog[i].title;
+        static constexpr const char* kZh[32] = {
+            "外星蛋", "愤怒小鸟", "宝石迷阵", "BFG-9000", "超级汉堡", "复古计算器", "甜蜜糖果", "死亡蠕虫",
+            "应援手指", "水果忍者", "物理撬棍", "不可能方块", "小丑王牌", "橙色兜帽", "水管工帽", "像素草块",
+            "小丑鱼", "双节棍", "吃豆人", "至尊魔戒", "铁血头盔", "黄金剪刀", "拼字方块", "姜饼人",
+            "粉红甜甜圈", "夜视护目镜", "终结者骷髅", "俄罗斯方块", "皮搋子", "超级绵羊", "僵尸头", "骑士头盔"
+        };
+        return kZh[i];
+    }
+
+    const char* GetMissionTitle(int idx) {
+        int i = std::max(0, std::min(17, idx));
+        if (!Loc::IsZh()) return kMissions[i].title;
+        static constexpr const char* kZh[18] = {
+            "初露锋芒", "我能做到", "职业玩家", "史诗玩家", "传奇大师", "小菜一碟",
+            "闪电侠", "蘑菇猎手", "蘑菇狂魔", "秘宝寻踪", "全彩蛋大师", "跳跃达人",
+            "气球克星", "传送专家", "护盾护体", "百折不挠", "火电试炼", "化不可能为可能"
+        };
+        return kZh[i];
+    }
+
+    const char* GetMissionDesc(int idx) {
+        int i = std::max(0, std::min(17, idx));
+        if (!Loc::IsZh()) return kMissions[i].desc;
+        static constexpr const char* kZh[18] = {
+            "通关 1 个关卡", "累计通关 18 个关卡", "累计获得 50 颗星", "累计获得 150 颗星", "累计获得 300 颗星", "10 关获得 3 星",
+            "5 关在 5 秒内通关", "累计收集 25 个蘑菇", "累计收集 100 个蘑菇", "发现 5 个隐藏彩蛋", "发现全部 32 个彩蛋", "累计跳跃 250 次",
+            "累计踩破 25 个气球", "累计传送 25 次", "使用护盾抵挡 1 次伤害", "累计阵亡 50 次", "火/电阵亡 10 次", "通关《不可能的游戏》"
+        };
+        return kZh[i];
+    }
 
     int GetMissionProgress(const SaveSystem& save, int idx) {
         switch (idx) {
@@ -243,6 +456,7 @@ bool GameApp::Init(bool enableAudioOutput) {
         WinPlatform::InitUserDataStorage();
     }
     m_save.Load(WinPlatform::GetDefaultSavePath());
+    Loc::SetLangCode(m_save.language);
     m_world.GetAudio().SetSfxVolume(m_save.sfxVolume);
     m_world.GetAudio().SetMusicVolume(m_save.musicVolume);
     m_world.GetAudio().SetSfxEnabled(enableAudioOutput && m_save.sfxEnabled);
@@ -261,6 +475,8 @@ bool GameApp::Init(bool enableAudioOutput) {
     m_world.SetMagnetEnabled(m_save.magnetUnlocked && m_save.magnetEnabled);
     m_world.SetGhostEnabled(m_save.ghostEnabled);
     m_world.SetJuiceEnabled(m_save.fxJuiceEnabled);
+    m_world.RefreshFontPresets();
+    m_world.ApplyFontConfig(m_save.fontPreset, m_save.fontScale, m_save.fontEffect);
     m_world.SetHitstopEnabled(enableAudioOutput);
 
     BuildWorldPacks();
@@ -274,6 +490,12 @@ bool GameApp::Init(bool enableAudioOutput) {
     }
     if (const Texture* t = m_world.GetAtlases().LoadStandalone("images/2x_achsecrets_background.png")) {
         m_achBgTex = *t;
+    }
+    if (const Texture* t = m_world.GetAtlases().LoadStandalone("images/2x_menu_yellow_pod.png")) {
+        m_menuPodTex = *t;
+    }
+    if (const Texture* t = m_world.GetAtlases().LoadStandalone("images/menu_bird1-1.png")) {
+        m_menuBirdTex = *t;
     }
 
     if (!m_world.LoadLevel(1)) {
@@ -350,6 +572,7 @@ void GameApp::SetScreen(AppScreen s) {
     if (s != AppScreen::Playing && s != AppScreen::Paused && s != AppScreen::LevelComplete &&
         !(s == AppScreen::CharacterShop && m_shopReturnScreen == AppScreen::Paused)) {
         AbortWorldRush();
+        m_editorPlaytest = false;
     }
     if (s == AppScreen::LevelSelect) {
         RefreshGhostCache();
@@ -417,7 +640,7 @@ void GameApp::EvaluateMissions() {
         if (GetMissionProgress(m_save, i) >= kMissions[i].target) {
             if (m_save.UnlockMission(i)) {
                 m_missionToastTimer = 3.2f;
-                m_missionToastTitle = kMissions[i].title;
+                m_missionToastTitle = GetMissionTitle(i);
                 m_missionToastIcon = kMissions[i].icon;
                 m_world.GetAudio().PlaySoundEffect("achievment_unlock");
             }
@@ -440,6 +663,7 @@ bool GameApp::LoadLevel(int lvl) {
 }
 
 void GameApp::StartLevel(int lvl) {
+    m_editorPlaytest = false;
     m_rushActive = false;
     m_rushFinished = false;
     if (LoadLevel(lvl)) {
@@ -468,6 +692,15 @@ std::string GameApp::ActiveRushKey() const {
     return p.id + ((p.hasHardcore && m_hardcoreMode) ? "_h" : "_c");
 }
 
+void GameApp::ToggleLanguage() {
+    Loc::ToggleLang();
+    m_save.language = Loc::GetLangCode();
+    if (m_audioPlaybackAllowed) m_save.Save();
+    m_world.GetAudio().PlaySoundEffect("mouseup");
+    ShowActionToast(Loc::L("LANGUAGE: ENGLISH  [F9]", "语言已切换: 简体中文  [F9]"),
+                    Loc::IsZh() ? Color4{0.46f, 1.0f, 0.62f, 1.0f} : Color4{0.42f, 0.94f, 1.0f, 1.0f});
+}
+
 void GameApp::ShowActionToast(const std::string& msg, const Color4& col) {
     m_actionToastText = msg;
     m_actionToastColor = col;
@@ -479,6 +712,7 @@ void GameApp::StartWorldRush() {
     if (m_packs[(size_t)m_selectedPack].id == "extra") return; // Extra contains dev/sandbox levels without exit doors
     const auto& lvls = ActiveLevelList();
     if (lvls.empty()) return;
+    m_editorPlaytest = false;
     m_rushActive = true;
     m_rushFinished = false;
     m_rushWasNewBest = false;
@@ -489,7 +723,7 @@ void GameApp::StartWorldRush() {
         m_selectedSlot = 0;
         SetScreen(AppScreen::Playing);
         char buf[64];
-        std::snprintf(buf, sizeof(buf), "WORLD RUSH STARTED  (1/%d)!", (int)lvls.size());
+        std::snprintf(buf, sizeof(buf), Loc::L("WORLD RUSH STARTED  (1/%d)!", "连战模式开始  (1/%d)!"), (int)lvls.size());
         ShowActionToast(buf, {1.0f, 0.86f, 0.25f, 1.0f});
     } else {
         m_rushActive = false;
@@ -503,7 +737,7 @@ void GameApp::AbortWorldRush() {
 
 bool GameApp::QuickSwitchHero() {
     if (m_rushActive) {
-        ShowActionToast("HERO LOCKED DURING WORLD RUSH", {1.0f, 0.58f, 0.34f, 1.0f});
+        ShowActionToast(Loc::L("HERO LOCKED DURING WORLD RUSH", "连战模式中无法切换角色"), {1.0f, 0.58f, 0.34f, 1.0f});
         return false;
     }
     if (!m_world.CanQuickSwitchHero()) return false;
@@ -516,17 +750,18 @@ bool GameApp::QuickSwitchHero() {
             m_world.GetAudio().PlaySoundEffect("character_appearance", 0.78f);
             if (m_audioPlaybackAllowed) m_save.Save();
             char buf[96];
-            std::snprintf(buf, sizeof(buf), "HERO: %s - %s",
+            std::snprintf(buf, sizeof(buf), Loc::L("HERO: %s - %s", "角色: %s - %s"),
                           World::GetCharacterName(cand), World::GetCharacterAbilityDesc(cand));
             ShowActionToast(buf, {0.55f, 0.96f, 1.0f, 1.0f});
             return true;
         }
     }
-    ShowActionToast("UNLOCK MORE HEROES IN SHOP [C]", {1.0f, 0.85f, 0.35f, 1.0f});
+    ShowActionToast(Loc::L("UNLOCK MORE HEROES IN SHOP [C]", "请在角色商店 [C] 解锁更多角色"), {1.0f, 0.85f, 0.35f, 1.0f});
     return false;
 }
 
 void GameApp::ForceLevelCompleteForPreview(int earnedStars, float clearTime) {
+    m_editorPlaytest = false;
     m_lastEarnedStars = earnedStars;
     m_lastClearTime = clearTime;
     m_lastMushrooms = 1;
@@ -593,9 +828,9 @@ std::string GameApp::FormatCurrentLevelLabel() const {
             if (p.casualLevels[j] == cur) {
                 char buf[64];
                 if (p.hasHardcore) {
-                    std::snprintf(buf, sizeof(buf), "%s C-%d", p.title.c_str(), (int)j + 1);
+                    std::snprintf(buf, sizeof(buf), Loc::L("%s C-%d", "%s 休闲-%d"), GetPackTitle(p), (int)j + 1);
                 } else {
-                    std::snprintf(buf, sizeof(buf), "%s-%d", p.title.c_str(), (int)j + 1);
+                    std::snprintf(buf, sizeof(buf), "%s-%d", GetPackTitle(p), (int)j + 1);
                 }
                 return buf;
             }
@@ -675,9 +910,9 @@ void GameApp::UpdateMainMenu() {
     };
 
     for (int i = 0; i < kNumItems; ++i) {
-        float bx = 135.0f;
-        float by = 104.0f + i * 26.0f;
-        if (PointInRect(mx, my, bx, by, 210.0f, 22.0f)) {
+        float bx = 0.0f, by = 0.0f, bw = 0.0f, bh = 0.0f;
+        GetMainMenuCardRect(i, 0.0f, bx, by, bw, bh);
+        if (PointInRect(mx, my, bx, by, bw, bh)) {
             if (allowHover) m_menuCursor = i;
             if (clicked) {
                 triggerMenu(i);
@@ -685,12 +920,54 @@ void GameApp::UpdateMainMenu() {
             }
         }
     }
+    if (clicked && (PointInRect(mx, my, 8.0f, 4.0f, 118.0f, 18.0f) ||
+                    PointInRect(mx, my, 12.0f, 104.0f, 84.0f, 50.0f))) {
+        triggerMenu(1);
+        return;
+    }
+    if (clicked && PointInRect(mx, my, 344.0f, 4.0f, 48.0f, 18.0f)) {
+        ToggleLanguage();
+        return;
+    }
+    if (clicked && PointInRect(mx, my, 396.0f, 4.0f, 76.0f, 18.0f)) {
+        m_world.GetAudio().PlaySoundEffect("mouseup");
+        OpenFontModal();
+        return;
+    }
 
-    if (WinPlatform::WasKeyPressed(VK_DOWN) || WinPlatform::WasKeyPressed('S') || gp.downPressed || wheel < -0.1f) {
+    if (wheel < -0.1f) {
         m_menuCursor = (m_menuCursor + 1) % kNumItems;
         m_world.GetAudio().PlaySoundEffect("mouseover");
-    } else if (WinPlatform::WasKeyPressed(VK_UP) || WinPlatform::WasKeyPressed('W') || gp.upPressed || wheel > 0.1f) {
+    } else if (wheel > 0.1f) {
         m_menuCursor = (m_menuCursor + kNumItems - 1) % kNumItems;
+        m_world.GetAudio().PlaySoundEffect("mouseover");
+    } else if (WinPlatform::WasKeyPressed(VK_DOWN) || WinPlatform::WasKeyPressed('S') || gp.downPressed) {
+        if (m_menuCursor == 0) m_menuCursor = 1;
+        else if (m_menuCursor <= 3) m_menuCursor += 3;
+        else m_menuCursor = 0;
+        m_world.GetAudio().PlaySoundEffect("mouseover");
+    } else if (WinPlatform::WasKeyPressed(VK_UP) || WinPlatform::WasKeyPressed('W') || gp.upPressed) {
+        if (m_menuCursor == 0) m_menuCursor = 4;
+        else if (m_menuCursor <= 3) m_menuCursor = 0;
+        else m_menuCursor -= 3;
+        m_world.GetAudio().PlaySoundEffect("mouseover");
+    } else if (WinPlatform::WasKeyPressed(VK_RIGHT) || WinPlatform::WasKeyPressed('D') || gp.rightPressed) {
+        if (m_menuCursor == 0) m_menuCursor = 1;
+        else if (m_menuCursor == 1) m_menuCursor = 2;
+        else if (m_menuCursor == 2) m_menuCursor = 3;
+        else if (m_menuCursor == 3) m_menuCursor = 1;
+        else if (m_menuCursor == 4) m_menuCursor = 5;
+        else if (m_menuCursor == 5) m_menuCursor = 6;
+        else m_menuCursor = 4;
+        m_world.GetAudio().PlaySoundEffect("mouseover");
+    } else if (WinPlatform::WasKeyPressed(VK_LEFT) || WinPlatform::WasKeyPressed('A') || gp.leftPressed) {
+        if (m_menuCursor == 0) m_menuCursor = 3;
+        else if (m_menuCursor == 1) m_menuCursor = 3;
+        else if (m_menuCursor == 2) m_menuCursor = 1;
+        else if (m_menuCursor == 3) m_menuCursor = 2;
+        else if (m_menuCursor == 4) m_menuCursor = 6;
+        else if (m_menuCursor == 5) m_menuCursor = 4;
+        else m_menuCursor = 5;
         m_world.GetAudio().PlaySoundEffect("mouseover");
     } else if (WinPlatform::WasKeyPressed(VK_RETURN) || WinPlatform::WasKeyPressed(VK_SPACE) || gp.jumpPressed) {
         triggerMenu(m_menuCursor);
@@ -771,11 +1048,13 @@ void GameApp::UpdateWorldSelect() {
         m_selectedPack = (m_selectedPack + (int)m_packs.size() - 1) % (int)m_packs.size();
         m_world.GetAudio().PlaySoundEffect("mouseover");
     } else if (WinPlatform::WasKeyPressed(VK_DOWN) || WinPlatform::WasKeyPressed('S') || gp.downPressed) {
+        int prev = m_selectedPack;
         if (m_selectedPack < 5) m_selectedPack = std::min(10, m_selectedPack + 5);
-        m_world.GetAudio().PlaySoundEffect("mouseover");
+        if (m_selectedPack != prev) m_world.GetAudio().PlaySoundEffect("mouseover");
     } else if (WinPlatform::WasKeyPressed(VK_UP) || WinPlatform::WasKeyPressed('W') || gp.upPressed) {
+        int prev = m_selectedPack;
         if (m_selectedPack >= 5) m_selectedPack = std::min(4, m_selectedPack - 5);
-        m_world.GetAudio().PlaySoundEffect("mouseover");
+        if (m_selectedPack != prev) m_world.GetAudio().PlaySoundEffect("mouseover");
     } else if (WinPlatform::WasKeyPressed(VK_RETURN) || WinPlatform::WasKeyPressed(VK_SPACE) || gp.jumpPressed) {
         m_world.GetAudio().PlaySoundEffect("world_select");
         SelectWorld(m_selectedPack, false);
@@ -863,11 +1142,13 @@ void GameApp::UpdateLevelSelect() {
         m_selectedSlot = (m_selectedSlot + count - 1) % count;
         m_world.GetAudio().PlaySoundEffect("mouseover");
     } else if (WinPlatform::WasKeyPressed(VK_DOWN) || WinPlatform::WasKeyPressed('S') || gp.downPressed) {
+        int prev = m_selectedSlot;
         if (m_selectedSlot + cols < count) m_selectedSlot += cols;
-        m_world.GetAudio().PlaySoundEffect("mouseover");
+        if (m_selectedSlot != prev) m_world.GetAudio().PlaySoundEffect("mouseover");
     } else if (WinPlatform::WasKeyPressed(VK_UP) || WinPlatform::WasKeyPressed('W') || gp.upPressed) {
+        int prev = m_selectedSlot;
         if (m_selectedSlot - cols >= 0) m_selectedSlot -= cols;
-        m_world.GetAudio().PlaySoundEffect("mouseover");
+        if (m_selectedSlot != prev) m_world.GetAudio().PlaySoundEffect("mouseover");
     } else if (WinPlatform::WasKeyPressed(VK_RETURN) || WinPlatform::WasKeyPressed(VK_SPACE) || gp.jumpPressed) {
         if (m_selectedSlot >= 0 && m_selectedSlot < count) {
             m_world.GetAudio().PlaySoundEffect("mouseup");
@@ -993,11 +1274,13 @@ void GameApp::UpdateCharacterShop() {
         m_shopCursor = (m_shopCursor + kTotalSlots - 1) % kTotalSlots;
         m_world.GetAudio().PlaySoundEffect("mouseover");
     } else if (WinPlatform::WasKeyPressed(VK_DOWN) || WinPlatform::WasKeyPressed('S') || gp.downPressed) {
+        int prev = m_shopCursor;
         if (m_shopCursor < 8) m_shopCursor = 8 + std::min(2, m_shopCursor / 3);
-        m_world.GetAudio().PlaySoundEffect("mouseover");
+        if (m_shopCursor != prev) m_world.GetAudio().PlaySoundEffect("mouseover");
     } else if (WinPlatform::WasKeyPressed(VK_UP) || WinPlatform::WasKeyPressed('W') || gp.upPressed) {
+        int prev = m_shopCursor;
         if (m_shopCursor >= 8) m_shopCursor = (m_shopCursor - 8) * 3;
-        m_world.GetAudio().PlaySoundEffect("mouseover");
+        if (m_shopCursor != prev) m_world.GetAudio().PlaySoundEffect("mouseover");
     } else if (WinPlatform::WasKeyPressed(VK_RETURN) || WinPlatform::WasKeyPressed(VK_SPACE) || gp.jumpPressed) {
         activateSlot(m_shopCursor);
     } else if (WinPlatform::WasKeyPressed(VK_ESCAPE) || WinPlatform::WasKeyPressed(VK_BACK) || gp.backPressed) {
@@ -1117,7 +1400,7 @@ void GameApp::UpdateMissionsList() {
 }
 
 void GameApp::UpdatePaused() {
-    constexpr int kNumOpts = 13;
+    constexpr int kNumOpts = 14;
     const auto& gp = WinPlatform::GetGamepad();
     float mx = 0.0f, my = 0.0f;
     bool clicked = false;
@@ -1138,24 +1421,27 @@ void GameApp::UpdatePaused() {
                 SetScreen(AppScreen::Playing);
             }
         } else if (idx == 2) {
-            // Exact NDK helpDialog (0x39fbe): Skip Level for 3 Mushrooms! (Disabled during World Rush)
-            if (!m_rushActive && m_world.HasExitDoor() && !m_world.IsMiniGame() && m_save.totalMushrooms >= 3) {
+            // Exact NDK helpDialog (0x39fbe): Skip Level for 3 Mushrooms! (Disabled during World Rush, Playtest, or last level)
+            bool canSkip = !m_rushActive && !m_editorPlaytest && m_world.HasExitDoor() && !m_world.IsMiniGame() &&
+                           (m_selectedSlot + 1 < (int)ActiveLevelList().size());
+            if (canSkip && m_save.totalMushrooms >= 3) {
                 m_save.totalMushrooms -= 3;
                 m_save.Save();
                 m_world.GetAudio().PlaySoundEffect("buy");
                 const auto& lvls = ActiveLevelList();
-                if (m_selectedSlot + 1 < (int)lvls.size()) {
-                    StartLevel(lvls[m_selectedSlot + 1]);
-                } else {
-                    SetScreen(AppScreen::LevelSelect);
-                }
+                StartLevel(lvls[m_selectedSlot + 1]);
             } else {
                 m_world.GetAudio().PlaySoundEffect("mouseover");
             }
         } else if (idx == 3) {
-            m_world.GetAudio().PlaySoundEffect("mouseup");
-            m_shopReturnScreen = AppScreen::Paused;
-            SetScreen(AppScreen::CharacterShop);
+            if (m_rushActive) {
+                m_world.GetAudio().PlaySoundEffect("mouseover");
+                ShowActionToast(Loc::L("HERO LOCKED DURING WORLD RUSH", "连战模式中无法切换角色"), {1.0f, 0.58f, 0.34f, 1.0f});
+            } else {
+                m_world.GetAudio().PlaySoundEffect("mouseup");
+                m_shopReturnScreen = AppScreen::Paused;
+                SetScreen(AppScreen::CharacterShop);
+            }
         } else if (idx == 4) {
             m_world.GetAudio().PlaySoundEffect("mouseup");
             if (m_editorPlaytest) {
@@ -1198,43 +1484,30 @@ void GameApp::UpdatePaused() {
             m_save.Save();
         } else if (idx == 9) {
             m_world.GetAudio().PlaySoundEffect("mouseup");
+            OpenFontModal();
+        } else if (idx == 10) {
+            m_world.GetAudio().PlaySoundEffect("mouseup");
             WinPlatform::ToggleFullscreen();
             m_save.fullscreen = WinPlatform::IsFullscreen();
             m_save.Save();
-        } else if (idx == 10) {
+        } else if (idx == 11) {
             m_world.GetAudio().PlaySoundEffect("mouseup");
             m_save.widescreen = !m_save.widescreen;
             WinPlatform::SetWidescreen(m_save.widescreen, !WinPlatform::IsFullscreen());
             m_save.Save();
-        } else if (idx == 11) {
+        } else if (idx == 12) {
             m_world.GetAudio().PlaySoundEffect("mouseup");
             m_save.showFps = !m_save.showFps;
             m_save.Save();
-        } else if (idx == 12) {
+        } else if (idx == 13) {
             m_world.GetAudio().PlaySoundEffect("mouseup");
             AbortWorldRush();
             SetScreen(AppScreen::MainMenu);
         }
     };
 
-    float panelX = 122.0f, panelY = 6.0f, btnW = 236.0f, btnH = 19.0f;
-    for (int i = 0; i < kNumOpts; ++i) {
-        float by = panelY + 26.0f + i * 21.2f;
-        if (PointInRect(mx, my, panelX + 10.0f, by, btnW - 20.0f, btnH)) {
-            if (allowHover) m_pauseCursor = i;
-            if (clicked) {
-                triggerOpt(i);
-                return;
-            }
-        }
-    }
-
-    // Left/Right volume sliders for SFX (5) & BGM (6)
-    bool decVol = WinPlatform::WasKeyPressed(VK_LEFT) || WinPlatform::WasKeyPressed('A') || gp.leftPressed;
-    bool incVol = WinPlatform::WasKeyPressed(VK_RIGHT) || WinPlatform::WasKeyPressed('D') || gp.rightPressed;
-    if ((decVol || incVol) && (m_pauseCursor == 5 || m_pauseCursor == 6)) {
-        float delta = incVol ? 0.10f : -0.10f;
-        if (m_pauseCursor == 5) {
+    auto adjustVol = [&](int row, float delta) {
+        if (row == 5) {
             m_save.sfxVolume = std::max(0.0f, std::min(1.0f, m_save.sfxVolume + delta));
             m_save.sfxEnabled = (m_save.sfxVolume > 0.01f);
             m_world.GetAudio().SetSfxVolume(m_save.sfxVolume);
@@ -1248,13 +1521,52 @@ void GameApp::UpdatePaused() {
             if (m_save.musicEnabled) SyncMusicForCurrentState();
         }
         m_save.Save();
+    };
+
+    float panelX = 122.0f, panelY = 4.0f, pw = 236.0f, btnH = 18.0f;
+    for (int i = 0; i < kNumOpts; ++i) {
+        float by = panelY + 23.0f + i * 20.2f;
+        if (PointInRect(mx, my, panelX + 10.0f, by, pw - 20.0f, btnH)) {
+            if (allowHover) m_pauseCursor = i;
+            if (clicked) {
+                if (i == 5 || i == 6) {
+                    if (PointInRect(mx, my, panelX + pw - 58.0f, by + 1.0f, 20.0f, 16.0f)) {
+                        adjustVol(i, -0.10f);
+                        return;
+                    }
+                    if (PointInRect(mx, my, panelX + pw - 34.0f, by + 1.0f, 20.0f, 16.0f)) {
+                        adjustVol(i, 0.10f);
+                        return;
+                    }
+                }
+                triggerOpt(i);
+                return;
+            }
+        }
+    }
+
+    // Left/Right volume sliders for SFX (5) & BGM (6)
+    bool decVol = WinPlatform::WasKeyPressed(VK_LEFT) || WinPlatform::WasKeyPressed('A') || gp.leftPressed;
+    bool incVol = WinPlatform::WasKeyPressed(VK_RIGHT) || WinPlatform::WasKeyPressed('D') || gp.rightPressed;
+    if ((decVol || incVol) && (m_pauseCursor == 5 || m_pauseCursor == 6)) {
+        adjustVol(m_pauseCursor, incVol ? 0.10f : -0.10f);
         return;
     }
-    if ((decVol || incVol) && m_pauseCursor >= 7 && m_pauseCursor <= 11) {
+    if ((decVol || incVol) && (m_pauseCursor == 7 || m_pauseCursor == 8 ||
+                               m_pauseCursor == 10 || m_pauseCursor == 11 || m_pauseCursor == 12)) {
         triggerOpt(m_pauseCursor);
         return;
     }
+    if (incVol && m_pauseCursor == 9) {
+        m_world.GetAudio().PlaySoundEffect("mouseup");
+        OpenFontModal();
+        return;
+    }
 
+    if (m_editorPlaytest && WinPlatform::WasKeyPressed(VK_F5)) {
+        SetScreen(AppScreen::LevelEditor);
+        return;
+    }
     if (WinPlatform::WasKeyPressed(VK_ESCAPE) || WinPlatform::WasKeyPressed('P') || gp.pausePressed || gp.backPressed) {
         SetScreen(AppScreen::Playing);
         return;
@@ -1317,7 +1629,7 @@ void GameApp::UpdateLevelComplete() {
             SetScreen(AppScreen::Playing);
         } else if (idx == 2) {
             m_world.ClearLevelComplete();
-            if (m_world.IsMiniGame()) {
+            if (m_world.IsMiniGame() || m_editorPlaytest) {
                 SetScreen(AppScreen::MainMenu);
             } else {
                 int prevSlot = m_selectedSlot;
@@ -1340,20 +1652,30 @@ void GameApp::UpdateLevelComplete() {
         }
     }
 
+    if (m_editorPlaytest && WinPlatform::WasKeyPressed(VK_F5)) {
+        m_world.ClearLevelComplete();
+        SetScreen(AppScreen::LevelEditor);
+        return;
+    }
     if (WinPlatform::WasKeyPressed(VK_RIGHT) || WinPlatform::WasKeyPressed('D') || gp.rightPressed) {
         m_endCursor = (m_endCursor + 1) % 3;
+        m_world.GetAudio().PlaySoundEffect("mouseover");
     } else if (WinPlatform::WasKeyPressed(VK_LEFT) || WinPlatform::WasKeyPressed('A') || gp.leftPressed) {
         m_endCursor = (m_endCursor + 2) % 3;
+        m_world.GetAudio().PlaySoundEffect("mouseover");
     } else if (WinPlatform::WasKeyPressed(VK_RETURN) || WinPlatform::WasKeyPressed(VK_SPACE) || gp.jumpPressed) {
         triggerEnd(m_endCursor);
     } else if (WinPlatform::WasKeyPressed('R') || gp.restartPressed) {
         triggerEnd(1);
-    } else if (WinPlatform::WasKeyPressed('M') || WinPlatform::WasKeyPressed(VK_ESCAPE) || gp.backPressed) {
+    } else if (WinPlatform::WasKeyPressed('M')) {
         triggerEnd(2);
+    } else if (WinPlatform::WasKeyPressed(VK_ESCAPE) || gp.backPressed) {
+        triggerEnd(m_editorPlaytest ? 0 : 2);
     }
 }
 
 void GameApp::Update(float dt) {
+    m_uiAnimTimer += dt;
     if (m_missionToastTimer > 0.0f) {
         m_missionToastTimer = std::max(0.0f, m_missionToastTimer - dt);
     }
@@ -1369,7 +1691,10 @@ void GameApp::Update(float dt) {
         m_lastHorizDir = 0;
         m_prevRawLeft = false;
         m_prevRawRight = false;
-        if (m_screen == AppScreen::Playing && m_audioPlaybackAllowed) {
+        if (m_screen == AppScreen::LevelEditor) {
+            m_editor.OnFocusLost();
+        }
+        if (m_screen == AppScreen::Playing && m_audioPlaybackAllowed && !m_tuningModalOpen && !m_fontModalOpen) {
             SetScreen(AppScreen::Paused);
             return;
         }
@@ -1378,6 +1703,43 @@ void GameApp::Update(float dt) {
     if (WinPlatform::WasKeyPressed(VK_F1)) {
         m_debugOverlay = !m_debugOverlay;
     }
+    // Global Debug & Gameplay Tuning Control Panel: F5 (outside Editor/Playtest) or F6 (everywhere)
+    const bool allowF5Tune = (m_screen != AppScreen::LevelEditor && !m_editorPlaytest);
+    if (WinPlatform::WasKeyPressed(VK_F6) || (allowF5Tune && WinPlatform::WasKeyPressed(VK_F5))) {
+        m_world.GetAudio().PlaySoundEffect("mouseup");
+        if (m_tuningModalOpen) {
+            m_tuningModalOpen = false;
+        } else {
+            m_fontModalOpen = false;
+            OpenTuningModal();
+        }
+        return;
+    }
+    if (m_tuningModalOpen) {
+        UpdateTuningModal();
+        return;
+    }
+    // Global Language toggle: F9
+    if (WinPlatform::WasKeyPressed(VK_F9)) {
+        ToggleLanguage();
+        return;
+    }
+    // Global Font Customizer toggle: F8
+    if (WinPlatform::WasKeyPressed(VK_F8)) {
+        m_world.GetAudio().PlaySoundEffect("mouseup");
+        if (m_fontModalOpen) {
+            m_fontModalOpen = false;
+        } else {
+            m_tuningModalOpen = false;
+            OpenFontModal();
+        }
+        return;
+    }
+    if (m_fontModalOpen) {
+        UpdateFontModal();
+        return;
+    }
+
     // Global 16:9 Widescreen toggle: F10
     if (WinPlatform::WasKeyPressed(VK_F10)) {
         m_save.widescreen = !m_save.widescreen;
@@ -1435,10 +1797,10 @@ void GameApp::Update(float dt) {
             if (m_world.LoadLevelFromData(m_editor.GetLevelData(), m_editor.GetThemeWorldLevel(), true)) {
                 m_prevLevelDeaths = 0;
                 SetScreen(AppScreen::Playing);
-                ShowActionToast("PLAYTEST MODE  -  PRESS [F5] TO EDIT", {0.42f, 1.0f, 0.56f, 1.0f});
+                ShowActionToast(Loc::L("PLAYTEST MODE  -  PRESS [F5] TO EDIT", "试玩模式  -  按 [F5] 返回编辑"), {0.42f, 1.0f, 0.56f, 1.0f});
             } else {
                 m_editorPlaytest = false;
-                ShowActionToast("LEVEL EMPTY - ADD BLOCKS FIRST", {1.0f, 0.45f, 0.35f, 1.0f});
+                ShowActionToast(Loc::L("LEVEL EMPTY - ADD BLOCKS FIRST", "关卡为空，请先放置图块"), {1.0f, 0.45f, 0.35f, 1.0f});
             }
         }
         return;
@@ -1505,6 +1867,10 @@ void GameApp::Update(float dt) {
         return;
     }
     if (WinPlatform::WasKeyPressed('M') || WinPlatform::WasKeyPressed(VK_TAB)) {
+        if (m_editorPlaytest) {
+            SetScreen(AppScreen::LevelEditor);
+            return;
+        }
         int prevSlot = m_selectedSlot;
         SelectWorld(m_selectedPack, m_hardcoreMode);
         m_selectedSlot = prevSlot;
@@ -1521,52 +1887,58 @@ void GameApp::Update(float dt) {
     }
     if (WinPlatform::WasKeyPressed('K')) {
         if (m_rushActive) {
-            ShowActionToast("CHECKPOINTS DISABLED IN WORLD RUSH", {1.0f, 0.55f, 0.35f, 1.0f});
+            ShowActionToast(Loc::L("CHECKPOINTS DISABLED IN WORLD RUSH", "连战模式禁用练习检查点"), {1.0f, 0.55f, 0.35f, 1.0f});
         } else if (m_world.PlaceCheckpoint()) {
-            ShowActionToast("PRACTICE CHECKPOINT SET  [L: CLEAR]", {0.35f, 0.96f, 1.0f, 1.0f});
+            ShowActionToast(Loc::L("PRACTICE CHECKPOINT SET  [L: CLEAR]", "已设置练习检查点  [L: 清除]"), {0.35f, 0.96f, 1.0f, 1.0f});
         }
     }
     if (WinPlatform::WasKeyPressed('L') && m_world.HasCheckpoint()) {
         m_world.ClearCheckpoint();
-        ShowActionToast("CHECKPOINT CLEARED  [R: RANKED RUN]", {0.88f, 0.94f, 1.0f, 1.0f});
+        ShowActionToast(Loc::L("CHECKPOINT CLEARED  [R: RANKED RUN]", "检查点已清除  [R: 正式挑战]"), {0.88f, 0.94f, 1.0f, 1.0f});
     }
     // Powerups: [E] / Gamepad LB = Shield, [F] / Gamepad RB = Slow Motion
-    if ((WinPlatform::WasKeyPressed('E') || gp.shieldPressed) && m_save.shieldCount > 0 && !m_world.HasActiveShield()) {
-        if (m_world.ActivateShield()) {
+    const bool infPu = m_world.GetTuning().infPowerups;
+    if ((WinPlatform::WasKeyPressed('E') || gp.shieldPressed) && (infPu || m_save.shieldCount > 0) && !m_world.HasActiveShield()) {
+        if (m_world.ActivateShield() && !infPu) {
             m_save.shieldCount--;
             m_save.Save();
         }
     }
-    if ((WinPlatform::WasKeyPressed('F') || gp.slowMoPressed) && m_save.slowMoCount > 0 && !m_world.IsTimeSlowActive()) {
+    if ((WinPlatform::WasKeyPressed('F') || gp.slowMoPressed) && (infPu || m_save.slowMoCount > 0) && !m_world.IsTimeSlowActive()) {
         if (m_rushActive) {
-            ShowActionToast("SLOW-MO DISABLED IN WORLD RUSH", {1.0f, 0.58f, 0.34f, 1.0f});
-        } else if (m_world.ActivateTimeSlow()) {
+            ShowActionToast(Loc::L("SLOW-MO DISABLED IN WORLD RUSH", "连战模式禁用时间慢放"), {1.0f, 0.58f, 0.34f, 1.0f});
+        } else if (m_world.ActivateTimeSlow() && !infPu) {
             m_save.slowMoCount--;
             m_save.Save();
         }
     }
 
-    if (WinPlatform::WasKeyPressed(VK_OEM_6) || WinPlatform::WasKeyPressed(VK_NEXT)) {
-        CycleCuratedLevel(1);
-        return;
+    if (!m_editorPlaytest && !m_rushActive) {
+        if (WinPlatform::WasKeyPressed(VK_OEM_6) || WinPlatform::WasKeyPressed(VK_NEXT)) {
+            CycleCuratedLevel(1);
+            return;
+        }
+        if (WinPlatform::WasKeyPressed(VK_OEM_4) || WinPlatform::WasKeyPressed(VK_PRIOR)) {
+            CycleCuratedLevel(-1);
+            return;
+        }
+        if (WinPlatform::WasKeyPressed('1')) StartLevel(1);
+        if (WinPlatform::WasKeyPressed('2')) StartLevel(51);
+        if (WinPlatform::WasKeyPressed('3')) StartLevel(101);
+        if (WinPlatform::WasKeyPressed('4')) StartLevel(41);
+        if (WinPlatform::WasKeyPressed('5')) StartLevel(151);
+        if (WinPlatform::WasKeyPressed('6')) StartLevel(161);
+        if (WinPlatform::WasKeyPressed('7')) StartLevel(171);
+        if (WinPlatform::WasKeyPressed('8')) StartLevel(181);
+        if (WinPlatform::WasKeyPressed('9')) StartLevel(191);
+        if (WinPlatform::WasKeyPressed('0')) StartLevel(201);
     }
-    if (WinPlatform::WasKeyPressed(VK_OEM_4) || WinPlatform::WasKeyPressed(VK_PRIOR)) {
-        CycleCuratedLevel(-1);
-        return;
-    }
-    if (WinPlatform::WasKeyPressed('1')) StartLevel(1);
-    if (WinPlatform::WasKeyPressed('2')) StartLevel(51);
-    if (WinPlatform::WasKeyPressed('3')) StartLevel(101);
-    if (WinPlatform::WasKeyPressed('4')) StartLevel(41);
-    if (WinPlatform::WasKeyPressed('5')) StartLevel(151);
-    if (WinPlatform::WasKeyPressed('6')) StartLevel(161);
-    if (WinPlatform::WasKeyPressed('7')) StartLevel(171);
-    if (WinPlatform::WasKeyPressed('8')) StartLevel(181);
-    if (WinPlatform::WasKeyPressed('9')) StartLevel(191);
-    if (WinPlatform::WasKeyPressed('0')) StartLevel(201);
 
     bool rawLeft = WinPlatform::IsKeyDown(VK_LEFT) || WinPlatform::IsKeyDown('A') || gp.left;
     bool rawRight = WinPlatform::IsKeyDown(VK_RIGHT) || WinPlatform::IsKeyDown('D') || gp.right;
+    if (m_world.GetTuning().mirrorControls) {
+        std::swap(rawLeft, rawRight);
+    }
     bool left = false, right = false;
     ResolveSocd(rawLeft, rawRight, m_prevRawLeft, m_prevRawRight, m_lastHorizDir, left, right);
     m_prevRawLeft = rawLeft;
@@ -1597,39 +1969,41 @@ void GameApp::Update(float dt) {
         m_rushTotalTime += dt;
     }
 
-    // Track lifetime mission counters (deaths, jumps, balloons, portals, fire/electric, shield)
+    // Track lifetime mission counters (always drain deltas so playtest stats never leak into campaign!)
     bool statsChanged = false;
     int curDeaths = m_world.GetDeaths();
-    if (curDeaths > m_prevLevelDeaths) {
-        int deltaD = curDeaths - m_prevLevelDeaths;
-        m_save.totalDeaths += deltaD;
-        if (m_rushActive) m_rushTotalDeaths += deltaD;
-        m_prevLevelDeaths = curDeaths;
-        statsChanged = true;
-    }
+    int deltaD = (curDeaths > m_prevLevelDeaths) ? (curDeaths - m_prevLevelDeaths) : 0;
+    if (curDeaths > m_prevLevelDeaths) m_prevLevelDeaths = curDeaths;
     int dJumps = m_world.PopJumpsDelta();
     int dBal   = m_world.PopBalloonsDelta();
     int dPort  = m_world.PopPortalsDelta();
     int dFire  = m_world.PopFireDeathsDelta();
     int dElec  = m_world.PopElectricDeathsDelta();
-    if (dJumps > 0) { m_save.totalJumps += dJumps; statsChanged = true; }
-    if (dBal   > 0) { m_save.totalBalloons += dBal; statsChanged = true; }
-    if (dPort  > 0) { m_save.totalPortals += dPort; statsChanged = true; }
-    if (dFire  > 0) { m_save.totalFireDeaths += dFire; statsChanged = true; }
-    if (dElec  > 0) { m_save.totalElectricDeaths += dElec; statsChanged = true; }
-    if (m_world.PopShieldConsumedFlag()) {
-        m_save.totalShieldUses++;
-        m_save.Save();
-        statsChanged = true;
-    }
-    if (statsChanged) {
-        EvaluateMissions();
-    }
-
+    bool shieldUsed = m_world.PopShieldConsumedFlag();
     int foundSecret = m_world.PopNewlyFoundSecret();
-    if (foundSecret >= 0) {
-        m_save.RecordSecret(foundSecret);
-        EvaluateMissions();
+    if (!m_editorPlaytest && !m_world.UsedTuningModifiers()) {
+        if (deltaD > 0) {
+            m_save.totalDeaths += deltaD;
+            if (m_rushActive) m_rushTotalDeaths += deltaD;
+            statsChanged = true;
+        }
+        if (dJumps > 0) { m_save.totalJumps += dJumps; statsChanged = true; }
+        if (dBal   > 0) { m_save.totalBalloons += dBal; statsChanged = true; }
+        if (dPort  > 0) { m_save.totalPortals += dPort; statsChanged = true; }
+        if (dFire  > 0) { m_save.totalFireDeaths += dFire; statsChanged = true; }
+        if (dElec  > 0) { m_save.totalElectricDeaths += dElec; statsChanged = true; }
+        if (shieldUsed) {
+            m_save.totalShieldUses++;
+            m_save.Save();
+            statsChanged = true;
+        }
+        if (statsChanged) {
+            EvaluateMissions();
+        }
+        if (foundSecret >= 0) {
+            m_save.RecordSecret(foundSecret);
+            EvaluateMissions();
+        }
     }
 
     const float completeDelay = m_rushActive ? 0.50f : 0.75f;
@@ -1638,13 +2012,15 @@ void GameApp::Update(float dt) {
         const LevelRecord* prevRec = m_save.GetRecord(curLvl);
         m_lastPrevBestTime = (prevRec && prevRec->completed && prevRec->bestTime > 0.01f) ? prevRec->bestTime : 0.0f;
         m_lastWasPracticeRun = m_world.UsedPracticeCheckpoint();
+        m_lastWasModdedRun = m_world.UsedTuningModifiers();
+        const bool isUnranked = m_lastWasPracticeRun || m_lastWasModdedRun;
         m_lastEarnedStars = m_world.ComputeEarnedStars();
         m_lastClearTime = m_world.GetLevelTime();
         m_lastMushrooms = m_world.GetCollected();
-        m_lastWasNewBest = !m_lastWasPracticeRun &&
+        m_lastWasNewBest = !isUnranked &&
                            (!prevRec || !prevRec->completed || prevRec->bestTime <= 0.01f || m_lastClearTime < prevRec->bestTime);
 
-        if (!m_lastWasPracticeRun && !m_editorPlaytest) {
+        if (!isUnranked && !m_editorPlaytest) {
             bool wasWorldAlreadyComplete = !m_world.IsMiniGame();
             if (wasWorldAlreadyComplete) {
                 for (int lv : ActiveLevelList()) {
@@ -1692,7 +2068,7 @@ void GameApp::Update(float dt) {
                     m_selectedSlot = m_rushLevelIdx;
                     SyncMusicForCurrentState();
                     char rbuf[64];
-                    std::snprintf(rbuf, sizeof(rbuf), "RUSH %d/%d  -  %.2fs",
+                    std::snprintf(rbuf, sizeof(rbuf), Loc::L("RUSH %d/%d  -  %.2fs", "连战 %d/%d  -  %.2fs"),
                                   m_rushLevelIdx + 1, (int)lvls.size(), m_rushTotalTime);
                     ShowActionToast(rbuf, {1.0f, 0.88f, 0.25f, 1.0f});
                     return;
@@ -1718,89 +2094,288 @@ void GameApp::DrawMainMenu() {
     const float baseW = WinPlatform::GetBaseVirtualWidth();
     const float baseH = WinPlatform::GetBaseVirtualHeight();
     const float ox = (baseW - 480.0f) * 0.5f;
-    WinPlatform::SetOrthoProjection(baseW, baseH);
-    WinPlatform::DrawQuad(0.0f, 0.0f, baseW, baseH, {0.04f, 0.06f, 0.12f, 0.78f});
-
+    const float pulse = 0.5f + 0.5f * std::sin(m_uiAnimTimer * 5.2f);
     const HgeFont& font = m_world.GetFont();
     auto& atl = m_world.GetAtlases();
 
-    atl.DrawSpriteCentered("2x_logo_minidash", ox + 240.0f, 56.0f, 0.44f, 0.44f);
+    WinPlatform::SetOrthoProjection(baseW, baseH);
 
-    // Top-right progress summary badge
-    char stats[96];
-    std::snprintf(stats, sizeof(stats), "STARS %d  MUSH %d  SEC %d/32",
-                  m_save.GetTotalStars(), m_save.totalMushrooms, m_save.GetSecretsCount());
-    WinPlatform::DrawQuad(baseW - 238.0f, 6.0f, 232.0f, 17.0f, {0.0f, 0.0f, 0.0f, 0.58f});
-    font.Render(baseW - 232.0f, 8.0f, stats, 0.24f, {1.0f, 0.90f, 0.35f, 1.0f});
+    // 1. 3-band atmospheric cinematic vignette so the live colorful world shines behind the menu
+    WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, 110.0f,
+                                  {0.03f, 0.06f, 0.15f, 0.62f}, {0.03f, 0.06f, 0.14f, 0.24f});
+    WinPlatform::DrawGradientQuad(0.0f, 110.0f, baseW, 130.0f,
+                                  {0.03f, 0.06f, 0.14f, 0.24f}, {0.04f, 0.07f, 0.16f, 0.34f});
+    WinPlatform::DrawGradientQuad(0.0f, 240.0f, baseW, baseH - 240.0f,
+                                  {0.04f, 0.07f, 0.16f, 0.34f}, {0.02f, 0.04f, 0.10f, 0.76f});
 
-    // Active hero badge top-left
-    WinPlatform::DrawQuad(6.0f, 6.0f, 134.0f, 17.0f, {0.0f, 0.0f, 0.0f, 0.58f});
-    char heroTag[64];
-    std::snprintf(heroTag, sizeof(heroTag), "HERO: %s", World::GetCharacterName(m_save.selectedCharacter));
-    font.Render(11.0f, 8.0f, heroTag, 0.24f, {0.65f, 0.96f, 1.0f, 1.0f});
+    // Subtle floating golden/sky ambient motes
+    WinPlatform::SetAdditiveBlending(true);
+    for (int i = 0; i < 10; ++i) {
+        float phase = (float)i * 1.37f;
+        float mxPos = std::fmod((float)i * 57.3f + m_uiAnimTimer * (6.0f + (float)(i % 3) * 3.0f) + 12.0f * std::sin(m_uiAnimTimer * 0.9f + phase), baseW);
+        float myPos = baseH - std::fmod((float)i * 39.7f + m_uiAnimTimer * (9.0f + (float)(i % 4) * 2.5f), baseH - 20.0f) - 10.0f;
+        float mAlpha = 0.22f + 0.16f * std::sin(m_uiAnimTimer * 2.6f + phase);
+        Color4 mCol = (i % 2 == 0) ? Color4{1.0f, 0.90f, 0.38f, mAlpha} : Color4{0.48f, 0.90f, 1.0f, mAlpha * 0.85f};
+        atl.DrawSpriteCentered("2x_fxend_fxstar", mxPos, myPos, 0.075f + (i % 3) * 0.02f, 0.075f + (i % 3) * 0.02f,
+                               m_uiAnimTimer * (22.0f + i * 3.0f), mCol);
+    }
+    WinPlatform::SetAdditiveBlending(false);
 
-    char secLbl[48], misLbl[48];
-    std::snprintf(secLbl, sizeof(secLbl), "SECRETS GALLERY  (%d/32)", m_save.GetSecretsCount());
-    std::snprintf(misLbl, sizeof(misLbl), "MISSIONS  (%d/18)", m_save.GetCompletedMissionsCount());
-
-    std::string items[7] = {
-        "PLAY WORLDS  (180 LEVELS)",
-        "CHARACTERS & SHOP",
-        secLbl,
-        misLbl,
-        "LEVEL EDITOR  [E]",
-        "THE POSSIBLE GAME  [H]",
-        "QUIT GAME"
-    };
-
-    for (int i = 0; i < 7; ++i) {
-        float bx = ox + 135.0f;
-        float by = 104.0f + i * 26.0f;
-        bool sel = (i == m_menuCursor);
-        Color4 border = sel ? Color4{1.0f, 0.88f, 0.22f, 1.0f} : Color4{0.30f, 0.40f, 0.56f, 0.80f};
-        Color4 bg = sel
-            ? (i == 0 ? Color4{0.18f, 0.52f, 0.26f, 0.96f}
-                      : (i == 4 ? Color4{0.52f, 0.34f, 0.12f, 0.96f} : Color4{0.20f, 0.36f, 0.58f, 0.96f}))
-            : Color4{0.10f, 0.14f, 0.22f, 0.88f};
-        WinPlatform::DrawQuad(bx - 1.5f, by - 1.5f, 213.0f, 25.0f, border);
-        WinPlatform::DrawQuad(bx, by, 210.0f, 22.0f, bg);
-        font.Render(bx + 14.0f, by + 4.0f, items[i].c_str(), 0.27f,
-                    sel ? Color4{1.0f, 0.96f, 0.42f, 1.0f} : Color4{0.92f, 0.95f, 1.0f, 1.0f});
+    // Original curved golden arcade hill anchored across bottom behind footer
+    if (m_menuPodTex.id) {
+        WinPlatform::DrawTexturedQuad(m_menuPodTex.id, 0.0f, 266.0f, baseW, 54.0f,
+                                      0.0f, 0.0f, 1.0f, 1.0f, {1.0f, 0.96f, 0.85f, 0.90f});
     }
 
-    WinPlatform::DrawQuad(0.0f, 294.0f, baseW, 26.0f, {0.0f, 0.0f, 0.0f, 0.72f});
-    font.Render(ox + 12.0f, 300.0f, "WASD/ARROWS/PAD: MOVE  -  SPACE/Z: JUMP  -  X: SPECIAL  -  F10: 16:9  -  F11: FULL",
-                0.215f, {0.82f, 0.90f, 1.0f, 1.0f});
+    // 2. Slim floating top pill bar (y = 0..26)
+    DrawTopBar(baseW, 26.0f);
+    const int curChar = std::max(0, std::min(7, m_save.selectedCharacter));
+    const int totalStars = m_save.GetTotalStars();
+    const int totalGold = m_save.GetGoldCount();
+    const int totalSecrets = m_save.GetSecretsCount();
+    const int totalMissions = m_save.GetCompletedMissionsCount();
+    const int starPctInt = (m_maxEarnableStars > 0) ? (int)std::round((float)totalStars * 100.0f / (float)m_maxEarnableStars) : 0;
+
+    // Left Hero Pill (ox+8, 4, 118, 18)
+    DrawArcadePanel(ox + 8.0f, 4.0f, 118.0f, 18.0f,
+                    {0.10f, 0.24f, 0.38f, 0.94f}, {0.06f, 0.14f, 0.26f, 0.96f},
+                    {0.34f, 0.78f, 0.96f, 0.86f}, 1.5f);
+    atl.DrawSprite(kShopChars[curChar].openSprite, ox + 12.0f, 5.5f, 14.0f, 15.0f);
+    {
+        const char* hName = World::GetCharacterName(curChar);
+        DrawTextLeftInBox(font, ox + 26.0f, 4.0f, 98.0f, 18.0f, hName, 0.24f, {0.72f, 0.96f, 1.0f, 1.0f}, 3.0f, 4.0f, 2.0f);
+    }
+
+    // Center Progress Pill (ox+132, 4, 208, 18) leaving room for Language Switch Pill!
+    DrawArcadePanel(ox + 132.0f, 4.0f, 208.0f, 18.0f,
+                    {0.05f, 0.09f, 0.16f, 0.92f}, {0.03f, 0.06f, 0.12f, 0.95f},
+                    {0.34f, 0.48f, 0.68f, 0.75f}, 1.5f);
+    {
+        char sBuf[32], mBuf[24], secBuf[24];
+        std::snprintf(sBuf, sizeof(sBuf), "%d/%d", totalStars, m_maxEarnableStars);
+        std::snprintf(mBuf, sizeof(mBuf), "%d", m_save.totalMushrooms);
+        std::snprintf(secBuf, sizeof(secBuf), "%d/32", totalSecrets);
+
+        atl.DrawSpriteCentered("2x_fxend_star", ox + 146.0f, 13.0f, 0.105f, 0.105f);
+        DrawTextLeftInBox(font, ox + 154.0f, 4.0f, 58.0f, 18.0f, sBuf, 0.23f, {1.0f, 0.92f, 0.36f, 1.0f}, 2.0f, 2.0f, 2.0f);
+
+        atl.DrawSpriteCentered("2x_gui_mushroom", ox + 219.0f, 13.0f, 0.22f, 0.22f);
+        DrawTextLeftInBox(font, ox + 228.0f, 4.0f, 44.0f, 18.0f, mBuf, 0.23f, {1.0f, 0.88f, 0.46f, 1.0f}, 2.0f, 2.0f, 2.0f);
+
+        WinPlatform::DrawRotatedQuad(ox + 280.0f, 13.0f, 8.5f, 8.5f, 45.0f, {0.22f, 0.80f, 0.96f, 0.96f});
+        DrawTextLeftInBox(font, ox + 288.0f, 4.0f, 48.0f, 18.0f, secBuf, 0.23f, {0.68f, 0.96f, 1.0f, 1.0f}, 2.0f, 2.0f, 2.0f);
+    }
+
+    // Language Switch Pill (ox+344, 4, 48, 18)
+    {
+        bool zh = Loc::IsZh();
+        DrawArcadeButton(ox + 344.0f, 4.0f, 48.0f, 18.0f,
+                         zh ? Color4{0.18f, 0.56f, 0.34f, 0.96f} : Color4{0.20f, 0.42f, 0.68f, 0.96f},
+                         zh ? Color4{0.10f, 0.34f, 0.20f, 0.96f} : Color4{0.11f, 0.25f, 0.46f, 0.96f},
+                         zh ? Color4{1.0f, 0.86f, 0.30f, 0.94f}  : Color4{0.46f, 0.84f, 1.0f, 0.92f}, false);
+        const char* langLbl = zh ? "中/EN" : "EN/中";
+        DrawTextCenteredInBox(font, ox + 344.0f, 4.0f, 48.0f, 18.0f, langLbl, 0.23f,
+                              zh ? Color4{1.0f, 0.96f, 0.54f, 1.0f} : Color4{0.88f, 0.97f, 1.0f, 1.0f}, 4.0f, 2.0f);
+    }
+
+    // Right Font Customizer Pill (ox+396, 4, 76, 18)
+    DrawArcadeButton(ox + 396.0f, 4.0f, 76.0f, 18.0f,
+                     {0.20f, 0.38f, 0.62f, 0.96f}, {0.12f, 0.24f, 0.44f, 0.96f},
+                     {0.48f, 0.84f, 1.0f, 0.90f}, false);
+    atl.DrawSprite("2x_menu_button_1_options", ox + 400.0f, 6.5f, 14.0f, 13.0f);
+    DrawTextLeftInBox(font, ox + 414.0f, 4.0f, 56.0f, 18.0f, Loc::L("FONT F8", "字体 F8"), 0.225f, {1.0f, 0.96f, 0.56f, 1.0f}, 2.0f, 2.0f, 2.0f);
+
+    // 3. Breathing Hero Logo + Rotating Golden Sunbeams (y = 26..104)
+    float logoBob = 1.6f * std::sin(m_uiAnimTimer * 2.2f);
+    float logoScale = 0.44f * (1.0f + 0.014f * std::sin(m_uiAnimTimer * 2.2f));
+    WinPlatform::SetAdditiveBlending(true);
+    atl.DrawSpriteCentered("2x_fxend_beams", ox + 240.0f, 64.0f, 0.38f, 0.38f,
+                           m_uiAnimTimer * 10.0f, {1.0f, 0.88f, 0.35f, 0.28f});
+    WinPlatform::SetAdditiveBlending(false);
+    atl.DrawSpriteCentered("2x_logo_minidash", ox + 240.0f, 64.0f + logoBob, logoScale, logoScale);
+
+    // 4. Top Feature Row (y = 104..154): Hero Pedestal + Primary PLAY Card + Bird/Gold Pedestal
+    float heroBob = 1.2f * std::sin(m_uiAnimTimer * 3.0f);
+    DrawArcadePanel(ox + 12.0f, 104.0f, 84.0f, 50.0f,
+                    {0.10f, 0.22f, 0.34f, 0.92f}, {0.06f, 0.12f, 0.22f, 0.95f},
+                    {0.34f, 0.78f, 0.94f, 0.84f}, 2.5f);
+    atl.DrawSprite(kShopChars[curChar].openSprite, ox + 17.0f, 111.0f + heroBob, 33.0f, 35.0f);
+    DrawTextCenteredInBox(font, ox + 52.0f, 108.0f, 38.0f, 17.0f, Loc::L("HERO", "角色"), 0.235f, {0.72f, 0.94f, 1.0f, 1.0f}, 2.0f, 1.5f);
+    DrawArcadePanel(ox + 54.0f, 129.0f, 32.0f, 15.0f,
+                    {0.18f, 0.44f, 0.62f, 0.96f}, {0.10f, 0.28f, 0.44f, 0.96f},
+                    {0.46f, 0.90f, 1.0f, 0.90f}, 1.0f);
+    DrawTextCenteredInBox(font, ox + 54.0f, 129.0f, 32.0f, 15.0f, "[C]", 0.235f, {1.0f, 0.98f, 0.68f, 1.0f}, 2.0f, 1.5f);
+
+    // Center Primary CTA (idx 0): PLAY WORLDS
+    {
+        float bx = 0.0f, by = 0.0f, bw = 0.0f, bh = 0.0f;
+        GetMainMenuCardRect(0, ox, bx, by, bw, bh);
+        bool sel = (m_menuCursor == 0);
+        float lift = sel ? 1.5f : 0.0f;
+        Color4 tBg = sel ? Color4{0.18f, 0.62f, 0.28f, 0.98f} : Color4{0.10f, 0.38f, 0.24f, 0.94f};
+        Color4 bBg = sel ? Color4{0.09f, 0.38f, 0.17f, 0.98f} : Color4{0.05f, 0.22f, 0.14f, 0.96f};
+        Color4 brd = sel ? Color4{1.0f, 0.88f, 0.22f, 1.0f} : Color4{0.34f, 0.84f, 0.48f, 0.88f};
+        DrawArcadeButton(bx, by, bw, bh, tBg, bBg, brd, sel, pulse);
+
+        float playPulse = sel ? (1.0f + 0.04f * std::sin(m_uiAnimTimer * 5.2f)) : 1.0f;
+        float pw = 68.0f * playPulse, ph = 40.0f * playPulse;
+        atl.DrawSprite(sel ? "2x_menu_button_play_pas" : "2x_menu_button_play_act",
+                       bx + 42.0f - pw * 0.5f, by - lift + 25.0f - ph * 0.5f, pw, ph);
+
+        float tx = bx + 84.0f;
+        const char* playTitle = Loc::L("PLAY WORLDS", "开始冒险");
+        DrawTextLeftInBox(font, tx, by - lift + 4.0f, 180.0f, 19.0f, playTitle, 0.35f,
+                          sel ? Color4{1.0f, 0.97f, 0.52f, 1.0f} : Color4{0.94f, 1.0f, 0.95f, 1.0f}, 0.0f, 2.0f, 1.5f);
+        char sub0[64];
+        std::snprintf(sub0, sizeof(sub0), Loc::L("180 LEVELS  -  %d/%d*", "180 个关卡  -  %d/%d*"), totalStars, m_maxEarnableStars);
+        DrawTextLeftInBox(font, tx, by - lift + 22.5f, 180.0f, 12.5f, sub0, 0.235f, {0.82f, 0.96f, 0.86f, 1.0f}, 0.0f, 2.0f, 1.0f);
+        float starPct = (m_maxEarnableStars > 0) ? ((float)totalStars / (float)m_maxEarnableStars) : 0.0f;
+        DrawProgressBar(tx, by - lift + 37.0f, 174.0f, 7.0f, starPct,
+                        {0.46f, 1.0f, 0.54f, 1.0f}, {0.16f, 0.72f, 0.34f, 1.0f});
+    }
+
+    // Right Mascot & Gold Pedestal (ox+384, 104, 84, 50)
+    float birdBob = 1.4f * std::sin(m_uiAnimTimer * 2.8f + 1.1f);
+    DrawArcadePanel(ox + 384.0f, 104.0f, 84.0f, 50.0f,
+                    {0.24f, 0.19f, 0.09f, 0.92f}, {0.12f, 0.10f, 0.06f, 0.95f},
+                    {0.92f, 0.74f, 0.24f, 0.86f}, 2.5f);
+    if (m_menuBirdTex.id) {
+        WinPlatform::DrawTexturedQuad(m_menuBirdTex.id, ox + 387.0f, 111.0f + birdBob, 35.0f, 36.0f,
+                                      0.0f, 0.0f, 1.0f, 1.0f, {1.0f, 1.0f, 1.0f, 1.0f});
+    }
+    atl.DrawSprite("2x_fxend_goldpad", ox + 425.0f, 113.0f, 18.0f, 13.0f);
+    {
+        char gBuf[16], pctBuf[16];
+        std::snprintf(gBuf, sizeof(gBuf), "%d", totalGold);
+        std::snprintf(pctBuf, sizeof(pctBuf), "%d%%", starPctInt);
+        DrawTextLeftInBox(font, ox + 444.0f, 108.0f, 22.0f, 20.0f, gBuf, 0.25f, {1.0f, 0.92f, 0.32f, 1.0f}, 1.0f, 1.0f, 1.5f);
+        DrawTextCenteredInBox(font, ox + 422.0f, 128.0f, 44.0f, 19.0f, pctBuf, 0.25f, {1.0f, 0.97f, 0.78f, 1.0f}, 2.0f, 1.5f);
+    }
+
+    // 5. Middle & Bottom 2x3 Original-Icon Arcade Cards (idx = 1..6)
+    char sub1[40], sub2[40], sub3[40];
+    std::snprintf(sub1, sizeof(sub1), Loc::L("%d MUSH  [C]", "%d 蘑菇  [C]"), m_save.totalMushrooms);
+    std::snprintf(sub2, sizeof(sub2), Loc::L("%d / 32 FOUND", "已收集 %d / 32"), totalSecrets);
+    std::snprintf(sub3, sizeof(sub3), Loc::L("%d / 18 DONE", "已完成 %d / 18"), totalMissions);
+
+    struct MenuCardSpec {
+        const char* icon;
+        const char* title;
+        const char* sub;
+        float iconW, iconH;
+        Color4 topIdle, botIdle, brdIdle;
+        Color4 topSel, botSel;
+        float barPct;
+        Color4 barTop, barBot;
+    };
+    MenuCardSpec specs[6] = {
+        { "2x_menu_button_shop",         Loc::L("HERO SHOP", "角色商店"),       sub1,               38.0f, 34.0f,
+          {0.11f, 0.24f, 0.20f, 0.92f}, {0.06f, 0.13f, 0.12f, 0.95f}, {0.34f, 0.78f, 0.56f, 0.80f},
+          {0.18f, 0.46f, 0.34f, 0.98f}, {0.09f, 0.26f, 0.20f, 0.98f},
+          -1.0f, {0,0,0,0}, {0,0,0,0} },
+        { "2x_menu_button_items",        Loc::L("SECRETS", "彩蛋陈列"),         sub2,               38.0f, 34.0f,
+          {0.20f, 0.15f, 0.30f, 0.92f}, {0.10f, 0.08f, 0.18f, 0.95f}, {0.68f, 0.54f, 0.90f, 0.80f},
+          {0.34f, 0.24f, 0.54f, 0.98f}, {0.18f, 0.13f, 0.32f, 0.98f},
+          (float)totalSecrets / 32.0f, {1.0f, 0.88f, 0.30f, 1.0f}, {0.82f, 0.56f, 0.10f, 1.0f} },
+        { "2x_menu_button_achievements", Loc::L("MISSIONS", "任务成就"),        sub3,               38.0f, 34.0f,
+          {0.10f, 0.19f, 0.32f, 0.92f}, {0.06f, 0.11f, 0.20f, 0.95f}, {0.38f, 0.68f, 0.94f, 0.80f},
+          {0.18f, 0.38f, 0.62f, 0.98f}, {0.10f, 0.22f, 0.40f, 0.98f},
+          (float)totalMissions / 18.0f, {0.42f, 1.0f, 0.54f, 1.0f}, {0.16f, 0.72f, 0.34f, 1.0f} },
+        { "2x_menu_button_1_box",        Loc::L("LEVEL EDITOR", "关卡编辑器"),  Loc::L("[E] BUILD & PLAY", "[E] 创作与试玩"), 38.0f, 35.0f,
+          {0.28f, 0.18f, 0.08f, 0.92f}, {0.16f, 0.10f, 0.05f, 0.95f}, {0.90f, 0.60f, 0.24f, 0.82f},
+          {0.54f, 0.34f, 0.12f, 0.98f}, {0.32f, 0.19f, 0.07f, 0.98f},
+          -1.0f, {0,0,0,0}, {0,0,0,0} },
+        { "2x_menu_button_secretgame",   Loc::L("POSSIBLE", "不可能游戏"),      Loc::L("[H] MINI-GAME", "[H] 隐藏挑战"),    38.0f, 34.0f,
+          {0.08f, 0.22f, 0.28f, 0.92f}, {0.05f, 0.13f, 0.18f, 0.95f}, {0.28f, 0.82f, 0.88f, 0.80f},
+          {0.14f, 0.42f, 0.52f, 0.98f}, {0.07f, 0.24f, 0.32f, 0.98f},
+          -1.0f, {0,0,0,0}, {0,0,0,0} },
+        { "2x_options_button_x",         Loc::L("QUIT GAME", "退出游戏"),       Loc::L("[ESC] EXIT", "[ESC] 离开游戏"),       32.0f, 32.0f,
+          {0.26f, 0.10f, 0.12f, 0.92f}, {0.14f, 0.05f, 0.07f, 0.95f}, {0.78f, 0.34f, 0.38f, 0.80f},
+          {0.52f, 0.16f, 0.19f, 0.98f}, {0.30f, 0.09f, 0.11f, 0.98f},
+          -1.0f, {0,0,0,0}, {0,0,0,0} }
+    };
+
+    for (int i = 1; i <= 6; ++i) {
+        const auto& sp = specs[i - 1];
+        float bx = 0.0f, by = 0.0f, bw = 0.0f, bh = 0.0f;
+        GetMainMenuCardRect(i, ox, bx, by, bw, bh);
+        bool sel = (m_menuCursor == i);
+        float lift = sel ? 1.5f : 0.0f;
+        DrawArcadeButton(bx, by, bw, bh,
+                         sel ? sp.topSel : sp.topIdle,
+                         sel ? sp.botSel : sp.botIdle,
+                         sp.brdIdle, sel, pulse);
+
+        atl.DrawSprite(sp.icon, bx + 25.0f - sp.iconW * 0.5f,
+                       by - lift + bh * 0.5f - sp.iconH * 0.5f, sp.iconW, sp.iconH);
+
+        float tx = bx + 48.0f;
+        float tY = (sp.barPct >= 0.0f) ? (by - lift + 4.5f) : (by - lift + 7.5f);
+        float sY = (sp.barPct >= 0.0f) ? (by - lift + 20.0f) : (by - lift + 26.0f);
+        DrawTextLeftInBox(font, tx, tY, 96.0f, 16.0f, sp.title, 0.285f,
+                          sel ? Color4{1.0f, 0.96f, 0.46f, 1.0f} : Color4{0.94f, 0.97f, 1.0f, 1.0f}, 0.0f, 2.0f, 1.0f);
+        DrawTextLeftInBox(font, tx, sY, 96.0f, 14.0f, sp.sub, 0.225f,
+                          {0.80f, 0.90f, 0.98f, 0.95f}, 0.0f, 2.0f, 1.0f);
+        if (sp.barPct >= 0.0f) {
+            DrawProgressBar(tx, by - lift + 36.5f, 88.0f, 6.0f, sp.barPct, sp.barTop, sp.barBot);
+        }
+    }
+
+    // 6. Sleek bottom hint bar
+    DrawBottomBar(baseW, 296.0f, 24.0f);
+    {
+        const char* hint = Loc::L("WASD/ARROWS/PAD: NAV  -  ENTER: PLAY  -  F5: TUNE  -  F8: FONT  -  F9: ZH/EN",
+                                  "WASD/方向键/手柄: 导航  -  回车: 确认  -  F5: 调试  -  F8: 字体  -  F9: 中/英");
+        DrawTextCenteredInBox(font, ox, 296.0f, 480.0f, 24.0f, hint, 0.235f, {0.84f, 0.92f, 1.0f, 1.0f}, 12.0f, 2.0f);
+    }
 }
 
 void GameApp::DrawWorldSelect() {
     const float baseW = WinPlatform::GetBaseVirtualWidth();
     const float baseH = WinPlatform::GetBaseVirtualHeight();
     const float ox = (baseW - 480.0f) * 0.5f;
+    const float pulse = 0.5f + 0.5f * std::sin(m_uiAnimTimer * 5.2f);
     WinPlatform::SetOrthoProjection(baseW, baseH);
     if (m_mapBgTex.id) {
         WinPlatform::DrawTexturedQuad(m_mapBgTex.id, 0.0f, 0.0f, baseW, baseH,
-                                      0.0f, 0.0f, 1.0f, 1.0f, {0.85f, 0.88f, 0.92f, 1.0f});
+                                      0.0f, 0.0f, 1.0f, 1.0f, {0.92f, 0.94f, 0.98f, 1.0f});
     }
-    WinPlatform::DrawQuad(0.0f, 0.0f, baseW, baseH, {0.04f, 0.06f, 0.12f, 0.55f});
+    WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, 140.0f,
+                                  {0.04f, 0.07f, 0.14f, 0.36f}, {0.04f, 0.07f, 0.14f, 0.26f});
+    WinPlatform::DrawGradientQuad(0.0f, 140.0f, baseW, baseH - 140.0f,
+                                  {0.04f, 0.07f, 0.14f, 0.26f}, {0.02f, 0.05f, 0.11f, 0.50f});
 
     const HgeFont& font = m_world.GetFont();
     auto& atl = m_world.GetAtlases();
 
-    WinPlatform::DrawQuad(0.0f, 0.0f, baseW, 30.0f, {0.0f, 0.0f, 0.0f, 0.68f});
-    WinPlatform::DrawQuad(ox + 8.0f, 5.0f, 56.0f, 20.0f, {0.22f, 0.30f, 0.45f, 0.95f});
-    font.Render(ox + 14.0f, 8.0f, "< MENU", 0.25f, {1, 1, 1, 1});
-    font.Render(ox + 72.0f, 7.0f, "SELECT WORLD", 0.30f, {1.0f, 0.92f, 0.35f, 1.0f});
+    DrawTopBar(baseW, 30.0f);
+    DrawArcadeButton(ox + 8.0f, 5.0f, 56.0f, 20.0f,
+                     {0.24f, 0.34f, 0.52f, 0.96f}, {0.14f, 0.20f, 0.34f, 0.96f},
+                     {0.46f, 0.64f, 0.88f, 0.86f}, false);
+    DrawTextCenteredInBox(font, ox + 8.0f, 5.0f, 56.0f, 20.0f, Loc::L("< MENU", "< 菜单"), 0.27f, {1, 1, 1, 1}, 6.0f, 2.0f);
+    DrawTextLeftInBox(font, ox + 68.0f, 0.0f, 134.0f, 30.0f, Loc::L("SELECT WORLD", "选择世界"), 0.31f, {1.0f, 0.92f, 0.35f, 1.0f}, 4.0f, 4.0f, 3.0f);
 
-    WinPlatform::DrawQuad(ox + 206.0f, 5.0f, 70.0f, 20.0f, {0.20f, 0.42f, 0.28f, 0.95f});
-    font.Render(ox + 212.0f, 8.0f, "SHOP [C]", 0.25f, {1.0f, 0.96f, 0.45f, 1.0f});
+    DrawArcadeButton(ox + 206.0f, 5.0f, 70.0f, 20.0f,
+                     {0.20f, 0.52f, 0.32f, 0.96f}, {0.10f, 0.32f, 0.20f, 0.96f},
+                     {0.42f, 0.90f, 0.56f, 0.90f}, false);
+    DrawTextCenteredInBox(font, ox + 206.0f, 5.0f, 70.0f, 20.0f, Loc::L("SHOP [C]", "商店 [C]"), 0.27f, {1.0f, 0.96f, 0.52f, 1.0f}, 6.0f, 2.0f);
 
+    DrawArcadePanel(ox + 282.0f, 5.0f, 190.0f, 20.0f,
+                    {0.05f, 0.09f, 0.16f, 0.92f}, {0.03f, 0.06f, 0.11f, 0.95f},
+                    {0.34f, 0.50f, 0.72f, 0.75f}, 1.5f);
+    atl.DrawSpriteCentered("2x_fxend_star", ox + 295.0f, 15.0f, 0.11f, 0.11f);
     char starHud[64];
-    std::snprintf(starHud, sizeof(starHud), "STARS %d/%d  SEC %d/32", m_save.GetTotalStars(), m_maxEarnableStars, m_save.GetSecretsCount());
-    font.Render(ox + 284.0f, 7.0f, starHud, 0.26f, {1.0f, 0.88f, 0.25f, 1.0f});
+    std::snprintf(starHud, sizeof(starHud), Loc::L("%d/%d   SEC %d/32", "%d/%d   彩蛋 %d/32"),
+                  m_save.GetTotalStars(), m_maxEarnableStars, m_save.GetSecretsCount());
+    DrawTextLeftInBox(font, ox + 303.0f, 5.0f, 166.0f, 20.0f, starHud, 0.255f, {1.0f, 0.90f, 0.30f, 1.0f}, 2.0f, 4.0f, 2.0f);
 
-    font.Render(ox + 14.0f, 36.0f, "MAIN WORLDS & EXTRA", 0.28f, {0.82f, 0.92f, 1.0f, 1.0f});
-    font.Render(ox + 14.0f, 158.0f, "BONUS WORLDS 1 - 6  (54 LEVELS: 151 - 209)", 0.28f, {1.0f, 0.85f, 0.40f, 1.0f});
+    // Section headers with subtle fading horizontal accent rules
+    DrawTextLeftInBox(font, ox + 14.0f, 34.0f, 192.0f, 16.0f, Loc::L("MAIN WORLDS & EXTRA", "主线世界与隐藏包"), 0.28f, {0.86f, 0.94f, 1.0f, 1.0f}, 0.0f, 4.0f, 1.0f);
+    WinPlatform::DrawGradientQuadH(ox + 208.0f, 42.5f, 258.0f, 1.2f,
+                                   {0.45f, 0.80f, 1.0f, 0.65f}, {0.45f, 0.80f, 1.0f, 0.0f});
+    DrawTextLeftInBox(font, ox + 14.0f, 157.0f, 326.0f, 16.0f, Loc::L("BONUS WORLDS 1 - 6  (54 LEVELS: 151 - 209)", "奖励世界 1 - 6  (共 54 关: 151 - 209)"), 0.27f, {1.0f, 0.88f, 0.42f, 1.0f}, 0.0f, 4.0f, 1.0f);
+    WinPlatform::DrawGradientQuadH(ox + 344.0f, 165.5f, 122.0f, 1.2f,
+                                   {1.0f, 0.84f, 0.32f, 0.65f}, {1.0f, 0.84f, 0.32f, 0.0f});
 
     for (int i = 0; i < (int)m_packs.size(); ++i) {
         const WorldPack& p = m_packs[i];
@@ -1820,22 +2395,53 @@ void GameApp::DrawWorldSelect() {
             y = 178.0f;
         }
 
+        int pStars = m_save.GetStarsForLevels(p.casualLevels) + m_save.GetStarsForLevels(p.hardcoreLevels);
+        int pGold  = m_save.GetGoldForLevels(p.casualLevels) + m_save.GetGoldForLevels(p.hardcoreLevels);
+        int pMax = 0;
+        for (int lv : p.casualLevels) {
+            auto it = m_levelMetaCache.find(lv);
+            if (it != m_levelMetaCache.end() && it->second.hasExitDoor) pMax += 3;
+        }
+        for (int lv : p.hardcoreLevels) {
+            auto it = m_levelMetaCache.find(lv);
+            if (it != m_levelMetaCache.end() && it->second.hasExitDoor) pMax += 3;
+        }
+
         bool sel = (i == m_selectedPack);
-        Color4 border = sel ? Color4{1.0f, 0.88f, 0.20f, 1.0f} : Color4{0.35f, 0.45f, 0.60f, 0.85f};
-        Color4 bg = sel ? Color4{0.18f, 0.28f, 0.44f, 0.96f} : Color4{0.08f, 0.11f, 0.18f, 0.86f};
-        WinPlatform::DrawQuad(x - 2.0f, y - 2.0f, w + 4.0f, h + 4.0f, border);
-        WinPlatform::DrawQuad(x, y, w, h, bg);
+        float lift = sel ? 2.5f : 0.0f;
+        Color4 border = sel ? Color4{1.0f, 0.88f + 0.10f * pulse, 0.22f, 1.0f} : Color4{0.38f, 0.50f, 0.66f, 0.88f};
+        Color4 bgT = sel ? Color4{0.20f, 0.34f, 0.54f, 0.96f} : Color4{0.10f, 0.15f, 0.24f, 0.90f};
+        Color4 bgB = sel ? Color4{0.10f, 0.18f, 0.32f, 0.96f} : Color4{0.05f, 0.08f, 0.14f, 0.92f};
+        DrawArcadePanel(x, y - lift, w, h, bgT, bgB, border, sel ? 4.0f : 2.5f, sel);
 
         if (p.id == "extra") {
-            atl.DrawSprite(p.iconSprite, x + 10.0f, y + 6.0f, w - 20.0f, h - 36.0f);
-            font.Render(x + 18.0f, y + h - 26.0f, "EXTRA", 0.28f, sel ? Color4{1, 0.95f, 0.4f, 1} : Color4{1, 1, 1, 1});
-            font.Render(x + 12.0f, y + h - 13.0f, "11 SECRET", 0.21f, {0.82f, 0.90f, 1.0f, 1.0f});
+            atl.DrawSprite(p.iconSprite, x + 10.0f, y - lift + 6.0f, w - 20.0f, h - 36.0f);
+            DrawTextCenteredInBox(font, x, y - lift + h - 29.0f, w, 14.0f, Loc::L("EXTRA", "隐藏包"), 0.27f, sel ? Color4{1, 0.95f, 0.4f, 1} : Color4{1, 1, 1, 1}, 4.0f, 1.0f);
+            DrawTextCenteredInBox(font, x, y - lift + h - 14.5f, w, 12.0f, Loc::L("11 SECRET", "11 个隐藏"), 0.215f, {0.82f, 0.90f, 1.0f, 1.0f}, 4.0f, 1.0f);
         } else {
-            atl.DrawSprite(p.iconSprite, x + 2.0f, y + 2.0f, w - 4.0f, h - 4.0f);
+            atl.DrawSprite(p.iconSprite, x + 2.0f, y - lift + 2.0f, w - 4.0f, h - 4.0f);
         }
+
+        // Per-world completion badge pill at top-right corner
+        char badge[24];
+        std::snprintf(badge, sizeof(badge), "%d/%d*", pStars, pMax);
+        bool allGold = (pMax > 0 && pGold * 3 >= pMax);
+        bool all3Star = (pMax > 0 && pStars >= pMax);
+        float bs = 0.20f;
+        float bw = std::min(w - 6.0f, font.GetStringWidth(badge, bs) + 8.0f);
+        float bx = x + w - bw - 3.0f;
+        float by = y - lift + 3.0f;
+        Color4 pbBg = allGold ? Color4{0.82f, 0.58f, 0.06f, 0.94f}
+                    : (all3Star ? Color4{0.12f, 0.58f, 0.24f, 0.94f} : Color4{0.05f, 0.09f, 0.16f, 0.86f});
+        Color4 pbBrd = allGold ? Color4{1.0f, 0.94f, 0.36f, 0.98f}
+                     : (all3Star ? Color4{0.42f, 1.0f, 0.56f, 0.96f} : Color4{0.42f, 0.56f, 0.74f, 0.82f});
+        WinPlatform::DrawQuad(bx - 1.0f, by - 1.0f, bw + 2.0f, 15.0f, pbBrd);
+        WinPlatform::DrawQuad(bx, by, bw, 13.0f, pbBg);
+        DrawTextCenteredInBox(font, bx, by, bw, 13.0f, badge, bs,
+                              allGold ? Color4{1.0f, 0.99f, 0.82f, 1.0f} : Color4{0.96f, 0.98f, 1.0f, 1.0f}, 4.0f, 1.0f);
     }
 
-    WinPlatform::DrawQuad(0.0f, 288.0f, baseW, 32.0f, {0.0f, 0.0f, 0.0f, 0.74f});
+    DrawBottomBar(baseW, 288.0f, 32.0f);
     const WorldPack& sp = m_packs[m_selectedPack];
     int pStars = m_save.GetStarsForLevels(sp.casualLevels) + m_save.GetStarsForLevels(sp.hardcoreLevels);
     int pGold  = m_save.GetGoldForLevels(sp.casualLevels) + m_save.GetGoldForLevels(sp.hardcoreLevels);
@@ -1850,25 +2456,31 @@ void GameApp::DrawWorldSelect() {
     }
     char selBuf[160];
     if (pGold > 0) {
-        std::snprintf(selBuf, sizeof(selBuf), "%s - %s  (%d/%d*  %d GOLD)  -  HERO: %s",
-                      sp.title.c_str(), sp.subtitle.c_str(), pStars, pMax, pGold, World::GetCharacterName(m_save.selectedCharacter));
+        std::snprintf(selBuf, sizeof(selBuf), Loc::L("%s - %s  (%d/%d*  %d GOLD)  -  HERO: %s",
+                                                     "%s - %s  (%d/%d*  %d 金牌)  -  角色: %s"),
+                      GetPackTitle(sp), GetPackSubtitle(sp), pStars, pMax, pGold, World::GetCharacterName(m_save.selectedCharacter));
     } else {
-        std::snprintf(selBuf, sizeof(selBuf), "%s - %s  (%d/%d STARS)  -  HERO: %s",
-                      sp.title.c_str(), sp.subtitle.c_str(), pStars, pMax, World::GetCharacterName(m_save.selectedCharacter));
+        std::snprintf(selBuf, sizeof(selBuf), Loc::L("%s - %s  (%d/%d STARS)  -  HERO: %s",
+                                                     "%s - %s  (%d/%d 星)  -  角色: %s"),
+                      GetPackTitle(sp), GetPackSubtitle(sp), pStars, pMax, World::GetCharacterName(m_save.selectedCharacter));
     }
-    font.Render(ox + 12.0f, 296.0f, selBuf, 0.25f, {1.0f, 0.95f, 0.45f, 1.0f});
+    DrawTextLeftInBox(font, ox, 288.0f, 480.0f, 32.0f, selBuf, 0.27f, {1.0f, 0.95f, 0.46f, 1.0f}, 12.0f, 12.0f, 3.0f);
 }
 
 void GameApp::DrawLevelSelect() {
     const float baseW = WinPlatform::GetBaseVirtualWidth();
     const float baseH = WinPlatform::GetBaseVirtualHeight();
     const float ox = (baseW - 480.0f) * 0.5f;
+    const float pulse = 0.5f + 0.5f * std::sin(m_uiAnimTimer * 5.2f);
     WinPlatform::SetOrthoProjection(baseW, baseH);
     if (m_levelBgTex.id) {
         WinPlatform::DrawTexturedQuad(m_levelBgTex.id, 0.0f, 0.0f, baseW, baseH,
-                                      0.0f, 0.0f, 1.0f, 1.0f, {0.82f, 0.85f, 0.90f, 1.0f});
+                                      0.0f, 0.0f, 1.0f, 1.0f, {0.94f, 0.95f, 0.98f, 1.0f});
     }
-    WinPlatform::DrawQuad(0.0f, 0.0f, baseW, baseH, {0.04f, 0.06f, 0.12f, 0.48f});
+    WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, 180.0f,
+                                  {0.03f, 0.06f, 0.14f, 0.28f}, {0.03f, 0.06f, 0.14f, 0.22f});
+    WinPlatform::DrawGradientQuad(0.0f, 180.0f, baseW, baseH - 180.0f,
+                                  {0.03f, 0.06f, 0.14f, 0.22f}, {0.02f, 0.04f, 0.10f, 0.46f});
 
     const HgeFont& font = m_world.GetFont();
     auto& atl = m_world.GetAtlases();
@@ -1878,31 +2490,42 @@ void GameApp::DrawLevelSelect() {
     int cols = (count <= 9) ? 3 : 6;
     int rows = (count + cols - 1) / cols;
 
-    WinPlatform::DrawQuad(0.0f, 0.0f, baseW, 38.0f, {0.0f, 0.0f, 0.0f, 0.68f});
-    WinPlatform::DrawQuad(ox + 10.0f, 8.0f, 60.0f, 22.0f, {0.22f, 0.30f, 0.45f, 0.95f});
-    font.Render(ox + 16.0f, 12.0f, "< BACK", 0.25f, {1.0f, 1.0f, 1.0f, 1.0f});
+    DrawTopBar(baseW, 38.0f);
+    DrawArcadeButton(ox + 10.0f, 8.0f, 60.0f, 22.0f,
+                     {0.24f, 0.34f, 0.52f, 0.96f}, {0.14f, 0.20f, 0.34f, 0.96f},
+                     {0.46f, 0.64f, 0.88f, 0.86f}, false);
+    DrawTextCenteredInBox(font, ox + 10.0f, 8.0f, 60.0f, 22.0f, Loc::L("< BACK", "< 返回"), 0.28f, {1.0f, 1.0f, 1.0f, 1.0f}, 6.0f, 2.0f);
 
-    std::string hdr = pack.hasHardcore ? (pack.title + (m_hardcoreMode ? " [H]" : " [C]"))
-                                       : (pack.title + " - " + pack.subtitle);
-    font.Render(ox + 78.0f, 12.0f, hdr.c_str(), 0.25f, {1.0f, 0.92f, 0.35f, 1.0f});
+    std::string hdr = pack.hasHardcore
+        ? (std::string(GetPackTitle(pack)) + (m_hardcoreMode ? Loc::L(" [H]", " [困难]") : Loc::L(" [C]", " [休闲]")))
+        : (std::string(GetPackTitle(pack)) + " - " + GetPackSubtitle(pack));
+    DrawTextLeftInBox(font, ox + 74.0f, 0.0f, pack.hasHardcore ? 136.0f : 306.0f, 38.0f, hdr, 0.30f,
+                      {1.0f, 0.92f, 0.35f, 1.0f}, 4.0f, 4.0f, 4.0f);
 
-    // Definitive Edition: WORLD RUSH continuous speedrun gauntlet button (all 10 exit-door campaign/bonus worlds)
     const bool allowRush = (pack.id != "extra");
     if (allowRush) {
         const float rushBtnX = ox + (pack.hasHardcore ? 214.0f : 386.0f);
         const float rushBtnW = pack.hasHardcore ? 80.0f : 86.0f;
-        WinPlatform::DrawQuad(rushBtnX - 1.0f, 7.0f, rushBtnW + 2.0f, 24.0f, {1.0f, 0.80f, 0.22f, 0.92f});
-        WinPlatform::DrawQuad(rushBtnX, 8.0f, rushBtnW, 22.0f, {0.68f, 0.32f, 0.08f, 0.96f});
-        font.Render(rushBtnX + 8.0f, 12.0f, "RUSH [G]", 0.24f, {1.0f, 0.96f, 0.55f, 1.0f});
+        DrawArcadeButton(rushBtnX, 8.0f, rushBtnW, 22.0f,
+                         {0.84f, 0.44f, 0.10f, 0.98f}, {0.56f, 0.24f, 0.06f, 0.98f},
+                         {1.0f, 0.82f, 0.26f, 0.96f}, false);
+        const char* rushLbl = Loc::L("RUSH [G]", "连战 [G]");
+        DrawTextCenteredInBox(font, rushBtnX, 8.0f, rushBtnW, 22.0f, rushLbl, 0.28f, {1.0f, 0.97f, 0.56f, 1.0f}, 6.0f, 2.0f);
     }
 
     if (pack.hasHardcore) {
-        Color4 cBg = !m_hardcoreMode ? Color4{0.18f, 0.62f, 0.28f, 0.95f} : Color4{0.15f, 0.18f, 0.24f, 0.9f};
-        Color4 hBg = m_hardcoreMode ? Color4{0.78f, 0.20f, 0.20f, 0.95f} : Color4{0.15f, 0.18f, 0.24f, 0.9f};
-        WinPlatform::DrawQuad(ox + 300.0f, 8.0f, 80.0f, 22.0f, cBg);
-        font.Render(ox + 312.0f, 12.0f, "CASUAL", 0.24f, {1, 1, 1, 1});
-        WinPlatform::DrawQuad(ox + 386.0f, 8.0f, 86.0f, 22.0f, hBg);
-        font.Render(ox + 393.0f, 12.0f, "HARDCORE", 0.24f, {1, 1, 1, 1});
+        DrawArcadeButton(ox + 300.0f, 8.0f, 80.0f, 22.0f,
+                         !m_hardcoreMode ? Color4{0.20f, 0.68f, 0.32f, 0.98f} : Color4{0.18f, 0.23f, 0.32f, 0.92f},
+                         !m_hardcoreMode ? Color4{0.10f, 0.42f, 0.18f, 0.98f} : Color4{0.10f, 0.13f, 0.20f, 0.92f},
+                         !m_hardcoreMode ? Color4{0.48f, 1.0f, 0.56f, 0.96f} : Color4{0.34f, 0.44f, 0.58f, 0.80f},
+                         false);
+        DrawTextCenteredInBox(font, ox + 300.0f, 8.0f, 80.0f, 22.0f, Loc::L("CASUAL", "休闲"), 0.28f, {1, 1, 1, 1}, 6.0f, 2.0f);
+        DrawArcadeButton(ox + 386.0f, 8.0f, 86.0f, 22.0f,
+                         m_hardcoreMode ? Color4{0.84f, 0.24f, 0.22f, 0.98f} : Color4{0.18f, 0.23f, 0.32f, 0.92f},
+                         m_hardcoreMode ? Color4{0.52f, 0.11f, 0.11f, 0.98f} : Color4{0.10f, 0.13f, 0.20f, 0.92f},
+                         m_hardcoreMode ? Color4{1.0f, 0.48f, 0.42f, 0.96f} : Color4{0.34f, 0.44f, 0.58f, 0.80f},
+                         false);
+        DrawTextCenteredInBox(font, ox + 386.0f, 8.0f, 86.0f, 22.0f, Loc::L("HARDCORE", "困难"), 0.275f, {1, 1, 1, 1}, 6.0f, 2.0f);
     }
 
     float btnW = (cols == 3) ? 74.0f : 62.0f;
@@ -1920,39 +2543,46 @@ void GameApp::DrawLevelSelect() {
         float bx = startX + c * (btnW + gapX);
         float by = startY + r * (btnH + gapY);
         bool sel = (i == m_selectedSlot);
+        float lift = sel ? 1.5f : 0.0f;
         const LevelRecord* rec = m_save.GetRecord(lvls[i]);
         bool done = (rec && rec->completed);
         int stars = done ? rec->stars : 0;
         bool isGold = (stars >= 4);
 
-        Color4 border = sel ? Color4{1.0f, 0.94f, 0.28f, 1.0f}
-                            : (isGold ? Color4{1.0f, 0.78f, 0.14f, 0.98f}
-                                      : (done ? Color4{0.35f, 0.92f, 0.45f, 0.9f} : Color4{0.40f, 0.48f, 0.62f, 0.85f}));
-        Color4 bg = sel ? Color4{0.20f, 0.30f, 0.48f, 0.94f}
-                        : (isGold ? Color4{0.26f, 0.20f, 0.06f, 0.92f} : Color4{0.10f, 0.14f, 0.22f, 0.86f});
-        WinPlatform::DrawQuad(bx - 2.0f, by - 2.0f, btnW + 4.0f, btnH + 4.0f, border);
-        WinPlatform::DrawQuad(bx, by, btnW, btnH, bg);
-
-        // Exact NDK DrawLevelBox (0x0004b1fe..0x0004b522):
-        // stars == 4 -> GOLD tile (2x_map_button_level_gold, Golden Gamepad with NO overlaid green stars!)
-        // stars == 1..3 -> normal tile (2x_map_button_level_std) + 1..3 green D-pad stars
-        // unbeaten -> open tile (2x_map_button_level_open) + 3 dim sockets
         const char* tileSpr = isGold ? "2x_map_button_level_gold"
                                      : (done ? "2x_map_button_level_std" : "2x_map_button_level_open");
-        atl.DrawSpriteCentered(tileSpr, bx + btnW * 0.5f, by + btnH * 0.48f, 0.39f, 0.39f);
+        float tScale = sel ? 0.425f : 0.405f;
+        float tcx = bx + btnW * 0.5f;
+        float tcy = by - lift + btnH * 0.49f;
+
+        // Clean silhouette-matched drop shadow behind rounded hand-drawn tile
+        atl.DrawSpriteCentered(tileSpr, tcx + 2.0f, tcy + 2.8f, tScale, tScale, 0.0f, {0.0f, 0.0f, 0.0f, 0.36f});
+        if (sel) {
+            Color4 glow{1.0f, 0.88f + 0.10f * pulse, 0.24f, 0.96f};
+            WinPlatform::DrawQuad(bx + 2.0f, by - lift + 1.0f, btnW - 4.0f, btnH - 2.0f, {1.0f, 0.88f, 0.26f, 0.14f + 0.08f * pulse});
+            // Crisp corner selection brackets
+            const float bl = 10.0f, bt = 2.2f;
+            float fx0 = bx - 1.0f, fy0 = by - lift - 1.0f, fx1 = bx + btnW + 1.0f, fy1 = by - lift + btnH + 1.0f;
+            WinPlatform::DrawQuad(fx0, fy0, bl, bt, glow); WinPlatform::DrawQuad(fx0, fy0, bt, bl, glow);
+            WinPlatform::DrawQuad(fx1 - bl, fy0, bl, bt, glow); WinPlatform::DrawQuad(fx1 - bt, fy0, bt, bl, glow);
+            WinPlatform::DrawQuad(fx0, fy1 - bt, bl, bt, glow); WinPlatform::DrawQuad(fx0, fy1 - bl, bt, bl, glow);
+            WinPlatform::DrawQuad(fx1 - bl, fy1 - bt, bl, bt, glow); WinPlatform::DrawQuad(fx1 - bt, fy1 - bl, bt, bl, glow);
+        }
+        atl.DrawSpriteCentered(tileSpr, tcx, tcy, tScale, tScale);
 
         char numBuf[16];
         std::snprintf(numBuf, sizeof(numBuf), "%d", i + 1);
-        float numX = bx + btnW * 0.5f - (i + 1 >= 10 ? 10.0f : 5.0f);
-        float numY = by + 7.0f;
-        font.Render(numX + 1.0f, numY + 1.0f, numBuf, 0.38f, {0.10f, 0.06f, 0.02f, 0.85f});
-        font.Render(numX, numY, numBuf, 0.38f,
+        float numW = font.GetStringWidth(numBuf, 0.42f);
+        float numX = tcx - numW * 0.5f;
+        float numY = by - lift + 6.0f;
+        font.Render(numX + 1.2f, numY + 1.2f, numBuf, 0.42f, {0.10f, 0.06f, 0.02f, 0.88f});
+        font.Render(numX, numY, numBuf, 0.42f,
                     isGold ? Color4{1.0f, 0.99f, 0.88f, 1.0f} : Color4{1.0f, 1.0f, 1.0f, 1.0f});
 
         if (!isGold) {
             for (int s = 0; s < 3; ++s) {
-                float sx = bx + btnW * 0.5f + (s - 1) * 12.2f;
-                float sy = by + btnH - 14.5f;
+                float sx = tcx + (s - 1) * 12.2f;
+                float sy = by - lift + btnH - 14.5f;
                 if (s < stars) {
                     atl.DrawSpriteCentered("2x_fxend_star", sx, sy, 0.125f, 0.125f, 0.0f, {1.0f, 1.0f, 1.0f, 1.0f});
                 } else if (!done) {
@@ -1961,59 +2591,65 @@ void GameApp::DrawLevelSelect() {
             }
         }
 
-        // Definitive Edition: Mushroom collected badge (top-left), PB Ghost badge (mid-left) & Secret Radar pip (top-right)
         auto metaIt = m_levelMetaCache.find(lvls[i]);
         if (metaIt != m_levelMetaCache.end() && metaIt->second.totalMushrooms > 0) {
             bool gotAllMush = (rec && rec->completed && rec->bestMushrooms >= metaIt->second.totalMushrooms);
-            Color4 mTint = gotAllMush ? Color4{1.0f, 1.0f, 1.0f, 1.0f} : Color4{0.22f, 0.25f, 0.34f, 0.45f};
-            atl.DrawSpriteCentered("2x_map_button_mushroom", bx + 9.0f, by + 10.0f, 0.24f, 0.24f, 0.0f, mTint);
+            Color4 mTint = gotAllMush ? Color4{1.0f, 1.0f, 1.0f, 1.0f} : Color4{0.20f, 0.24f, 0.32f, 0.48f};
+            atl.DrawSpriteCentered("2x_map_button_mushroom", bx + 9.0f, by - lift + 10.0f, 0.25f, 0.25f, 0.0f, mTint);
         }
         int secIdx = GetSecretIndexForLevel(lvls[i]);
         if (secIdx >= 0) {
             bool found = m_save.HasSecret(secIdx);
-            Color4 secBg = found ? Color4{0.96f, 0.78f, 0.16f, 0.96f} : Color4{0.16f, 0.56f, 0.72f, 0.92f};
-            WinPlatform::DrawRotatedQuad(bx + btnW - 8.0f, by + 8.0f, 9.0f, 9.0f, 45.0f, secBg);
-            font.Render(bx + btnW - 10.5f, by + 3.0f, found ? "S" : "?", 0.18f,
-                        found ? Color4{0.12f, 0.08f, 0.02f, 1.0f} : Color4{1.0f, 0.98f, 0.65f, 1.0f});
+            Color4 secBg = found ? Color4{0.96f, 0.78f, 0.16f, 0.98f} : Color4{0.16f, 0.58f, 0.76f, 0.94f};
+            const char* pip = found ? "S" : "?";
+            WinPlatform::DrawRotatedQuad(bx + btnW - 8.0f, by - lift + 8.0f, 10.8f, 10.8f, 45.0f, {0.02f, 0.04f, 0.08f, 0.85f});
+            WinPlatform::DrawRotatedQuad(bx + btnW - 8.0f, by - lift + 8.0f, 9.2f, 9.2f, 45.0f, secBg);
+            DrawTextCenteredInBox(font, bx + btnW - 13.0f, by - lift + 3.0f, 10.0f, 10.0f, pip, 0.205f,
+                                  found ? Color4{0.12f, 0.08f, 0.02f, 1.0f} : Color4{1.0f, 0.98f, 0.65f, 1.0f}, 1.0f, 1.0f);
         }
         if (m_cachedGhostLevels.count(lvls[i]) > 0) {
-            WinPlatform::DrawQuad(bx + 3.0f, by + 19.0f, 9.0f, 9.0f, {0.10f, 0.42f, 0.56f, 0.90f});
-            font.Render(bx + 4.5f, by + 19.2f, "G", 0.16f, {0.48f, 0.98f, 1.0f, 1.0f});
+            WinPlatform::DrawQuad(bx + 2.0f, by - lift + 18.0f, 11.5f, 11.5f, {0.02f, 0.04f, 0.08f, 0.85f});
+            WinPlatform::DrawQuad(bx + 3.0f, by - lift + 19.0f, 9.5f, 9.5f, {0.12f, 0.48f, 0.64f, 0.94f});
+            DrawTextCenteredInBox(font, bx + 3.0f, by - lift + 19.0f, 9.5f, 9.5f, "G", 0.205f, {0.52f, 0.98f, 1.0f, 1.0f}, 1.0f, 1.0f);
         }
     }
 
-    WinPlatform::DrawQuad(0.0f, 294.0f, baseW, 26.0f, {0.0f, 0.0f, 0.0f, 0.72f});
+    DrawBottomBar(baseW, 294.0f, 26.0f);
     if (m_selectedSlot >= 0 && m_selectedSlot < count) {
         int lid = lvls[m_selectedSlot];
         const LevelRecord* rec = m_save.GetRecord(lid);
         int secIdx = GetSecretIndexForLevel(lid);
-        const char* secTag = (secIdx < 0) ? "" : (m_save.HasSecret(secIdx) ? "  [SEC:OK]" : "  [SEC:?]");
+        const char* secTag = (secIdx < 0) ? "" : (m_save.HasSecret(secIdx) ? Loc::L("  [SEC:OK]", "  [彩蛋:已得]") : Loc::L("  [SEC:?]", "  [彩蛋:?]"));
         char mushTag[28]{};
         auto metaIt = m_levelMetaCache.find(lid);
         if (metaIt != m_levelMetaCache.end() && metaIt->second.totalMushrooms > 0) {
             int gotM = (rec && rec->completed) ? std::min(rec->bestMushrooms, metaIt->second.totalMushrooms) : 0;
-            std::snprintf(mushTag, sizeof(mushTag), "  [MUSH:%d/%d]", gotM, metaIt->second.totalMushrooms);
+            std::snprintf(mushTag, sizeof(mushTag), Loc::L("  [MUSH:%d/%d]", "  [菇:%d/%d]"), gotM, metaIt->second.totalMushrooms);
         }
         float rushPb = allowRush ? m_save.GetRushBestTime(ActiveRushKey()) : 0.0f;
         char rushTag[32]{};
-        if (rushPb > 0.01f) std::snprintf(rushTag, sizeof(rushTag), "  RUSH PB:%.1fs", rushPb);
-        const char* rushHint = allowRush ? "  -  [G] RUSH" : "  -  ENTER:PLAY";
+        if (rushPb > 0.01f) std::snprintf(rushTag, sizeof(rushTag), Loc::L("  RUSH PB:%.1fs", "  连战:%.1fs"), rushPb);
+        const char* rushHint = allowRush ? Loc::L("  -  [G] RUSH", "  -  [G] 连战") : Loc::L("  -  ENTER:PLAY", "  -  回车:开始");
         char bar[180];
         Color4 barCol{ 0.92f, 0.95f, 1.0f, 1.0f };
         if (rec && rec->completed) {
             if (rec->stars >= 4) {
-                std::snprintf(bar, sizeof(bar), "LVL %d  BEST:%.2fs  [GOLD]%s%s%s%s",
+                std::snprintf(bar, sizeof(bar), Loc::L("LVL %d  BEST:%.2fs  [GOLD]%s%s%s%s",
+                                                       "关 %d  最佳:%.2fs  [金牌]%s%s%s%s"),
                               lid, rec->bestTime, mushTag, secTag, rushTag, rushHint);
                 barCol = { 1.0f, 0.92f, 0.42f, 1.0f };
             } else {
-                std::snprintf(bar, sizeof(bar), "LVL %d  BEST:%.2fs  %d/3*%s%s%s%s",
+                std::snprintf(bar, sizeof(bar), Loc::L("LVL %d  BEST:%.2fs  %d/3*%s%s%s%s",
+                                                       "关 %d  最佳:%.2fs  %d/3*%s%s%s%s"),
                               lid, rec->bestTime, rec->stars, mushTag, secTag, rushTag, rushHint);
             }
         } else {
-            std::snprintf(bar, sizeof(bar), "LVL %d  UNBEATEN%s%s%s%s",
-                          lid, mushTag, secTag, rushTag, allowRush ? "  -  ENTER:PLAY  [G] RUSH" : "  -  ENTER:PLAY");
+            std::snprintf(bar, sizeof(bar), Loc::L("LVL %d  UNBEATEN%s%s%s%s",
+                                                   "关 %d  未通关%s%s%s%s"),
+                          lid, mushTag, secTag, rushTag, allowRush ? Loc::L("  -  ENTER:PLAY  [G] RUSH", "  -  回车:开始  [G] 连战")
+                                                                   : Loc::L("  -  ENTER:PLAY", "  -  回车:开始"));
         }
-        font.Render(ox + 12.0f, 300.0f, bar, 0.215f, barCol);
+        DrawTextLeftInBox(font, ox, 294.0f, 480.0f, 26.0f, bar, 0.26f, barCol, 12.0f, 12.0f, 2.5f);
     }
 }
 
@@ -2021,28 +2657,40 @@ void GameApp::DrawCharacterShop() {
     const float baseW = WinPlatform::GetBaseVirtualWidth();
     const float baseH = WinPlatform::GetBaseVirtualHeight();
     const float ox = (baseW - 480.0f) * 0.5f;
+    const float pulse = 0.5f + 0.5f * std::sin(m_uiAnimTimer * 5.2f);
     WinPlatform::SetOrthoProjection(baseW, baseH);
     const Texture& bgTex = m_shopBgTex.id ? m_shopBgTex : m_mapBgTex;
     if (bgTex.id) {
         WinPlatform::DrawTexturedQuad(bgTex.id, 0.0f, 0.0f, baseW, baseH,
-                                      0.0f, 0.0f, 1.0f, 1.0f, {0.82f, 0.85f, 0.90f, 1.0f});
+                                      0.0f, 0.0f, 1.0f, 1.0f, {0.92f, 0.96f, 0.92f, 1.0f});
     }
-    WinPlatform::DrawQuad(0.0f, 0.0f, baseW, baseH, {0.04f, 0.06f, 0.12f, 0.62f});
+    WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, 140.0f,
+                                  {0.03f, 0.08f, 0.05f, 0.42f}, {0.03f, 0.08f, 0.05f, 0.34f});
+    WinPlatform::DrawGradientQuad(0.0f, 140.0f, baseW, baseH - 140.0f,
+                                  {0.03f, 0.08f, 0.05f, 0.34f}, {0.02f, 0.05f, 0.08f, 0.56f});
 
     const HgeFont& font = m_world.GetFont();
     auto& atl = m_world.GetAtlases();
 
-    WinPlatform::DrawQuad(0.0f, 0.0f, baseW, 32.0f, {0.0f, 0.0f, 0.0f, 0.72f});
-    WinPlatform::DrawQuad(ox + 10.0f, 6.0f, 66.0f, 20.0f, {0.22f, 0.30f, 0.45f, 0.95f});
-    font.Render(ox + 17.0f, 9.0f, "< BACK", 0.26f, {1, 1, 1, 1});
-    font.Render(ox + 88.0f, 8.0f, "CHARACTERS & POWER-UP SHOP", 0.30f, {1.0f, 0.92f, 0.35f, 1.0f});
+    DrawTopBar(baseW, 32.0f);
+    DrawArcadeButton(ox + 10.0f, 6.0f, 66.0f, 20.0f,
+                     {0.24f, 0.34f, 0.52f, 0.96f}, {0.14f, 0.20f, 0.34f, 0.96f},
+                     {0.46f, 0.64f, 0.88f, 0.86f}, false);
+    DrawTextCenteredInBox(font, ox + 10.0f, 6.0f, 66.0f, 20.0f, Loc::L("< BACK", "< 返回"), 0.28f, {1, 1, 1, 1}, 6.0f, 2.0f);
+    DrawTextLeftInBox(font, ox + 82.0f, 0.0f, 294.0f, 32.0f, Loc::L("CHARACTERS & POWER-UP SHOP", "角色与道具商店"), 0.31f, {1.0f, 0.92f, 0.35f, 1.0f}, 4.0f, 4.0f, 3.0f);
 
-    atl.DrawSpriteCentered("2x_gui_mushroom", ox + 392.0f, 16.0f, 0.40f, 0.40f);
+    // Golden recessed Mushroom Bank pill
+    DrawArcadePanel(ox + 382.0f, 5.0f, 86.0f, 22.0f,
+                    {0.24f, 0.17f, 0.04f, 0.95f}, {0.13f, 0.09f, 0.02f, 0.96f},
+                    {0.96f, 0.78f, 0.22f, 0.92f}, 1.5f);
+    atl.DrawSpriteCentered("2x_gui_mushroom", ox + 397.0f, 16.0f, 0.33f, 0.33f);
     char mushBuf[32];
     std::snprintf(mushBuf, sizeof(mushBuf), "%d", m_save.totalMushrooms);
-    font.Render(ox + 406.0f, 8.0f, mushBuf, 0.32f, {1.0f, 0.94f, 0.40f, 1.0f});
+    DrawTextLeftInBox(font, ox + 409.0f, 5.0f, 56.0f, 22.0f, mushBuf, 0.32f, {1.0f, 0.94f, 0.42f, 1.0f}, 2.0f, 4.0f, 2.0f);
 
-    font.Render(ox + 12.0f, 35.0f, "HEROES (8 PLAYABLE CHARACTERS)", 0.25f, {0.75f, 0.92f, 1.0f, 1.0f});
+    DrawTextLeftInBox(font, ox + 12.0f, 33.0f, 268.0f, 15.0f, Loc::L("HEROES (8 PLAYABLE CHARACTERS)", "可选角色 (共 8 名)"), 0.265f, {0.82f, 0.96f, 1.0f, 1.0f}, 0.0f, 4.0f, 1.0f);
+    WinPlatform::DrawGradientQuadH(ox + 282.0f, 41.0f, 184.0f, 1.2f,
+                                   {0.42f, 0.94f, 0.64f, 0.65f}, {0.42f, 0.94f, 0.64f, 0.0f});
 
     for (int i = 0; i < 8; ++i) {
         float x = ox + 10.0f + i * 58.0f;
@@ -2050,102 +2698,143 @@ void GameApp::DrawCharacterShop() {
         bool sel = (m_shopCursor == i);
         bool owned = m_save.IsCharUnlocked(i);
         bool equipped = (m_save.selectedCharacter == i);
-        Color4 border = sel ? Color4{1.0f, 0.88f, 0.20f, 1.0f}
-                            : (equipped ? Color4{0.30f, 0.96f, 0.48f, 0.95f} : Color4{0.35f, 0.42f, 0.56f, 0.85f});
-        Color4 bg = sel ? Color4{0.20f, 0.32f, 0.50f, 0.95f} : Color4{0.09f, 0.12f, 0.20f, 0.88f};
-        WinPlatform::DrawQuad(x - 1.5f, y - 1.5f, 57.0f, 97.0f, border);
-        WinPlatform::DrawQuad(x, y, 54.0f, 94.0f, bg);
+        float lift = sel ? 1.5f : 0.0f;
+        Color4 brd = equipped ? Color4{0.34f, 0.96f, 0.50f, 0.96f} : Color4{0.38f, 0.48f, 0.62f, 0.85f};
+        Color4 bgT = sel ? Color4{0.20f, 0.38f, 0.56f, 0.96f} : (equipped ? Color4{0.10f, 0.26f, 0.18f, 0.94f} : Color4{0.10f, 0.15f, 0.24f, 0.90f});
+        Color4 bgB = sel ? Color4{0.10f, 0.20f, 0.34f, 0.98f} : (equipped ? Color4{0.05f, 0.15f, 0.10f, 0.95f} : Color4{0.05f, 0.08f, 0.14f, 0.92f});
+        DrawArcadeButton(x, y, 54.0f, 94.0f, bgT, bgB, brd, sel, pulse);
 
+        // Subtle inner portrait recess
+        WinPlatform::DrawQuad(x + 4.0f, y - lift + 4.0f, 46.0f, 50.0f, {0.03f, 0.06f, 0.11f, 0.55f});
         const char* spr = owned ? kShopChars[i].openSprite : kShopChars[i].closeSprite;
-        atl.DrawSprite(spr, x + 5.0f, y + 4.0f, 44.0f, 48.0f);
+        atl.DrawSprite(spr, x + 5.0f, y - lift + 5.0f, 44.0f, 48.0f);
 
-        font.Render(x + 3.0f, y + 60.0f, kShopShortNames[i], 0.175f, {1.0f, 1.0f, 1.0f, 1.0f});
+        const char* sName = GetShopShortName(i);
+        DrawTextCenteredInBox(font, x, y - lift + 55.5f, 54.0f, 16.0f, sName, 0.215f, {1.0f, 1.0f, 1.0f, 1.0f}, 4.0f, 1.5f);
+
+        // Color-coded status pill
+        Color4 pTop, pBot, pBrd, pFg;
+        char stTxt[24];
         if (equipped) {
-            font.Render(x + 5.0f, y + 76.0f, "ACTIVE", 0.195f, {0.35f, 1.0f, 0.45f, 1.0f});
+            pTop = {0.16f, 0.58f, 0.28f, 0.96f}; pBot = {0.08f, 0.36f, 0.16f, 0.96f};
+            pBrd = {0.42f, 1.0f, 0.54f, 0.95f}; pFg = {0.92f, 1.0f, 0.92f, 1.0f};
+            std::snprintf(stTxt, sizeof(stTxt), "%s", Loc::L("ACTIVE", "已装备"));
         } else if (owned) {
-            font.Render(x + 8.0f, y + 76.0f, "EQUIP", 0.195f, {0.72f, 0.92f, 1.0f, 1.0f});
+            pTop = {0.14f, 0.36f, 0.54f, 0.94f}; pBot = {0.08f, 0.22f, 0.34f, 0.94f};
+            pBrd = {0.46f, 0.86f, 1.0f, 0.86f}; pFg = {0.82f, 0.96f, 1.0f, 1.0f};
+            std::snprintf(stTxt, sizeof(stTxt), "%s", Loc::L("EQUIP", "装备"));
         } else {
-            char costBuf[24];
-            std::snprintf(costBuf, sizeof(costBuf), "%d MUSH", kShopChars[i].cost);
-            font.Render(x + 4.0f, y + 76.0f, costBuf, 0.19f, {1.0f, 0.82f, 0.32f, 1.0f});
+            pTop = {0.42f, 0.28f, 0.06f, 0.94f}; pBot = {0.24f, 0.16f, 0.03f, 0.94f};
+            pBrd = {0.96f, 0.76f, 0.24f, 0.88f}; pFg = {1.0f, 0.92f, 0.44f, 1.0f};
+            std::snprintf(stTxt, sizeof(stTxt), Loc::L("%d M", "%d 菇"), kShopChars[i].cost);
         }
+        WinPlatform::DrawQuad(x + 4.0f, y - lift + 73.0f, 46.0f, 15.0f, pBrd);
+        WinPlatform::DrawGradientQuad(x + 5.0f, y - lift + 74.0f, 44.0f, 13.0f, pTop, pBot);
+        DrawTextCenteredInBox(font, x + 4.0f, y - lift + 73.0f, 46.0f, 15.0f, stTxt, 0.215f, pFg, 4.0f, 1.5f);
     }
 
-    font.Render(ox + 12.0f, 156.0f, "POWER-UPS  (USE IN-GAME: [E] SHIELD  [F] SLOW-MO)", 0.25f, {1.0f, 0.86f, 0.42f, 1.0f});
+    DrawTextLeftInBox(font, ox + 12.0f, 153.0f, 372.0f, 15.0f, Loc::L("POWER-UPS  (USE IN-GAME: [E] SHIELD  [F] SLOW-MO)", "道具商店  (局内按键: [E] 护盾  [F] 慢放)"), 0.265f, {1.0f, 0.88f, 0.42f, 1.0f}, 0.0f, 4.0f, 1.0f);
+    WinPlatform::DrawGradientQuadH(ox + 386.0f, 161.0f, 82.0f, 1.2f,
+                                   {1.0f, 0.84f, 0.30f, 0.65f}, {1.0f, 0.84f, 0.30f, 0.0f});
 
     struct PowerCard { const char* title; const char* icon; std::string sub; std::string price; };
     char shSub[32], slSub[32];
-    std::snprintf(shSub, sizeof(shSub), "OWNED: %d  ([E])", m_save.shieldCount);
-    std::snprintf(slSub, sizeof(slSub), "OWNED: %d  ([F])", m_save.slowMoCount);
+    std::snprintf(shSub, sizeof(shSub), Loc::L("OWNED: %d  ([E])", "持有: %d  ([E])"), m_save.shieldCount);
+    std::snprintf(slSub, sizeof(slSub), Loc::L("OWNED: %d  ([F])", "持有: %d  ([F])"), m_save.slowMoCount);
     PowerCard cards[3] = {
-        { "SHIELD",        "2x_shop_ico_shield", shSub, "BUY +1 : 5 MUSH" },
-        { "SLOW MOTION",   "2x_shop_ico_time",   slSub, "BUY +1 : 5 MUSH" },
-        { "SHROOM MAGNET", "2x_shop_ico_magnet",
-          m_save.magnetUnlocked ? (m_save.magnetEnabled ? "STATUS: ON" : "STATUS: OFF") : "PULLS MUSHROOMS",
-          m_save.magnetUnlocked ? "CLICK TO TOGGLE" : "UNLOCK : 15 MUSH" }
+        { Loc::L("SHIELD", "护盾"),              "2x_shop_ico_shield", shSub, Loc::L("BUY +1 : 5 MUSH", "购买 +1 : 5 菇") },
+        { Loc::L("SLOW MOTION", "时间慢放"),     "2x_shop_ico_time",   slSub, Loc::L("BUY +1 : 5 MUSH", "购买 +1 : 5 菇") },
+        { Loc::L("SHROOM MAGNET", "蘑菇磁铁"),   "2x_shop_ico_magnet",
+          m_save.magnetUnlocked ? (m_save.magnetEnabled ? Loc::L("STATUS: ON", "状态: 开") : Loc::L("STATUS: OFF", "状态: 关"))
+                                : Loc::L("PULLS MUSHROOMS", "自动吸附附近蘑菇"),
+          m_save.magnetUnlocked ? Loc::L("CLICK TO TOGGLE", "点击开关") : Loc::L("UNLOCK : 15 MUSH", "解锁 : 15 菇") }
     };
 
     for (int p = 0; p < 3; ++p) {
         float x = ox + 14.0f + p * 154.0f;
         float y = 174.0f;
         bool sel = (m_shopCursor == 8 + p);
-        Color4 border = sel ? Color4{1.0f, 0.88f, 0.20f, 1.0f} : Color4{0.35f, 0.45f, 0.60f, 0.85f};
-        Color4 bg = sel ? Color4{0.18f, 0.30f, 0.46f, 0.96f} : Color4{0.09f, 0.13f, 0.22f, 0.88f};
-        WinPlatform::DrawQuad(x - 1.5f, y - 1.5f, 147.0f, 87.0f, border);
-        WinPlatform::DrawQuad(x, y, 144.0f, 84.0f, bg);
+        float lift = sel ? 1.5f : 0.0f;
+        Color4 bgT = sel ? Color4{0.20f, 0.36f, 0.56f, 0.98f} : Color4{0.10f, 0.16f, 0.26f, 0.92f};
+        Color4 bgB = sel ? Color4{0.10f, 0.20f, 0.34f, 0.98f} : Color4{0.05f, 0.09f, 0.16f, 0.94f};
+        DrawArcadeButton(x, y, 144.0f, 84.0f, bgT, bgB, {0.38f, 0.50f, 0.66f, 0.86f}, sel, pulse);
 
-        atl.DrawSprite(cards[p].icon, x + 6.0f, y + 20.0f, 44.0f, 41.0f);
+        atl.DrawSprite(cards[p].icon, x + 6.0f, y - lift + 18.5f, 50.0f, 47.0f);
         if (p == 0 || p == 1) {
             int cnt = (p == 0) ? m_save.shieldCount : m_save.slowMoCount;
             char badge[16];
             std::snprintf(badge, sizeof(badge), "%d", cnt);
-            float bx = (cnt >= 10) ? (x + 34.0f) : (x + 37.5f);
-            font.Render(bx, y + 21.5f, badge, 0.19f, {0.10f, 0.16f, 0.28f, 1.0f});
+            float bx = (cnt >= 10) ? (x + 38.0f) : (x + 41.5f);
+            font.Render(bx, y - lift + 21.0f, badge, 0.235f, {0.10f, 0.16f, 0.28f, 1.0f});
         }
-        font.Render(x + 56.0f, y + 12.0f, cards[p].title, 0.23f, {1.0f, 0.95f, 0.45f, 1.0f});
-        font.Render(x + 56.0f, y + 36.0f, cards[p].sub.c_str(), 0.21f, {0.82f, 0.94f, 1.0f, 1.0f});
-        font.Render(x + 56.0f, y + 58.0f, cards[p].price.c_str(), 0.20f, {0.42f, 1.0f, 0.56f, 1.0f});
+        DrawTextLeftInBox(font, x + 58.0f, y - lift + 8.0f, 82.0f, 22.0f, cards[p].title, 0.295f, {1.0f, 0.95f, 0.45f, 1.0f}, 2.0f, 2.0f, 1.5f);
+        DrawTextLeftInBox(font, x + 58.0f, y - lift + 31.0f, 82.0f, 22.0f, cards[p].sub, 0.24f, {0.82f, 0.94f, 1.0f, 1.0f}, 2.0f, 2.0f, 1.5f);
+        DrawTextLeftInBox(font, x + 58.0f, y - lift + 55.0f, 82.0f, 22.0f, cards[p].price, 0.245f, {0.42f, 1.0f, 0.56f, 1.0f}, 2.0f, 2.0f, 1.5f);
     }
 
-    // Bottom detail & help bar
-    WinPlatform::DrawQuad(0.0f, 272.0f, baseW, 48.0f, {0.0f, 0.0f, 0.0f, 0.78f});
+    // Bottom detail bar with authentic hand-drawn hero ability banner preview!
+    DrawBottomBar(baseW, 272.0f, 48.0f);
     std::string detail;
+    float maxDetailW = 456.0f;
     if (m_shopCursor < 8) {
         detail = std::string(World::GetCharacterName(m_shopCursor)) + " : " + World::GetCharacterAbilityDesc(m_shopCursor);
+        maxDetailW = 396.0f;
+        atl.DrawSprite(kHeroBannerSprites[m_shopCursor], ox + 414.0f, 282.0f, 54.0f, 27.0f);
     } else if (m_shopCursor == 8) {
-        detail = "SHIELD : SURVIVE 1 HAZARD HIT + 2.0S INVULNERABILITY  (PRESS [E] IN-GAME)";
+        detail = Loc::L("SHIELD : SURVIVE 1 HAZARD HIT + 2.0S INVULNERABILITY  (PRESS [E] IN-GAME)",
+                        "护盾 : 抵挡 1 次伤害并获得 2.0 秒无敌  (局内按 [E])");
     } else if (m_shopCursor == 9) {
-        detail = "SLOW MOTION : 0.5X TIME SCALE FOR 8 SECONDS  (PRESS [F] IN-GAME)";
+        detail = Loc::L("SLOW MOTION : 0.5X TIME SCALE FOR 8 SECONDS  (PRESS [F] IN-GAME)",
+                        "时间慢放 : 0.5 倍时间流速持续 8 秒  (局内按 [F])");
     } else {
-        detail = "SHROOM MAGNET : AUTOMATICALLY PULLS NEARBY MUSHROOMS TOWARD HERO";
+        detail = Loc::L("SHROOM MAGNET : AUTOMATICALLY PULLS NEARBY MUSHROOMS TOWARD HERO",
+                        "蘑菇磁铁 : 自动将附近蘑菇吸向角色");
     }
-    font.Render(ox + 12.0f, 278.0f, detail.c_str(), 0.24f, {1.0f, 0.96f, 0.45f, 1.0f});
-    font.Render(ox + 12.0f, 298.0f, "ENTER/CLICK: EQUIP OR BUY  -  [U]: UNLOCK ALL HEROES & MAGNET  -  ESC: BACK",
-                0.22f, {0.80f, 0.88f, 0.98f, 1.0f});
+    DrawTextLeftInBox(font, ox + 12.0f, 276.0f, maxDetailW, 22.0f, detail, 0.26f, {1.0f, 0.96f, 0.46f, 1.0f}, 0.0f, 2.0f, 1.5f);
+    const char* shopHint = Loc::L("ENTER/CLICK: EQUIP OR BUY  -  [U]: UNLOCK ALL  -  ESC: BACK",
+                                  "回车/点击: 装备或购买  -  [U]: 解锁全部  -  ESC: 返回");
+    DrawTextLeftInBox(font, ox + 12.0f, 298.0f, maxDetailW, 18.0f, shopHint, 0.23f,
+                      {0.82f, 0.90f, 0.98f, 1.0f}, 0.0f, 2.0f, 1.5f);
 }
 
 void GameApp::DrawSecretsGallery() {
     const float baseW = WinPlatform::GetBaseVirtualWidth();
     const float baseH = WinPlatform::GetBaseVirtualHeight();
     const float ox = (baseW - 480.0f) * 0.5f;
+    const float pulse = 0.5f + 0.5f * std::sin(m_uiAnimTimer * 5.2f);
     WinPlatform::SetOrthoProjection(baseW, baseH);
     const Texture& bgTex = m_achBgTex.id ? m_achBgTex : m_mapBgTex;
     if (bgTex.id) {
         WinPlatform::DrawTexturedQuad(bgTex.id, 0.0f, 0.0f, baseW, baseH,
-                                      0.0f, 0.0f, 1.0f, 1.0f, {0.82f, 0.86f, 0.92f, 1.0f});
+                                      0.0f, 0.0f, 1.0f, 1.0f, {0.94f, 0.94f, 0.96f, 1.0f});
     }
-    WinPlatform::DrawQuad(0.0f, 0.0f, baseW, baseH, {0.04f, 0.06f, 0.12f, 0.62f});
+    WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, 160.0f,
+                                  {0.10f, 0.08f, 0.04f, 0.40f}, {0.06f, 0.06f, 0.10f, 0.32f});
+    WinPlatform::DrawGradientQuad(0.0f, 160.0f, baseW, baseH - 160.0f,
+                                  {0.06f, 0.06f, 0.10f, 0.32f}, {0.03f, 0.05f, 0.11f, 0.58f});
 
     const HgeFont& font = m_world.GetFont();
     auto& atl = m_world.GetAtlases();
+    const int secFound = m_save.GetSecretsCount();
 
-    WinPlatform::DrawQuad(0.0f, 0.0f, baseW, 32.0f, {0.0f, 0.0f, 0.0f, 0.72f});
-    WinPlatform::DrawQuad(ox + 10.0f, 6.0f, 66.0f, 20.0f, {0.22f, 0.30f, 0.45f, 0.95f});
-    font.Render(ox + 17.0f, 9.0f, "< BACK", 0.26f, {1, 1, 1, 1});
+    DrawTopBar(baseW, 32.0f);
+    DrawArcadeButton(ox + 10.0f, 6.0f, 66.0f, 20.0f,
+                     {0.24f, 0.34f, 0.52f, 0.96f}, {0.14f, 0.20f, 0.34f, 0.96f},
+                     {0.46f, 0.64f, 0.88f, 0.86f}, false);
+    DrawTextCenteredInBox(font, ox + 10.0f, 6.0f, 66.0f, 20.0f, Loc::L("< BACK", "< 返回"), 0.28f, {1, 1, 1, 1}, 6.0f, 2.0f);
 
     char hdr[64];
-    std::snprintf(hdr, sizeof(hdr), "SECRET ITEMS GALLERY  (%d / 32 FOUND)", m_save.GetSecretsCount());
-    font.Render(ox + 90.0f, 8.0f, hdr, 0.30f, {1.0f, 0.90f, 0.30f, 1.0f});
+    std::snprintf(hdr, sizeof(hdr), "%s", Loc::L("SECRET ITEMS GALLERY", "隐藏彩蛋陈列馆"));
+    DrawTextLeftInBox(font, ox + 84.0f, 0.0f, 266.0f, 32.0f, hdr, 0.30f, {1.0f, 0.92f, 0.34f, 1.0f}, 4.0f, 4.0f, 3.0f);
+
+    DrawArcadePanel(ox + 356.0f, 5.0f, 112.0f, 22.0f,
+                    {0.24f, 0.17f, 0.04f, 0.95f}, {0.13f, 0.09f, 0.02f, 0.96f},
+                    {0.96f, 0.78f, 0.22f, 0.90f}, 1.5f);
+    {
+        char cntBuf[32];
+        std::snprintf(cntBuf, sizeof(cntBuf), Loc::L("%d / 32 FOUND", "已发现 %d / 32"), secFound);
+        DrawTextCenteredInBox(font, ox + 356.0f, 5.0f, 112.0f, 22.0f, cntBuf, 0.265f, {1.0f, 0.94f, 0.44f, 1.0f}, 8.0f, 2.0f);
+    }
 
     for (int i = 0; i < 32; ++i) {
         int r = i / 8;
@@ -2154,61 +2843,91 @@ void GameApp::DrawSecretsGallery() {
         float y = 44.0f + r * 58.0f;
         bool sel = (i == m_secretCursor);
         bool found = m_save.HasSecret(i);
+        float lift = sel ? 1.5f : 0.0f;
 
-        Color4 border = sel ? Color4{1.0f, 0.88f, 0.20f, 1.0f}
-                            : (found ? Color4{0.95f, 0.78f, 0.24f, 0.90f} : Color4{0.28f, 0.34f, 0.46f, 0.80f});
-        Color4 bg = found ? Color4{0.18f, 0.16f, 0.08f, 0.92f} : Color4{0.08f, 0.10f, 0.16f, 0.86f};
-        WinPlatform::DrawQuad(x - 1.5f, y - 1.5f, 53.0f, 53.0f, border);
-        WinPlatform::DrawQuad(x, y, 50.0f, 50.0f, bg);
+        const char* panSpr = found ? "2x_secret_pan_open" : "2x_secret_pan_close";
+        atl.DrawSprite(panSpr, x + 2.0f, y - lift + 2.5f, 50.0f, 50.0f, false, 0.0f, {0.0f, 0.0f, 0.0f, 0.36f});
+        if (sel) {
+            Color4 glow{1.0f, 0.88f + 0.10f * pulse, 0.24f, 0.96f};
+            WinPlatform::DrawQuad(x - 3.0f, y - lift - 3.0f, 56.0f, 56.0f, {1.0f, 0.88f, 0.22f, 0.26f + 0.14f * pulse});
+            WinPlatform::DrawQuad(x - 1.5f, y - lift - 1.5f, 53.0f, 53.0f, glow);
+        }
+        atl.DrawSprite(panSpr, x, y - lift, 50.0f, 50.0f);
 
         if (found) {
-            atl.DrawSpriteCentered(kSecretCatalog[i].sprite, x + 25.0f, y + 25.0f, 0.48f, 0.48f);
+            atl.DrawSpriteCentered(kSecretCatalog[i].sprite, x + 25.0f, y - lift + 25.0f, 0.46f, 0.46f);
+            WinPlatform::SetAdditiveBlending(true);
+            atl.DrawSpriteCentered("2x_fxend_fxstar", x + 43.0f, y - lift + 7.0f, 0.12f, 0.12f,
+                                   m_uiAnimTimer * 35.0f + i * 17.0f, {1.0f, 0.94f, 0.44f, 0.82f});
+            WinPlatform::SetAdditiveBlending(false);
         } else {
-            atl.DrawSpriteCentered(kSecretCatalog[i].sprite, x + 25.0f, y + 25.0f, 0.46f, 0.46f, 0.0f,
+            atl.DrawSpriteCentered(kSecretCatalog[i].sprite, x + 25.0f, y - lift + 25.0f, 0.42f, 0.42f, 0.0f,
                                    {0.08f, 0.10f, 0.14f, 0.65f});
-            font.Render(x + 20.0f, y + 16.0f, "?", 0.38f, {0.48f, 0.56f, 0.70f, 0.85f});
+            font.Render(x + 20.0f, y - lift + 16.0f, "?", 0.36f, {0.56f, 0.66f, 0.82f, 0.88f});
         }
     }
 
-    WinPlatform::DrawQuad(0.0f, 282.0f, baseW, 38.0f, {0.0f, 0.0f, 0.0f, 0.78f});
+    DrawBottomBar(baseW, 282.0f, 38.0f);
     bool curFound = m_save.HasSecret(m_secretCursor);
+    WinPlatform::DrawQuad(ox + 12.0f, 286.0f, 30.0f, 30.0f, {0.06f, 0.10f, 0.18f, 0.86f});
+    atl.DrawSpriteCentered(kSecretCatalog[m_secretCursor].sprite, ox + 27.0f, 301.0f, 0.34f, 0.34f, 0.0f,
+                           curFound ? Color4{1, 1, 1, 1} : Color4{0.10f, 0.12f, 0.18f, 0.72f});
     char foot[128];
-    std::snprintf(foot, sizeof(foot), "#%02d  %s  -  %s  -  ESC: BACK",
+    std::snprintf(foot, sizeof(foot), "#%02d  %s  -  %s",
                   m_secretCursor + 1,
-                  curFound ? kSecretCatalog[m_secretCursor].title : "LOCKED SECRET",
-                  curFound ? "COLLECTED!" : "HIDDEN IN LEVELS ACROSS WORLDS 1-3");
-    font.Render(ox + 14.0f, 294.0f, foot, 0.24f, curFound ? Color4{1.0f, 0.94f, 0.40f, 1.0f} : Color4{0.80f, 0.86f, 0.96f, 1.0f});
+                  curFound ? GetSecretTitle(m_secretCursor) : Loc::L("LOCKED SECRET", "未解锁彩蛋"),
+                  curFound ? Loc::L("COLLECTED!", "已收集!") : Loc::L("HIDDEN IN LEVELS ACROSS WORLDS 1-3", "隐藏在世界 1-3 关卡中"));
+    DrawTextLeftInBox(font, ox + 50.0f, 285.0f, 326.0f, 17.0f, foot, 0.26f,
+                      curFound ? Color4{1.0f, 0.94f, 0.40f, 1.0f} : Color4{0.84f, 0.90f, 0.98f, 1.0f}, 0.0f, 4.0f, 1.5f);
+    DrawTextLeftInBox(font, ox + 50.0f, 303.0f, 326.0f, 13.0f, Loc::L("ARROWS/MOUSE: BROWSE  -  ESC: BACK", "方向键/鼠标: 浏览  -  ESC: 返回"), 0.215f, {0.68f, 0.80f, 0.94f, 0.92f}, 0.0f, 4.0f, 1.0f);
+    DrawProgressBar(ox + 382.0f, 300.0f, 86.0f, 7.0f, (float)secFound / 32.0f,
+                    {1.0f, 0.90f, 0.30f, 1.0f}, {0.82f, 0.56f, 0.10f, 1.0f});
+    char pTxt[24];
+    std::snprintf(pTxt, sizeof(pTxt), "%d / 32", secFound);
+    DrawTextCenteredInBox(font, ox + 382.0f, 284.5f, 86.0f, 14.0f, pTxt, 0.22f, {1.0f, 0.94f, 0.50f, 1.0f}, 2.0f, 1.0f);
 }
 
 void GameApp::DrawMissionsList() {
     const float baseW = WinPlatform::GetBaseVirtualWidth();
     const float baseH = WinPlatform::GetBaseVirtualHeight();
     const float ox = (baseW - 480.0f) * 0.5f;
+    const float pulse = 0.5f + 0.5f * std::sin(m_uiAnimTimer * 5.2f);
     WinPlatform::SetOrthoProjection(baseW, baseH);
     const Texture& bgTex = m_achBgTex.id ? m_achBgTex : m_mapBgTex;
     if (bgTex.id) {
         WinPlatform::DrawTexturedQuad(bgTex.id, 0.0f, 0.0f, baseW, baseH,
-                                      0.0f, 0.0f, 1.0f, 1.0f, {0.82f, 0.86f, 0.92f, 1.0f});
+                                      0.0f, 0.0f, 1.0f, 1.0f, {0.94f, 0.94f, 0.96f, 1.0f});
     }
-    WinPlatform::DrawQuad(0.0f, 0.0f, baseW, baseH, {0.04f, 0.06f, 0.12f, 0.62f});
+    WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, 160.0f,
+                                  {0.10f, 0.08f, 0.04f, 0.40f}, {0.06f, 0.06f, 0.10f, 0.32f});
+    WinPlatform::DrawGradientQuad(0.0f, 160.0f, baseW, baseH - 160.0f,
+                                  {0.06f, 0.06f, 0.10f, 0.32f}, {0.03f, 0.05f, 0.11f, 0.58f});
 
     const HgeFont& font = m_world.GetFont();
     auto& atl = m_world.GetAtlases();
 
-    WinPlatform::DrawQuad(0.0f, 0.0f, baseW, 32.0f, {0.0f, 0.0f, 0.0f, 0.72f});
-    WinPlatform::DrawQuad(ox + 10.0f, 6.0f, 66.0f, 20.0f, {0.22f, 0.30f, 0.45f, 0.95f});
-    font.Render(ox + 17.0f, 9.0f, "< BACK", 0.26f, {1, 1, 1, 1});
+    DrawTopBar(baseW, 32.0f);
+    DrawArcadeButton(ox + 10.0f, 6.0f, 66.0f, 20.0f,
+                     {0.24f, 0.34f, 0.52f, 0.96f}, {0.14f, 0.20f, 0.34f, 0.96f},
+                     {0.46f, 0.64f, 0.88f, 0.86f}, false);
+    DrawTextCenteredInBox(font, ox + 10.0f, 6.0f, 66.0f, 20.0f, Loc::L("< BACK", "< 返回"), 0.28f, {1, 1, 1, 1}, 6.0f, 2.0f);
 
     char hdr[64];
-    std::snprintf(hdr, sizeof(hdr), "MISSIONS (%d/18)  PG %d/2", m_save.GetCompletedMissionsCount(), m_missionPage + 1);
-    font.Render(ox + 88.0f, 8.0f, hdr, 0.29f, {1.0f, 0.90f, 0.30f, 1.0f});
+    std::snprintf(hdr, sizeof(hdr), Loc::L("MISSIONS (%d/18)  PG %d/2", "任务成就 (%d/18)  第 %d/2 页"), m_save.GetCompletedMissionsCount(), m_missionPage + 1);
+    DrawTextLeftInBox(font, ox + 84.0f, 0.0f, 264.0f, 32.0f, hdr, 0.30f, {1.0f, 0.92f, 0.34f, 1.0f}, 4.0f, 4.0f, 3.0f);
 
-    Color4 p1Bg = (m_missionPage == 0) ? Color4{0.20f, 0.52f, 0.28f, 0.95f} : Color4{0.18f, 0.24f, 0.36f, 0.92f};
-    Color4 p2Bg = (m_missionPage == 1) ? Color4{0.20f, 0.52f, 0.28f, 0.95f} : Color4{0.18f, 0.24f, 0.36f, 0.92f};
-    WinPlatform::DrawQuad(ox + 354.0f, 6.0f, 54.0f, 20.0f, p1Bg);
-    font.Render(ox + 362.0f, 9.0f, "PG 1", 0.25f, {1, 1, 1, 1});
-    WinPlatform::DrawQuad(ox + 414.0f, 6.0f, 56.0f, 20.0f, p2Bg);
-    font.Render(ox + 422.0f, 9.0f, "PG 2", 0.25f, {1, 1, 1, 1});
+    DrawArcadeButton(ox + 354.0f, 6.0f, 54.0f, 20.0f,
+                     (m_missionPage == 0) ? Color4{0.20f, 0.62f, 0.30f, 0.98f} : Color4{0.18f, 0.24f, 0.36f, 0.92f},
+                     (m_missionPage == 0) ? Color4{0.10f, 0.38f, 0.18f, 0.98f} : Color4{0.10f, 0.14f, 0.22f, 0.92f},
+                     (m_missionPage == 0) ? Color4{0.46f, 1.0f, 0.56f, 0.95f} : Color4{0.34f, 0.44f, 0.60f, 0.80f},
+                     false);
+    DrawTextCenteredInBox(font, ox + 354.0f, 6.0f, 54.0f, 20.0f, Loc::L("PG 1", "第 1 页"), 0.275f, {1, 1, 1, 1}, 4.0f, 2.0f);
+    DrawArcadeButton(ox + 414.0f, 6.0f, 56.0f, 20.0f,
+                     (m_missionPage == 1) ? Color4{0.20f, 0.62f, 0.30f, 0.98f} : Color4{0.18f, 0.24f, 0.36f, 0.92f},
+                     (m_missionPage == 1) ? Color4{0.10f, 0.38f, 0.18f, 0.98f} : Color4{0.10f, 0.14f, 0.22f, 0.92f},
+                     (m_missionPage == 1) ? Color4{0.46f, 1.0f, 0.56f, 0.95f} : Color4{0.34f, 0.44f, 0.60f, 0.80f},
+                     false);
+    DrawTextCenteredInBox(font, ox + 414.0f, 6.0f, 56.0f, 20.0f, Loc::L("PG 2", "第 2 页"), 0.275f, {1, 1, 1, 1}, 4.0f, 2.0f);
 
     int pageStart = (m_missionPage == 0) ? 0 : 10;
     int pageEnd   = (m_missionPage == 0) ? 10 : kMissionCount;
@@ -2223,85 +2942,157 @@ void GameApp::DrawMissionsList() {
         int prog = std::min(kMissions[i].target, GetMissionProgress(m_save, i));
         float pct = (kMissions[i].target > 0) ? ((float)prog / (float)kMissions[i].target) : 0.0f;
 
-        Color4 border = sel ? Color4{1.0f, 0.88f, 0.22f, 1.0f}
-                            : (done ? Color4{0.35f, 0.94f, 0.46f, 0.95f} : Color4{0.32f, 0.40f, 0.54f, 0.80f});
-        Color4 bg = done ? Color4{0.10f, 0.22f, 0.14f, 0.92f} : Color4{0.09f, 0.12f, 0.20f, 0.88f};
-        WinPlatform::DrawQuad(x - 1.0f, y - 1.0f, 226.0f, 43.0f, border);
-        WinPlatform::DrawQuad(x, y, 224.0f, 41.0f, bg);
+        Color4 border = sel ? Color4{1.0f, 0.88f + 0.10f * pulse, 0.22f, 1.0f}
+                            : (done ? Color4{0.36f, 0.94f, 0.48f, 0.95f} : Color4{0.34f, 0.44f, 0.60f, 0.82f});
+        Color4 bgT = done ? Color4{0.12f, 0.28f, 0.16f, 0.94f} : Color4{0.11f, 0.16f, 0.26f, 0.92f};
+        Color4 bgB = done ? Color4{0.06f, 0.16f, 0.10f, 0.95f} : Color4{0.06f, 0.09f, 0.16f, 0.94f};
+        DrawArcadePanel(x, y, 224.0f, 41.0f, bgT, bgB, border, sel ? 3.0f : 2.0f, sel);
 
-        Color4 icoCol = done ? Color4{1, 1, 1, 1} : Color4{0.48f, 0.52f, 0.58f, 0.78f};
-        atl.DrawSpriteCentered(kMissions[i].icon, x + 21.0f, y + 20.0f, 0.40f, 0.40f, 0.0f, icoCol);
+        WinPlatform::DrawQuad(x + 4.0f, y + 4.0f, 33.0f, 33.0f, {0.03f, 0.06f, 0.11f, 0.56f});
+        Color4 icoCol = done ? Color4{1, 1, 1, 1} : Color4{0.52f, 0.56f, 0.62f, 0.80f};
+        atl.DrawSpriteCentered(kMissions[i].icon, x + 20.5f, y + 20.5f, 0.38f, 0.38f, 0.0f, icoCol);
 
-        font.Render(x + 42.0f, y + 4.0f, kMissions[i].title, 0.22f,
-                    done ? Color4{0.42f, 1.0f, 0.52f, 1.0f} : Color4{1.0f, 0.96f, 0.65f, 1.0f});
-        font.Render(x + 42.0f, y + 17.0f, kMissions[i].desc, 0.18f, {0.82f, 0.88f, 0.96f, 1.0f});
+        const char* mTitle = GetMissionTitle(i);
+        const char* mDesc = GetMissionDesc(i);
+        DrawTextLeftInBox(font, x + 42.0f, y + 3.0f, 176.0f, 14.0f, mTitle, 0.265f,
+                          done ? Color4{0.44f, 1.0f, 0.54f, 1.0f} : Color4{1.0f, 0.96f, 0.65f, 1.0f}, 0.0f, 2.0f, 1.0f);
+        DrawTextLeftInBox(font, x + 42.0f, y + 16.0f, 176.0f, 13.0f, mDesc, 0.215f,
+                          {0.82f, 0.89f, 0.97f, 1.0f}, 0.0f, 2.0f, 1.0f);
 
-        // Progress bar
-        WinPlatform::DrawQuad(x + 42.0f, y + 32.0f, 130.0f, 4.0f, {0.16f, 0.20f, 0.28f, 0.95f});
-        WinPlatform::DrawQuad(x + 42.0f, y + 32.0f, 130.0f * pct, 4.0f,
-                              done ? Color4{0.35f, 1.0f, 0.45f, 1.0f} : Color4{1.0f, 0.82f, 0.22f, 1.0f});
+        DrawProgressBar(x + 42.0f, y + 31.5f, 122.0f, 5.5f, pct,
+                        done ? Color4{0.44f, 1.0f, 0.54f, 1.0f} : Color4{1.0f, 0.88f, 0.30f, 1.0f},
+                        done ? Color4{0.16f, 0.72f, 0.34f, 1.0f} : Color4{0.82f, 0.56f, 0.10f, 1.0f});
 
-        char pbuf[24];
-        if (done) std::snprintf(pbuf, sizeof(pbuf), "DONE!");
-        else std::snprintf(pbuf, sizeof(pbuf), "%d/%d", prog, kMissions[i].target);
-        font.Render(x + 176.0f, y + 25.0f, pbuf, 0.19f,
-                    done ? Color4{0.42f, 1.0f, 0.52f, 1.0f} : Color4{0.92f, 0.95f, 1.0f, 1.0f});
+        if (done) {
+            atl.DrawSprite("2x_shop_ico_v", x + 167.0f, y + 26.0f, 13.0f, 12.0f);
+            DrawTextLeftInBox(font, x + 182.0f, y + 26.0f, 38.0f, 13.0f, Loc::L("DONE", "达成"), 0.22f, {0.44f, 1.0f, 0.54f, 1.0f}, 0.0f, 2.0f, 1.0f);
+        } else {
+            char pbuf[24];
+            std::snprintf(pbuf, sizeof(pbuf), "%d/%d", prog, kMissions[i].target);
+            DrawTextCenteredInBox(font, x + 168.0f, y + 26.0f, 50.0f, 13.0f, pbuf, 0.22f, {0.92f, 0.95f, 1.0f, 1.0f}, 2.0f, 1.0f);
+        }
     }
 
-    WinPlatform::DrawQuad(0.0f, 294.0f, baseW, 26.0f, {0.0f, 0.0f, 0.0f, 0.72f});
-    font.Render(ox + 12.0f, 300.0f, "TAB / WHEEL / PG 1-2: SWITCH PAGE  -  UNLOCK MILESTONE BADGES  -  ESC: BACK",
-                0.215f, {0.84f, 0.92f, 1.0f, 1.0f});
+    DrawBottomBar(baseW, 294.0f, 26.0f);
+    const char* mHint = Loc::L("TAB / WHEEL / PG 1-2: SWITCH PAGE  -  UNLOCK MILESTONE BADGES  -  ESC: BACK",
+                               "TAB / 滚轮 / 页码: 翻页  -  达成目标解锁徽章  -  ESC: 返回");
+    DrawTextLeftInBox(font, ox, 294.0f, 480.0f, 26.0f, mHint, 0.24f,
+                      {0.84f, 0.92f, 1.0f, 1.0f}, 12.0f, 12.0f, 2.5f);
 }
 
 void GameApp::DrawPausedOverlay() {
     const float baseW = WinPlatform::GetBaseVirtualWidth();
     const float baseH = WinPlatform::GetBaseVirtualHeight();
     const float ox = (baseW - 480.0f) * 0.5f;
+    const float pulse = 0.5f + 0.5f * std::sin(m_uiAnimTimer * 5.2f);
     WinPlatform::SetOrthoProjection(baseW, baseH);
-    WinPlatform::DrawQuad(0.0f, 0.0f, baseW, baseH, {0.02f, 0.04f, 0.08f, 0.68f});
+    WinPlatform::DrawQuad(0.0f, 0.0f, baseW, baseH, {0.02f, 0.04f, 0.09f, 0.66f});
 
-    float px = ox + 122.0f, py = 6.0f, pw = 236.0f, ph = 308.0f;
-    WinPlatform::DrawQuad(px - 2.0f, py - 2.0f, pw + 4.0f, ph + 4.0f, {1.0f, 0.88f, 0.25f, 0.95f});
-    WinPlatform::DrawQuad(px, py, pw, ph, {0.08f, 0.11f, 0.18f, 0.96f});
+    float px = ox + 122.0f, py = 4.0f, pw = 236.0f, ph = 312.0f;
+    Color4 panelBrd = m_rushActive ? Color4{1.0f, 0.68f, 0.18f, 0.96f} : Color4{0.96f, 0.84f, 0.28f, 0.96f};
+    DrawArcadePanel(px, py, pw, ph,
+                    {0.08f, 0.13f, 0.23f, 0.97f}, {0.04f, 0.07f, 0.13f, 0.98f},
+                    panelBrd, 4.0f, true);
+
+    // Glossy header band with hero mini-portrait & mushroom bank
+    WinPlatform::DrawGradientQuad(px, py, pw, 21.0f,
+                                  {0.14f, 0.22f, 0.38f, 0.98f}, {0.08f, 0.13f, 0.24f, 0.96f});
+    WinPlatform::DrawQuad(px, py + 20.5f, pw, 1.0f, {panelBrd.r, panelBrd.g, panelBrd.b, 0.65f});
 
     const HgeFont& font = m_world.GetFont();
-    font.Render(px + (m_rushActive ? 54.0f : 74.0f), py + 4.0f,
-                m_rushActive ? "RUSH PAUSED" : "PAUSED", 0.32f, {1.0f, 0.92f, 0.35f, 1.0f});
+    auto& atl = m_world.GetAtlases();
+    const int curChar = std::max(0, std::min(7, m_save.selectedCharacter));
+    atl.DrawSprite(kShopChars[curChar].openSprite, px + 8.0f, py + 3.0f, 14.0f, 15.0f);
+
+    const char* pTitle = m_rushActive ? Loc::L("RUSH PAUSED", "连战暂停") : Loc::L("PAUSED", "已暂停");
+    DrawTextCenteredInBox(font, px, py, pw, 21.0f, pTitle, 0.29f, {1.0f, 0.92f, 0.36f, 1.0f}, 48.0f, 2.0f);
+
+    atl.DrawSpriteCentered("2x_gui_mushroom", px + pw - 36.0f, py + 10.5f, 0.24f, 0.24f);
+    char pmBuf[16];
+    std::snprintf(pmBuf, sizeof(pmBuf), "%d", m_save.totalMushrooms);
+    DrawTextLeftInBox(font, px + pw - 27.0f, py, 24.0f, 21.0f, pmBuf, 0.235f, {1.0f, 0.92f, 0.44f, 1.0f}, 1.0f, 2.0f, 2.0f);
 
     char skipLbl[48], sfxLbl[48], bgmLbl[48];
-    if (m_rushActive || !m_world.HasExitDoor() || m_world.IsMiniGame()) {
-        std::snprintf(skipLbl, sizeof(skipLbl), "SKIP LEVEL  (N/A)");
+    bool canSkip = !m_rushActive && !m_editorPlaytest && m_world.HasExitDoor() && !m_world.IsMiniGame() &&
+                   (m_selectedSlot + 1 < (int)ActiveLevelList().size());
+    if (!canSkip) {
+        std::snprintf(skipLbl, sizeof(skipLbl), "%s", Loc::L("SKIP LEVEL  (N/A)", "跳过本关  (不可用)"));
     } else {
-        std::snprintf(skipLbl, sizeof(skipLbl), "SKIP LEVEL  (3 MUSH - %d)", m_save.totalMushrooms);
+        std::snprintf(skipLbl, sizeof(skipLbl), Loc::L("SKIP LEVEL  (3 MUSH - %d)", "跳过本关  (3 蘑菇 - %d)"), m_save.totalMushrooms);
     }
-    if (m_save.sfxEnabled) std::snprintf(sfxLbl, sizeof(sfxLbl), "SFX VOL: < %d%% >", (int)std::round(m_save.sfxVolume * 100.0f));
-    else std::snprintf(sfxLbl, sizeof(sfxLbl), "SFX VOL: MUTED (< >)");
-    if (m_save.musicEnabled) std::snprintf(bgmLbl, sizeof(bgmLbl), "BGM VOL: < %d%% >", (int)std::round(m_save.musicVolume * 100.0f));
-    else std::snprintf(bgmLbl, sizeof(bgmLbl), "BGM VOL: MUTED (< >)");
+    if (m_save.sfxEnabled) std::snprintf(sfxLbl, sizeof(sfxLbl), Loc::L("SFX: %d%%", "音效: %d%%"), (int)std::round(m_save.sfxVolume * 100.0f));
+    else std::snprintf(sfxLbl, sizeof(sfxLbl), "%s", Loc::L("SFX: MUTE", "音效: 静音"));
+    if (m_save.musicEnabled) std::snprintf(bgmLbl, sizeof(bgmLbl), Loc::L("BGM: %d%%", "音乐: %d%%"), (int)std::round(m_save.musicVolume * 100.0f));
+    else std::snprintf(bgmLbl, sizeof(bgmLbl), "%s", Loc::L("BGM: MUTE", "音乐: 静音"));
 
-    std::string labels[13] = {
-        "RESUME  [ESC]",
-        m_rushActive ? "RESTART FULL RUSH" : "RESTART LEVEL  [R]",
+    std::string labels[14] = {
+        Loc::L("RESUME  [ESC]", "继续游戏  [ESC]"),
+        m_rushActive ? Loc::L("RESTART FULL RUSH", "重开本轮连战") : Loc::L("RESTART LEVEL  [R]", "重新开始  [R]"),
         skipLbl,
-        "CHARACTERS & SHOP  [Q:SWAP]",
-        m_rushActive ? "ABORT RUSH -> MAP  [M]" : (m_editorPlaytest ? "BACK TO EDITOR  [F5]" : "LEVEL / WORLD MAP  [M]"),
+        m_rushActive ? Loc::L("HERO LOCKED IN RUSH", "连战中锁定角色") : Loc::L("CHARACTERS & SHOP  [Q:SWAP]", "角色与商店  [Q:切换]"),
+        m_rushActive ? Loc::L("ABORT RUSH -> MAP  [M]", "放弃连战 -> 选关  [M]") : (m_editorPlaytest ? Loc::L("BACK TO EDITOR  [F5]", "返回编辑器  [F5]") : Loc::L("LEVEL / WORLD MAP  [M]", "关卡 / 世界地图  [M]")),
         sfxLbl,
         bgmLbl,
-        std::string("PB GHOST REPLAY: ") + (m_save.ghostEnabled ? "ON" : "OFF"),
-        std::string("VISUAL FX & JUICE: ") + (m_save.fxJuiceEnabled ? "HIGH" : "CLASSIC"),
-        std::string("FULLSCREEN: ") + (WinPlatform::IsFullscreen() ? "ON" : "OFF") + "  [F11]",
-        std::string("WIDESCREEN 16:9: ") + (WinPlatform::IsWidescreen() ? "ON" : "OFF") + " [F10]",
-        std::string("SHOW FPS: ") + (m_save.showFps ? "ON" : "OFF"),
-        "MAIN MENU"
+        Loc::L("PB GHOST REPLAY", "最佳幽灵回放"),
+        Loc::L("VISUAL FX & JUICE", "视觉特效与打击感"),
+        Loc::L("FONT SETTINGS  [F8]  >", "字体与语言  [F8]  >"),
+        Loc::L("FULLSCREEN  [F11]", "全屏显示  [F11]"),
+        Loc::L("WIDESCREEN 16:9  [F10]", "16:9 宽屏  [F10]"),
+        Loc::L("SHOW FPS", "显示帧率"),
+        Loc::L("MAIN MENU", "返回主菜单")
     };
 
-    for (int i = 0; i < 13; ++i) {
-        float by = py + 26.0f + i * 21.2f;
+    auto drawTogglePill = [&](float ry, const char* txt, bool active) {
+        float pwPill = active ? 38.0f : 44.0f;
+        float pxPill = px + pw - 14.0f - pwPill;
+        Color4 pt = active ? Color4{0.16f, 0.56f, 0.28f, 0.96f} : Color4{0.16f, 0.21f, 0.30f, 0.94f};
+        Color4 pb = active ? Color4{0.08f, 0.34f, 0.16f, 0.96f} : Color4{0.10f, 0.13f, 0.20f, 0.94f};
+        Color4 pbr = active ? Color4{0.44f, 1.0f, 0.56f, 0.92f} : Color4{0.34f, 0.42f, 0.54f, 0.80f};
+        WinPlatform::DrawQuad(pxPill - 1.0f, ry + 1.5f, pwPill + 2.0f, 15.0f, pbr);
+        WinPlatform::DrawGradientQuad(pxPill, ry + 2.5f, pwPill, 13.0f, pt, pb);
+        DrawTextCenteredInBox(font, pxPill, ry + 1.5f, pwPill, 15.0f, txt, 0.225f,
+                              active ? Color4{0.92f, 1.0f, 0.92f, 1.0f} : Color4{0.78f, 0.84f, 0.92f, 0.92f}, 4.0f, 1.5f);
+    };
+
+    for (int i = 0; i < 14; ++i) {
+        float by = py + 23.0f + i * 20.2f;
         bool sel = (i == m_pauseCursor);
-        Color4 bg = sel ? Color4{0.22f, 0.46f, 0.72f, 0.96f} : Color4{0.14f, 0.18f, 0.28f, 0.92f};
-        WinPlatform::DrawQuad(px + 10.0f, by, pw - 20.0f, 19.0f, bg);
-        font.Render(px + 15.0f, by + 3.0f, labels[i].c_str(), 0.21f,
-                    sel ? Color4{1.0f, 0.95f, 0.40f, 1.0f} : Color4{0.92f, 0.95f, 1.0f, 1.0f});
+        Color4 bgT = sel ? (i == 0 ? Color4{0.20f, 0.62f, 0.32f, 0.98f} : Color4{0.22f, 0.48f, 0.78f, 0.98f})
+                         : (i == 0 ? Color4{0.11f, 0.30f, 0.20f, 0.94f} : Color4{0.13f, 0.18f, 0.28f, 0.92f});
+        Color4 bgB = sel ? (i == 0 ? Color4{0.10f, 0.38f, 0.18f, 0.98f} : Color4{0.12f, 0.28f, 0.52f, 0.98f})
+                         : (i == 0 ? Color4{0.06f, 0.18f, 0.11f, 0.94f} : Color4{0.08f, 0.11f, 0.19f, 0.92f});
+        Color4 brd = sel ? Color4{1.0f, 0.88f + 0.10f * pulse, 0.24f, 0.98f}
+                         : (i == 0 ? Color4{0.34f, 0.82f, 0.48f, 0.75f} : Color4{0.26f, 0.35f, 0.50f, 0.65f});
+        WinPlatform::DrawQuad(px + 9.0f, by - 0.5f, pw - 18.0f, 19.0f, brd);
+        WinPlatform::DrawGradientQuad(px + 10.0f, by + 0.5f, pw - 20.0f, 17.0f, bgT, bgB);
+        WinPlatform::DrawQuad(px + 10.0f, by + 0.5f, pw - 20.0f, 1.0f, {1.0f, 1.0f, 1.0f, sel ? 0.28f : 0.12f});
+
+        float maxLblW = (i == 5 || i == 6) ? 98.0f : ((i == 7 || i == 8 || i == 10 || i == 11 || i == 12) ? 154.0f : 208.0f);
+        DrawTextLeftInBox(font, px + 10.0f, by, maxLblW + 6.0f, 18.0f, labels[i], 0.245f,
+                          sel ? Color4{1.0f, 0.96f, 0.44f, 1.0f} : Color4{0.92f, 0.95f, 1.0f, 1.0f}, 6.0f, 2.0f, 2.0f);
+
+        if (i == 5 || i == 6) {
+            float vol = (i == 5) ? (m_save.sfxEnabled ? m_save.sfxVolume : 0.0f)
+                                 : (m_save.musicEnabled ? m_save.musicVolume : 0.0f);
+            DrawProgressBar(px + pw - 106.0f, by + 6.5f, 42.0f, 5.0f, vol,
+                            {0.44f, 0.96f, 1.0f, 1.0f}, {0.16f, 0.62f, 0.88f, 1.0f});
+            Color4 bTop = sel ? Color4{0.16f, 0.34f, 0.58f, 0.98f} : Color4{0.22f, 0.30f, 0.44f, 0.98f};
+            Color4 bBot = sel ? Color4{0.09f, 0.20f, 0.38f, 0.98f} : Color4{0.13f, 0.18f, 0.28f, 0.98f};
+            WinPlatform::DrawGradientQuad(px + pw - 58.0f, by + 1.0f, 20.0f, 16.0f, bTop, bBot);
+            WinPlatform::DrawGradientQuad(px + pw - 34.0f, by + 1.0f, 20.0f, 16.0f, bTop, bBot);
+            DrawTextCenteredInBox(font, px + pw - 58.0f, by + 1.0f, 20.0f, 16.0f, "-", 0.28f, {1, 1, 1, 1}, 2.0f, 1.5f);
+            DrawTextCenteredInBox(font, px + pw - 34.0f, by + 1.0f, 20.0f, 16.0f, "+", 0.28f, {1, 1, 1, 1}, 2.0f, 1.5f);
+        } else if (i == 7) {
+            drawTogglePill(by, m_save.ghostEnabled ? Loc::L("ON", "开") : Loc::L("OFF", "关"), m_save.ghostEnabled);
+        } else if (i == 8) {
+            drawTogglePill(by, m_save.fxJuiceEnabled ? Loc::L("HIGH", "强") : Loc::L("ORIG", "原版"), m_save.fxJuiceEnabled);
+        } else if (i == 10) {
+            drawTogglePill(by, WinPlatform::IsFullscreen() ? Loc::L("ON", "开") : Loc::L("OFF", "关"), WinPlatform::IsFullscreen());
+        } else if (i == 11) {
+            drawTogglePill(by, WinPlatform::IsWidescreen() ? Loc::L("ON", "开") : Loc::L("OFF", "关"), WinPlatform::IsWidescreen());
+        } else if (i == 12) {
+            drawTogglePill(by, m_save.showFps ? Loc::L("ON", "开") : Loc::L("OFF", "关"), m_save.showFps);
+        }
     }
 }
 
@@ -2309,46 +3100,50 @@ void GameApp::DrawLevelCompleteOverlay() {
     const float baseW = WinPlatform::GetBaseVirtualWidth();
     const float baseH = WinPlatform::GetBaseVirtualHeight();
     const float ox = (baseW - 480.0f) * 0.5f;
+    const float pulse = 0.5f + 0.5f * std::sin(m_uiAnimTimer * 5.2f);
     WinPlatform::SetOrthoProjection(baseW, baseH);
     WinPlatform::DrawQuad(0.0f, 0.0f, baseW, baseH, {0.02f, 0.04f, 0.08f, 0.72f});
 
-    const bool isGoldClear = (!m_rushFinished && !m_lastWasPracticeRun && m_lastEarnedStars >= 4);
+    const bool isGoldClear = (!m_rushFinished && !m_lastWasPracticeRun && !m_lastWasModdedRun && m_lastEarnedStars >= 4);
     const Color4 frameCol = (m_rushFinished || isGoldClear)
-        ? Color4{1.0f, 0.84f, 0.16f, 0.98f}
+        ? Color4{1.0f, 0.84f, 0.18f, 0.98f}
         : (m_lastWasPracticeRun ? Color4{0.35f, 0.92f, 1.0f, 0.96f}
-                                : (m_lastEarnedStars == 3 ? Color4{0.32f, 0.94f, 0.44f, 0.96f}
-                                                          : Color4{0.42f, 0.74f, 0.96f, 0.94f}));
+                                : (m_lastWasModdedRun ? Color4{1.0f, 0.68f, 0.22f, 0.96f}
+                                                      : (m_lastEarnedStars == 3 ? Color4{0.32f, 0.94f, 0.44f, 0.96f}
+                                                                                : Color4{0.42f, 0.74f, 0.96f, 0.94f})));
 
     float px = ox + 76.0f, py = 42.0f, pw = 328.0f, ph = 212.0f;
-    WinPlatform::DrawQuad(px - 2.0f, py - 2.0f, pw + 4.0f, ph + 4.0f, frameCol);
-    WinPlatform::DrawQuad(px, py, pw, ph, {0.08f, 0.12f, 0.20f, 0.96f});
+    DrawArcadePanel(px, py, pw, ph,
+                    {0.10f, 0.16f, 0.27f, 0.97f}, {0.04f, 0.07f, 0.14f, 0.98f},
+                    frameCol, 4.5f, true);
 
     const HgeFont& font = m_world.GetFont();
     auto& atl = m_world.GetAtlases();
 
-    // Rotating additive sunbeams behind award showcase: radiant gold for GOLD/Rush, subtle green/cool for 1..3 stars
-    const Color4 beamCol1 = (m_rushFinished || isGoldClear) ? Color4{1.0f, 0.88f, 0.32f, 0.56f}
-                          : (m_lastEarnedStars == 3 ? Color4{0.38f, 1.0f, 0.50f, 0.34f}
-                                                    : Color4{0.45f, 0.80f, 1.0f, 0.24f});
-    const Color4 beamCol2 = (m_rushFinished || isGoldClear) ? Color4{1.0f, 0.96f, 0.62f, 0.36f}
-                          : Color4{0.62f, 0.92f, 1.0f, 0.18f};
+    const Color4 beamCol1 = (m_rushFinished || isGoldClear) ? Color4{1.0f, 0.88f, 0.32f, 0.52f}
+                          : (m_lastEarnedStars == 3 ? Color4{0.38f, 1.0f, 0.50f, 0.32f}
+                                                    : Color4{0.45f, 0.80f, 1.0f, 0.22f});
+    const Color4 beamCol2 = (m_rushFinished || isGoldClear) ? Color4{1.0f, 0.96f, 0.62f, 0.32f}
+                          : Color4{0.62f, 0.92f, 1.0f, 0.16f};
     WinPlatform::SetAdditiveBlending(true);
-    atl.DrawSpriteCentered("2x_fxend_beams", ox + 240.0f, py + 82.0f, 0.36f, 0.36f, m_endAnimTimer * 28.0f, beamCol1);
-    atl.DrawSpriteCentered("2x_fxend_beams", ox + 240.0f, py + 82.0f, 0.30f, 0.30f, -m_endAnimTimer * 18.0f + 22.5f, beamCol2);
+    atl.DrawSpriteCentered("2x_fxend_beams", ox + 240.0f, py + 78.0f, 0.34f, 0.34f, m_endAnimTimer * 28.0f, beamCol1);
+    atl.DrawSpriteCentered("2x_fxend_beams", ox + 240.0f, py + 78.0f, 0.28f, 0.28f, -m_endAnimTimer * 18.0f + 22.5f, beamCol2);
     WinPlatform::SetAdditiveBlending(false);
 
-    // Top banner: authentic NDK 4-tier art text (PERFECT TIME!! / GREAT SCORE! / DECENT WIN! / BASIC VICTORY)
-    if (m_rushFinished || m_lastWasPracticeRun || m_lastWasWorldComplete || m_editorPlaytest || m_world.IsMiniGame()) {
-        const char* title = m_rushFinished ? "WORLD RUSH COMPLETE!"
-                                           : (m_editorPlaytest ? "CUSTOM LEVEL CLEARED!"
-                                           : (m_world.IsMiniGame() ? "MINI-GAME VICTORY!"
-                                           : (m_lastWasPracticeRun ? "PRACTICE CLEAR!" : "WORLD COMPLETE!")));
-        float titleX = (m_rushFinished || m_editorPlaytest) ? (px + 28.0f)
-                     : (m_world.IsMiniGame() ? (px + 42.0f) : (px + 66.0f));
+    if (m_rushFinished || m_lastWasPracticeRun || m_lastWasModdedRun || m_lastWasWorldComplete || m_editorPlaytest || m_world.IsMiniGame()) {
+        const char* title = m_rushFinished ? Loc::L("WORLD RUSH COMPLETE!", "世界连战通关!")
+                                           : (m_editorPlaytest ? Loc::L("CUSTOM LEVEL CLEARED!", "自制关卡通关!")
+                                           : (m_world.IsMiniGame() ? Loc::L("MINI-GAME VICTORY!", "小游戏胜利!")
+                                           : (m_lastWasPracticeRun ? Loc::L("PRACTICE CLEAR!", "练习模式通关!")
+                                           : (m_lastWasModdedRun ? Loc::L("SANDBOX CLEAR!", "沙盒模式通关!")
+                                                                 : Loc::L("WORLD COMPLETE!", "世界全通!")))));
+        float titleScale = FitFontScale(font, title, (m_rushFinished || m_editorPlaytest) ? 0.36f : 0.42f, pw - 24.0f);
+        float titleW = font.GetStringWidth(title, titleScale);
         Color4 titleCol = (m_rushFinished || m_lastWasWorldComplete || m_world.IsMiniGame()) ? Color4{1.0f, 0.92f, 0.28f, 1.0f}
                                                                                              : (m_editorPlaytest ? Color4{0.42f, 1.0f, 0.56f, 1.0f}
-                                                                                                                 : Color4{0.42f, 0.96f, 1.0f, 1.0f});
-        font.Render(titleX, py + 12.0f, title, (m_rushFinished || m_editorPlaytest) ? 0.41f : 0.46f, titleCol);
+                                                                                             : (m_lastWasModdedRun && !m_lastWasPracticeRun ? Color4{1.0f, 0.80f, 0.32f, 1.0f}
+                                                                                                                                            : Color4{0.42f, 0.96f, 1.0f, 1.0f}));
+        font.Render(px + (pw - titleW) * 0.5f, py + 12.0f, title, titleScale, titleCol);
     } else {
         const char* rankBanner = (m_lastEarnedStars >= 4) ? "2x_fxend_text_star4"
                                : (m_lastEarnedStars == 3) ? "2x_fxend_text_star3"
@@ -2361,75 +3156,88 @@ void GameApp::DrawLevelCompleteOverlay() {
         atl.DrawSpriteCentered("2x_fxend_red_newrecord", px + pw - 34.0f, py + 44.0f, 0.42f, 0.42f, -10.0f);
     }
 
-    // Centerpiece award: UNMISTAKABLY distinct Golden Gamepad for GOLD (4) vs 1/2/3 Green D-Pad Stars!
     if (m_rushFinished || isGoldClear || m_world.IsMiniGame()) {
-        float pulse = 1.0f + 0.045f * std::sin(m_endAnimTimer * 5.0f);
-        atl.DrawSpriteCentered("2x_cross_joystick_panel_gold", ox + 240.0f, py + 76.0f, 0.36f, 0.32f, 0.0f, {1.0f, 0.96f, 0.80f, 0.38f});
-        atl.DrawSpriteCentered("2x_fxend_goldpad", ox + 240.0f, py + 74.0f, 0.74f * pulse, 0.74f * pulse, -4.0f);
+        float awardPulse = 1.0f + 0.045f * std::sin(m_endAnimTimer * 5.0f);
+        atl.DrawSpriteCentered("2x_cross_joystick_panel_gold", ox + 240.0f, py + 74.0f, 0.36f, 0.32f, 0.0f, {1.0f, 0.96f, 0.80f, 0.38f});
+        atl.DrawSpriteCentered("2x_fxend_goldpad", ox + 240.0f, py + 72.0f, 0.74f * awardPulse, 0.74f * awardPulse, -4.0f);
         WinPlatform::SetAdditiveBlending(true);
-        atl.DrawSpriteCentered("2x_fxend_fxstar", ox + 178.0f, py + 62.0f, 0.30f, 0.30f, m_endAnimTimer * 45.0f, {1.0f, 0.94f, 0.42f, 0.85f});
-        atl.DrawSpriteCentered("2x_fxend_fxstar", ox + 302.0f, py + 84.0f, 0.26f, 0.26f, -m_endAnimTimer * 55.0f, {1.0f, 0.94f, 0.42f, 0.85f});
+        atl.DrawSpriteCentered("2x_fxend_fxstar", ox + 178.0f, py + 60.0f, 0.30f, 0.30f, m_endAnimTimer * 45.0f, {1.0f, 0.94f, 0.42f, 0.85f});
+        atl.DrawSpriteCentered("2x_fxend_fxstar", ox + 302.0f, py + 82.0f, 0.26f, 0.26f, -m_endAnimTimer * 55.0f, {1.0f, 0.94f, 0.42f, 0.85f});
         WinPlatform::SetAdditiveBlending(false);
-        const char* subTag = m_rushFinished ? "GOLDEN RUSH TROPHY!"
-                           : (m_world.IsMiniGame() ? "POSSIBLE GAME TROPHY!" : "GOLD GAMEPAD MEDAL!");
-        font.Render(ox + 172.0f, py + 104.0f, subTag, 0.23f, {1.0f, 0.92f, 0.30f, 1.0f});
+        const char* subTag = m_rushFinished ? Loc::L("GOLDEN RUSH TROPHY!", "黄金连战奖杯!")
+                           : (m_world.IsMiniGame() ? Loc::L("POSSIBLE GAME TROPHY!", "不可能游戏奖杯!")
+                                                   : Loc::L("GOLD GAMEPAD MEDAL!", "金牌手柄徽章!"));
+        DrawTextCenteredInBox(font, px, py + 99.0f, pw, 16.0f, subTag, 0.265f, {1.0f, 0.92f, 0.30f, 1.0f}, 12.0f, 1.5f);
     } else {
         int showStars = std::max(1, std::min(3, m_lastEarnedStars));
         for (int s = 0; s < 3; ++s) {
             float sx = ox + 240.0f + (s - 1) * 58.0f;
-            float sy = py + 76.0f;
+            float sy = py + 74.0f;
             Color4 stCol = (s < showStars) ? Color4{1.0f, 1.0f, 1.0f, 1.0f} : Color4{0.20f, 0.24f, 0.32f, 0.55f};
             atl.DrawSpriteCentered("2x_fxend_star", sx, sy, 0.38f, 0.38f, 0.0f, stCol);
         }
         char tierTag[48];
         if (m_editorPlaytest) {
-            std::snprintf(tierTag, sizeof(tierTag), "CUSTOM LEVEL PLAYTEST");
+            std::snprintf(tierTag, sizeof(tierTag), "%s", Loc::L("CUSTOM LEVEL PLAYTEST", "自制关卡试玩"));
         } else if (m_lastWasPracticeRun) {
-            std::snprintf(tierTag, sizeof(tierTag), "PRACTICE RUN  (UNRANKED)");
+            std::snprintf(tierTag, sizeof(tierTag), "%s", Loc::L("PRACTICE RUN  (UNRANKED)", "练习模式 (不计入成绩)"));
+        } else if (m_lastWasModdedRun) {
+            std::snprintf(tierTag, sizeof(tierTag), "%s", Loc::L("TUNING MODIFIERS ACTIVE (UNRANKED)", "已启用调试修改器 (不计成绩)"));
         } else {
-            std::snprintf(tierTag, sizeof(tierTag), "%d / 3 STARS  (BEAT %.1fs FOR GOLD!)",
+            std::snprintf(tierTag, sizeof(tierTag), Loc::L("%d / 3 STARS  (BEAT %.1fs FOR GOLD!)",
+                                                           "%d / 3 星  (低于 %.1fs 可获金牌!)"),
                           showStars, m_world.GetStarTimeGold());
         }
-        font.Render(px + 54.0f, py + 104.0f, tierTag, 0.205f,
-                    (m_lastWasPracticeRun || m_editorPlaytest) ? Color4{0.42f, 0.96f, 1.0f, 1.0f}
-                                                               : (showStars == 3 ? Color4{0.48f, 1.0f, 0.56f, 1.0f} : Color4{0.84f, 0.92f, 1.0f, 1.0f}));
+        DrawTextCenteredInBox(font, px, py + 99.0f, pw, 16.0f, tierTag, 0.245f,
+                              (m_lastWasPracticeRun || m_editorPlaytest) ? Color4{0.42f, 0.96f, 1.0f, 1.0f}
+                                                                         : (m_lastWasModdedRun ? Color4{1.0f, 0.80f, 0.32f, 1.0f}
+                                                                                               : (showStars == 3 ? Color4{0.48f, 1.0f, 0.56f, 1.0f} : Color4{0.84f, 0.92f, 1.0f, 1.0f})),
+                              12.0f, 1.5f);
     }
+
+    // Recessed dark stats card so text reads crisply over the rotating sunbeams
+    DrawArcadePanel(px + 10.0f, py + 118.0f, pw - 20.0f, 42.0f,
+                    {0.04f, 0.07f, 0.13f, 0.92f}, {0.02f, 0.05f, 0.09f, 0.94f},
+                    {frameCol.r, frameCol.g, frameCol.b, 0.45f}, 1.5f);
 
     if (m_rushFinished) {
         int mins = (int)(m_rushTotalTime / 60.0f);
         float secs = m_rushTotalTime - (float)mins * 60.0f;
         char r1[128], r2[128];
-        std::snprintf(r1, sizeof(r1), "RUSH TIME: %02d:%05.2f   LEVELS: %d   DEATHS: %d",
+        std::snprintf(r1, sizeof(r1), Loc::L("RUSH TIME: %02d:%05.2f   LEVELS: %d   DEATHS: %d", "连战用时: %02d:%05.2f   关卡: %d   死亡: %d"),
                       mins, secs, (int)ActiveLevelList().size(), m_rushTotalDeaths);
-        font.Render(px + 18.0f, py + 122.0f, r1, 0.23f, {1.0f, 0.95f, 0.85f, 1.0f});
+        DrawTextLeftInBox(font, px + 10.0f, py + 120.0f, pw - 20.0f, 19.0f, r1, 0.245f, {1.0f, 0.95f, 0.85f, 1.0f}, 8.0f, 8.0f, 2.0f);
         float bestR = m_save.GetRushBestTime(ActiveRushKey());
-        std::snprintf(r2, sizeof(r2), "%s   BEST RUSH: %.2fs",
-                      m_rushWasNewBest ? "NEW WORLD RUSH RECORD!" : "WORLD RUSH CLEARED!",
+        std::snprintf(r2, sizeof(r2), Loc::L("%s   BEST RUSH: %.2fs", "%s   最佳连战: %.2fs"),
+                      m_rushWasNewBest ? Loc::L("NEW WORLD RUSH RECORD!", "新世界连战纪录!") : Loc::L("WORLD RUSH CLEARED!", "世界连战通关!"),
                       bestR > 0.01f ? bestR : m_rushTotalTime);
-        font.Render(px + 18.0f, py + 139.0f, r2, 0.22f, {0.48f, 1.0f, 0.56f, 1.0f});
+        DrawTextLeftInBox(font, px + 10.0f, py + 139.0f, pw - 20.0f, 19.0f, r2, 0.245f, {0.48f, 1.0f, 0.56f, 1.0f}, 8.0f, 8.0f, 2.0f);
     } else if (m_editorPlaytest) {
         char e1[128];
-        std::snprintf(e1, sizeof(e1), "CLEAR TIME: %.2fs   DEATHS: %d   MUSHROOMS: %d/%d",
+        std::snprintf(e1, sizeof(e1), Loc::L("CLEAR TIME: %.2fs   DEATHS: %d   MUSHROOMS: %d/%d", "通关用时: %.2fs   死亡: %d   蘑菇: %d/%d"),
                       m_lastClearTime, m_world.GetDeaths(), m_lastMushrooms, m_world.GetTotalCollectibles());
-        font.Render(px + 14.0f, py + 122.0f, e1, 0.215f, {1.0f, 0.95f, 0.85f, 1.0f});
-        font.Render(px + 14.0f, py + 139.0f, "PRESS [F5] OR [ENTER] TO RETURN TO LEVEL EDITOR",
-                    0.21f, {0.48f, 1.0f, 0.56f, 1.0f});
+        DrawTextLeftInBox(font, px + 10.0f, py + 120.0f, pw - 20.0f, 19.0f, e1, 0.245f, {1.0f, 0.95f, 0.85f, 1.0f}, 8.0f, 8.0f, 2.0f);
+        const char* retTxt = Loc::L("PRESS [F5] OR [ENTER] TO RETURN TO LEVEL EDITOR", "按 [F5] 或 [回车] 返回关卡编辑器");
+        DrawTextLeftInBox(font, px + 10.0f, py + 139.0f, pw - 20.0f, 19.0f, retTxt, 0.245f, {0.48f, 1.0f, 0.56f, 1.0f}, 8.0f, 8.0f, 2.0f);
     } else if (m_world.IsMiniGame()) {
         char mg1[128];
-        std::snprintf(mg1, sizeof(mg1), "THE POSSIBLE GAME CLEARED!   TIME: %.2fs   DEATHS: %d",
+        std::snprintf(mg1, sizeof(mg1), Loc::L("THE POSSIBLE GAME CLEARED!   TIME: %.2fs   DEATHS: %d", "不可能的游戏通关!   用时: %.2fs   死亡: %d"),
                       m_lastClearTime, m_world.GetDeaths());
-        font.Render(px + 14.0f, py + 122.0f, mg1, 0.205f, {1.0f, 0.95f, 0.85f, 1.0f});
-        font.Render(px + 14.0f, py + 139.0f, "REWARD UNLOCKED: POSSIBLE GUY  (AVAILABLE IN SHOP [C])",
-                    0.20f, {0.48f, 1.0f, 0.56f, 1.0f});
+        DrawTextLeftInBox(font, px + 10.0f, py + 120.0f, pw - 20.0f, 19.0f, mg1, 0.245f, {1.0f, 0.95f, 0.85f, 1.0f}, 8.0f, 8.0f, 2.0f);
+        const char* rewTxt = Loc::L("REWARD UNLOCKED: POSSIBLE GUY  (AVAILABLE IN SHOP [C])", "已解锁奖励: 可能小子  (可前往商店 [C] 装备)");
+        DrawTextLeftInBox(font, px + 10.0f, py + 139.0f, pw - 20.0f, 19.0f, rewTxt, 0.245f, {0.48f, 1.0f, 0.56f, 1.0f}, 8.0f, 8.0f, 2.0f);
     } else {
         char stat1[128];
-        std::snprintf(stat1, sizeof(stat1), "TIME: %.2fs  (GOLD<=%.1fs  3*<=%.1fs  2*<=%.1fs)",
+        std::snprintf(stat1, sizeof(stat1), Loc::L("TIME: %.2fs  (GOLD<=%.1fs  3*<=%.1fs  2*<=%.1fs)", "用时: %.2fs  (金<=%.1fs  3星<=%.1fs  2星<=%.1fs)"),
                       m_lastClearTime, m_world.GetStarTimeGold(), m_world.GetStarTime3(), m_world.GetStarTime2());
-        font.Render(px + 14.0f, py + 122.0f, stat1, 0.215f, {1.0f, 0.95f, 0.85f, 1.0f});
+        DrawTextLeftInBox(font, px + 10.0f, py + 120.0f, pw - 20.0f, 19.0f, stat1, 0.245f, {1.0f, 0.95f, 0.85f, 1.0f}, 8.0f, 8.0f, 2.0f);
 
         if (m_lastWasPracticeRun) {
-            font.Render(px + 14.0f, py + 139.0f, "PRACTICE CHECKPOINT USED - PB/STARS NOT SAVED",
-                        0.215f, {0.42f, 0.96f, 1.0f, 1.0f});
+            const char* prTxt = Loc::L("PRACTICE CHECKPOINT USED - PB/STARS NOT SAVED", "已使用练习检查点 - 本次不记录成绩与星级");
+            DrawTextLeftInBox(font, px + 10.0f, py + 139.0f, pw - 20.0f, 19.0f, prTxt, 0.245f, {0.42f, 0.96f, 1.0f, 1.0f}, 8.0f, 8.0f, 2.0f);
+        } else if (m_lastWasModdedRun) {
+            const char* mdTxt = Loc::L("TUNING ACTIVE - PB/STARS NOT SAVED  ([F5] RESET)", "已开启沙盒调试 - 不记录成绩与星级  ([F5] 重置)");
+            DrawTextLeftInBox(font, px + 10.0f, py + 139.0f, pw - 20.0f, 19.0f, mdTxt, 0.245f, {1.0f, 0.80f, 0.32f, 1.0f}, 8.0f, 8.0f, 2.0f);
         } else {
             const LevelRecord* rec = m_save.GetRecord(m_world.GetCurrentLevel());
             char splitTag[40]{};
@@ -2438,25 +3246,28 @@ void GameApp::DrawLevelCompleteOverlay() {
                 std::snprintf(splitTag, sizeof(splitTag), " (%+.2fs)", diff);
             }
             char stat2[128];
-            std::snprintf(stat2, sizeof(stat2), "MUSHROOMS: %d/%d  -  BEST: %.2fs%s",
+            std::snprintf(stat2, sizeof(stat2), Loc::L("MUSHROOMS: %d/%d  -  BEST: %.2fs%s", "蘑菇: %d/%d  -  最佳: %.2fs%s"),
                           m_lastMushrooms, m_world.GetTotalCollectibles(),
                           (rec && rec->completed) ? rec->bestTime : m_lastClearTime, splitTag);
-            font.Render(px + 14.0f, py + 139.0f, stat2, 0.22f, {0.75f, 0.92f, 1.0f, 1.0f});
+            DrawTextLeftInBox(font, px + 10.0f, py + 139.0f, pw - 20.0f, 19.0f, stat2, 0.245f, {0.75f, 0.92f, 1.0f, 1.0f}, 8.0f, 8.0f, 2.0f);
         }
     }
 
     const char* btnLabels[3] = {
-        m_rushFinished ? "RUSH AGAIN" : (m_editorPlaytest ? "EDITOR [F5]" : (m_world.IsMiniGame() ? "MENU [ENTER]" : "NEXT [ENTER]")),
-        m_rushFinished ? "RETRY [R]" : "REPLAY [R]",
-        m_world.IsMiniGame() ? "MAIN [M]" : "MAP [M]"
+        m_rushFinished ? Loc::L("RUSH AGAIN", "再次连战") : (m_editorPlaytest ? Loc::L("EDITOR [F5]", "编辑器 [F5]") : (m_world.IsMiniGame() ? Loc::L("MENU [ENTER]", "主菜单 [回车]") : Loc::L("NEXT [ENTER]", "下一关 [回车]"))),
+        m_rushFinished ? Loc::L("RETRY [R]", "重玩 [R]") : Loc::L("REPLAY [R]", "重玩 [R]"),
+        (m_world.IsMiniGame() || m_editorPlaytest) ? Loc::L("MENU [M]", "主菜单 [M]") : Loc::L("MAP [M]", "选关 [M]")
     };
     float xs[3] = { ox + 92.0f, ox + 194.0f, ox + 296.0f };
     for (int i = 0; i < 3; ++i) {
         bool sel = (i == m_endCursor);
-        Color4 bg = sel ? Color4{0.20f, 0.56f, 0.30f, 0.96f} : Color4{0.16f, 0.22f, 0.34f, 0.92f};
-        WinPlatform::DrawQuad(xs[i], 210.0f, 92.0f, 26.0f, bg);
-        font.Render(xs[i] + 8.0f, 216.0f, btnLabels[i], 0.25f,
-                    sel ? Color4{1.0f, 0.96f, 0.40f, 1.0f} : Color4{1.0f, 1.0f, 1.0f, 1.0f});
+        float lift = sel ? 1.5f : 0.0f;
+        Color4 bt = sel ? Color4{0.20f, 0.64f, 0.34f, 0.98f} : Color4{0.18f, 0.26f, 0.42f, 0.94f};
+        Color4 bb = sel ? Color4{0.10f, 0.40f, 0.20f, 0.98f} : Color4{0.10f, 0.15f, 0.26f, 0.96f};
+        Color4 bbr = sel ? Color4{1.0f, 0.90f, 0.28f, 1.0f} : Color4{0.38f, 0.52f, 0.72f, 0.86f};
+        DrawArcadeButton(xs[i], 210.0f, 92.0f, 26.0f, bt, bb, bbr, sel, pulse);
+        DrawTextCenteredInBox(font, xs[i], 210.0f - lift, 92.0f, 26.0f, btnLabels[i], 0.285f,
+                              sel ? Color4{1.0f, 0.97f, 0.46f, 1.0f} : Color4{1.0f, 1.0f, 1.0f, 1.0f}, 8.0f, 3.0f);
     }
 }
 
@@ -2464,14 +3275,15 @@ void GameApp::DrawMissionToast() {
     if (m_missionToastTimer <= 0.0f) return;
     const float ox = (WinPlatform::GetBaseVirtualWidth() - 480.0f) * 0.5f;
     float alpha = std::min(1.0f, m_missionToastTimer * 1.5f);
-    WinPlatform::DrawQuad(ox + 112.0f, 28.0f, 256.0f, 30.0f, {0.06f, 0.16f, 0.10f, 0.90f * alpha});
-    WinPlatform::DrawQuad(ox + 112.0f, 28.0f, 256.0f, 2.0f, {0.35f, 1.0f, 0.48f, alpha});
-    WinPlatform::DrawQuad(ox + 112.0f, 56.0f, 256.0f, 2.0f, {0.35f, 1.0f, 0.48f, alpha});
+    DrawArcadePanel(ox + 112.0f, 28.0f, 256.0f, 30.0f,
+                    {0.08f, 0.22f, 0.14f, 0.94f * alpha}, {0.04f, 0.12f, 0.08f, 0.95f * alpha},
+                    {0.36f, 1.0f, 0.50f, alpha}, 2.5f);
     if (!m_missionToastIcon.empty()) {
-        m_world.GetAtlases().DrawSpriteCentered(m_missionToastIcon, ox + 130.0f, 43.0f, 0.32f, 0.32f, 0.0f, {1, 1, 1, alpha});
+        m_world.GetAtlases().DrawSpriteCentered(m_missionToastIcon, ox + 130.0f, 43.0f, 0.34f, 0.34f, 0.0f, {1, 1, 1, alpha});
     }
-    std::string msg = "MISSION UNLOCKED: " + m_missionToastTitle;
-    m_world.GetFont().Render(ox + 148.0f, 36.0f, msg.c_str(), 0.24f, {0.48f, 1.0f, 0.56f, alpha});
+    std::string msg = std::string(Loc::L("MISSION UNLOCKED: ", "任务达成: ")) + m_missionToastTitle;
+    const HgeFont& font = m_world.GetFont();
+    DrawTextLeftInBox(font, ox + 146.0f, 28.0f, 216.0f, 30.0f, msg, 0.255f, {0.48f, 1.0f, 0.56f, alpha}, 2.0f, 4.0f, 3.0f);
 }
 
 void GameApp::DrawActionToast() {
@@ -2479,19 +3291,746 @@ void GameApp::DrawActionToast() {
     const float baseW = WinPlatform::GetBaseVirtualWidth();
     float alpha = std::min(1.0f, m_actionToastTimer * 2.2f);
     const HgeFont& font = m_world.GetFont();
-    float textW = font.GetStringWidth(m_actionToastText.c_str(), 0.23f);
-    float boxW = std::min(baseW - 24.0f, textW + 20.0f);
+    float sc = FitFontScale(font, m_actionToastText, 0.255f, baseW - 44.0f, 19.0f);
+    float textW = font.GetStringWidth(m_actionToastText, sc);
+    float boxW = std::min(baseW - 24.0f, textW + 24.0f);
     float bx = (baseW - boxW) * 0.5f;
     float by = 268.0f;
     Color4 col = m_actionToastColor;
     col.a *= alpha;
-    WinPlatform::DrawQuad(bx, by, boxW, 20.0f, {0.04f, 0.08f, 0.14f, 0.84f * alpha});
-    WinPlatform::DrawQuad(bx, by, boxW, 1.5f, col);
-    font.Render(bx + 10.0f, by + 4.5f, m_actionToastText.c_str(), 0.23f, col);
+    DrawArcadePanel(bx, by, boxW, 22.0f,
+                    {0.06f, 0.12f, 0.22f, 0.90f * alpha}, {0.03f, 0.06f, 0.12f, 0.92f * alpha},
+                    col, 2.0f);
+    DrawTextCenteredInBox(font, bx, by, boxW, 22.0f, m_actionToastText, 0.255f, col, 12.0f, 2.0f);
+}
+
+void GameApp::OpenFontModal() {
+    m_world.RefreshFontPresets();
+    m_fontModalOpen = true;
+    m_fontCursor = 0;
+    m_mouseIdleTimer = 0.0f;
+    WinPlatform::SetCursorVisible(true);
+}
+
+void GameApp::UpdateFontModal() {
+    constexpr int kRows = 7;
+    const auto& presets = m_world.GetFontPresets();
+    if (presets.empty()) return;
+    const auto& gp = WinPlatform::GetGamepad();
+    float wheel = WinPlatform::GetMouseWheelDelta();
+
+    int curPresetIdx = 0;
+    for (int i = 0; i < (int)presets.size(); ++i) {
+        if (presets[(size_t)i].id == m_save.fontPreset) { curPresetIdx = i; break; }
+    }
+
+    auto applyAndSave = [&]() {
+        m_world.ApplyFontConfig(m_save.fontPreset, m_save.fontScale, m_save.fontEffect);
+        m_save.Save();
+    };
+    auto stepOption = [&](int row, int dir) {
+        if (row == 0) {
+            ToggleLanguage();
+        } else if (row == 1) {
+            int n = (int)presets.size();
+            int ni = (curPresetIdx + dir + n) % n;
+            m_save.fontPreset = presets[(size_t)ni].id;
+            m_world.GetAudio().PlaySoundEffect("mouseover");
+            applyAndSave();
+        } else if (row == 2) {
+            float ns = m_save.fontScale + (float)dir * 0.05f;
+            float clamped = std::max(0.85f, std::min(1.25f, std::round(ns * 20.0f) / 20.0f));
+            if (std::fabs(clamped - m_save.fontScale) > 0.001f) {
+                m_save.fontScale = clamped;
+                m_world.GetAudio().PlaySoundEffect("mouseover");
+                applyAndSave();
+            }
+        } else if (row == 3) {
+            m_save.fontEffect = (m_save.fontEffect + dir + 4) % 4;
+            m_world.GetAudio().PlaySoundEffect("mouseover");
+            applyAndSave();
+        }
+    };
+    auto triggerRow = [&](int row) {
+        if (row <= 3) {
+            stepOption(row, 1);
+        } else if (row == 4) {
+            std::string inPath;
+            if (WinPlatform::OpenFileDialog("Import Custom Font (.ttf / .otf)",
+                                            "TrueType/OpenType Font (*.ttf;*.otf)\0*.ttf;*.otf\0All Files (*.*)\0*.*\0",
+                                            inPath)) {
+                std::string newId;
+                if (m_world.ImportCustomFontFile(inPath, newId)) {
+                    m_save.fontPreset = newId;
+                    applyAndSave();
+                    ShowActionToast(Loc::L("CUSTOM FONT IMPORTED", "已导入自定义字体"), {0.42f, 1.0f, 0.58f, 1.0f});
+                } else {
+                    ShowActionToast(Loc::L("INVALID FONT FILE", "无效的字体文件"), {1.0f, 0.42f, 0.35f, 1.0f});
+                }
+            }
+        } else if (row == 5) {
+            m_save.fontPreset = "nunito";
+            m_save.fontScale = 1.0f;
+            m_save.fontEffect = 1;
+            applyAndSave();
+            m_world.GetAudio().PlaySoundEffect("mouseup");
+            ShowActionToast(Loc::L("RESET FONT: NUNITO 100% SHADOW", "已恢复默认字体: NUNITO 100% 阴影"), {0.42f, 0.96f, 1.0f, 1.0f});
+        } else if (row == 6) {
+            m_world.GetAudio().PlaySoundEffect("mouseup");
+            m_fontModalOpen = false;
+        }
+    };
+
+    if (WinPlatform::WasKeyPressed(VK_ESCAPE) || gp.backPressed) {
+        m_world.GetAudio().PlaySoundEffect("mouseup");
+        m_fontModalOpen = false;
+        return;
+    }
+    if (WinPlatform::WasKeyPressed(VK_UP) || WinPlatform::WasKeyPressed('W') || gp.upPressed || wheel > 0.1f) {
+        m_fontCursor = (m_fontCursor + kRows - 1) % kRows;
+        m_world.GetAudio().PlaySoundEffect("mouseover");
+    } else if (WinPlatform::WasKeyPressed(VK_DOWN) || WinPlatform::WasKeyPressed('S') || gp.downPressed || wheel < -0.1f) {
+        m_fontCursor = (m_fontCursor + 1) % kRows;
+        m_world.GetAudio().PlaySoundEffect("mouseover");
+    } else if (WinPlatform::WasKeyPressed(VK_LEFT) || WinPlatform::WasKeyPressed('A') || gp.leftPressed) {
+        stepOption(m_fontCursor, -1);
+    } else if (WinPlatform::WasKeyPressed(VK_RIGHT) || WinPlatform::WasKeyPressed('D') || gp.rightPressed) {
+        stepOption(m_fontCursor, 1);
+    } else if (WinPlatform::WasKeyPressed(VK_RETURN) || WinPlatform::WasKeyPressed(VK_SPACE) || gp.jumpPressed) {
+        triggerRow(m_fontCursor);
+        return;
+    }
+
+    float mx = 0.0f, my = 0.0f;
+    bool clicked = false;
+    bool allowHover = PollMenuMouse(mx, my, clicked);
+    const float mw = 420.0f, mh = 262.0f;
+    const float px = (480.0f - mw) * 0.5f;
+    const float py = (320.0f - mh) * 0.5f;
+    if (clicked && !PointInRect(mx, my, px, py, mw, mh)) {
+        m_world.GetAudio().PlaySoundEffect("mouseup");
+        m_fontModalOpen = false;
+        return;
+    }
+    if (clicked && PointInRect(mx, my, px + mw - 26.0f, py + 6.0f, 20.0f, 18.0f)) {
+        m_world.GetAudio().PlaySoundEffect("mouseup");
+        m_fontModalOpen = false;
+        return;
+    }
+
+    for (int i = 0; i < kRows; ++i) {
+        float ry = py + 94.0f + i * 23.0f;
+        if (PointInRect(mx, my, px + 10.0f, ry, mw - 20.0f, 20.0f)) {
+            if (allowHover) m_fontCursor = i;
+            if (clicked) {
+                if (i <= 3 && PointInRect(mx, my, px + 196.0f, ry + 1.0f, 24.0f, 18.0f)) stepOption(i, -1);
+                else if (i <= 3 && PointInRect(mx, my, px + mw - 38.0f, ry + 1.0f, 24.0f, 18.0f)) stepOption(i, 1);
+                else triggerRow(i);
+                return;
+            }
+        }
+    }
+}
+
+void GameApp::DrawFontModal() {
+    const float baseW = WinPlatform::GetBaseVirtualWidth();
+    const float baseH = WinPlatform::GetBaseVirtualHeight();
+    const float mw = 420.0f, mh = 262.0f;
+    const float px = (baseW - mw) * 0.5f;
+    const float py = (baseH - mh) * 0.5f;
+    const float pulse = 0.5f + 0.5f * std::sin(m_uiAnimTimer * 5.2f);
+    const HgeFont& font = m_world.GetFont();
+
+    WinPlatform::SetOrthoProjection(baseW, baseH);
+    WinPlatform::DrawQuad(0.0f, 0.0f, baseW, baseH, {0.02f, 0.04f, 0.09f, 0.68f});
+    DrawArcadePanel(px, py, mw, mh,
+                    {0.08f, 0.14f, 0.24f, 0.98f}, {0.04f, 0.07f, 0.14f, 0.99f},
+                    {0.38f, 0.84f, 1.0f, 0.94f}, 4.5f, true);
+    WinPlatform::DrawGradientQuad(px, py, mw, 29.0f,
+                                  {0.12f, 0.22f, 0.38f, 0.98f}, {0.07f, 0.13f, 0.24f, 0.96f});
+    WinPlatform::DrawQuad(px, py + 28.5f, mw, 1.0f, {0.38f, 0.84f, 1.0f, 0.58f});
+    DrawTextLeftInBox(font, px, py, mw - 34.0f, 29.0f, Loc::L("LANGUAGE & FONT SETTINGS", "语言与字体设置"), 0.30f, {1.0f, 0.92f, 0.36f, 1.0f}, 12.0f, 4.0f, 3.0f);
+    DrawArcadeButton(px + mw - 26.0f, py + 6.0f, 20.0f, 18.0f,
+                     {0.68f, 0.22f, 0.26f, 0.98f}, {0.42f, 0.11f, 0.14f, 0.98f},
+                     {1.0f, 0.52f, 0.54f, 0.92f}, false);
+    DrawTextCenteredInBox(font, px + mw - 26.0f, py + 6.0f, 20.0f, 18.0f, "X", 0.26f, {1, 1, 1, 1}, 2.0f, 1.5f);
+
+    // Compact live multi-scale recessed preview box (y = py + 34..88)
+    DrawArcadePanel(px + 10.0f, py + 34.0f, mw - 20.0f, 54.0f,
+                    {0.03f, 0.06f, 0.11f, 0.96f}, {0.02f, 0.04f, 0.08f, 0.96f},
+                    {0.28f, 0.58f, 0.86f, 0.72f}, 1.5f);
+    DrawTextLeftInBox(font, px + 10.0f, py + 35.5f, mw - 20.0f, 19.0f, Loc::L("MINIDASH  -  PERFECT TIME!!", "迷你冲刺  -  完美通关!!"), 0.33f, {1.0f, 0.92f, 0.34f, 1.0f}, 8.0f, 8.0f, 1.5f);
+    DrawTextLeftInBox(font, px + 10.0f, py + 53.5f, mw - 20.0f, 16.0f, Loc::L("WORLD 1 C-1   T 08.45/8.7G   D 0", "世界 1 休闲-1   用时 08.45/8.7G   死 0"), 0.255f, {0.95f, 0.97f, 1.0f, 1.0f}, 8.0f, 8.0f, 1.0f);
+    DrawTextLeftInBox(font, px + 10.0f, py + 69.5f, mw - 20.0f, 16.0f, Loc::L("PLAY WORLDS (180)  -  [F9] ZH/EN  -  BLK40", "开始冒险 (180关)  -  [F9] 中/英  -  方40"), 0.215f, {0.48f, 0.94f, 1.0f, 1.0f}, 8.0f, 8.0f, 1.0f);
+
+    const auto& presets = m_world.GetFontPresets();
+    std::string presetLabel = "NUNITO";
+    for (const auto& p : presets) {
+        if (p.id == m_save.fontPreset) { presetLabel = p.label; break; }
+    }
+    const char* effNamesEn[4] = { "OFF", "SHADOW", "THIN", "BOLD" };
+    const char* effNamesZh[4] = { "无", "阴影", "细描边", "粗描边" };
+    char v1[24];
+    std::snprintf(v1, sizeof(v1), "%d%%", (int)std::round(m_save.fontScale * 100.0f));
+    int effIdx = std::max(0, std::min(3, m_save.fontEffect));
+    const char* optLabels[4] = {
+        Loc::L("LANGUAGE / 语言", "语言 / LANGUAGE"),
+        Loc::L("FONT STYLE", "字体样式"),
+        Loc::L("FONT SIZE", "字体大小"),
+        Loc::L("OUTLINE FX", "描边效果")
+    };
+    const char* optVals[4] = {
+        Loc::IsZh() ? "简体中文" : "ENGLISH",
+        presetLabel.c_str(),
+        v1,
+        Loc::IsZh() ? effNamesZh[effIdx] : effNamesEn[effIdx]
+    };
+    const char* actionRows[3] = {
+        Loc::L("IMPORT CUSTOM FONT  (.TTF / .OTF)", "导入自定义字体  (.TTF / .OTF)"),
+        Loc::L("RESET TO DEFAULT  (NUNITO 100% SHADOW)", "恢复默认字体  (NUNITO 100% 阴影)"),
+        Loc::L("CLOSE  [ESC / F8]", "关闭  [ESC / F8]")
+    };
+
+    for (int i = 0; i < 7; ++i) {
+        float ry = py + 94.0f + i * 23.0f;
+        bool sel = (i == m_fontCursor);
+        Color4 bgT = sel ? Color4{0.22f, 0.50f, 0.80f, 0.98f}
+                         : (i == 4 ? Color4{0.16f, 0.44f, 0.36f, 0.94f} : Color4{0.13f, 0.19f, 0.30f, 0.94f});
+        Color4 bgB = sel ? Color4{0.12f, 0.30f, 0.56f, 0.98f}
+                         : (i == 4 ? Color4{0.09f, 0.26f, 0.22f, 0.94f} : Color4{0.08f, 0.12f, 0.20f, 0.94f});
+        Color4 brd = sel ? Color4{1.0f, 0.88f + 0.10f * pulse, 0.24f, 0.98f}
+                         : (i == 4 ? Color4{0.34f, 0.82f, 0.64f, 0.82f} : Color4{0.28f, 0.38f, 0.54f, 0.72f});
+        WinPlatform::DrawQuad(px + 9.0f, ry - 0.5f, mw - 18.0f, 21.0f, brd);
+        WinPlatform::DrawGradientQuad(px + 10.0f, ry + 0.5f, mw - 20.0f, 19.0f, bgT, bgB);
+        WinPlatform::DrawQuad(px + 10.0f, ry + 0.5f, mw - 20.0f, 1.0f, {1.0f, 1.0f, 1.0f, sel ? 0.28f : 0.12f});
+        Color4 fg = sel ? Color4{1.0f, 0.96f, 0.48f, 1.0f} : Color4{0.92f, 0.95f, 1.0f, 1.0f};
+        if (i < 4) {
+            DrawTextLeftInBox(font, px + 10.0f, ry, 184.0f, 20.0f, optLabels[i], 0.255f, fg, 8.0f, 4.0f, 2.0f);
+            Color4 abT = sel ? Color4{0.16f, 0.34f, 0.58f, 0.98f} : Color4{0.22f, 0.30f, 0.44f, 0.98f};
+            Color4 abB = sel ? Color4{0.09f, 0.20f, 0.38f, 0.98f} : Color4{0.13f, 0.18f, 0.28f, 0.98f};
+            WinPlatform::DrawGradientQuad(px + 196.0f, ry + 1.0f, 24.0f, 18.0f, abT, abB);
+            WinPlatform::DrawGradientQuad(px + mw - 38.0f, ry + 1.0f, 24.0f, 18.0f, abT, abB);
+            DrawTextCenteredInBox(font, px + 196.0f, ry + 1.0f, 24.0f, 18.0f, "<", 0.28f, {1, 1, 1, 1}, 2.0f, 1.5f);
+            DrawTextCenteredInBox(font, px + mw - 38.0f, ry + 1.0f, 24.0f, 18.0f, ">", 0.28f, {1, 1, 1, 1}, 2.0f, 1.5f);
+
+            const float valAreaX = px + 222.0f;
+            const float valAreaW = (px + mw - 40.0f) - valAreaX;
+            DrawTextCenteredInBox(font, valAreaX, ry, valAreaW, 20.0f, optVals[i], 0.26f,
+                                  i == 0 ? Color4{0.48f, 1.0f, 0.66f, 1.0f} : Color4{1.0f, 0.96f, 0.55f, 1.0f}, 6.0f, 2.0f);
+        } else {
+            DrawTextLeftInBox(font, px + 10.0f, ry, mw - 20.0f, 20.0f, actionRows[i - 4], 0.255f, fg, 8.0f, 8.0f, 2.0f);
+        }
+    }
+}
+
+void GameApp::SetTuningModalOpen(bool open, int tab) {
+    m_tuningModalOpen = open;
+    if (tab >= 0 && tab < 3) {
+        m_tuningTab = tab;
+    }
+    if (open) {
+        m_fontModalOpen = false;
+        m_tuningCursor = 0;
+        m_mouseIdleTimer = 0.0f;
+        WinPlatform::SetCursorVisible(true);
+    }
+}
+
+void GameApp::OpenTuningModal() {
+    SetTuningModalOpen(true, -1);
+}
+
+void GameApp::UpdateTuningModal() {
+    static constexpr float kGameSpeeds[] = { 0.25f, 0.40f, 0.50f, 0.65f, 0.75f, 0.85f, 1.00f, 1.15f, 1.25f, 1.50f, 2.00f };
+    static constexpr int   kAirJumps[]   = { 0, 1, 2, 3, 5, 99 };
+    static constexpr float kGravMuls[]   = { 0.25f, 0.40f, 0.50f, 0.65f, 0.75f, 0.85f, 1.00f, 1.20f, 1.40f, 1.75f, 2.00f };
+    static constexpr float kZoomVals[]   = { 0.40f, 0.50f, 0.60f, 0.70f, 0.85f, 1.00f, 1.25f };
+    constexpr int kRows = 5;
+
+    auto stepFloatArr = [](float cur, const float* arr, int n, int dir) -> float {
+        int best = 0;
+        float bestDiff = 999.0f;
+        for (int i = 0; i < n; ++i) {
+            float d = std::fabs(cur - arr[i]);
+            if (d < bestDiff) { bestDiff = d; best = i; }
+        }
+        int ni = std::max(0, std::min(n - 1, best + dir));
+        return arr[ni];
+    };
+    auto stepIntArr = [](int cur, const int* arr, int n, int dir) -> int {
+        int best = 0;
+        int bestDiff = 9999;
+        for (int i = 0; i < n; ++i) {
+            int d = std::abs(cur - arr[i]);
+            if (d < bestDiff) { bestDiff = d; best = i; }
+        }
+        int ni = std::max(0, std::min(n - 1, best + dir));
+        return arr[ni];
+    };
+
+    auto applyTuning = [&](const WorldTuning& t) {
+        m_world.SetTuning(t);
+        if (m_rushActive && m_world.GetTuning().HasGameplayModifiers()) {
+            AbortWorldRush();
+            ShowActionToast(Loc::L("WORLD RUSH ENDED (SANDBOX MODIFIER ACTIVE)", "连战已终止 (已开启沙盒参数)"), {1.0f, 0.62f, 0.30f, 1.0f});
+        }
+    };
+
+    auto stepRow = [&](int row, int dir) {
+        WorldTuning t = m_world.GetTuning();
+        if (m_tuningTab == 0) {
+            if (row == 0)      t.gameSpeed = stepFloatArr(t.gameSpeed, kGameSpeeds, (int)(sizeof(kGameSpeeds) / sizeof(kGameSpeeds[0])), dir);
+            else if (row == 1) t.airJumps = stepIntArr(t.airJumps, kAirJumps, (int)(sizeof(kAirJumps) / sizeof(kAirJumps[0])), dir);
+            else if (row == 2) t.runSpeedMul = std::max(0.50f, std::min(2.00f, std::round((t.runSpeedMul + 0.10f * dir) * 10.0f) / 10.0f));
+            else if (row == 3) t.jumpPowerMul = std::max(0.60f, std::min(1.80f, std::round((t.jumpPowerMul + 0.10f * dir) * 10.0f) / 10.0f));
+            else if (row == 4) t.gravityMul = stepFloatArr(t.gravityMul, kGravMuls, (int)(sizeof(kGravMuls) / sizeof(kGravMuls[0])), dir);
+            applyTuning(t);
+        } else if (m_tuningTab == 1) {
+            if (row == 0)      t.invincible = !t.invincible;
+            else if (row == 1) t.noCooldown = !t.noCooldown;
+            else if (row == 2) t.sizeOverride = (t.sizeOverride + dir + 4) % 4;
+            else if (row == 3) t.mirrorControls = !t.mirrorControls;
+            else if (row == 4) t.infPowerups = !t.infPowerups;
+            applyTuning(t);
+        } else {
+            if (row == 0) {
+                t.cameraZoom = stepFloatArr(t.cameraZoom, kZoomVals, (int)(sizeof(kZoomVals) / sizeof(kZoomVals[0])), dir);
+                applyTuning(t);
+            } else if (row == 1) {
+                m_debugOverlay = !m_debugOverlay;
+            } else if (row == 2) {
+                m_save.showFps = !m_save.showFps;
+                m_save.Save();
+            } else if (row == 3) {
+                t.showTelemetry = !t.showTelemetry;
+                applyTuning(t);
+            } else if (row == 4) {
+                int nh = (m_world.GetCharacter() + dir + 8) % 8;
+                m_world.SetCharacter(nh);
+            }
+        }
+        m_world.GetAudio().PlaySoundEffect("mouseover");
+    };
+
+    auto resetRow = [&](int row) {
+        WorldTuning t = m_world.GetTuning();
+        if (m_tuningTab == 0) {
+            if (row == 0)      t.gameSpeed = 1.0f;
+            else if (row == 1) t.airJumps = 1;
+            else if (row == 2) t.runSpeedMul = 1.0f;
+            else if (row == 3) t.jumpPowerMul = 1.0f;
+            else if (row == 4) t.gravityMul = 1.0f;
+            applyTuning(t);
+        } else if (m_tuningTab == 1) {
+            if (row == 0)      t.invincible = false;
+            else if (row == 1) t.noCooldown = false;
+            else if (row == 2) t.sizeOverride = 0;
+            else if (row == 3) t.mirrorControls = false;
+            else if (row == 4) t.infPowerups = false;
+            applyTuning(t);
+        } else {
+            if (row == 0) {
+                t.cameraZoom = 0.70f;
+                applyTuning(t);
+            } else if (row == 1) {
+                m_debugOverlay = false;
+            } else if (row == 2) {
+                m_save.showFps = false;
+                m_save.Save();
+            } else if (row == 3) {
+                t.showTelemetry = false;
+                applyTuning(t);
+            } else if (row == 4) {
+                m_world.SetCharacter(m_save.selectedCharacter);
+            }
+        }
+        m_world.GetAudio().PlaySoundEffect("mouseup");
+    };
+
+    auto resetAll = [&]() {
+        m_world.ResetTuning();
+        m_debugOverlay = false;
+        m_world.SetCharacter(m_save.selectedCharacter);
+        m_world.GetAudio().PlaySoundEffect("mouseup");
+        ShowActionToast(Loc::L("ALL PARAMETERS RESET TO DEFAULT", "已重置所有参数为默认值"), {0.42f, 1.0f, 0.58f, 1.0f});
+    };
+
+    auto applyPreset = [&](int p) {
+        WorldTuning prev = m_world.GetTuning();
+        WorldTuning t;
+        t.cameraZoom = prev.cameraZoom;
+        t.showTelemetry = prev.showTelemetry;
+        if (p == 0) {
+            t.gameSpeed = 0.75f;
+            t.airJumps = 3;
+            t.infPowerups = true;
+            ShowActionToast(Loc::L("PRESET: ASSIST  (0.75x / 3 JUMPS / INF PU)", "预设: 辅助模式 (0.75x / 3段跳 / 无限道具)"), {0.42f, 0.96f, 1.0f, 1.0f});
+        } else if (p == 1) {
+            t.gravityMul = 0.40f;
+            t.airJumps = 3;
+            t.jumpPowerMul = 1.20f;
+            ShowActionToast(Loc::L("PRESET: MOON  (0.4x GRAV / 3 JUMPS / 1.2x JMP)", "预设: 月球引力 (0.4x重力 / 3段跳 / 1.2x跳力)"), {0.82f, 0.76f, 1.0f, 1.0f});
+        } else {
+            t.gameSpeed = 1.25f;
+            t.runSpeedMul = 1.30f;
+            t.noCooldown = true;
+            ShowActionToast(Loc::L("PRESET: TURBO  (1.25x SPD / 1.3x RUN / NO CD)", "预设: 极速模式 (1.25x流速 / 1.3x移速 / 无冷却)"), {1.0f, 0.80f, 0.30f, 1.0f});
+        }
+        applyTuning(t);
+        m_world.GetAudio().PlaySoundEffect("mouseup");
+    };
+
+    const auto& gp = WinPlatform::GetGamepad();
+    float wheel = WinPlatform::GetMouseWheelDelta();
+
+    if (WinPlatform::WasKeyPressed(VK_ESCAPE) || gp.backPressed) {
+        m_world.GetAudio().PlaySoundEffect("mouseup");
+        m_tuningModalOpen = false;
+        return;
+    }
+    if (WinPlatform::WasKeyPressed('1')) { m_tuningTab = 0; m_tuningCursor = 0; m_world.GetAudio().PlaySoundEffect("mouseover"); return; }
+    if (WinPlatform::WasKeyPressed('2')) { m_tuningTab = 1; m_tuningCursor = 0; m_world.GetAudio().PlaySoundEffect("mouseover"); return; }
+    if (WinPlatform::WasKeyPressed('3')) { m_tuningTab = 2; m_tuningCursor = 0; m_world.GetAudio().PlaySoundEffect("mouseover"); return; }
+    if (WinPlatform::WasKeyPressed(VK_TAB) || WinPlatform::WasKeyPressed('E') || gp.slowMoPressed) {
+        m_tuningTab = (m_tuningTab + 1) % 3;
+        m_tuningCursor = 0;
+        m_world.GetAudio().PlaySoundEffect("mouseover");
+        return;
+    }
+    if (WinPlatform::WasKeyPressed('Q') || gp.shieldPressed) {
+        m_tuningTab = (m_tuningTab + 2) % 3;
+        m_tuningCursor = 0;
+        m_world.GetAudio().PlaySoundEffect("mouseover");
+        return;
+    }
+    if (WinPlatform::WasKeyPressed('R') || WinPlatform::WasKeyPressed(VK_BACK)) {
+        resetAll();
+        return;
+    }
+    if (WinPlatform::WasKeyPressed(VK_DELETE)) {
+        resetRow(m_tuningCursor);
+        return;
+    }
+    if (WinPlatform::WasKeyPressed(VK_UP) || WinPlatform::WasKeyPressed('W') || gp.upPressed || wheel > 0.1f) {
+        m_tuningCursor = (m_tuningCursor + kRows - 1) % kRows;
+        m_world.GetAudio().PlaySoundEffect("mouseover");
+    } else if (WinPlatform::WasKeyPressed(VK_DOWN) || WinPlatform::WasKeyPressed('S') || gp.downPressed || wheel < -0.1f) {
+        m_tuningCursor = (m_tuningCursor + 1) % kRows;
+        m_world.GetAudio().PlaySoundEffect("mouseover");
+    } else if (WinPlatform::WasKeyPressed(VK_LEFT) || WinPlatform::WasKeyPressed('A') || gp.leftPressed) {
+        stepRow(m_tuningCursor, -1);
+    } else if (WinPlatform::WasKeyPressed(VK_RIGHT) || WinPlatform::WasKeyPressed('D') || gp.rightPressed) {
+        stepRow(m_tuningCursor, 1);
+    } else if (WinPlatform::WasKeyPressed(VK_RETURN) || WinPlatform::WasKeyPressed(VK_SPACE) || gp.jumpPressed) {
+        stepRow(m_tuningCursor, 1);
+    }
+
+    float mx = 0.0f, my = 0.0f;
+    bool clicked = false;
+    bool allowHover = PollMenuMouse(mx, my, clicked);
+    bool rClicked = WinPlatform::WasMousePressed(1);
+    const float mw = 436.0f, mh = 274.0f;
+    const float px = (480.0f - mw) * 0.5f;
+    const float py = (320.0f - mh) * 0.5f;
+
+    if (clicked && !PointInRect(mx, my, px, py, mw, mh)) {
+        m_world.GetAudio().PlaySoundEffect("mouseup");
+        m_tuningModalOpen = false;
+        return;
+    }
+    if (clicked && PointInRect(mx, my, px + mw - 26.0f, py + 6.0f, 20.0f, 18.0f)) {
+        m_world.GetAudio().PlaySoundEffect("mouseup");
+        m_tuningModalOpen = false;
+        return;
+    }
+    for (int t = 0; t < 3; ++t) {
+        if (clicked && PointInRect(mx, my, px + 10.0f + t * 141.0f, py + 35.0f, 134.0f, 20.0f)) {
+            m_tuningTab = t;
+            m_tuningCursor = 0;
+            m_world.GetAudio().PlaySoundEffect("mouseover");
+            return;
+        }
+    }
+    for (int i = 0; i < kRows; ++i) {
+        float ry = py + 62.0f + i * 28.0f;
+        if (PointInRect(mx, my, px + 10.0f, ry, 416.0f, 24.0f)) {
+            if (allowHover) m_tuningCursor = i;
+            if (rClicked) {
+                resetRow(i);
+                return;
+            }
+            if (clicked) {
+                if (PointInRect(mx, my, px + 224.0f, ry + 2.0f, 24.0f, 20.0f)) stepRow(i, -1);
+                else if (PointInRect(mx, my, px + 356.0f, ry + 2.0f, 24.0f, 20.0f)) stepRow(i, 1);
+                else if (PointInRect(mx, my, px + 384.0f, ry + 2.0f, 38.0f, 20.0f)) resetRow(i);
+                else stepRow(i, 1);
+                return;
+            }
+        }
+    }
+    const float by = py + 207.0f;
+    if (clicked) {
+        if (PointInRect(mx, my, px + 10.0f, by, 86.0f, 24.0f))       applyPreset(0);
+        else if (PointInRect(mx, my, px + 100.0f, by, 84.0f, 24.0f)) applyPreset(1);
+        else if (PointInRect(mx, my, px + 188.0f, by, 84.0f, 24.0f)) applyPreset(2);
+        else if (PointInRect(mx, my, px + 280.0f, by, 146.0f, 24.0f)) resetAll();
+    }
+}
+
+void GameApp::DrawTuningModal() {
+    const float baseW = WinPlatform::GetBaseVirtualWidth();
+    const float baseH = WinPlatform::GetBaseVirtualHeight();
+    const float mw = 436.0f, mh = 274.0f;
+    const float px = (baseW - mw) * 0.5f;
+    const float py = (baseH - mh) * 0.5f;
+    const float pulse = 0.5f + 0.5f * std::sin(m_uiAnimTimer * 5.2f);
+    const HgeFont& font = m_world.GetFont();
+    const WorldTuning& t = m_world.GetTuning();
+
+    const int modTotal = t.CountModified() + (m_debugOverlay ? 1 : 0) + (m_save.showFps ? 1 : 0) +
+                         (m_world.GetCharacter() != m_save.selectedCharacter ? 1 : 0);
+    const bool hasGameplayMod = t.HasGameplayModifiers();
+    const Color4 borderCol = hasGameplayMod ? Color4{1.0f, 0.72f, 0.24f, 0.96f}
+                                            : Color4{0.38f, 0.84f, 1.0f, 0.95f};
+
+    WinPlatform::SetOrthoProjection(baseW, baseH);
+    WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, baseH,
+                                  {0.01f, 0.02f, 0.06f, 0.72f}, {0.0f, 0.0f, 0.02f, 0.80f});
+    DrawArcadePanel(px, py, mw, mh,
+                    {0.07f, 0.12f, 0.22f, 0.98f}, {0.04f, 0.07f, 0.14f, 0.99f},
+                    borderCol, 4.5f, true);
+    WinPlatform::DrawGradientQuad(px, py, mw, 30.0f,
+                                  {0.12f, 0.22f, 0.38f, 0.98f}, {0.07f, 0.13f, 0.24f, 0.96f});
+    WinPlatform::DrawGradientQuadH(px, py + 29.0f, mw * 0.5f, 1.5f,
+                                   {0.22f, 0.72f, 0.98f, 0.30f}, {1.0f, 0.86f, 0.30f, 0.90f});
+    WinPlatform::DrawGradientQuadH(px + mw * 0.5f, py + 29.0f, mw * 0.5f, 1.5f,
+                                   {1.0f, 0.86f, 0.30f, 0.90f}, {0.22f, 0.72f, 0.98f, 0.30f});
+
+    DrawTextLeftInBox(font, px, py, mw - 188.0f, 30.0f, Loc::L("CONTROL & DEBUG PANEL", "调试与参数控制面板"), 0.30f, {1.0f, 0.92f, 0.36f, 1.0f}, 12.0f, 4.0f, 3.0f);
+
+    char statusTxt[48];
+    Color4 stTop, stBot, stBrd, stFg;
+    if (hasGameplayMod) {
+        std::snprintf(statusTxt, sizeof(statusTxt), Loc::L("MODIFIED (%d) [SANDBOX]", "已修改 (%d) [沙盒]"), modTotal);
+        stTop = {0.42f, 0.26f, 0.08f, 0.96f}; stBot = {0.24f, 0.14f, 0.04f, 0.96f};
+        stBrd = {1.0f, 0.74f, 0.26f, 0.94f};  stFg  = {1.0f, 0.92f, 0.52f, 1.0f};
+    } else if (modTotal > 0) {
+        std::snprintf(statusTxt, sizeof(statusTxt), Loc::L("DEBUG (%d) [RANKED]", "调试 (%d) [计分]"), modTotal);
+        stTop = {0.10f, 0.32f, 0.44f, 0.96f}; stBot = {0.06f, 0.19f, 0.28f, 0.96f};
+        stBrd = {0.42f, 0.88f, 1.0f, 0.92f};  stFg  = {0.72f, 0.96f, 1.0f, 1.0f};
+    } else {
+        std::snprintf(statusTxt, sizeof(statusTxt), "%s", Loc::L("DEFAULT [RANKED]", "默认参数 [计分]"));
+        stTop = {0.10f, 0.32f, 0.20f, 0.96f}; stBot = {0.06f, 0.19f, 0.12f, 0.96f};
+        stBrd = {0.38f, 0.94f, 0.54f, 0.92f}; stFg  = {0.74f, 1.0f, 0.80f, 1.0f};
+    }
+    const float stX = px + mw - 182.0f;
+    const float stW = 150.0f;
+    DrawArcadePanel(stX, py + 6.0f, stW, 18.0f, stTop, stBot, stBrd, 0.0f);
+    DrawTextCenteredInBox(font, stX, py + 6.0f, stW, 18.0f, statusTxt, 0.235f, stFg, 8.0f, 2.0f);
+
+    DrawArcadeButton(px + mw - 26.0f, py + 6.0f, 20.0f, 18.0f,
+                     {0.68f, 0.22f, 0.26f, 0.98f}, {0.42f, 0.11f, 0.14f, 0.98f},
+                     {1.0f, 0.52f, 0.54f, 0.92f}, false);
+    DrawTextCenteredInBox(font, px + mw - 26.0f, py + 6.0f, 20.0f, 18.0f, "X", 0.26f, {1, 1, 1, 1}, 2.0f, 1.5f);
+
+    // 3 Tabs (134px each, gap 7px -> 10 + 134 + 7 + 134 + 7 + 134 = 426px)
+    const char* tabNames[3] = {
+        Loc::L("1. PHYSICS", "1. 物理手感"),
+        Loc::L("2. ASSISTS", "2. 辅助与变异"),
+        Loc::L("3. DEBUG & HERO", "3. 调试与角色")
+    };
+    for (int i = 0; i < 3; ++i) {
+        float tx = px + 10.0f + i * 141.0f;
+        bool act = (i == m_tuningTab);
+        DrawArcadeButton(tx, py + 35.0f, 134.0f, 20.0f,
+                         act ? Color4{0.24f, 0.56f, 0.88f, 0.98f} : Color4{0.14f, 0.20f, 0.32f, 0.94f},
+                         act ? Color4{0.12f, 0.32f, 0.58f, 0.98f} : Color4{0.08f, 0.12f, 0.20f, 0.94f},
+                         act ? Color4{1.0f, 0.86f, 0.28f, 0.98f}  : Color4{0.34f, 0.46f, 0.64f, 0.80f},
+                         act, pulse);
+        DrawTextCenteredInBox(font, tx, py + 35.0f - (act ? 1.5f : 0.0f), 134.0f, 20.0f, tabNames[i], 0.255f,
+                              act ? Color4{1.0f, 0.96f, 0.48f, 1.0f} : Color4{0.84f, 0.90f, 1.0f, 1.0f}, 8.0f, 2.0f);
+    }
+
+    // 5 Rows for active tab
+    const char* labels[5]{};
+    char vals[5][32]{};
+    bool modified[5]{};
+
+    if (m_tuningTab == 0) {
+        labels[0] = Loc::L("GAME SPEED", "全局速度");
+        std::snprintf(vals[0], sizeof(vals[0]), "%.2fx", t.gameSpeed);
+        modified[0] = (std::fabs(t.gameSpeed - 1.0f) > 0.001f);
+
+        labels[1] = Loc::L("AIR JUMPS", "空中跳跃次数");
+        if (t.airJumps >= 99)      std::snprintf(vals[1], sizeof(vals[1]), "%s", Loc::L("INF", "无限"));
+        else if (t.airJumps == 0)  std::snprintf(vals[1], sizeof(vals[1]), "%s", Loc::L("0 (NONE)", "0 (无二段)"));
+        else if (t.airJumps == 1)  std::snprintf(vals[1], sizeof(vals[1]), "%s", Loc::L("1 (DEF)", "1 (默认)"));
+        else                       std::snprintf(vals[1], sizeof(vals[1]), "%d", t.airJumps);
+        modified[1] = (t.airJumps != 1);
+
+        labels[2] = Loc::L("RUN SPEED", "移动速度");
+        std::snprintf(vals[2], sizeof(vals[2]), "%.2fx", t.runSpeedMul);
+        modified[2] = (std::fabs(t.runSpeedMul - 1.0f) > 0.001f);
+
+        labels[3] = Loc::L("JUMP POWER", "跳跃力度");
+        std::snprintf(vals[3], sizeof(vals[3]), "%.2fx", t.jumpPowerMul);
+        modified[3] = (std::fabs(t.jumpPowerMul - 1.0f) > 0.001f);
+
+        labels[4] = Loc::L("GRAVITY", "重力倍率");
+        std::snprintf(vals[4], sizeof(vals[4]), "%.2fx", t.gravityMul);
+        modified[4] = (std::fabs(t.gravityMul - 1.0f) > 0.001f);
+    } else if (m_tuningTab == 1) {
+        labels[0] = Loc::L("INVINCIBLE (GOD)", "无敌模式 (防坠)");
+        std::snprintf(vals[0], sizeof(vals[0]), "%s", t.invincible ? Loc::L("ON", "开") : Loc::L("OFF", "关"));
+        modified[0] = t.invincible;
+
+        labels[1] = Loc::L("NO SPECIAL CD", "技能无冷却");
+        std::snprintf(vals[1], sizeof(vals[1]), "%s", t.noCooldown ? Loc::L("ON", "开") : Loc::L("OFF", "关"));
+        modified[1] = t.noCooldown;
+
+        labels[2] = Loc::L("HERO SIZE", "角色体型");
+        const char* szNamesEn[4] = { "AUTO", "MINI", "NORMAL", "GIANT" };
+        const char* szNamesZh[4] = { "自动", "迷你", "正常", "巨大" };
+        int szIdx = std::max(0, std::min(3, t.sizeOverride));
+        std::snprintf(vals[2], sizeof(vals[2]), "%s", Loc::IsZh() ? szNamesZh[szIdx] : szNamesEn[szIdx]);
+        modified[2] = (t.sizeOverride != 0);
+
+        labels[3] = Loc::L("MIRROR CONTROLS", "镜像反转操作");
+        std::snprintf(vals[3], sizeof(vals[3]), "%s", t.mirrorControls ? Loc::L("ON", "开") : Loc::L("OFF", "关"));
+        modified[3] = t.mirrorControls;
+
+        labels[4] = Loc::L("INF POWERUPS", "无限道具");
+        std::snprintf(vals[4], sizeof(vals[4]), "%s", t.infPowerups ? Loc::L("ON", "开") : Loc::L("OFF", "关"));
+        modified[4] = t.infPowerups;
+    } else {
+        labels[0] = Loc::L("CAMERA ZOOM", "镜头缩放");
+        std::snprintf(vals[0], sizeof(vals[0]), "%.2fx", t.cameraZoom);
+        modified[0] = (std::fabs(t.cameraZoom - 0.70f) > 0.001f);
+
+        labels[1] = Loc::L("HITBOXES [F1]", "碰撞盒 [F1]");
+        std::snprintf(vals[1], sizeof(vals[1]), "%s", m_debugOverlay ? Loc::L("ON", "开") : Loc::L("OFF", "关"));
+        modified[1] = m_debugOverlay;
+
+        labels[2] = Loc::L("FPS / HZ HUD", "帧率显示");
+        std::snprintf(vals[2], sizeof(vals[2]), "%s", m_save.showFps ? Loc::L("ON", "开") : Loc::L("OFF", "关"));
+        modified[2] = m_save.showFps;
+
+        labels[3] = Loc::L("TELEMETRY HUD", "遥测信息栏");
+        std::snprintf(vals[3], sizeof(vals[3]), "%s", t.showTelemetry ? Loc::L("ON", "开") : Loc::L("OFF", "关"));
+        modified[3] = t.showTelemetry;
+
+        labels[4] = Loc::L("ACTIVE HERO", "当前角色");
+        std::snprintf(vals[4], sizeof(vals[4]), "%s", World::GetCharacterName(m_world.GetCharacter()));
+        modified[4] = (m_world.GetCharacter() != m_save.selectedCharacter);
+    }
+
+    for (int i = 0; i < 5; ++i) {
+        float ry = py + 62.0f + i * 28.0f;
+        bool sel = (i == m_tuningCursor);
+        bool mod = modified[i];
+        Color4 rTop = sel ? Color4{0.22f, 0.44f, 0.72f, 0.96f}
+                          : (mod ? Color4{0.16f, 0.20f, 0.28f, 0.95f} : Color4{0.11f, 0.16f, 0.26f, 0.93f});
+        Color4 rBot = sel ? Color4{0.12f, 0.26f, 0.48f, 0.96f}
+                          : (mod ? Color4{0.10f, 0.12f, 0.18f, 0.95f} : Color4{0.07f, 0.10f, 0.18f, 0.93f});
+        Color4 rBrd = sel ? Color4{1.0f, 0.86f + 0.10f * pulse, 0.24f, 0.98f}
+                          : (mod ? Color4{0.96f, 0.74f, 0.26f, 0.82f} : Color4{0.26f, 0.38f, 0.56f, 0.72f});
+        DrawArcadePanel(px + 10.0f, ry, 416.0f, 24.0f, rTop, rBot, rBrd, sel ? 2.0f : 1.0f, sel);
+        if (mod) {
+            WinPlatform::DrawQuad(px + 12.0f, ry + 3.0f, 2.5f, 18.0f, {1.0f, 0.82f, 0.26f, 0.95f});
+        }
+        DrawTextLeftInBox(font, px + 14.0f, ry, 206.0f, 24.0f, labels[i], 0.27f,
+                          sel ? Color4{1.0f, 0.96f, 0.54f, 1.0f} : Color4{0.92f, 0.95f, 1.0f, 1.0f}, 6.0f, 4.0f, 2.5f);
+
+        // < Stepper
+        Color4 abTop = sel ? Color4{0.22f, 0.42f, 0.70f, 0.98f} : Color4{0.20f, 0.28f, 0.42f, 0.96f};
+        Color4 abBot = sel ? Color4{0.12f, 0.24f, 0.46f, 0.98f} : Color4{0.11f, 0.16f, 0.26f, 0.96f};
+        Color4 abBrd = sel ? Color4{0.56f, 0.86f, 1.0f, 0.92f}  : Color4{0.38f, 0.52f, 0.70f, 0.82f};
+        DrawArcadePanel(px + 224.0f, ry + 2.0f, 24.0f, 20.0f, abTop, abBot, abBrd, 0.0f);
+        DrawArcadePanel(px + 356.0f, ry + 2.0f, 24.0f, 20.0f, abTop, abBot, abBrd, 0.0f);
+        DrawTextCenteredInBox(font, px + 224.0f, ry + 2.0f, 24.0f, 20.0f, "<", 0.29f, {1, 1, 1, 1}, 2.0f, 1.5f);
+        DrawTextCenteredInBox(font, px + 356.0f, ry + 2.0f, 24.0f, 20.0f, ">", 0.29f, {1, 1, 1, 1}, 2.0f, 1.5f);
+
+        // Value readout recessed box
+        DrawArcadePanel(px + 252.0f, ry + 2.0f, 100.0f, 20.0f,
+                        {0.03f, 0.06f, 0.12f, 0.96f}, {0.02f, 0.04f, 0.09f, 0.96f},
+                        mod ? Color4{0.96f, 0.76f, 0.28f, 0.88f} : Color4{0.26f, 0.40f, 0.58f, 0.74f}, 0.0f);
+        DrawTextCenteredInBox(font, px + 252.0f, ry + 2.0f, 100.0f, 20.0f, vals[i], 0.275f,
+                              mod ? Color4{1.0f, 0.92f, 0.42f, 1.0f} : Color4{0.82f, 0.92f, 1.0f, 1.0f}, 6.0f, 2.0f);
+
+        // Per-row RST mini-button
+        DrawArcadePanel(px + 384.0f, ry + 2.0f, 38.0f, 20.0f,
+                        mod ? Color4{0.72f, 0.44f, 0.14f, 0.98f} : Color4{0.18f, 0.22f, 0.30f, 0.86f},
+                        mod ? Color4{0.44f, 0.24f, 0.06f, 0.98f} : Color4{0.11f, 0.14f, 0.20f, 0.86f},
+                        mod ? Color4{1.0f, 0.80f, 0.34f, 0.96f}  : Color4{0.32f, 0.40f, 0.52f, 0.72f}, 0.0f);
+        DrawTextCenteredInBox(font, px + 384.0f, ry + 2.0f, 38.0f, 20.0f, Loc::L("RST", "重置"), 0.25f,
+                              mod ? Color4{1.0f, 0.96f, 0.72f, 1.0f} : Color4{0.58f, 0.66f, 0.76f, 0.88f}, 4.0f, 2.0f);
+    }
+
+    // Bottom 4 Preset & Reset All buttons (y = py + 207, h = 24)
+    const float by = py + 207.0f;
+    auto drawBottomBtn = [&](float x, float w, const char* lbl,
+                             const Color4& topC, const Color4& botC, const Color4& brdC, bool glow) {
+        DrawArcadeButton(x, by, w, 24.0f, topC, botC, brdC, glow, pulse);
+        DrawTextCenteredInBox(font, x, by - (glow ? 1.5f : 0.0f), w, 24.0f, lbl, 0.27f, {1, 1, 1, 1}, 8.0f, 2.5f);
+    };
+    drawBottomBtn(px + 10.0f, 86.0f, Loc::L("ASSIST", "辅助预设"),
+                  {0.18f, 0.56f, 0.72f, 0.98f}, {0.10f, 0.32f, 0.44f, 0.98f}, {0.46f, 0.90f, 1.0f, 0.94f}, false);
+    drawBottomBtn(px + 100.0f, 84.0f, Loc::L("MOON", "月球预设"),
+                  {0.44f, 0.30f, 0.72f, 0.98f}, {0.26f, 0.16f, 0.46f, 0.98f}, {0.72f, 0.56f, 1.0f, 0.94f}, false);
+    drawBottomBtn(px + 188.0f, 84.0f, Loc::L("TURBO", "极速预设"),
+                  {0.76f, 0.46f, 0.14f, 0.98f}, {0.46f, 0.24f, 0.06f, 0.98f}, {1.0f, 0.76f, 0.32f, 0.94f}, false);
+    drawBottomBtn(px + 280.0f, 146.0f, Loc::L("RESET ALL [R]", "全部重置 [R]"),
+                  modTotal > 0 ? Color4{0.82f, 0.24f, 0.22f, 0.98f} : Color4{0.24f, 0.30f, 0.42f, 0.94f},
+                  modTotal > 0 ? Color4{0.50f, 0.10f, 0.10f, 0.98f} : Color4{0.14f, 0.18f, 0.28f, 0.94f},
+                  modTotal > 0 ? Color4{1.0f, 0.62f, 0.34f, 0.98f}  : Color4{0.40f, 0.50f, 0.66f, 0.84f},
+                  modTotal > 0);
+
+    // Recessed 2-line footer hint strip
+    DrawArcadePanel(px + 10.0f, py + 237.0f, 416.0f, 26.0f,
+                    {0.03f, 0.06f, 0.12f, 0.94f}, {0.02f, 0.04f, 0.09f, 0.94f},
+                    {0.24f, 0.38f, 0.58f, 0.72f}, 0.0f);
+    const char* h1 = Loc::L("UP/DN: ROW  LEFT/RT: TUNE  TAB/1-3: TAB  DEL: RESET ROW",
+                            "上下: 选行  左右: 调整  TAB/1-3: 切页  DEL: 重置单项");
+    const char* h2 = Loc::L("R: RESET ALL DEFAULTS   -   ESC / F5 / F6: CLOSE",
+                            "R: 全部恢复默认   -   ESC / F5 / F6: 关闭面板");
+    DrawTextCenteredInBox(font, px + 10.0f, py + 237.0f, 416.0f, 13.0f, h1, 0.21f, {0.72f, 0.86f, 0.98f, 1.0f}, 10.0f, 1.0f);
+    DrawTextCenteredInBox(font, px + 10.0f, py + 250.0f, 416.0f, 13.0f, h2, 0.21f, {0.96f, 0.86f, 0.48f, 1.0f}, 10.0f, 1.0f);
+}
+
+void GameApp::DrawTelemetryHud() {
+    const HgeFont& font = m_world.GetFont();
+    const char* state = m_world.IsHeroDead() ? "DEAD"
+                      : (m_world.IsHeroInCannonFlight() ? "CANNON"
+                      : (m_world.IsHeroInWater() ? "WATER"
+                      : (m_world.IsHeroInSand() ? "SAND"
+                      : (m_world.IsHeroOnGround() ? "GND"
+                      : (m_world.IsHeroOnCeiling() ? "CEIL"
+                      : (m_world.IsHeroOnWall() ? "WALL" : "AIR"))))));
+    const char* sizeTag = (m_world.GetHeroSizeState() < 0) ? Loc::L(" MINI", " 迷你")
+                        : ((m_world.GetHeroSizeState() > 0) ? Loc::L(" GIANT", " 巨大") : "");
+    char buf[112];
+    if (m_world.GetTuning().airJumps >= 99) {
+        std::snprintf(buf, sizeof(buf), "POS %.0f,%.0f  VEL %.0f,%.0f  JMP:INF  %s%s",
+                      m_world.GetHeroX(), m_world.GetHeroY(),
+                      m_world.GetHeroVx(), m_world.GetHeroVy(), state, sizeTag);
+    } else {
+        std::snprintf(buf, sizeof(buf), "POS %.0f,%.0f  VEL %.0f,%.0f  JMP:%d  %s%s",
+                      m_world.GetHeroX(), m_world.GetHeroY(),
+                      m_world.GetHeroVx(), m_world.GetHeroVy(),
+                      m_world.GetHeroJumpsRemaining(), state, sizeTag);
+    }
+    const float panelW = (m_world.GetHeroSizeState() != 0) ? 328.0f : 298.0f;
+    DrawArcadePanel(6.0f, 27.0f, panelW, 18.0f,
+                    {0.04f, 0.08f, 0.16f, 0.82f}, {0.02f, 0.05f, 0.11f, 0.86f},
+                    {0.38f, 0.84f, 1.0f, 0.72f}, 1.5f);
+    DrawTextLeftInBox(font, 6.0f, 27.0f, panelW, 18.0f, buf, 0.23f, {0.62f, 0.96f, 1.0f, 1.0f}, 6.0f, 6.0f, 2.0f);
 }
 
 void GameApp::Draw() {
     auto drawFade = [&]() {
+        if (m_fontModalOpen) DrawFontModal();
+        if (m_tuningModalOpen) DrawTuningModal();
+        DrawActionToast();
         if (m_fadeAlpha > 0.005f) {
             WinPlatform::SetOrthoProjection(WinPlatform::GetBaseVirtualWidth(), WinPlatform::GetBaseVirtualHeight());
             WinPlatform::DrawQuad(0.0f, 0.0f, WinPlatform::GetBaseVirtualWidth(), WinPlatform::GetBaseVirtualHeight(),
@@ -2537,7 +4076,6 @@ void GameApp::Draw() {
     }
     if (m_screen == AppScreen::LevelEditor) {
         m_editor.Draw(m_world.GetAtlases(), m_world.GetFont());
-        DrawActionToast();
         drawFade();
         return;
     }
@@ -2548,23 +4086,32 @@ void GameApp::Draw() {
     const HgeFont& font = m_world.GetFont();
     auto& atl = m_world.GetAtlases();
     if (!m_world.IsMiniGame()) {
-        std::string lbl = FormatCurrentLevelLabel();
-        WinPlatform::DrawQuad(6.0f, 5.0f, 344.0f, 19.0f, {0.0f, 0.0f, 0.0f, 0.54f});
+        std::string lbl;
+        if (m_editorPlaytest) {
+            std::string dn = m_editor.GetCurrentLevelDisplayName();
+            if (dn.size() > 9) dn = dn.substr(0, 8) + ".";
+            lbl = "CUST:" + dn;
+        } else {
+            lbl = FormatCurrentLevelLabel();
+        }
+        DrawArcadePanel(6.0f, 5.0f, 344.0f, 19.0f,
+                        {0.05f, 0.09f, 0.17f, 0.72f}, {0.03f, 0.05f, 0.11f, 0.78f},
+                        {0.34f, 0.50f, 0.72f, 0.58f}, 1.5f);
         if (m_rushActive) {
             char rHdr[48];
             std::snprintf(rHdr, sizeof(rHdr), "RUSH %d/%d", m_rushLevelIdx + 1, (int)ActiveLevelList().size());
-            font.Render(10.0f, 8.0f, rHdr, 0.28f, {1.0f, 0.84f, 0.24f, 1.0f});
+            DrawTextLeftInBox(font, 6.0f, 5.0f, 112.0f, 19.0f, rHdr, 0.275f, {1.0f, 0.84f, 0.24f, 1.0f}, 4.0f, 2.0f, 1.5f);
             int mins = (int)(m_rushTotalTime / 60.0f);
             float secs = m_rushTotalTime - (float)mins * 60.0f;
             char rtBuf[32];
             std::snprintf(rtBuf, sizeof(rtBuf), "%02d:%05.2f", mins, secs);
-            font.Render(122.0f, 8.0f, rtBuf, 0.28f, {0.42f, 1.0f, 0.58f, 1.0f});
+            DrawTextLeftInBox(font, 120.0f, 5.0f, 96.0f, 19.0f, rtBuf, 0.275f, {0.42f, 1.0f, 0.58f, 1.0f}, 2.0f, 2.0f, 1.5f);
             char rdBuf[24];
             std::snprintf(rdBuf, sizeof(rdBuf), "D %d", m_rushTotalDeaths);
-            font.Render(220.0f, 8.0f, rdBuf, 0.28f, {1.0f, 0.82f, 0.82f, 1.0f});
-            font.Render(272.0f, 8.0f, lbl.c_str(), 0.22f, {0.84f, 0.92f, 1.0f, 1.0f});
+            DrawTextLeftInBox(font, 218.0f, 5.0f, 50.0f, 19.0f, rdBuf, 0.275f, {1.0f, 0.82f, 0.82f, 1.0f}, 2.0f, 2.0f, 1.5f);
+            DrawTextLeftInBox(font, 270.0f, 5.0f, 76.0f, 19.0f, lbl, 0.235f, {0.84f, 0.92f, 1.0f, 1.0f}, 2.0f, 2.0f, 1.5f);
         } else {
-            font.Render(10.0f, 8.0f, lbl.c_str(), 0.28f, {0.92f, 0.96f, 1.0f, 1.0f});
+            DrawTextLeftInBox(font, 6.0f, 5.0f, 112.0f, 19.0f, lbl, 0.275f, {0.92f, 0.96f, 1.0f, 1.0f}, 4.0f, 2.0f, 1.5f);
 
             // Live color-coded 4-tier par timer (GOLD -> 3-STAR -> 2-STAR -> 1-STAR)
             float t = m_world.GetLevelTime();
@@ -2582,102 +4129,131 @@ void GameApp::Draw() {
             } else {
                 std::snprintf(tBuf, sizeof(tBuf), "T %.1fS", t);
             }
-            font.Render(120.0f, 8.0f, tBuf, 0.265f, tCol);
+            DrawTextLeftInBox(font, 118.0f, 5.0f, 98.0f, 19.0f, tBuf, 0.27f, tCol, 2.0f, 2.0f, 1.5f);
 
             char dBuf[24];
             std::snprintf(dBuf, sizeof(dBuf), "D %d", m_world.GetDeaths());
-            font.Render(220.0f, 8.0f, dBuf, 0.28f, {1.0f, 0.85f, 0.85f, 1.0f});
+            DrawTextLeftInBox(font, 218.0f, 5.0f, 50.0f, 19.0f, dBuf, 0.275f, {1.0f, 0.85f, 0.85f, 1.0f}, 2.0f, 2.0f, 1.5f);
 
             if (m_world.HasExitDoor()) {
-                atl.DrawSpriteCentered("2x_gui_mushroom", 282.0f, 14.0f, 0.32f, 0.32f);
+                atl.DrawSpriteCentered("2x_gui_mushroom", 282.0f, 14.5f, 0.32f, 0.32f);
                 char mBuf[24];
                 std::snprintf(mBuf, sizeof(mBuf), "%d/%d", m_world.GetCollected(), m_world.GetTotalCollectibles());
-                font.Render(294.0f, 8.0f, mBuf, 0.28f, {1.0f, 0.94f, 0.42f, 1.0f});
+                DrawTextLeftInBox(font, 292.0f, 5.0f, 54.0f, 19.0f, mBuf, 0.275f, {1.0f, 0.94f, 0.42f, 1.0f}, 2.0f, 2.0f, 1.5f);
             } else {
-                font.Render(266.0f, 8.0f, "[SANDBOX]", 0.25f, {0.72f, 0.90f, 1.0f, 1.0f});
+                DrawTextLeftInBox(font, 266.0f, 5.0f, 80.0f, 19.0f, "[SANDBOX]", 0.25f, {0.72f, 0.90f, 1.0f, 1.0f}, 2.0f, 2.0f, 1.5f);
             }
         }
 
-        // Bottom-left active hero ability & powerup HUD bar (compact spacing when no cooldown bar)
+        // Bottom-left active hero ability & powerup HUD bar (dynamically sized for 125% font scale)
+        const float bHudSc = 0.24f;
         const bool hasSpecialCd = (m_world.GetSpecialMaxCooldown() > 0.05f);
-        const float hudBarW = hasSpecialCd ? (m_world.IsMagnetEnabled() ? 292.0f : 262.0f)
-                                           : (m_world.IsMagnetEnabled() ? 242.0f : 210.0f);
-        WinPlatform::DrawQuad(6.0f, 297.0f, hudBarW, 18.0f, {0.0f, 0.0f, 0.0f, 0.50f});
-        font.Render(10.0f, 300.0f, World::GetCharacterName(m_world.GetCharacter()), 0.23f, {0.75f, 0.95f, 1.0f, 1.0f});
-
-        float curX = 92.0f;
-        if (hasSpecialCd) {
-            float cd = m_world.GetSpecialCooldown();
-            float pct = 1.0f - std::min(1.0f, cd / m_world.GetSpecialMaxCooldown());
-            WinPlatform::DrawQuad(curX, 303.0f, 44.0f, 6.0f, {0.18f, 0.22f, 0.30f, 0.92f});
-            WinPlatform::DrawQuad(curX, 303.0f, 44.0f * pct, 6.0f,
-                                  (cd <= 0.01f) ? Color4{0.35f, 1.0f, 0.48f, 1.0f} : Color4{1.0f, 0.65f, 0.22f, 1.0f});
-            curX += 52.0f;
-        }
+        const char* heroName = World::GetCharacterName(m_world.GetCharacter());
+        float nameW = font.GetStringWidth(heroName, bHudSc);
+        float curX = std::max(92.0f, 18.0f + nameW);
+        float barStart = curX;
+        if (hasSpecialCd) curX += 52.0f;
 
         char shHud[24];
-        std::snprintf(shHud, sizeof(shHud), "[E]SH:%d", m_save.shieldCount);
-        font.Render(curX, 300.0f, shHud, 0.22f,
-                    m_world.HasActiveShield() ? Color4{0.35f, 1.0f, 1.0f, 1.0f} : Color4{0.84f, 0.88f, 0.94f, 1.0f});
-        curX += 60.0f;
+        std::snprintf(shHud, sizeof(shHud), Loc::L("[E]SH:%d", "[E]盾:%d"), m_save.shieldCount);
+        float shW = font.GetStringWidth(shHud, bHudSc);
+        float shX = curX;
+        curX += std::max(54.0f, shW + 8.0f);
 
         char slHud[28];
         Color4 slCol = {0.84f, 0.88f, 0.94f, 1.0f};
         if (m_rushActive) {
-            std::snprintf(slHud, sizeof(slHud), "[F]SL:LOCK");
+            std::snprintf(slHud, sizeof(slHud), "%s", Loc::L("[F]SL:LOCK", "[F]慢:锁"));
             slCol = {0.48f, 0.52f, 0.58f, 0.78f};
         } else if (m_world.IsTimeSlowActive()) {
-            std::snprintf(slHud, sizeof(slHud), "[F]SL:%.1f", m_world.GetTimeSlowRemaining());
+            std::snprintf(slHud, sizeof(slHud), Loc::L("[F]SL:%.1f", "[F]慢:%.1f"), m_world.GetTimeSlowRemaining());
             slCol = {0.40f, 0.85f, 1.0f, 1.0f};
         } else {
-            std::snprintf(slHud, sizeof(slHud), "[F]SL:%d", m_save.slowMoCount);
+            std::snprintf(slHud, sizeof(slHud), Loc::L("[F]SL:%d", "[F]慢:%d"), m_save.slowMoCount);
         }
-        font.Render(curX, 300.0f, slHud, 0.22f, slCol);
-        curX += 58.0f;
+        float slW = font.GetStringWidth(slHud, bHudSc);
+        float slX = curX;
+        curX += std::max(52.0f, slW + 8.0f);
 
+        float magX = curX;
         if (m_world.IsMagnetEnabled()) {
-            font.Render(curX, 300.0f, "MAG", 0.21f, {1.0f, 0.86f, 0.28f, 1.0f});
+            curX += font.GetStringWidth(Loc::L("MAG", "磁铁"), bHudSc) + 8.0f;
+        }
+        const float hudBarW = (curX - 2.0f);
+        DrawArcadePanel(6.0f, 297.0f, hudBarW, 18.0f,
+                        {0.05f, 0.09f, 0.17f, 0.68f}, {0.03f, 0.05f, 0.11f, 0.74f},
+                        {0.34f, 0.50f, 0.72f, 0.55f}, 1.5f);
+        DrawTextLeftInBox(font, 6.0f, 297.0f, nameW + 10.0f, 18.0f, heroName, bHudSc, {0.75f, 0.95f, 1.0f, 1.0f}, 4.0f, 2.0f, 1.5f);
+
+        if (hasSpecialCd) {
+            float cd = m_world.GetSpecialCooldown();
+            float pct = 1.0f - std::min(1.0f, cd / m_world.GetSpecialMaxCooldown());
+            WinPlatform::DrawQuad(barStart, 303.0f, 44.0f, 6.0f, {0.18f, 0.22f, 0.30f, 0.92f});
+            WinPlatform::DrawQuad(barStart, 303.0f, 44.0f * pct, 6.0f,
+                                  (cd <= 0.01f) ? Color4{0.35f, 1.0f, 0.48f, 1.0f} : Color4{1.0f, 0.65f, 0.22f, 1.0f});
+        }
+        DrawTextLeftInBox(font, shX, 297.0f, shW + 8.0f, 18.0f, shHud, bHudSc,
+                          m_world.HasActiveShield() ? Color4{0.35f, 1.0f, 1.0f, 1.0f} : Color4{0.84f, 0.88f, 0.94f, 1.0f}, 0.0f, 2.0f, 1.5f);
+        DrawTextLeftInBox(font, slX, 297.0f, slW + 8.0f, 18.0f, slHud, bHudSc, slCol, 0.0f, 2.0f, 1.5f);
+        if (m_world.IsMagnetEnabled()) {
+            DrawTextLeftInBox(font, magX, 297.0f, 40.0f, 18.0f, Loc::L("MAG", "磁铁"), bHudSc, {1.0f, 0.86f, 0.28f, 1.0f}, 0.0f, 2.0f, 1.5f);
         }
 
         // Bottom-right Definitive Edition status pill (Practice Checkpoint / Rush / Editor / PB Ghost pace)
         char rPill[48];
         Color4 rPillCol{ 0.78f, 0.86f, 0.96f, 1.0f };
-        if (m_world.HasCheckpoint()) {
-            std::snprintf(rPill, sizeof(rPill), "[PRACTICE - L:CLR]");
+        if (m_world.GetTuning().HasGameplayModifiers()) {
+            std::snprintf(rPill, sizeof(rPill), Loc::L("[SANDBOX %d - %s]", "[沙盒 %d - %s]"),
+                          m_world.GetTuning().CountModified(), m_editorPlaytest ? "F6" : "F5");
+            rPillCol = { 1.0f, 0.80f, 0.28f, 1.0f };
+        } else if (m_world.HasCheckpoint()) {
+            std::snprintf(rPill, sizeof(rPill), "%s", Loc::L("[PRACTICE - L:CLR]", "[练习 - L:清除]"));
             rPillCol = { 0.35f, 0.96f, 1.0f, 1.0f };
         } else if (m_rushActive) {
-            std::snprintf(rPill, sizeof(rPill), "[R]RETRY  PURE RUSH");
+            std::snprintf(rPill, sizeof(rPill), "%s", Loc::L("[R]RETRY  PURE RUSH", "[R]重开  纯净连战"));
             rPillCol = { 1.0f, 0.88f, 0.35f, 1.0f };
         } else if (m_editorPlaytest) {
-            std::snprintf(rPill, sizeof(rPill), "[F5]EDITOR  [K]CP");
+            std::snprintf(rPill, sizeof(rPill), "%s", Loc::L("[F5]EDIT [F6]TUNE", "[F5]编辑 [F6]调试"));
             rPillCol = { 0.48f, 1.0f, 0.56f, 1.0f };
         } else if (m_world.IsGhostEnabled() && m_world.HasPbGhost()) {
-            std::snprintf(rPill, sizeof(rPill), "PB %.2fs  [Q]HERO", m_world.GetPbGhostTime());
+            std::snprintf(rPill, sizeof(rPill), Loc::L("PB %.2fs  [Q]HERO", "最佳 %.2fs  [Q]换人"), m_world.GetPbGhostTime());
             rPillCol = { 0.48f, 0.96f, 1.0f, 1.0f };
         } else {
-            std::snprintf(rPill, sizeof(rPill), "[Q]HERO  [K]CP");
+            std::snprintf(rPill, sizeof(rPill), "%s", Loc::L("[Q]HERO [K]CP [F5]TUNE", "[Q]换人 [K]存档点 [F5]调试"));
         }
-        float pillW = std::max(114.0f, font.GetStringWidth(rPill, 0.205f) + 12.0f);
-        WinPlatform::DrawQuad(baseW - pillW - 6.0f, 297.0f, pillW, 18.0f, {0.0f, 0.0f, 0.0f, 0.50f});
-        font.Render(baseW - pillW, 300.0f, rPill, 0.205f, rPillCol);
+        float pillW = std::max(116.0f, font.GetStringWidth(rPill, bHudSc) + 14.0f);
+        DrawArcadePanel(baseW - pillW - 6.0f, 297.0f, pillW, 18.0f,
+                        {0.05f, 0.09f, 0.17f, 0.68f}, {0.03f, 0.05f, 0.11f, 0.74f},
+                        {0.34f, 0.50f, 0.72f, 0.55f}, 1.5f);
+        DrawTextCenteredInBox(font, baseW - pillW - 6.0f, 297.0f, pillW, 18.0f, rPill, bHudSc, rPillCol, 8.0f, 1.5f);
     }
 
     // Clickable PAUSE & MAP buttons anchored to HUD top-right (works cleanly in 3:2 and 16:9!)
     const float pauseBtnX = baseW - 124.0f;
     const float mapBtnX   = baseW - 68.0f;
-    WinPlatform::DrawQuad(pauseBtnX, 5.0f, 52.0f, 19.0f, {0.14f, 0.20f, 0.32f, 0.78f});
-    font.Render(pauseBtnX + 5.0f, 7.0f, "ESC", 0.28f, {0.90f, 0.95f, 1.0f, 1.0f});
-    WinPlatform::DrawQuad(mapBtnX, 5.0f, 62.0f, 19.0f, {0.10f, 0.16f, 0.28f, 0.78f});
-    font.Render(mapBtnX + 6.0f, 7.0f, m_editorPlaytest ? "EDIT F5" : "MAP [M]", 0.28f, {1.0f, 0.92f, 0.35f, 1.0f});
+    const char* mapLbl    = m_editorPlaytest ? Loc::L("EDIT F5", "编辑 F5") : Loc::L("MAP [M]", "地图 [M]");
+    DrawArcadePanel(pauseBtnX, 5.0f, 52.0f, 19.0f,
+                    {0.14f, 0.22f, 0.36f, 0.86f}, {0.08f, 0.13f, 0.24f, 0.88f},
+                    {0.42f, 0.58f, 0.82f, 0.74f}, 1.5f);
+    DrawTextCenteredInBox(font, pauseBtnX, 5.0f, 52.0f, 19.0f, Loc::L("ESC", "暂停"), 0.255f, {0.92f, 0.96f, 1.0f, 1.0f}, 4.0f, 2.0f);
+    DrawArcadePanel(mapBtnX, 5.0f, 62.0f, 19.0f,
+                    {0.16f, 0.26f, 0.42f, 0.88f}, {0.09f, 0.15f, 0.28f, 0.90f},
+                    {0.92f, 0.78f, 0.28f, 0.76f}, 1.5f);
+    DrawTextCenteredInBox(font, mapBtnX, 5.0f, 62.0f, 19.0f, mapLbl, 0.255f, {1.0f, 0.92f, 0.38f, 1.0f}, 6.0f, 2.0f);
 
-    // Optional real-time FPS / frame-time badge (SHOW FPS in pause menu or F1 debug mode)
+    // Optional real-time Telemetry & FPS / frame-time badge
+    if (m_world.GetTuning().showTelemetry && !m_world.IsMiniGame()) {
+        DrawTelemetryHud();
+    }
     if (m_save.showFps || m_debugOverlay) {
         char fpsBuf[64];
         std::snprintf(fpsBuf, sizeof(fpsBuf), "%.0f FPS %.1fMS %dHZ",
                       WinPlatform::GetFps(), WinPlatform::GetFrameTimeMs(),
                       WinPlatform::GetDisplayRefreshRate());
-        WinPlatform::DrawQuad(baseW - 164.0f, 27.0f, 158.0f, 16.0f, {0.0f, 0.0f, 0.0f, 0.58f});
-        font.Render(baseW - 159.0f, 29.0f, fpsBuf, 0.24f, {0.40f, 1.0f, 0.55f, 1.0f});
+        DrawArcadePanel(baseW - 164.0f, 27.0f, 158.0f, 18.0f,
+                        {0.04f, 0.08f, 0.14f, 0.78f}, {0.02f, 0.05f, 0.10f, 0.82f},
+                        {0.34f, 0.92f, 0.52f, 0.62f}, 1.5f);
+        DrawTextCenteredInBox(font, baseW - 164.0f, 27.0f, 158.0f, 18.0f, fpsBuf, 0.23f, {0.42f, 1.0f, 0.56f, 1.0f}, 8.0f, 2.0f);
     }
 
     if (m_screen == AppScreen::Paused) {
@@ -2687,7 +4263,6 @@ void GameApp::Draw() {
     }
 
     DrawMissionToast();
-    DrawActionToast();
     drawFade();
 }
 
