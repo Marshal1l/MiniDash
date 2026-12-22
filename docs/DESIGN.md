@@ -17,7 +17,7 @@ win_client/src/
 │   └── win_platform.{h,cpp}    # Win32 windowing, DPI awareness, batched OpenGL 2D + additive blending,
 │                               # lossless input latching, mouse wheel, dynamic XInput, 16:9 widescreen
 ├── engine/
-│   ├── LevelData.{h,cpp}       # Binary level*.txt loader (284-byte RawGameRectData + 176-byte footer)
+│   ├── LevelData.{h,cpp}       # Binary level*.txt loader/saver (284-byte RawGameRectData + 540-byte footer) & meta scanner
 │   ├── SpriteAtlas.{h,cpp}     # Multi-page .cfg/.png atlas loader, standalone loader, sequence resolver
 │   ├── TypeMap.h               # World-specific typeId -> (sprite, RectKind, animated) lookup tables
 │   ├── HgeFont.{h,cpp}         # Bitmap font (.fnt/.png) renderer
@@ -25,9 +25,10 @@ win_client/src/
 │   └── SaveSystem.{h,cpp}      # Atomic minidash_save.cfg persistence (stars, times, 32 secrets,
 │                               # 8 heroes, power-ups, 18 missions, audio/video preferences)
 └── game/
-    ├── GameApp.{h,cpp}         # AppScreen state machine (9 screens), SOCD input, auto-pause, HUD/menus
-    ├── GameRect.{h,cpp}        # Entity state, MechType mechanics, per-rect RGBA & additive draw
-    └── World.{h,cpp}           # 360 Hz substep physics, collisions, 8 characters, particles, weather, mini-game
+    ├── GameApp.{h,cpp}         # AppScreen state machine (10 screens), SOCD input, auto-pause, HUD/menus, Rush & meta cache
+    ├── GameRect.{h,cpp}        # Entity state, MechType mechanics, per-rect RGBA, sprite orientation & additive draw
+    ├── LevelEditor.{h,cpp}     # Built-in PC Level Editor (grid snap, palette, track/aim inspector, undo/redo, .mdlvl I/O)
+    └── World.{h,cpp}           # 360 Hz substep physics, collisions, 8 characters, particles, weather, mini-game, ghost & CP
 ```
 
 ---
@@ -37,7 +38,7 @@ win_client/src/
 ### 3.1 Level Format (`level*.txt`)
 - **Header**: `int32_t rectCount`.
 - **Body**: `rectCount` × `284`-byte packed `RawGameRectData` records (`static_assert(sizeof == 284)`), including `typeId`, `uid`, `layer`, `x1/y1/x2/y2`, `flipX/Y`, `isPassable`, `rotated90`, `scale`, `isFreeSize`, `aimAngle`, `angle`, `parentUid`, linear/orbit motion tracks (`moveDuration*`, `movePause*`, `moveVel*`, `orbitPhase/Speed/Radius/Amp`), **per-rect authored RGBA** (`0x0BC..0x0C8` -> `colorR/G/B/A`, `0..255`), `param1/2/3`, and `drawAtEndPoint`.
-- **Footer**: `176` bytes containing `bgId` (offset `36`), per-level background atmospheric RGB tint (`40..48`), `spawnX/spawnY` (`56`/`60`), and 3-star / 2-star / 1-star par time thresholds (`160..172`).
+- **Footer**: `540` bytes containing `bgId` (offset `36`), per-level background atmospheric RGB tint (`40..48`), `spawnX/spawnY` (`56`/`60`), and GOLD / 3-star / 2-star / 1-star par time thresholds (`160..172`, `t0..t3`). `LevelLoader::ReadLevelMeta()` scans mushrooms (`tid=57`), ExitDoor (`tid=58`), and par times across all packs (`528` max earnable stars across `176` exit-bearing levels).
 
 ### 3.2 Sprite Atlases, Anti-Seam Filtering & Type Mapping (`TypeMap.h`)
 - World selection maps each `levelIndex` to a `WorldId` (`WORLD_LEVEL0`, `WORLD_TUTORIAL`, `WORLD_1`, `WORLD_2`, `WORLD_3`, `WORLD_BONUS`).
@@ -97,11 +98,25 @@ win_client/src/
 
 - **Entry**: Main Menu (`H` or button) or `EXTRA` pack (`level20`).
 - **Level Overrides (`World::ApplyMiniGameOverrides`)**: Re-applied on `LoadLevel(20)` and `RestartLevel()`, mapping `tid=472..478` to `2x_hidgame_*` sprites, hazards on `476`/`477`, disabling `tid=58`, and synthesizing the `y = 5040..5080` solid floor with `2x_hidgame_line`.
-- **Physics & Reward**: `vx = 290 px/s`, `g = 3500`, `13×15` hitbox, single-jump only (`jumpsRemaining = 0`), full `0.20s` jump hold preserved on tap/click, shattering into 20 tumbling cubes on death. Reaching `m_miniGameMaxX + 200` fades to `VICTORY!`, completes mission #18, and unlocks **Possible Guy** (Character 7).
+- **Physics & Reward**: `vx = 290 px/s`, `g = 3500`, `13×15` hitbox, double-jump enabled (`jumpsRemaining = 1`, clearing 80px walls without ceiling-glue), full `0.20s` jump hold preserved on tap/click, shattering into 20 tumbling cubes on death. Reaching `m_miniGameMaxX + 200` fades to `VICTORY!`, completes mission #18, and unlocks **Possible Guy** (Character 7).
 
 ---
 
-## 7. Build & Automated Tests
+## 7. PC Definitive Edition Enhancements (Beyond Original)
+
+1. **Speedrun PB Ghost Replay** (`World::RecordGhostSample` / `DrawGhost`): Records 30 Hz binary trajectories (`userdata/ghosts/lvl_<id>.gho`, atomic `MDGH` v1 files), renders a smooth interpolated holographic cyan PB ghost with `"PB"` badge, shows `"G"` markers on Level Select (cached for zero per-frame filesystem I/O), live PB pace on HUD, `+/-X.XXs` delta splits on Level Complete, and Pause Menu toggle (`PB GHOST REPLAY`).
+2. **WORLD RUSH Continuous Speedrun Gauntlet**: Triggered via **`RUSH [G]`** on any of the 10 campaign/bonus worlds (auto-disabled on `EXTRA` sandbox levels), chains every level back-to-back with live cumulative `RUSH X/N` + `MM:SS.cc` + death HUD, dedicated `WORLD RUSH COMPLETE!` screen, and per-pack Rush PB persistence in `SaveSystem`.
+3. **Practice Mode Checkpoints**: `[K]` drops a glowing cyan `CP` beacon saving `(x, y, isMini, gravityDir)` and `[L]` clears it; dying respawns cleanly at the checkpoint while locking PB/star/ghost overwrites (`PRACTICE CLEAR!`) for fair speedrunning.
+4. **Dynamic Game Feel & Juice**: Procedural visual-only squash & stretch (zero physics impact), kinetic additive afterimage trails on high-energy abilities/dashes/double-jumps/balloons/cannon-flight, subtle tactile micro-hitstop (interactive only), session death markers ("Meat Boy Memory"), real-time fractional BGM time-dilation (`0.78×` pitch during Slow-Mo `[F]`), and Pause Menu `VISUAL FX & JUICE: HIGH/CLASSIC` toggle.
+5. **Instant Quick-Switch Hero (`[Q]`) & Secret Item Radar**: Cycles unlocked heroes seamlessly mid-level (disabled during World Rush for pure speedrun integrity, along with Slow-Mo `[F]`) with floating action toast banners, and marks all 32 Secret Item levels directly on Level Select cards (`?` uncollected / gold `S` collected) plus `[SEC:?]`/`[SEC:OK]` in the inspector bar.
+6. **Built-in PC Level Editor (`[E]`), Self-Managed Library & `.mdlvl` Sharing**: Native 4-tab palette (TERRAIN/HAZARDS/GIZMOS/GOALS), 9 visual themes, grid snap (`20/40/10/OFF`), track/orbit/aim property inspector, 64-step Undo/Redo, official level remix (`RMX`), and one-click `[F5]` live playtest (isolated from campaign saves/ghosts). A self-managed `userdata/levels/` library (`LVLS` / `[L]` / `Tab`) provides zero-dialog auto-save (`SAVE` / `Ctrl+S`), 1-click Edit/Play, inline rename (`F2` via `WM_CHAR`), clone, external export (`Ctrl+Shift+S` or modal `EXPORT`), and 2-click delete; `IMPORT` (`Ctrl+O`) validates external `.mdlvl`/`.txt` files and automatically copies them into `userdata/levels/` with collision-safe naming.
+7. **Unified EXE-Anchored `userdata/` Layout & Clean Build**: All runtime player data lives beside `MiniDash.exe` (`userdata/saves/minidash_save.cfg`, `userdata/ghosts/lvl_<id>.gho`, `userdata/levels/*.mdlvl`) regardless of launch working directory, with automatic non-destructive migration from legacy `minidash_save.cfg`, `minidash_ghosts/`, and `custom_levels/`. MSVC `.obj` intermediates are isolated under `win_client/build/obj/`, and `win_client/package_portable.bat` builds the complete portable release directory.
+7. **4-Tier GOLD Rating, Mushroom Indicators & Orientation Parity**: Level Select displays bright/dim `2x_map_button_mushroom` badges per level and legacy `stars==3` saves auto-upgrade to `4` (Golden Gamepad) when `bestTime <= goldTime`. Native left-facing monsters, turrets, and homing rockets use exact `+180°` + vertical-flip orientation parity (matching NDK `CustomDrawPre`).
+8. **Platform & Runtime Polish**: Per-monitor `QueryDisplayHz()` (`MonitorFromWindow` + `GetMonitorInfoA`), XInput focus-return jump rising-edge suppression (`g_gpNeedResync`), asynchronous background OGG SFX preloading (`g_soundsMutex`), and full Practice Checkpoint `[K]` snapshot/restore for `SwitchButton`, `BreakBrick`, `ToggleBlock`, `tid=488`, and moving/orbiting tracks.
+
+---
+
+## 8. Build & Automated Tests
 
 ```bat
 cd win_client
@@ -113,4 +128,4 @@ build\MiniDash.exe --test-p0-p1
 
 - `--test-all-levels`: Verifies all 180 levels load cleanly with `spawnDeaths=0`.
 - `--test-play`: Simulates walking, jumping, ceiling-clinging/running, and flight tilt visual capture.
-- `--test-p0-p1`: Verifies 20 OGG decodes, full `SaveSystem` round-trip (incl. 8 heroes, 32 secrets, 18 missions, widescreen), projectiles, lasers, star par times, multi-portals, shrink/grow portals, HeroCannon/Chainsaw/Ice/Chasers/Rollers/Birds/Fireflies, 240 Hz jump latching, full physics parity across all 8 characters + MiniGame, footer RGB `bgTint`, per-rect authored RGBA, Z-order sorting, SOCD resolution, and 16:9 widescreen switching.
+- `--test-p0-p1`: Verifies 20 OGG decodes, full `SaveSystem` round-trip (incl. 8 heroes, 32 secrets, 18 missions, Rush PB, Ghost/FX toggles, widescreen), projectiles, lasers, star par times, multi-portals, shrink/grow portals, HeroCannon/Chainsaw/Ice/Chasers/Rollers/Birds/Fireflies, 240 Hz jump latching, full physics parity across all 8 characters + MiniGame, footer RGB `bgTint`, per-rect authored RGBA, Z-order sorting, SOCD resolution, 16:9 widescreen switching, and all Definitive Edition systems (PB Ghost round-trip, Practice Checkpoint anti-cheese, Quick-Switch Hero, World Rush lifecycle/EXTRA guard, 32/32 Secret Radar bijection, and Kinetic Afterimages).

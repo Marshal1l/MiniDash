@@ -108,6 +108,7 @@ struct GameRect {
     float orbitPhase = 0.0f;
     float orbitSpeed = 0.0f;
     float orbitRadius = 0.0f;
+    float orbitTime = 0.0f;
     bool orbitPendulumMode = false;
     float orbitAmp = 0.0f;
 
@@ -208,6 +209,7 @@ struct GameRect {
     bool isMini = false;          // World 3 red/green portal mini state (NDK [0xd3])
     int inBubbleRectIdx = -1;     // Captured inside tid=205 bubble
     int inCannonRectIdx = -1;     // Captured inside tid=739 HeroCannon (goodturret)
+    int cannonFlightRectIdx = -1; // Ballistic zero-G flight after HeroCannon launch (0.90s, NDK hero[0x74])
     int inUfoRectIdx = -1;        // Riding inside tid=179 flying saucer (ufo_70x60)
     int iceSubsteps = 0;          // NDK [0xd8] (+9 >= 0, set to 1 -> 10 substeps = 28ms)
 

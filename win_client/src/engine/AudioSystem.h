@@ -28,6 +28,7 @@ public:
     void SetSfxEnabled(bool enabled);
     void SetSfxVolume(float vol);
     void SetMusicVolume(float vol);
+    void SetMusicPitchScale(float scale);
     float GetSfxVolume() const { return m_sfxVolume; }
     float GetMusicVolume() const { return m_musicVolume; }
     bool IsMusicEnabled() const { return m_musicEnabled; }
@@ -40,6 +41,7 @@ public:
 private:
     bool DecodeOggVorbis(const std::string& path, SoundBuffer& out);
     bool DecodeWav(const std::string& path, SoundBuffer& out);
+    void PreloadCommonSfx();
     void StartLoopingMusicBuffer(const std::shared_ptr<SoundBuffer>& buf);
 
     std::string m_assetsRoot;

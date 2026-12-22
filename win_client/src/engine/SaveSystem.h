@@ -6,7 +6,7 @@
 
 struct LevelRecord {
     bool completed = false;
-    int stars = 0;        // 1..3
+    int stars = 0;        // 1..3 = green stars, 4 = GOLD (Golden Gamepad)
     float bestTime = 0.0f;
     int bestMushrooms = 0;
 };
@@ -17,11 +17,14 @@ public:
     bool Save() const;
 
     void RecordCompletion(int levelId, int stars, float clearTime, int mushrooms);
+    bool UpgradeRecordToGold(int levelId);
     const LevelRecord* GetRecord(int levelId) const;
     int GetTotalStars() const;
     int GetCompletedCount() const;
     int GetThreeStarCount() const;
+    int GetGoldCount() const;
     int GetStarsForLevels(const std::vector<int>& lvls) const;
+    int GetGoldForLevels(const std::vector<int>& lvls) const;
 
     // 32 Secret Items (tid=99, index 0..31)
     bool HasSecret(int secretIdx) const;
@@ -41,6 +44,10 @@ public:
     int GetCompletedMissionsCount() const;
     uint32_t GetMissionsMask() const { return m_missionsMask; }
 
+    // Definitive Edition: World Rush Speedrun Best Times (key e.g. "world1_c", "world3_h", "bonus6_c")
+    bool RecordRushCompletion(const std::string& rushKey, float totalTime);
+    float GetRushBestTime(const std::string& rushKey) const;
+
     bool sfxEnabled = true;
     bool musicEnabled = true;
     float sfxVolume = 0.85f;
@@ -48,6 +55,8 @@ public:
     bool fullscreen = false;
     bool widescreen = false;
     bool showFps = false;
+    bool ghostEnabled = true;
+    bool fxJuiceEnabled = true;
 
     int selectedCharacter = 0;
     uint32_t unlockedCharsMask = 0x01u; // Char 0 unlocked by default
@@ -70,6 +79,7 @@ public:
 private:
     std::string m_path = "minidash_save.cfg";
     std::unordered_map<int, LevelRecord> m_records;
+    std::unordered_map<std::string, float> m_rushBestTimes;
     uint32_t m_secretsMask = 0;
     uint32_t m_missionsMask = 0;
 };

@@ -56,6 +56,12 @@ namespace {
     Color4 MulColor(const Color4& a, const Color4& b) {
         return { a.r * b.r, a.g * b.g, a.b * b.b, a.a * b.a };
     }
+
+    int PosMod(int v, int m) {
+        if (m <= 0) return 0;
+        int r = v % m;
+        return (r < 0) ? (r + m) : r;
+    }
 }
 
 void GameRect::InitFromRaw(const RawGameRectData& raw, int worldId, SpriteAtlasManager& atlases) {
@@ -269,9 +275,10 @@ void GameRect::ResetMechanicState() {
     pauseTimerX = 0.0f;
     moveTimerY = 0.0f;
     pauseTimerY = 0.0f;
+    orbitTime = 0.0f;
     triggered = !triggerOnApproach;
 
-    mechPhase = (float)((uid % 7) * 0.45f);
+    mechPhase = (float)(PosMod(uid, 7) * 0.45f);
     mechTimer = mechPhase;
     mechOn = true;
     respawnTimer = 0.0f;
@@ -288,7 +295,7 @@ void GameRect::ResetMechanicState() {
     chasingAwake = false;
     chasingBiting = false;
     cannonCooldown = 0.0f;
-    cannonHoldTimer = 0.0f;
+    cannonHoldTimer = -2.0f;
     laserCharge = 0.0f;
     heroOnThis = false;
     brickBreaking = false;
@@ -300,7 +307,13 @@ void GameRect::ResetMechanicState() {
     vx = 0.0f;
     vy = 0.0f;
 
-    if (std::fabs(aimAngle) > 0.01f) {
+    if (mech == MechType::Gun || mech == MechType::RocketLauncher ||
+        mech == MechType::Laser || mech == MechType::HeroCannon ||
+        mech == MechType::ChasingEnemy) {
+        // Authored aimAngle == 0.0 is valid (+X for guns/rockets/lasers/chasers, -Y for HeroCannon);
+        // do NOT let editor rotated90/flipX overwrite authored aimAngle.
+        curAimAngle = aimAngle;
+    } else if (std::fabs(aimAngle) > 0.01f) {
         curAimAngle = aimAngle;
     } else if (rotated90) {
         curAimAngle = flipY ? 1.5707963f : -1.5707963f;
@@ -660,14 +673,14 @@ void GameRect::Draw(SpriteAtlasManager& atlases, float camX, float camY, float g
     if (mech == MechType::Bird) {
         char buf[32];
         if (birdState == 1) {
-            int fi = ((int)birdAnimFrame % 7) + 1;
+            int fi = PosMod((int)birdAnimFrame, 7) + 1;
             std::snprintf(buf, sizeof(buf), "bird_1_fly_%02d", fi);
-        } else if ((((int)(globalTime * 0.45f) + uid) % 6) == 0) {
+        } else if (PosMod((int)(globalTime * 0.45f) + uid, 6) == 0) {
             // Exact LoadCommonWorldData: perched bird occasionally chirps (bird_1_chiv_01..04)
-            int fi = ((int)(globalTime * 10.0f) % 4) + 1;
+            int fi = PosMod((int)(globalTime * 10.0f), 4) + 1;
             std::snprintf(buf, sizeof(buf), "bird_1_chiv_%02d", fi);
         } else {
-            int fi = ((int)(uid * 4.5 + (double)globalTime * 7.0) % 6) + 1;
+            int fi = PosMod((int)(uid * 4.5 + (double)globalTime * 7.0), 6) + 1;
             std::snprintf(buf, sizeof(buf), "bird_1_stay_%02d", fi);
         }
         overrideName = buf;
@@ -679,13 +692,13 @@ void GameRect::Draw(SpriteAtlasManager& atlases, float camX, float camY, float g
         // Exact tid=195 3-state animation (0x59076 / 0x5b816 / 0x5b84e): sleep -> fly -> eat!
         char buf[64];
         if (!chasingAwake) {
-            int fi = ((int)(globalTime * 8.0f) % 3) + 1;
+            int fi = PosMod((int)(globalTime * 8.0f), 3) + 1;
             std::snprintf(buf, sizeof(buf), "2x_w2_monstr_40x50_sleep_0%d", fi);
         } else if (chasingBiting) {
-            int fi = ((int)(globalTime * 22.0f) % 8) + 1;
+            int fi = PosMod((int)(globalTime * 22.0f), 8) + 1;
             std::snprintf(buf, sizeof(buf), "2x_w2_monstr_50x40_eat_0%d", fi);
         } else {
-            int fi = ((int)(globalTime * 14.0f) % 4) + 1;
+            int fi = PosMod((int)(globalTime * 14.0f), 4) + 1;
             std::snprintf(buf, sizeof(buf), "2x_w2_monstr_50x40_fly_0%d", fi);
         }
         overrideName = buf;
@@ -694,7 +707,7 @@ void GameRect::Draw(SpriteAtlasManager& atlases, float camX, float camY, float g
         if (ufoState == 0) {
             overrideName = "2x_w2_ufo_70x60_open";
         } else {
-            int fi = ((int)ufoAnimFrame % 4) + 1;
+            int fi = PosMod((int)ufoAnimFrame, 4) + 1;
             char buf[48];
             std::snprintf(buf, sizeof(buf), "2x_w2_ufo_70x60_0%d", fi);
             overrideName = buf;
@@ -714,15 +727,14 @@ void GameRect::Draw(SpriteAtlasManager& atlases, float camX, float camY, float g
         overrideName = kKapkanFrames[fi];
         drawName = &overrideName;
     } else if (mech == MechType::LavaPillar) {
-        int fi = ((int)(globalTime * 10.0f) % 3) + 1;
+        int fi = PosMod((int)(globalTime * 10.0f), 3) + 1;
         char buf[64];
         std::snprintf(buf, sizeof(buf), mechOn ? "2x_bonus3_lavastolb_act_10x20_0%d" : "2x_bonus3_lavastolb_pas_10x20_0%d", fi);
         overrideName = buf;
         drawName = &overrideName;
     } else if (mech == MechType::Conveyor && animFrames.size() > 1) {
         int n = (int)animFrames.size();
-        int idx = (int)((double)globalTime * (double)animSpeed) % n;
-        if (idx < 0) idx += n;
+        int idx = PosMod((int)((double)globalTime * (double)animSpeed), n);
         if (!flipX && param1 < -0.1f) idx = (n - 1) - idx;
         drawName = &animFrames[(size_t)idx];
     } else if (kind == RectKind::ExitDoor && !animFrames.empty()) {
@@ -731,8 +743,7 @@ void GameRect::Draw(SpriteAtlasManager& atlases, float camX, float camY, float g
         int fi = doorTriggered ? std::max(0, std::min((int)animFrames.size() - 1, (int)doorAnimFrame)) : 0;
         drawName = &animFrames[(size_t)fi];
     } else if (animFrames.size() > 1) {
-        int idx = (int)(uid * 4.5 + (double)globalTime * (double)animSpeed) % (int)animFrames.size();
-        if (idx < 0) idx += (int)animFrames.size();
+        int idx = PosMod((int)(uid * 4.5 + (double)globalTime * (double)animSpeed), (int)animFrames.size());
         drawName = &animFrames[(size_t)idx];
     }
 
@@ -744,7 +755,7 @@ void GameRect::Draw(SpriteAtlasManager& atlases, float camX, float camY, float g
             deepSprite = "2x_water_40x40_deep";
             deepTint = {1.0f, 1.0f, 1.0f, 0.78f};
         } else {
-            int fi = ((int)(uid * 4.5 + (double)globalTime * 6.0) % 4) + 1;
+            int fi = PosMod((int)(uid * 4.5 + (double)globalTime * 6.0), 4) + 1;
             char buf[48];
             std::snprintf(buf, sizeof(buf), "2x_sand_40x40_deep_0%d", fi);
             deepSprite = buf;
@@ -838,8 +849,22 @@ void GameRect::Draw(SpriteAtlasManager& atlases, float camX, float camY, float g
         } else {
             float angDeg = (rotated90 ? -90.0f : 0.0f) + extraSpin;
             if (typeId == 181) angDeg += 90.0f; // 2x_w2_sekira_10x100_1 is packed 198x21 horizontal for 10x100 vertical rect!
-            if (mech == MechType::Gun || mech == MechType::RocketLauncher ||
-                mech == MechType::HeroCannon || mech == MechType::Laser) {
+            float s = 0.5f * scale * 1.005f;
+            float scX = flipX ? -s : s;
+            float scY = flipY ? -s : s;
+            if (mech == MechType::Gun || mech == MechType::RocketLauncher || mech == MechType::Laser) {
+                float ang = curAimAngle;
+                if (alpha < 0.999f) {
+                    float d = curAimAngle - renderPrevAimAngle;
+                    while (d > 3.14159265f) d -= 6.2831853f;
+                    while (d < -3.14159265f) d += 6.2831853f;
+                    if (std::fabs(d) < 1.5f) ang = renderPrevAimAngle + d * alpha;
+                }
+                // All turret/rocket/laser sprites natively point LEFT (-X) with upright top at -Y (NDK CustomDrawPre: ang + PI).
+                angDeg = ang * kRadToDeg + 180.0f;
+                scX = s;
+                scY = (std::cos(ang) > 0.0f) ? -s : s;
+            } else if (mech == MechType::HeroCannon) {
                 float ang = curAimAngle;
                 if (alpha < 0.999f) {
                     float d = curAimAngle - renderPrevAimAngle;
@@ -848,10 +873,32 @@ void GameRect::Draw(SpriteAtlasManager& atlases, float camX, float camY, float g
                     if (std::fabs(d) < 1.5f) ang = renderPrevAimAngle + d * alpha;
                 }
                 angDeg = ang * kRadToDeg;
+                scX = s;
+                scY = s;
+            } else if (mech == MechType::ChasingEnemy) {
+                float ang = curAimAngle;
+                if (alpha < 0.999f) {
+                    float d = curAimAngle - renderPrevAimAngle;
+                    while (d > 3.14159265f) d -= 6.2831853f;
+                    while (d < -3.14159265f) d += 6.2831853f;
+                    if (std::fabs(d) < 1.5f) ang = renderPrevAimAngle + d * alpha;
+                }
+                if (typeId == 195) {
+                    if (chasingAwake) {
+                        angDeg = ang * kRadToDeg + 180.0f;
+                        scX = s;
+                        scY = (std::cos(ang) > 0.0f) ? -s : s;
+                    } else {
+                        angDeg = 0.0f;
+                        scX = (std::cos(curAimAngle) > 0.0f) ? -s : s;
+                        scY = s;
+                    }
+                } else {
+                    angDeg = 0.0f;
+                    scX = (std::cos(curAimAngle) > 0.0f) ? -s : s;
+                    scY = s;
+                }
             }
-            float s = 0.5f * scale * 1.005f;
-            float scX = flipX ? -s : s;
-            float scY = flipY ? -s : s;
             Color4 tint = rectColor;
             float drawY = centerY - camY;
             if (mech == MechType::SwitchButton && buttonPressed) {
@@ -871,7 +918,7 @@ void GameRect::Draw(SpriteAtlasManager& atlases, float camX, float camY, float g
                 atlases.DrawSpriteCentered(*drawName, centerX - camX, drawY, scX, scY, angDeg, tint);
                 // Exact CustomDraw tid=177 (0x53178..0x531f2): draw balloon glossy highlight overlay!
                 if (mech == MechType::Balloon && typeId == 177) {
-                    int bi = ((int)(uid * 4.5 + (double)globalTime * 8.0) % 4) + 1;
+                    int bi = PosMod((int)(uid * 4.5 + (double)globalTime * 8.0), 4) + 1;
                     char blik[48];
                     std::snprintf(blik, sizeof(blik), "2x_w2_baloon_30x50_stay_blik_%02d", bi);
                     atlases.DrawSpriteCentered(blik, centerX - camX, drawY, scX, scY, angDeg, {1.0f, 1.0f, 1.0f, 0.85f * rectColor.a});

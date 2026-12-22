@@ -26,6 +26,9 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
     }
 
     bool headlessTest = selfTest || testAll || testPlay || testP0P1 || (shotLevel >= 0) || (screenName[0] != 0);
+    if (!headlessTest) {
+        std::srand((unsigned int)GetTickCount());
+    }
 
     if (!WinPlatform::Init("Mini Dash - Windows Native Client", wideMode ? 1136 : 960, 640)) {
         return 1;
@@ -414,8 +417,9 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
         for (int i = 0; i < 30; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
         float slowElapsed = w.GetLevelTime() - tBeforeSlow; // ~0.25s instead of 0.50s
 
-        // 12h. MiniGame (level 20) exact g=3500, 13x15 hitbox, ~72.9px single jump, no double jump
+        // 12h. MiniGame (level 20) exact g=3500, 13x15 hitbox, ~72.9px single jump, double jump clears 80px walls, layer sorted, restart victory!
         app.StartLevel(20);
+        bool sort20 = w.AreRectsSortedByLayer();
         for (int i = 0; i < 15; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
         float mgW = w.GetHeroWidth(), mgH = w.GetHeroHeight();
         float mgY0 = w.GetHeroY(), mgYMin = mgY0;
@@ -425,6 +429,21 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
         }
         float mgJumpH = mgY0 - mgYMin;
         int mgAirJumps = w.GetHeroJumpsRemaining();
+        // Verify MiniGame double jump clears 80px tall walls at x=6320+
+        w.RestartLevel();
+        for (int i = 0; i < 15; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+        float mgDblY0 = w.GetHeroY(), mgDblYMin = mgDblY0;
+        for (int i = 0; i < 40; ++i) {
+            bool jp = (i == 0 || i == 11);
+            w.Update(1.0f / 60.0f, false, false, jp, jp);
+            if (w.GetHeroY() < mgDblYMin) mgDblYMin = w.GetHeroY();
+        }
+        float mgDblJumpH = mgDblY0 - mgDblYMin;
+        // Verify victory trigger STILL works after RestartLevel() (floorRect must not corrupt m_miniGameMaxX)
+        w.RestartLevel();
+        w.DebugTeleportHero(16250.0f, 5020.0f);
+        for (int i = 0; i < 5; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+        bool mgRestartVictoryOk = w.IsMiniGameVictory();
         // 12i. Second & Third-pass audit checks: CrusherRoller, Bird, FireflySwarm, and per-level footer RGB bgTint!
         app.GetSave().selectedCharacter = 0;
         app.StartLevel(30);
@@ -454,7 +473,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
                      (pgJumpH >= 66.0f && pgJumpH <= 78.0f) &&
                      shieldAct && slowAct && (slowElapsed > 0.20f && slowElapsed < 0.30f) &&
                      (mgW > 12.9f && mgW < 13.1f && mgH > 14.9f && mgH < 15.1f) &&
-                     (mgJumpH >= 68.0f && mgJumpH <= 78.0f) && (mgAirJumps == 0) &&
+                     (mgJumpH >= 68.0f && mgJumpH <= 78.0f) && (mgAirJumps == 1) &&
+                     (mgDblJumpH >= 110.0f) && sort20 && mgRestartVictoryOk &&
                      (rollers30 == 7 && birds1 >= 1 && fireflies14 >= 1) && bgTintOk;
         if (!extOk) allOk = false;
 
@@ -505,8 +525,423 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
                         socd1 && socd2 && socd3 && socd4 && wideOnOk && wideOffOk;
         if (!phase3Ok) allOk = false;
 
+        // 14. Fourth-pass deep bugfix regression tests:
+        // - High vertical climb (lvl 13 & lvl 25) must NOT trigger sky death near ExitDoor (>2000px above spawn)
+        // - World 3 H-1 (lvl 121) HeroCannon #90 0.90s ballistic launch must carry hero into ExitDoor (780px left)
+        // - Shield/SlowMo cannot be wasted during ExitDoor complete animation
+        // - HgeFont::GetStringWidth handles multiline '\n' cleanly
+        // - SaveSystem::Load() resets stale fields and sanitizes locked character/magnet state
+        app.GetSave().selectedCharacter = 0;
+        app.StartLevel(13);
+        w.DebugTeleportHero(5020.0f, 3240.0f);
+        for (int i = 0; i < 6; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+        bool highClimb13Ok = !w.IsHeroDead();
+
+        app.StartLevel(25);
+        w.DebugTeleportHero(5020.0f, 3160.0f);
+        for (int i = 0; i < 6; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+        bool highClimb25Ok = !w.IsHeroDead();
+
+        app.StartLevel(121);
+        w.DebugTeleportHero(5399.0f, 3661.0f); // Cannon #90 center
+        bool cannon90Flew = false;
+        float cannon90MinX = 5399.0f;
+        for (int i = 0; i < 160; ++i) {
+            bool afterFlight = (i >= 116 && i < 119);
+            w.Update(1.0f / 60.0f, true, false, (i == 116), afterFlight);
+            if (w.IsHeroInCannonFlight()) cannon90Flew = true;
+            if (w.GetHeroX() < cannon90MinX) cannon90MinX = w.GetHeroX();
+            if (w.IsLevelComplete()) break;
+        }
+        bool cannon121Ok = cannon90Flew && w.IsLevelComplete() && (cannon90MinX < 4650.0f);
+        bool cannon121Complete = w.IsLevelComplete();
+        bool powerupLockedOnComplete = !w.ActivateShield() && !w.ActivateTimeSlow();
+
+        // Slicker (char 3) wall-cling parity: vy == 0 while clinging to wall on lvl 42
+        app.GetSave().selectedCharacter = 3;
+        app.StartLevel(42);
+        for (int i = 0; i < 20; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+        bool slickerClingZeroVy = false;
+        for (int i = 0; i < 45; ++i) {
+            w.Update(1.0f / 60.0f, true, false, (i == 0), (i < 10));
+            if (i >= 18 && w.IsHeroOnWall() && std::fabs(w.GetHeroVy()) < 2.0f) {
+                slickerClingZeroVy = true;
+                break;
+            }
+        }
+        app.GetSave().selectedCharacter = origSaveChar;
+
+        float wLine1 = w.GetFont().GetStringWidth("AAAA", 1.0f);
+        float wMulti = w.GetFont().GetStringWidth("A\nAAAA", 1.0f);
+        bool fontMultiOk = (std::fabs(wMulti - wLine1) < 0.5f);
+
+        SaveSystem svTest;
+        svTest.UnlockMission(3);
+        svTest.selectedCharacter = 5;
+        svTest.magnetUnlocked = false;
+        svTest.magnetEnabled = true;
+        {
+            std::FILE* tf = std::fopen("test_save_sanitize.cfg", "wb");
+            if (tf) {
+                std::fprintf(tf, "minidash_save_v1\nselected_char=5\nunlocked_chars=1\nmagnet_unlocked=0\nmagnet_enabled=1\n");
+                std::fclose(tf);
+            }
+        }
+        bool svLoaded = svTest.Load("test_save_sanitize.cfg");
+        std::remove("test_save_sanitize.cfg");
+        bool saveSanitizeOk = svLoaded && (svTest.selectedCharacter == 0) && !svTest.magnetEnabled && !svTest.HasMission(3);
+
+        bool audit4Ok = highClimb13Ok && highClimb25Ok && cannon121Ok && powerupLockedOnComplete &&
+                        slickerClingZeroVy && fontMultiOk && saveSanitizeOk;
+        if (!audit4Ok) allOk = false;
+
+        // 15. Round 1-3 Definitive Edition regression tests:
+        // - PB Ghost 30Hz recording, binary round-trip & wrong-level rejection
+        // - Practice Mode Checkpoints (respawn at CP, block PB ghost save, clean clear back to spawn)
+        // - Quick-Switch Hero [Q], World Rush launch/auto-abort & EXTRA pack guard
+        // - Secret Radar 32/32 bijection, SaveSystem Rush PB + Ghost/FX settings, Kinetic Afterimages
+        app.GetSave().selectedCharacter = 0;
+        app.StartLevel(1);
+        float lvl1SpawnX = w.GetHeroX();
+        for (int i = 0; i < 45; ++i) w.Update(1.0f / 60.0f, false, true, false, false);
+        size_t ghostFrames1 = w.GetCurrentGhostFrames();
+        bool ghostSaved = w.SaveCurrentRunAsGhost(4.25f, "test_ghost_tmp.gho");
+        bool ghostWrongLvlBlocked = !w.LoadPbGhost(2, "test_ghost_tmp.gho");
+        bool ghostLoaded = w.LoadPbGhost(1, "test_ghost_tmp.gho");
+        bool ghostRoundTripOk = (ghostFrames1 >= 20) && ghostSaved && ghostWrongLvlBlocked &&
+                                ghostLoaded && w.HasPbGhost() && (std::fabs(w.GetPbGhostTime() - 4.25f) < 0.01f);
+        std::remove("test_ghost_tmp.gho");
+
+        float cpHeroX = w.GetHeroX();
+        bool cpPlaced = w.PlaceCheckpoint() && w.HasCheckpoint() && w.UsedPracticeCheckpoint();
+        bool cpBlocksGhost = !w.SaveCurrentRunAsGhost(4.0f, "test_ghost_cp_blocked.gho");
+        std::remove("test_ghost_cp_blocked.gho");
+        w.RestartLevel();
+        bool cpRespawnOk = (std::fabs(w.GetHeroX() - cpHeroX) < 4.0f) && w.UsedPracticeCheckpoint();
+        w.ClearCheckpoint();
+        w.RestartLevel();
+        bool cpClearOk = !w.HasCheckpoint() && !w.UsedPracticeCheckpoint() && (std::fabs(w.GetHeroX() - lvl1SpawnX) < 4.0f);
+        bool checkpointOk = cpPlaced && cpBlocksGhost && cpRespawnOk && cpClearOk;
+
+        uint32_t origMask = app.GetSave().unlockedCharsMask;
+        app.GetSave().selectedCharacter = 0;
+        app.GetSave().UnlockChar(1);
+        app.StartLevel(1);
+        bool quickSwitched = app.QuickSwitchHero() && (app.GetSave().selectedCharacter == 1);
+        app.GetSave().unlockedCharsMask = origMask;
+        app.GetSave().selectedCharacter = origSaveChar;
+
+        app.SelectWorld(1, false);
+        app.StartWorldRush();
+        bool rushStartedOk = app.IsRushActive() && (w.GetCurrentLevel() == 1);
+        app.SetScreen(AppScreen::LevelSelect);
+        bool rushAbortedOnMenu = !app.IsRushActive();
+        app.SelectWorld(4, false); // EXTRA dev pack has levels without exit doors -> must block Rush
+        app.StartWorldRush();
+        bool rushExtraBlocked = !app.IsRushActive();
+        bool rushOk = rushStartedOk && rushAbortedOnMenu && rushExtraBlocked;
+
+        SaveSystem svDe;
+        svDe.Load("test_de_save.cfg");
+        svDe.ghostEnabled = false;
+        svDe.fxJuiceEnabled = false;
+        svDe.RecordCompletion(1, 4, 7.20f, 1);  // GOLD (4)
+        svDe.RecordCompletion(2, 3, 11.50f, 1); // 3-star (3)
+        bool rushPbRecorded = svDe.RecordRushCompletion("world1_c", 42.5f);
+        svDe.Save();
+        SaveSystem svDe2;
+        bool svDeLoaded = svDe2.Load("test_de_save.cfg");
+        std::remove("test_de_save.cfg");
+        app.StartLevel(1);
+        bool goldTierOk = (std::fabs(w.GetStarTimeGold() - 8.70f) < 0.05f) &&
+                          (std::fabs(w.GetStarTime3() - 13.30f) < 0.05f) &&
+                          (svDe2.GetRecord(1) && svDe2.GetRecord(1)->stars == 4) &&
+                          (svDe2.GetRecord(2) && svDe2.GetRecord(2)->stars == 3) &&
+                          (svDe2.GetTotalStars() == 6) && (svDe2.GetGoldCount() == 1) && (svDe2.GetThreeStarCount() == 2);
+        bool deSaveOk = rushPbRecorded && svDeLoaded && !svDe2.ghostEnabled && !svDe2.fxJuiceEnabled &&
+                        (std::fabs(svDe2.GetRushBestTime("world1_c") - 42.5f) < 0.01f) && goldTierOk;
+
+        uint32_t radarMask = 0;
+        int radarCount = 0;
+        for (int lv = 0; lv <= 209; ++lv) {
+            int si = GameApp::GetSecretIndexForLevel(lv);
+            if (si >= 0 && si < 32) {
+                radarMask |= (1u << si);
+                radarCount++;
+            }
+        }
+        bool secretRadarOk = (radarCount == 32 && radarMask == 0xFFFFFFFFu);
+
+        app.GetSave().selectedCharacter = 1;
+        app.StartLevel(3);
+        w.SetJuiceEnabled(true);
+        for (int i = 0; i < 15; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+        for (int i = 0; i < 10; ++i) w.Update(1.0f / 60.0f, false, true, false, false, (i == 0));
+        size_t aiCountOn = w.GetAfterimageCount();
+        w.SetJuiceEnabled(false);
+        w.RestartLevel();
+        for (int i = 0; i < 15; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+        for (int i = 0; i < 10; ++i) w.Update(1.0f / 60.0f, false, true, false, false, (i == 0));
+        size_t aiCountOff = w.GetAfterimageCount();
+        w.SetJuiceEnabled(true);
+        app.GetSave().selectedCharacter = origSaveChar;
+        bool juiceOk = (aiCountOn > 0 && aiCountOff == 0);
+
+        bool audit5Ok = ghostRoundTripOk && checkpointOk && quickSwitched && rushOk &&
+                        deSaveOk && secretRadarOk && juiceOk;
+        if (!audit5Ok) allOk = false;
+
+        // 16. Round 4 regression tests:
+        // - LevelMeta cache (mushrooms, ExitDoor, goldTime, lvl 47 no mushrooms, lvl 0 no exit)
+        // - Legacy Gold auto-upgrade (stars==3 with bestTime<=goldTime -> stars==4)
+        // - Level Editor binary round-trip + custom playtest load
+        // - Practice Checkpoint mechanic snapshot (SwitchButton + BreakBrick on level 209)
+        // - PB Ghost hidden inside HeroCannon (bit 32u) + final sample on level complete
+        // - World Rush blocks [Q] QuickSwitchHero + max earnable stars == 528
+        std::string assetsRoot = WinPlatform::FindAssetsRoot();
+        LevelLoader::LevelMeta meta1, meta0, meta47;
+        bool metaOk = LevelLoader::ReadLevelMeta(assetsRoot, 1, meta1) && meta1.hasExitDoor &&
+                      meta1.totalMushrooms >= 1 && std::fabs(meta1.goldTime - 8.70f) < 0.05f &&
+                      LevelLoader::ReadLevelMeta(assetsRoot, 0, meta0) && !meta0.hasExitDoor &&
+                      LevelLoader::ReadLevelMeta(assetsRoot, 47, meta47) && meta47.totalMushrooms == 0;
+
+        bool legacyGoldOk = false;
+        {
+            SaveSystem backupSave = app.GetSave();
+            app.GetSave().Load("nonexistent_legacy_gold_test.cfg");
+            app.GetSave().RecordCompletion(1, 3, 7.50f, 1);
+            app.RunLegacyGoldUpgradeCheck();
+            const LevelRecord* upgraded = app.GetSave().GetRecord(1);
+            legacyGoldOk = (upgraded && upgraded->stars == 4);
+            app.GetSave() = backupSave;
+            std::remove("nonexistent_legacy_gold_test.cfg");
+        }
+
+        bool editorOk = false;
+        {
+            app.GetEditor().Init(w.GetAtlases(), assetsRoot);
+            const LevelFileData& edOrig = app.GetEditor().GetLevelData();
+            bool edSaved = app.GetEditor().SaveToFile("test_editor_tmp.mdlvl");
+            LevelFileData edLoaded;
+            bool edLoadOk = LevelLoader::LoadLevelFromPath("test_editor_tmp.mdlvl", 1, edLoaded);
+            std::remove("test_editor_tmp.mdlvl");
+            bool edMatch = edSaved && edLoadOk &&
+                           (edLoaded.rects.size() == edOrig.rects.size()) &&
+                           (std::memcmp(edLoaded.footer, edOrig.footer, sizeof(edOrig.footer)) == 0);
+            bool customPlayOk = false;
+            if (edLoadOk && w.LoadLevelFromData(edLoaded, 1, true)) {
+                for (int i = 0; i < 30; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                customPlayOk = !w.IsHeroDead() && w.HasExitDoor() && w.IsCustomLevel();
+            }
+            editorOk = edMatch && customPlayOk;
+        }
+
+        bool cpMechOk = false;
+        {
+            LevelFileData cpData;
+            cpData.valid = true;
+            std::memset(cpData.footer, 0, sizeof(cpData.footer));
+            LevelEditor::WriteFooterInt(cpData.footer, 56, 5000);
+            LevelEditor::WriteFooterInt(cpData.footer, 60, 4970);
+            auto makeRect = [](int tid, int uid, float x1, float y1, float x2, float y2) {
+                RawGameRectData r{};
+                r.magic = 2096;
+                r.typeId = tid;
+                r.uid = uid;
+                r.x1 = x1; r.y1 = y1; r.x2 = x2; r.y2 = y2;
+                r.isPassable = 0;
+                r.scale = 1.0f;
+                r.colorR = r.colorG = r.colorB = r.colorA = 255;
+                return r;
+            };
+            cpData.rects.push_back(makeRect(484, 1, 4900.0f, 5020.0f, 5200.0f, 5060.0f)); // Solid floor
+            cpData.rects.push_back(makeRect(485, 2, 4980.0f, 5004.0f, 5022.0f, 5020.0f)); // Static SwitchButton
+            cpData.rects.push_back(makeRect(481, 3, 5060.0f, 5000.0f, 5098.0f, 5020.0f)); // Static BreakBrick
+            bool cpLoadOk = w.LoadLevelFromData(cpData, 209, true);
+            int bricksBefore = w.CountActiveBreakBricks();
+            for (int i = 0; i < 20; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            bool swOn = w.IsSwitchActivated();
+            w.DebugTeleportHero(5079.0f, 4985.0f);
+            for (int i = 0; i < 25; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            int bricksBroken = bricksBefore - w.CountActiveBreakBricks();
+            bool cpPlaced2 = w.PlaceCheckpoint();
+            w.RestartLevel();
+            bool cpKept = w.IsSwitchActivated() && (w.CountActiveBreakBricks() == 0);
+            w.ClearCheckpoint();
+            w.RestartLevel();
+            bool cpReset = !w.IsSwitchActivated() && (w.CountActiveBreakBricks() == bricksBefore);
+            cpMechOk = cpLoadOk && (bricksBefore == 1) && swOn && (bricksBroken == 1) && cpPlaced2 && cpKept && cpReset;
+        }
+
+        bool ghostCannonOk = false;
+        {
+            app.StartLevel(121);
+            w.DebugTeleportHero(5399.0f, 3661.0f); // Cannon #90 center
+            bool sawHiddenFlag = false;
+            for (int i = 0; i < 160; ++i) {
+                bool afterFlight = (i >= 116 && i < 119);
+                w.Update(1.0f / 60.0f, true, false, (i == 116), afterFlight);
+                if (i == 20 && (w.GetLastGhostFlags() & 32u) != 0) sawHiddenFlag = true;
+                if (w.IsLevelComplete()) break;
+            }
+            ghostCannonOk = sawHiddenFlag && w.IsLevelComplete() && (w.GetCurrentGhostFrames() >= 2);
+        }
+
+        bool rushRuleOk = false;
+        {
+            uint32_t savedMask = app.GetSave().unlockedCharsMask;
+            app.GetSave().selectedCharacter = 0;
+            app.GetSave().UnlockChar(1);
+            app.SelectWorld(1, false);
+            app.StartWorldRush();
+            bool blockedInRush = !app.QuickSwitchHero() && app.IsRushActive();
+            app.AbortWorldRush();
+            app.GetSave().unlockedCharsMask = savedMask;
+            app.GetSave().selectedCharacter = origSaveChar;
+            rushRuleOk = blockedInRush && (app.GetMaxEarnableStars() == 528);
+        }
+
+        bool edLibOk = false;
+        {
+            auto clearManagedDir = [](const char* dir) {
+                std::string pat = std::string(dir) + "\\*";
+                WIN32_FIND_DATAA fd{};
+                HANDLE h = FindFirstFileA(pat.c_str(), &fd);
+                if (h != INVALID_HANDLE_VALUE) {
+                    do {
+                        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+                            DeleteFileA((std::string(dir) + "/" + fd.cFileName).c_str());
+                        }
+                    } while (FindNextFileA(h, &fd));
+                    FindClose(h);
+                }
+                RemoveDirectoryA(dir);
+            };
+            const char* tmpLib = "test_custom_lib_tmp";
+            const char* extSrc = "test_ext_import_src.mdlvl";
+            clearManagedDir(tmpLib);
+            std::remove(extSrc);
+
+            LevelEditor& ed = app.GetEditor();
+            ed.Init(w.GetAtlases(), assetsRoot);
+            ed.SetManagedDir(tmpLib);
+            ed.InitStarterLevel(w.GetAtlases());
+
+            bool saved1 = ed.SaveCurrentToLibrary() && ed.GetLibrary().size() == 1 && !ed.IsDirty();
+            bool cloned = saved1 && ed.CloneLibraryEntry(0) && ed.GetLibrary().size() == 2;
+            std::string savedPath = ed.GetCurrentManagedFile();
+            int curIdx = -1;
+            for (int i = 0; i < (int)ed.GetLibrary().size(); ++i) {
+                if (ed.GetLibrary()[(size_t)i].fullPath == savedPath) curIdx = i;
+            }
+            bool renamed = cloned && curIdx >= 0 && ed.RenameLibraryEntry(curIdx, "My Custom Run") &&
+                           (ed.GetCurrentManagedFile().find("My_Custom_Run.mdlvl") != std::string::npos);
+
+            bool extSaved = ed.SaveToFile(extSrc);
+            std::string importedPath1, importedPath2, importedPath3;
+            bool imp1 = extSaved && ed.ImportExternalFile(extSrc, w.GetAtlases(), &importedPath1) &&
+                        ed.GetLibrary().size() == 3;
+            std::remove(extSrc);
+            LevelFileData verifyCopy;
+            bool copySurvives = imp1 && LevelLoader::LoadLevelFromPath(importedPath1, 1, verifyCopy) &&
+                                !verifyCopy.rects.empty();
+            bool reSavedExt = LevelLoader::SaveLevelToPath(extSrc, verifyCopy);
+            bool impDedup = reSavedExt && ed.ImportExternalFile(extSrc, w.GetAtlases(), &importedPath2) &&
+                            ed.GetLibrary().size() == 4 && (importedPath2 != importedPath1);
+            std::remove(extSrc);
+            bool impSelf = impDedup && ed.ImportExternalFile(importedPath1, w.GetAtlases(), &importedPath3) &&
+                           ed.GetLibrary().size() == 4;
+            bool deleted = impSelf && ed.DeleteLibraryEntry(0) && ed.GetLibrary().size() == 3;
+
+            edLibOk = saved1 && cloned && renamed && imp1 && copySurvives && impDedup && impSelf && deleted;
+            ed.SetManagedDir("");
+            clearManagedDir(tmpLib);
+            std::remove(extSrc);
+        }
+
+        bool pathsOk = false;
+        {
+            auto endsWith = [](const std::string& s, const std::string& suffix) {
+                return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
+            };
+            auto removeTree = [](const std::string& root) {
+                std::string pat = root + "\\*";
+                WIN32_FIND_DATAA fd{};
+                HANDLE h = FindFirstFileA(pat.c_str(), &fd);
+                if (h != INVALID_HANDLE_VALUE) {
+                    do {
+                        std::string name = fd.cFileName;
+                        if (name == "." || name == "..") continue;
+                        std::string full = root + "\\" + name;
+                        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                            std::string sp = full + "\\*";
+                            WIN32_FIND_DATAA sfd{};
+                            HANDLE sh = FindFirstFileA(sp.c_str(), &sfd);
+                            if (sh != INVALID_HANDLE_VALUE) {
+                                do {
+                                    if (!(sfd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+                                        DeleteFileA((full + "\\" + sfd.cFileName).c_str());
+                                    }
+                                } while (FindNextFileA(sh, &sfd));
+                                FindClose(sh);
+                            }
+                            RemoveDirectoryA(full.c_str());
+                        } else {
+                            DeleteFileA(full.c_str());
+                        }
+                    } while (FindNextFileA(h, &fd));
+                    FindClose(h);
+                }
+                RemoveDirectoryA(root.c_str());
+            };
+
+            bool suffixOk = !WinPlatform::GetExeDir().empty() &&
+                            endsWith(WinPlatform::GetDefaultSavePath(), "/userdata/saves/minidash_save.cfg") &&
+                            endsWith(WinPlatform::GetGhostsDir(), "/userdata/ghosts") &&
+                            endsWith(WinPlatform::GetCustomLevelsDir(), "/userdata/levels");
+
+            const std::string legRoot = "test_legacy_root_tmp";
+            const std::string tgtUd = "test_target_ud_tmp";
+            removeTree(legRoot);
+            removeTree(tgtUd);
+            WinPlatform::EnsureDirectoryTree(legRoot + "/minidash_ghosts");
+            WinPlatform::EnsureDirectoryTree(legRoot + "/custom_levels");
+            auto writeTiny = [](const std::string& p, const char* content) {
+                if (FILE* f = std::fopen(p.c_str(), "wb")) {
+                    std::fwrite(content, 1, std::strlen(content), f);
+                    std::fclose(f);
+                }
+            };
+            auto readTiny = [](const std::string& p) -> std::string {
+                FILE* f = std::fopen(p.c_str(), "rb");
+                if (!f) return "";
+                char buf[128]{};
+                size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
+                std::fclose(f);
+                return std::string(buf, n);
+            };
+            writeTiny(legRoot + "/minidash_save.cfg", "legacy_v1");
+            writeTiny(legRoot + "/minidash_ghosts/lvl_1.gho", "gho1");
+            writeTiny(legRoot + "/custom_levels/demo.mdlvl", "lvl1");
+
+            bool mig1 = WinPlatform::MigrateLegacyUserDataFrom(legRoot, tgtUd);
+            bool copiedOk = (readTiny(tgtUd + "/saves/minidash_save.cfg") == "legacy_v1") &&
+                            (readTiny(tgtUd + "/ghosts/lvl_1.gho") == "gho1") &&
+                            (readTiny(tgtUd + "/levels/demo.mdlvl") == "lvl1");
+            writeTiny(tgtUd + "/saves/minidash_save.cfg", "newer_v2");
+            bool mig2 = WinPlatform::MigrateLegacyUserDataFrom(legRoot, tgtUd);
+            bool noOverwrite = !mig2 && (readTiny(tgtUd + "/saves/minidash_save.cfg") == "newer_v2");
+
+            removeTree(legRoot);
+            removeTree(tgtUd);
+            pathsOk = suffixOk && mig1 && copiedOk && noOverwrite;
+        }
+
+        bool audit6Ok = metaOk && legacyGoldOk && editorOk && edLibOk && pathsOk && cpMechOk && ghostCannonOk && rushRuleOk;
+        if (!audit6Ok) allOk = false;
+
         if (rf) {
-            std::fprintf(rf, "ogg=%d/%d saveOk=%d gunMaxProj=%zu laserMax=%zu starT3=%.2f starT2=%.2f p68=%d b3=(%d/%d/%d->%d,421=%d) sec1=(%d,%s,ok=%d) hz240JumpH=%.1f(ok=%d) monHz=%d sekira0=%d p105Pairs=%d mini112=(%d,%d) a2=(c=%d,s=%d,i=%d,ch=%d) a3=(sd53=%d,f53=%d,f101=%d,s68=%d,ok=%d) charPhys=(j1=%.1f,tap=%.1f,j2=%.1f,mini=%.0fx%.0f/%.1f,vx4=%.1f,bal=%.1f,wjIn=%.1f,wjOutVx=%.1f,ceilCoyJ=%d,ok=%d) ext=(demon=%.1f,jario=%.1f/%.1f,slick=%.1f,star=%.1f,stick=%.1f,zCeil=%d,pg=%.0fx%.0f/%.1f,sh=%d,slow=%.2f,mg=%.0fx%.0f/%.1f/j=%d,bgTint=%d,ok=%d) p3=(c191=%.2f/%.2f,c68=%.2f/%.2f,h201=%d,sort=%d,socd=%d,wide=%d,ok=%d) allOk=%d\n",
+            std::fprintf(rf, "ogg=%d/%d saveOk=%d gunMaxProj=%zu laserMax=%zu starT3=%.2f starT2=%.2f p68=%d b3=(%d/%d/%d->%d,421=%d) sec1=(%d,%s,ok=%d) hz240JumpH=%.1f(ok=%d) monHz=%d sekira0=%d p105Pairs=%d mini112=(%d,%d) a2=(c=%d,s=%d,i=%d,ch=%d) a3=(sd53=%d,f53=%d,f101=%d,s68=%d,ok=%d) charPhys=(j1=%.1f,tap=%.1f,j2=%.1f,mini=%.0fx%.0f/%.1f,vx4=%.1f,bal=%.1f,wjIn=%.1f,wjOutVx=%.1f,ceilCoyJ=%d,ok=%d) ext=(demon=%.1f,jario=%.1f/%.1f,slick=%.1f,star=%.1f,stick=%.1f,zCeil=%d,pg=%.0fx%.0f/%.1f,sh=%d,slow=%.2f,mg=%.0fx%.0f/%.1f/%.1f/j=%d/s=%d/rv=%d,bgTint=%d,ok=%d) p3=(c191=%.2f/%.2f,c68=%.2f/%.2f,h201=%d,sort=%d,socd=%d,wide=%d,ok=%d) a4=(hc=%d/%d,c121=%d/%.1f/fin=%d,puLk=%d,slkClg=%d,fMul=%d,svSan=%d,ok=%d) a5=(gh=%d,cp=%d,qs=%d,rush=%d,sv=%d,rad=%d,fx=%d/%zu/%zu,ok=%d) a6=(meta=%d,lGold=%d,ed=%d,edLib=%d,paths=%d,cpM=%d,ghC=%d,rshR=%d,maxS=%d,ok=%d) allOk=%d\n",
                          oggOk, oggTotal, saveOk ? 1 : 0, maxProj, maxLasers,
                          w.GetStarTime3(), w.GetStarTime2(), portals68,
                          t420, anim420, solid420Start, solid420Later, solid421,
@@ -519,12 +954,18 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
                          wjIntoMaxDx, wjAwayPeakVx, ceilCoyoteJumpsLeft, charPhysOk ? 1 : 0,
                          demonDashDx, jarioJumpH, jarioFallMaxVy, slickerBurstH, starJumpH, stickBlinkDx,
                          zombieOnCeil ? 1 : 0, pgW, pgH, pgJumpH, shieldAct ? 1 : 0, slowElapsed,
-                         mgW, mgH, mgJumpH, mgAirJumps, bgTintOk ? 1 : 0, extOk ? 1 : 0,
+                         mgW, mgH, mgJumpH, mgDblJumpH, mgAirJumps, sort20 ? 1 : 0, mgRestartVictoryOk ? 1 : 0, bgTintOk ? 1 : 0, extOk ? 1 : 0,
                          c191.g, c191.b, c68.r, c68.b, hidden201,
                          (sort191 && sort68 && sort151) ? 1 : 0,
                          (socd1 && socd2 && socd3 && socd4) ? 1 : 0,
                          (wideOnOk && wideOffOk) ? 1 : 0,
                          phase3Ok ? 1 : 0,
+                         highClimb13Ok ? 1 : 0, highClimb25Ok ? 1 : 0, cannon90Flew ? 1 : 0, cannon90MinX, cannon121Complete ? 1 : 0,
+                         powerupLockedOnComplete ? 1 : 0, slickerClingZeroVy ? 1 : 0, fontMultiOk ? 1 : 0, saveSanitizeOk ? 1 : 0, audit4Ok ? 1 : 0,
+                         ghostRoundTripOk ? 1 : 0, checkpointOk ? 1 : 0, quickSwitched ? 1 : 0, rushOk ? 1 : 0,
+                         deSaveOk ? 1 : 0, secretRadarOk ? 1 : 0, juiceOk ? 1 : 0, aiCountOn, aiCountOff, audit5Ok ? 1 : 0,
+                         metaOk ? 1 : 0, legacyGoldOk ? 1 : 0, editorOk ? 1 : 0, edLibOk ? 1 : 0, pathsOk ? 1 : 0, cpMechOk ? 1 : 0, ghostCannonOk ? 1 : 0, rushRuleOk ? 1 : 0,
+                         app.GetMaxEarnableStars(), audit6Ok ? 1 : 0,
                          allOk ? 1 : 0);
             std::fclose(rf);
         }
@@ -677,9 +1118,63 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
             for (int i = 0; i < 20; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
             app.SetScreen(AppScreen::Paused);
         } else if (std::strcmp(screenName, "complete") == 0) {
-            app.StartLevel(151);
+            app.StartLevel(1);
             for (int i = 0; i < 20; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
-            app.ForceLevelCompleteForPreview(3, 4.35f);
+            app.ForceLevelCompleteForPreview(3, 10.45f);
+        } else if (std::strcmp(screenName, "complete_gold") == 0) {
+            app.StartLevel(1);
+            for (int i = 0; i < 20; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.ForceLevelCompleteForPreview(4, 6.85f);
+        } else if (std::strcmp(screenName, "complete_1star") == 0) {
+            app.StartLevel(1);
+            for (int i = 0; i < 20; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.ForceLevelCompleteForPreview(1, 21.40f);
+        } else if (std::strcmp(screenName, "levelselect_tiers") == 0) {
+            app.GetSave().Load("nonexistent_preview_only.cfg");
+            app.GetSave().RecordCompletion(1, 4, 7.20f, 1);
+            app.GetSave().RecordCompletion(2, 3, 10.50f, 1);
+            app.GetSave().RecordCompletion(3, 2, 16.80f, 0);
+            app.GetSave().RecordCompletion(4, 1, 22.10f, 0);
+            std::remove("nonexistent_preview_only.cfg");
+            app.SelectWorld(1, false);
+            app.SetScreen(AppScreen::LevelSelect);
+        } else if (std::strcmp(screenName, "editor") == 0) {
+            app.SetScreen(AppScreen::LevelEditor);
+        } else if (std::strcmp(screenName, "editor_library") == 0) {
+            app.SetScreen(AppScreen::LevelEditor);
+            LevelEditor& ed = app.GetEditor();
+            ed.SetManagedDir("test_shot_lib_tmp");
+            ed.InitStarterLevel(app.GetWorld().GetAtlases());
+            ed.SaveCurrentToLibrary();
+            ed.RenameLibraryEntry(0, "starter_run");
+            ed.InitStarterLevel(app.GetWorld().GetAtlases());
+            ed.SelectTheme(2, app.GetWorld().GetAtlases());
+            ed.SaveCurrentToLibrary();
+            ed.RenameLibraryEntry(0, "sky_portals");
+            ed.LoadOfficialTemplate(51, app.GetWorld().GetAtlases());
+            ed.SaveCurrentToLibrary();
+            ed.RenameLibraryEntry(0, "imported_remix");
+            ed.SetLibraryOpen(true);
+            WinPlatform::PollEvents();
+            WinPlatform::BeginFrame(0.08f, 0.09f, 0.12f);
+            app.Draw();
+            WinPlatform::SaveFramebufferBMP(screenShotPath);
+            WinPlatform::EndFrame();
+            while (!ed.GetLibrary().empty()) ed.DeleteLibraryEntry(0);
+            RemoveDirectoryA("test_shot_lib_tmp");
+            app.Shutdown();
+            WinPlatform::Shutdown();
+            return 0;
+        } else if (std::strcmp(screenName, "monster") == 0) {
+            app.StartLevel(6);
+            app.GetWorld().ActivateShield();
+            app.GetWorld().DebugTeleportHero(5080.0f, 4630.0f);
+            for (int i = 0; i < 36; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "rocket") == 0) {
+            app.StartLevel(56);
+            app.GetWorld().ActivateShield();
+            app.GetWorld().DebugTeleportHero(5340.0f, 4520.0f);
+            for (int i = 0; i < 75; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
         } else if (std::strcmp(screenName, "demon_shield") == 0) {
             int prevCh = app.GetSave().selectedCharacter;
             app.GetSave().selectedCharacter = 1;

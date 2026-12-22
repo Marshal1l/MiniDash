@@ -1,4 +1,5 @@
 #include "engine/SaveSystem.h"
+#include "platform/win_platform.h"
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -10,9 +11,9 @@
 #include <cstdio>
 
 bool SaveSystem::Load(const std::string& path) {
+    // Reset all state cleanly before loading so reloading never leaks stale values
+    *this = SaveSystem{};
     m_path = path;
-    m_records.clear();
-    m_secretsMask = 0;
 
     FILE* f = std::fopen(m_path.c_str(), "r");
     if (!f) return false;
@@ -36,6 +37,10 @@ bool SaveSystem::Load(const std::string& path) {
             widescreen = (iv != 0);
         } else if (std::sscanf(line, "show_fps=%d", &iv) == 1) {
             showFps = (iv != 0);
+        } else if (std::sscanf(line, "ghost_enabled=%d", &iv) == 1) {
+            ghostEnabled = (iv != 0);
+        } else if (std::sscanf(line, "fx_juice=%d", &iv) == 1) {
+            fxJuiceEnabled = (iv != 0);
         } else if (std::sscanf(line, "secrets=%x", &uv) == 1) {
             m_secretsMask = (uint32_t)uv;
         } else if (std::sscanf(line, "missions=%x", &uv) == 1) {
@@ -77,22 +82,38 @@ bool SaveSystem::Load(const std::string& path) {
         } else {
             int lvl = 0, stars = 0, shrooms = 0;
             float bestT = 0.0f;
+            char rushKey[64]{};
             if (std::sscanf(line, "level %d %d %f %d", &lvl, &stars, &bestT, &shrooms) == 4) {
                 LevelRecord rec;
                 rec.completed = true;
-                rec.stars = std::max(1, std::min(3, stars));
-                rec.bestTime = bestT;
-                rec.bestMushrooms = shrooms;
+                rec.stars = std::max(1, std::min(4, stars));
+                rec.bestTime = (bestT >= 0.0f && bestT < 99999.0f) ? bestT : 0.0f;
+                rec.bestMushrooms = std::max(0, shrooms);
                 m_records[lvl] = rec;
+            } else if (std::sscanf(line, "rush %63s %f", rushKey, &bestT) == 2) {
+                if (bestT > 0.01f && bestT < 99999.0f) {
+                    m_rushBestTimes[rushKey] = bestT;
+                }
             }
         }
     }
     std::fclose(f);
+    unlockedCharsMask |= 0x01u;
+    if (!IsCharUnlocked(selectedCharacter)) {
+        selectedCharacter = 0;
+    }
+    if (!magnetUnlocked) {
+        magnetEnabled = false;
+    }
     return true;
 }
 
 bool SaveSystem::Save() const {
     if (m_path.empty()) return false;
+    size_t sep = m_path.find_last_of("\\/");
+    if (sep != std::string::npos && sep > 0) {
+        WinPlatform::EnsureDirectoryTree(m_path.substr(0, sep));
+    }
     std::string tmpPath = m_path + ".tmp";
     FILE* f = std::fopen(tmpPath.c_str(), "w");
     if (!f) return false;
@@ -105,6 +126,8 @@ bool SaveSystem::Save() const {
     std::fprintf(f, "fullscreen=%d\n", fullscreen ? 1 : 0);
     std::fprintf(f, "widescreen=%d\n", widescreen ? 1 : 0);
     std::fprintf(f, "show_fps=%d\n", showFps ? 1 : 0);
+    std::fprintf(f, "ghost_enabled=%d\n", ghostEnabled ? 1 : 0);
+    std::fprintf(f, "fx_juice=%d\n", fxJuiceEnabled ? 1 : 0);
     std::fprintf(f, "secrets=%08x\n", (unsigned int)m_secretsMask);
     std::fprintf(f, "missions=%08x\n", (unsigned int)m_missionsMask);
     std::fprintf(f, "char=%d\n", selectedCharacter);
@@ -135,6 +158,13 @@ bool SaveSystem::Save() const {
         if (!r.completed) continue;
         std::fprintf(f, "level %d %d %.3f %d\n", id, r.stars, r.bestTime, r.bestMushrooms);
     }
+    std::vector<std::string> rushKeys;
+    rushKeys.reserve(m_rushBestTimes.size());
+    for (const auto& kv : m_rushBestTimes) rushKeys.push_back(kv.first);
+    std::sort(rushKeys.begin(), rushKeys.end());
+    for (const auto& rk : rushKeys) {
+        std::fprintf(f, "rush %s %.3f\n", rk.c_str(), m_rushBestTimes.at(rk));
+    }
     std::fflush(f);
     std::fclose(f);
     if (!MoveFileExA(tmpPath.c_str(), m_path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
@@ -145,7 +175,7 @@ bool SaveSystem::Save() const {
 }
 
 void SaveSystem::RecordCompletion(int levelId, int stars, float clearTime, int mushrooms) {
-    stars = std::max(1, std::min(3, stars));
+    stars = std::max(1, std::min(4, stars));
     auto& rec = m_records[levelId];
     if (!rec.completed) {
         rec.completed = true;
@@ -162,6 +192,13 @@ void SaveSystem::RecordCompletion(int levelId, int stars, float clearTime, int m
     Save();
 }
 
+bool SaveSystem::UpgradeRecordToGold(int levelId) {
+    auto it = m_records.find(levelId);
+    if (it == m_records.end() || !it->second.completed || it->second.stars >= 4) return false;
+    it->second.stars = 4;
+    return true;
+}
+
 const LevelRecord* SaveSystem::GetRecord(int levelId) const {
     auto it = m_records.find(levelId);
     if (it != m_records.end()) return &it->second;
@@ -169,9 +206,10 @@ const LevelRecord* SaveSystem::GetRecord(int levelId) const {
 }
 
 int SaveSystem::GetTotalStars() const {
+    // Exact NDK GetNumberOfStarsInWorld (0x0003ee52): GOLD (4) counts as 3 toward total stars (max 540)
     int total = 0;
     for (const auto& kv : m_records) {
-        if (kv.second.completed) total += kv.second.stars;
+        if (kv.second.completed) total += std::min(3, kv.second.stars);
     }
     return total;
 }
@@ -192,14 +230,32 @@ int SaveSystem::GetThreeStarCount() const {
     return cnt;
 }
 
+int SaveSystem::GetGoldCount() const {
+    int cnt = 0;
+    for (const auto& kv : m_records) {
+        if (kv.second.completed && kv.second.stars >= 4) cnt++;
+    }
+    return cnt;
+}
+
 int SaveSystem::GetStarsForLevels(const std::vector<int>& lvls) const {
     int total = 0;
     for (int id : lvls) {
         if (const LevelRecord* r = GetRecord(id)) {
-            total += r->stars;
+            if (r->completed) total += std::min(3, r->stars);
         }
     }
     return total;
+}
+
+int SaveSystem::GetGoldForLevels(const std::vector<int>& lvls) const {
+    int cnt = 0;
+    for (int id : lvls) {
+        if (const LevelRecord* r = GetRecord(id)) {
+            if (r->completed && r->stars >= 4) cnt++;
+        }
+    }
+    return cnt;
 }
 
 bool SaveSystem::HasSecret(int secretIdx) const {
@@ -277,4 +333,20 @@ int SaveSystem::GetCompletedMissionsCount() const {
         m >>= 1;
     }
     return cnt;
+}
+
+bool SaveSystem::RecordRushCompletion(const std::string& rushKey, float totalTime) {
+    if (rushKey.empty() || totalTime <= 0.01f || totalTime >= 99999.0f) return false;
+    auto it = m_rushBestTimes.find(rushKey);
+    bool isNewBest = (it == m_rushBestTimes.end() || totalTime < it->second);
+    if (isNewBest) {
+        m_rushBestTimes[rushKey] = totalTime;
+        Save();
+    }
+    return isNewBest;
+}
+
+float SaveSystem::GetRushBestTime(const std::string& rushKey) const {
+    auto it = m_rushBestTimes.find(rushKey);
+    return (it != m_rushBestTimes.end()) ? it->second : 0.0f;
 }

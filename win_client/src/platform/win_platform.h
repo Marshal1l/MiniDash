@@ -67,6 +67,7 @@ namespace WinPlatform {
 
     bool IsKeyDown(int vk);
     bool WasKeyPressed(int vk);
+    std::string PopTypedText();
     void GetMousePos(float& vx, float& vy);
     bool IsMouseDown(int button);
     bool WasMousePressed(int button);
@@ -84,6 +85,18 @@ namespace WinPlatform {
     void SetScissor(bool enable, int x = 0, int y = 0, int w = 0, int h = 0);
     void SetOrthoProjection(float vw, float vh);
     bool SaveFramebufferBMP(const std::string& path);
+    bool OpenFileDialog(const char* title, const char* filter, std::string& outPath);
+    bool SaveFileDialog(const char* title, const char* filter, const char* defaultExt,
+                        const char* defaultName, std::string& outPath);
 
     std::string FindAssetsRoot();
+    std::string GetExeDir();
+    std::string GetUserDataDir();
+    std::string GetSavesDir();
+    std::string GetDefaultSavePath();
+    std::string GetGhostsDir();
+    std::string GetCustomLevelsDir();
+    bool EnsureDirectoryTree(const std::string& dirPath);
+    void InitUserDataStorage();
+    bool MigrateLegacyUserDataFrom(const std::string& legacyRoot, const std::string& targetUserDataDir);
 }

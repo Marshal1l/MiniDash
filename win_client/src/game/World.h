@@ -57,11 +57,38 @@ struct LaserBeam {
     bool warning = false;  // thin telegraph line
 };
 
+struct GhostFrame {
+    float t = 0.0f;
+    float x = 0.0f;
+    float y = 0.0f;
+    float angleDeg = 0.0f;
+    uint8_t charId = 0;
+    uint8_t animId = 0;
+    uint8_t animFrame = 0;
+    uint8_t flags = 0; // bit0=facingRight, bit1=isMini, bit2=onCeiling, bit3=onWall, bit4=inAir
+};
+
+struct Afterimage {
+    float x = 0.0f, y = 0.0f;
+    float sx = 0.5f, sy = 0.5f;
+    float angleDeg = 0.0f;
+    float life = 0.0f, maxLife = 0.22f;
+    std::string sprite;
+    Color4 tint{ 0.5f, 0.9f, 1.0f, 0.55f };
+    bool additive = true;
+};
+
+struct DeathMarker {
+    float x = 0.0f, y = 0.0f;
+    int deathKind = 1;
+};
+
 class World {
 public:
     bool Init(const std::string& assetsRoot);
     void Shutdown();
     bool LoadLevel(int levelIndex);
+    bool LoadLevelFromData(const LevelFileData& data, int worldThemeLevelIndex, bool isCustomLevel = false);
     bool LoadNextValidLevel(int dir);
     void RestartLevel();
 
@@ -96,10 +123,11 @@ public:
     int GetCollected() const { return m_collected; }
     int GetTotalCollectibles() const { return m_totalCollectibles; }
     float GetLevelTime() const { return m_levelTime; }
+    float GetStarTimeGold() const { return m_starTimeGold; }
     float GetStarTime3() const { return m_starTime3; }
     float GetStarTime2() const { return m_starTime2; }
     float GetStarTime1() const { return m_starTime1; }
-    int ComputeEarnedStars() const;
+    int ComputeEarnedStars() const; // 1..3 = green stars, 4 = GOLD (Golden Gamepad / PERFECT TIME!!)
 
     // Secret Item notifications & inspection
     int PopNewlyFoundSecret();
@@ -131,14 +159,45 @@ public:
     bool IsHeroOnWall() const { return m_hero.onWallJumpSubsteps > 0 && !m_hero.onGround && !m_hero.onCeiling; }
     void DebugSetHeroMini(bool mini) { SetHeroMini(mini); }
     void DebugTriggerBalloonBounce();
+    void DebugTeleportHero(float cx, float cy);
+    bool IsHeroInCannonFlight() const { return m_hero.cannonFlightRectIdx >= 0; }
+    bool CanQuickSwitchHero() const {
+        return !m_isMiniGame && !m_levelComplete && !m_hero.dead &&
+               m_hero.inCannonRectIdx < 0 && m_hero.cannonFlightRectIdx < 0 && !m_hero.teleporting;
+    }
     bool IsHeroDead() const { return m_hero.dead; }
     bool IsHeroInWater() const { return m_hero.inWater; }
     bool IsHeroInSand() const { return m_hero.inSand; }
     bool IsHeroMini() const { return m_hero.isMini; }
     bool IsMiniGame() const { return m_isMiniGame; }
+    bool IsCustomLevel() const { return m_isCustomLevel; }
+    bool IsSwitchActivated() const { return m_switchActivated; }
+    int CountActiveBreakBricks() const;
+    uint8_t GetLastGhostFlags() const { return m_currentRunGhost.empty() ? 0 : m_currentRunGhost.back().flags; }
     size_t GetProjectileCount() const { return m_projectiles.size(); }
     size_t GetLaserCount() const { return m_lasers.size(); }
     void ClearLevelComplete() { m_levelComplete = false; m_completeTimer = 0.0f; }
+
+    // Definitive Edition: Speedrun PB Ghost Replay, Visual Juice & Practice Checkpoints
+    void SetGhostEnabled(bool enabled) { m_ghostEnabled = enabled; }
+    bool IsGhostEnabled() const { return m_ghostEnabled; }
+    bool HasPbGhost() const { return !m_pbGhost.empty(); }
+    float GetPbGhostTime() const { return m_pbGhostTime; }
+    size_t GetCurrentGhostFrames() const { return m_currentRunGhost.size(); }
+    bool SaveCurrentRunAsGhost(float clearTime, const std::string& customPath = "") const;
+    bool LoadPbGhost(int levelIndex, const std::string& customPath = "");
+    static bool HasSavedGhostFile(int levelIndex);
+
+    void SetJuiceEnabled(bool enabled) { m_juiceEnabled = enabled; }
+    bool IsJuiceEnabled() const { return m_juiceEnabled; }
+    void SetHitstopEnabled(bool enabled) { m_hitstopEnabled = enabled; }
+    size_t GetAfterimageCount() const { return m_afterimages.size(); }
+    size_t GetDeathMarkerCount() const { return m_deathMarkers.size(); }
+
+    bool PlaceCheckpoint();
+    void ClearCheckpoint();
+    bool HasCheckpoint() const { return m_cpActive; }
+    bool UsedPracticeCheckpoint() const { return m_usedPracticeCheckpoint; }
 
     const HgeFont& GetFont() const { return m_font; }
     SpriteAtlasManager& GetAtlases() { return m_atlases; }
@@ -148,6 +207,7 @@ private:
     void ApplyInitialTrackPositions();
     void ApplyMiniGameOverrides();
     void RebuildBuckets();
+    void DepenetrateHeroFromSolids(bool avoidHazards);
     void ApplyCharacterStats();
     void PerformCharacterSpecial();
     void StepFixed(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bool jumpHeld, bool specialPressed);
@@ -164,6 +224,12 @@ private:
     void SpawnBrickDebris(const GameRect& r);
     void TriggerShake(float mag, float duration);
     void TriggerHitFlash(const Color4& col, float duration);
+    void TriggerSquash(float sx, float sy);
+    void SpawnHeroAfterimage(const Color4& tint, bool additive = true);
+    std::string ResolveHeroSpriteName(int charId, int animId, int animFrame, bool onSurface, bool onWall,
+                                      bool inBubble, bool mushJoy, float jarioFloat, float vy, int flyVar) const;
+    void RecordGhostSample();
+    void DrawGhost(float drawCamX, float drawCamY);
     void CastLaserRay(float ox, float oy, float dx, float dy, float maxDist, float& outX, float& outY) const;
     bool SegmentHitsBox(float x1, float y1, float x2, float y2,
                         float bx1, float by1, float bx2, float by2) const;
@@ -234,8 +300,12 @@ private:
 
     float m_camX = 0.0f;
     float m_camY = 0.0f;
+    float m_worldTop = 0.0f;
     float m_worldBottom = 6000.0f;
+    float m_rawSpawnX = 5000.0f;
+    float m_rawSpawnY = 5000.0f;
 
+    float m_starTimeGold = 8.5f;
     float m_starTime3 = 12.0f;
     float m_starTime2 = 20.0f;
     float m_starTime1 = 30.0f;
@@ -248,9 +318,55 @@ private:
     float m_completeTimer = 0.0f;
     float m_heroAnimTimer = 0.0f;
     bool m_isMiniGame = false;
+    bool m_isCustomLevel = false;
     float m_miniGameMaxX = 0.0f;
     float m_miniGameBannerY = -50.0f;
     float m_miniGameVictoryBlend = 0.0f;
     bool m_miniGameVictory = false;
     float m_miniGameAngle = 0.0f;
+
+    // Definitive Edition: Speedrun PB Ghost Replay
+    bool m_ghostEnabled = true;
+    std::vector<GhostFrame> m_currentRunGhost;
+    std::vector<GhostFrame> m_pbGhost;
+    float m_pbGhostTime = 0.0f;
+    float m_ghostSampleAccum = 0.0f;
+
+    // Definitive Edition: Dynamic Game Feel & Juice (visual-only squash/stretch, afterimages, hitstop, death markers)
+    bool m_juiceEnabled = true;
+    bool m_hitstopEnabled = true;
+    float m_hitstopTimer = 0.0f;
+    float m_squashX = 1.0f;
+    float m_squashY = 1.0f;
+    float m_afterimageTimer = 0.0f;
+    std::vector<Afterimage> m_afterimages;
+    std::vector<DeathMarker> m_deathMarkers;
+
+    // Definitive Edition: Practice Mode Checkpoints (includes mechanic/switch/brick/track snapshot)
+    struct RectCpState {
+        bool active = true;
+        bool visible = true;
+        bool isSolid = false;
+        bool buttonPressed = false;
+        bool mechOn = true;
+        bool triggered = false;
+        float mechTimer = 0.0f;
+        float moveTimerX = 0.0f;
+        float pauseTimerX = 0.0f;
+        float moveTimerY = 0.0f;
+        float pauseTimerY = 0.0f;
+        float orbitTime = 0.0f;
+        int curMoveDirX = 0;
+        int curMoveDirY = 0;
+        float rawX1 = 0.0f, rawY1 = 0.0f, rawX2 = 0.0f, rawY2 = 0.0f;
+    };
+    bool m_cpActive = false;
+    bool m_usedPracticeCheckpoint = false;
+    float m_cpX = 0.0f;
+    float m_cpY = 0.0f;
+    bool m_cpMini = false;
+    float m_cpGravDir = 1.0f;
+    bool m_cpSwitchActivated = false;
+    float m_cpPhysTime = 0.0f;
+    std::vector<RectCpState> m_cpRectStates;
 };

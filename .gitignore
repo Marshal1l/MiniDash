@@ -13,6 +13,12 @@ win_client/play_test_result.txt
 win_client/p0_p1_test_result.txt
 win_client/minidash_save.cfg
 minidash_save.cfg
+win_client/minidash_ghosts/
+minidash_ghosts/
+win_client/custom_levels/
+custom_levels/
+win_client/userdata/
+userdata/
 
 # Extracted APK & original binaries
 binaries/

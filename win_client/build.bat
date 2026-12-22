@@ -4,6 +4,7 @@ call "C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools\VC\Auxiliar
 if errorlevel 1 exit /b 1
 
 if not exist build mkdir build
+if not exist build\obj mkdir build\obj
 set OUTEXE=build\MiniDash.exe
 if not "%~1"=="" set OUTEXE=build\%~1
 
@@ -18,10 +19,11 @@ cl /nologo /MT /EHsc /O2 /std:c++17 /W3 /D_CRT_SECURE_NO_WARNINGS ^
   src\engine\SaveSystem.cpp ^
   src\game\GameRect.cpp ^
   src\game\World.cpp ^
+  src\game\LevelEditor.cpp ^
   src\game\GameApp.cpp ^
   /Fe:%OUTEXE% ^
-  /Fo:build\ ^
-  user32.lib gdi32.lib opengl32.lib gdiplus.lib winmm.lib ole32.lib
+  /Fo:build\obj\ ^
+  user32.lib gdi32.lib opengl32.lib gdiplus.lib winmm.lib ole32.lib comdlg32.lib
 
 if errorlevel 1 exit /b 1
 echo Build succeeded: %OUTEXE%

@@ -239,7 +239,10 @@ bool GameApp::Init(bool enableAudioOutput) {
     std::string assetsRoot = WinPlatform::FindAssetsRoot();
     if (!m_world.Init(assetsRoot)) return false;
 
-    m_save.Load("minidash_save.cfg");
+    if (enableAudioOutput) {
+        WinPlatform::InitUserDataStorage();
+    }
+    m_save.Load(WinPlatform::GetDefaultSavePath());
     m_world.GetAudio().SetSfxVolume(m_save.sfxVolume);
     m_world.GetAudio().SetMusicVolume(m_save.musicVolume);
     m_world.GetAudio().SetSfxEnabled(enableAudioOutput && m_save.sfxEnabled);
@@ -256,8 +259,13 @@ bool GameApp::Init(bool enableAudioOutput) {
     }
     m_world.SetCharacter(m_save.selectedCharacter);
     m_world.SetMagnetEnabled(m_save.magnetUnlocked && m_save.magnetEnabled);
+    m_world.SetGhostEnabled(m_save.ghostEnabled);
+    m_world.SetJuiceEnabled(m_save.fxJuiceEnabled);
+    m_world.SetHitstopEnabled(enableAudioOutput);
 
     BuildWorldPacks();
+    BuildLevelMetaAndUpgradeLegacyGold();
+    RefreshGhostCache();
     if (const Texture* t = m_world.GetAtlases().LoadStandalone("images/2x_global_map_background.jpg")) {
         m_mapBgTex = *t;
     }
@@ -277,15 +285,78 @@ bool GameApp::Init(bool enableAudioOutput) {
     return true;
 }
 
+void GameApp::BuildLevelMetaAndUpgradeLegacyGold() {
+    m_levelMetaCache.clear();
+    m_maxEarnableStars = 0;
+    std::string assetsRoot = WinPlatform::FindAssetsRoot();
+    auto scanList = [&](const std::vector<int>& lvls) {
+        for (int lv : lvls) {
+            if (m_levelMetaCache.count(lv)) continue;
+            LevelLoader::LevelMeta meta;
+            if (LevelLoader::ReadLevelMeta(assetsRoot, lv, meta)) {
+                m_levelMetaCache[lv] = meta;
+                if (meta.hasExitDoor) m_maxEarnableStars += 3;
+            }
+        }
+    };
+    for (const auto& p : m_packs) {
+        scanList(p.casualLevels);
+        scanList(p.hardcoreLevels);
+    }
+    RunLegacyGoldUpgradeCheck();
+}
+
+void GameApp::RunLegacyGoldUpgradeCheck() {
+    bool anyUpgraded = false;
+    for (const auto& kv : m_levelMetaCache) {
+        const LevelRecord* rec = m_save.GetRecord(kv.first);
+        if (rec && rec->completed && rec->stars == 3 && rec->bestTime > 0.01f &&
+            kv.second.goldTime > 0.5f && rec->bestTime <= kv.second.goldTime) {
+            if (m_save.UpgradeRecordToGold(kv.first)) {
+                anyUpgraded = true;
+            }
+        }
+    }
+    if (anyUpgraded && m_audioPlaybackAllowed) {
+        m_save.Save();
+    }
+}
+
+void GameApp::RefreshGhostCache() {
+    m_cachedGhostLevels.clear();
+    for (const auto& p : m_packs) {
+        for (int lv : p.casualLevels) {
+            if (World::HasSavedGhostFile(lv)) m_cachedGhostLevels.insert(lv);
+        }
+        for (int lv : p.hardcoreLevels) {
+            if (World::HasSavedGhostFile(lv)) m_cachedGhostLevels.insert(lv);
+        }
+    }
+}
+
 void GameApp::SetScreen(AppScreen s) {
     AppScreen prev = m_screen;
     m_screen = s;
+    m_menuMouseX = -1.0f;
+    m_menuMouseY = -1.0f;
     if (s != AppScreen::Playing) {
         m_mouseIdleTimer = 0.0f;
         WinPlatform::SetCursorVisible(true);
         m_lastHorizDir = 0;
         m_prevRawLeft = false;
         m_prevRawRight = false;
+        m_world.GetAudio().SetMusicPitchScale(1.0f);
+    }
+    if (s != AppScreen::Playing && s != AppScreen::Paused && s != AppScreen::LevelComplete &&
+        !(s == AppScreen::CharacterShop && m_shopReturnScreen == AppScreen::Paused)) {
+        AbortWorldRush();
+    }
+    if (s == AppScreen::LevelSelect) {
+        RefreshGhostCache();
+    }
+    if (s == AppScreen::LevelEditor) {
+        m_editorPlaytest = false;
+        m_editor.Init(m_world.GetAtlases(), WinPlatform::FindAssetsRoot());
     }
     if (m_audioPlaybackAllowed && prev != s && s != AppScreen::Paused && prev != AppScreen::Paused) {
         m_fadeAlpha = 0.55f;
@@ -297,7 +368,12 @@ void GameApp::SetScreen(AppScreen s) {
     if (s == AppScreen::LevelComplete) {
         m_endCursor = 0;
         m_endAnimTimer = 0.0f;
-        if (prev != AppScreen::LevelComplete) m_world.GetAudio().PlaySoundEffect("teeth_panel1");
+        if (prev != AppScreen::LevelComplete) {
+            m_world.GetAudio().PlaySoundEffect("teeth_panel1");
+            if (!m_rushFinished && !m_lastWasPracticeRun && m_lastEarnedStars >= 4) {
+                m_world.GetAudio().PlaySoundEffect("achievment_unlock");
+            }
+        }
     }
     SyncMusicForCurrentState();
 }
@@ -325,7 +401,8 @@ void GameApp::SyncMusicForCurrentState() {
     // (world_select.ogg is a 0.4s one-shot SFX triggered when selecting a world, NOT looping BGM!)
     if (m_screen == AppScreen::MainMenu || m_screen == AppScreen::WorldSelect ||
         m_screen == AppScreen::LevelSelect || m_screen == AppScreen::CharacterShop ||
-        m_screen == AppScreen::SecretsGallery || m_screen == AppScreen::MissionsList) {
+        m_screen == AppScreen::SecretsGallery || m_screen == AppScreen::MissionsList ||
+        m_screen == AppScreen::LevelEditor) {
         m_world.GetAudio().PlayMusic("minidash_theme");
     } else if (m_screen == AppScreen::Playing || m_screen == AppScreen::Paused || m_screen == AppScreen::LevelComplete) {
         if (m_selectedPack >= 0 && m_selectedPack < (int)m_packs.size()) {
@@ -351,16 +428,102 @@ void GameApp::EvaluateMissions() {
 bool GameApp::LoadLevel(int lvl) {
     m_world.SetCharacter(m_save.selectedCharacter);
     m_world.SetMagnetEnabled(m_save.magnetUnlocked && m_save.magnetEnabled);
+    m_world.SetGhostEnabled(m_save.ghostEnabled);
+    m_world.SetJuiceEnabled(m_save.fxJuiceEnabled);
+    m_world.SetHitstopEnabled(m_audioPlaybackAllowed);
     if (!m_world.LoadLevel(lvl)) return false;
     m_prevLevelDeaths = 0;
-    SyncCurrentWorldFromLevel(lvl);
+    if (!m_rushActive) {
+        SyncCurrentWorldFromLevel(lvl);
+    }
     return true;
 }
 
 void GameApp::StartLevel(int lvl) {
+    m_rushActive = false;
+    m_rushFinished = false;
     if (LoadLevel(lvl)) {
         SetScreen(AppScreen::Playing);
     }
+}
+
+int GameApp::GetSecretIndexForLevel(int lvl) {
+    // Exact 32 secret item locations verified across all 180 campaign levels (tid=99)
+    switch (lvl) {
+        case 1:   return 15; case 4:   return 8;  case 7:   return 4;  case 10:  return 19;
+        case 16:  return 28; case 17:  return 12; case 27:  return 11; case 30:  return 27;
+        case 31:  return 16; case 41:  return 18; case 53:  return 22; case 54:  return 2;
+        case 59:  return 31; case 62:  return 10; case 64:  return 5;  case 68:  return 25;
+        case 71:  return 3;  case 78:  return 14; case 87:  return 30; case 105: return 1;
+        case 110: return 23; case 112: return 9;  case 114: return 29; case 118: return 24;
+        case 126: return 20; case 131: return 7;  case 138: return 6;  case 158: return 0;
+        case 168: return 21; case 174: return 13; case 182: return 26; case 195: return 17;
+        default:  return -1;
+    }
+}
+
+std::string GameApp::ActiveRushKey() const {
+    if (m_selectedPack < 0 || m_selectedPack >= (int)m_packs.size()) return "world1_c";
+    const WorldPack& p = m_packs[(size_t)m_selectedPack];
+    return p.id + ((p.hasHardcore && m_hardcoreMode) ? "_h" : "_c");
+}
+
+void GameApp::ShowActionToast(const std::string& msg, const Color4& col) {
+    m_actionToastText = msg;
+    m_actionToastColor = col;
+    m_actionToastTimer = 2.2f;
+}
+
+void GameApp::StartWorldRush() {
+    if (m_selectedPack < 0 || m_selectedPack >= (int)m_packs.size()) return;
+    if (m_packs[(size_t)m_selectedPack].id == "extra") return; // Extra contains dev/sandbox levels without exit doors
+    const auto& lvls = ActiveLevelList();
+    if (lvls.empty()) return;
+    m_rushActive = true;
+    m_rushFinished = false;
+    m_rushWasNewBest = false;
+    m_rushLevelIdx = 0;
+    m_rushTotalTime = 0.0f;
+    m_rushTotalDeaths = 0;
+    if (LoadLevel(lvls[0])) {
+        m_selectedSlot = 0;
+        SetScreen(AppScreen::Playing);
+        char buf[64];
+        std::snprintf(buf, sizeof(buf), "WORLD RUSH STARTED  (1/%d)!", (int)lvls.size());
+        ShowActionToast(buf, {1.0f, 0.86f, 0.25f, 1.0f});
+    } else {
+        m_rushActive = false;
+    }
+}
+
+void GameApp::AbortWorldRush() {
+    m_rushActive = false;
+    m_rushFinished = false;
+}
+
+bool GameApp::QuickSwitchHero() {
+    if (m_rushActive) {
+        ShowActionToast("HERO LOCKED DURING WORLD RUSH", {1.0f, 0.58f, 0.34f, 1.0f});
+        return false;
+    }
+    if (!m_world.CanQuickSwitchHero()) return false;
+    int cur = m_save.selectedCharacter;
+    for (int step = 1; step < 8; ++step) {
+        int cand = (cur + step) % 8;
+        if (m_save.IsCharUnlocked(cand)) {
+            m_save.selectedCharacter = cand;
+            m_world.SetCharacter(cand);
+            m_world.GetAudio().PlaySoundEffect("character_appearance", 0.78f);
+            if (m_audioPlaybackAllowed) m_save.Save();
+            char buf[96];
+            std::snprintf(buf, sizeof(buf), "HERO: %s - %s",
+                          World::GetCharacterName(cand), World::GetCharacterAbilityDesc(cand));
+            ShowActionToast(buf, {0.55f, 0.96f, 1.0f, 1.0f});
+            return true;
+        }
+    }
+    ShowActionToast("UNLOCK MORE HEROES IN SHOP [C]", {1.0f, 0.85f, 0.35f, 1.0f});
+    return false;
 }
 
 void GameApp::ForceLevelCompleteForPreview(int earnedStars, float clearTime) {
@@ -369,6 +532,9 @@ void GameApp::ForceLevelCompleteForPreview(int earnedStars, float clearTime) {
     m_lastMushrooms = 1;
     m_lastWasNewBest = true;
     m_lastWasWorldComplete = false;
+    m_lastWasPracticeRun = false;
+    m_lastPrevBestTime = 0.0f;
+    m_rushFinished = false;
     m_screen = AppScreen::LevelComplete;
     m_endCursor = 0;
 }
@@ -447,13 +613,45 @@ std::string GameApp::FormatCurrentLevelLabel() const {
     return buf;
 }
 
-void GameApp::UpdateMainMenu() {
-    constexpr int kNumItems = 6;
-    const auto& gp = WinPlatform::GetGamepad();
+bool GameApp::PollMenuMouse(float& outMx, float& outMy, bool& outClicked) {
     float mx = 0.0f, my = 0.0f;
     WinPlatform::GetMousePos(mx, my);
-    mx -= (WinPlatform::GetBaseVirtualWidth() - 480.0f) * 0.5f;
-    bool clicked = WinPlatform::WasMousePressed(0);
+    outMx = mx - (WinPlatform::GetBaseVirtualWidth() - 480.0f) * 0.5f;
+    outMy = my;
+    outClicked = WinPlatform::WasMousePressed(0);
+    bool moved = (m_menuMouseX >= 0.0f) &&
+                 (std::fabs(mx - m_menuMouseX) > 0.5f || std::fabs(my - m_menuMouseY) > 0.5f);
+    m_menuMouseX = mx;
+    m_menuMouseY = my;
+    return moved || outClicked;
+}
+
+void GameApp::CycleCuratedLevel(int dir) {
+    std::vector<int> allLevels;
+    allLevels.reserve(180);
+    for (const auto& p : m_packs) {
+        for (int lv : p.casualLevels) allLevels.push_back(lv);
+        if (p.hasHardcore) {
+            for (int lv : p.hardcoreLevels) allLevels.push_back(lv);
+        }
+    }
+    if (allLevels.empty()) return;
+    int cur = m_world.GetCurrentLevel();
+    int idx = -1;
+    for (int i = 0; i < (int)allLevels.size(); ++i) {
+        if (allLevels[i] == cur) { idx = i; break; }
+    }
+    int n = (int)allLevels.size();
+    int nextIdx = (idx < 0) ? 0 : ((idx + dir % n + n) % n);
+    StartLevel(allLevels[(size_t)nextIdx]);
+}
+
+void GameApp::UpdateMainMenu() {
+    constexpr int kNumItems = 7;
+    const auto& gp = WinPlatform::GetGamepad();
+    float mx = 0.0f, my = 0.0f;
+    bool clicked = false;
+    bool allowHover = PollMenuMouse(mx, my, clicked);
     float wheel = WinPlatform::GetMouseWheelDelta();
 
     auto triggerMenu = [&](int idx) {
@@ -468,17 +666,19 @@ void GameApp::UpdateMainMenu() {
         } else if (idx == 3) {
             SetScreen(AppScreen::MissionsList);
         } else if (idx == 4) {
-            StartLevel(20);
+            SetScreen(AppScreen::LevelEditor);
         } else if (idx == 5) {
+            StartLevel(20);
+        } else if (idx == 6) {
             m_quit = true;
         }
     };
 
     for (int i = 0; i < kNumItems; ++i) {
         float bx = 135.0f;
-        float by = 114.0f + i * 28.0f;
-        if (PointInRect(mx, my, bx, by, 210.0f, 24.0f)) {
-            m_menuCursor = i;
+        float by = 104.0f + i * 26.0f;
+        if (PointInRect(mx, my, bx, by, 210.0f, 22.0f)) {
+            if (allowHover) m_menuCursor = i;
             if (clicked) {
                 triggerMenu(i);
                 return;
@@ -494,8 +694,10 @@ void GameApp::UpdateMainMenu() {
         m_world.GetAudio().PlaySoundEffect("mouseover");
     } else if (WinPlatform::WasKeyPressed(VK_RETURN) || WinPlatform::WasKeyPressed(VK_SPACE) || gp.jumpPressed) {
         triggerMenu(m_menuCursor);
-    } else if (WinPlatform::WasKeyPressed('H')) {
+    } else if (WinPlatform::WasKeyPressed('E')) {
         triggerMenu(4);
+    } else if (WinPlatform::WasKeyPressed('H')) {
+        triggerMenu(5);
     } else if (WinPlatform::WasKeyPressed('C')) {
         triggerMenu(1);
     } else if (WinPlatform::WasKeyPressed(VK_ESCAPE)) {
@@ -506,9 +708,8 @@ void GameApp::UpdateMainMenu() {
 void GameApp::UpdateWorldSelect() {
     const auto& gp = WinPlatform::GetGamepad();
     float mx = 0.0f, my = 0.0f;
-    WinPlatform::GetMousePos(mx, my);
-    mx -= (WinPlatform::GetBaseVirtualWidth() - 480.0f) * 0.5f;
-    bool clicked = WinPlatform::WasMousePressed(0);
+    bool clicked = false;
+    bool allowHover = PollMenuMouse(mx, my, clicked);
     float wheel = WinPlatform::GetMouseWheelDelta();
 
     if (clicked && PointInRect(mx, my, 8.0f, 5.0f, 56.0f, 20.0f)) {
@@ -546,7 +747,7 @@ void GameApp::UpdateWorldSelect() {
         float x, y, w, h;
         getCardRect(i, x, y, w, h);
         if (PointInRect(mx, my, x, y, w, h)) {
-            m_selectedPack = i;
+            if (allowHover) m_selectedPack = i;
             if (clicked) {
                 m_world.GetAudio().PlaySoundEffect("world_select");
                 SelectWorld(i, false);
@@ -589,29 +790,37 @@ void GameApp::UpdateWorldSelect() {
 void GameApp::UpdateLevelSelect() {
     const auto& gp = WinPlatform::GetGamepad();
     float mx = 0.0f, my = 0.0f;
-    WinPlatform::GetMousePos(mx, my);
-    mx -= (WinPlatform::GetBaseVirtualWidth() - 480.0f) * 0.5f;
-    bool clicked = WinPlatform::WasMousePressed(0);
+    bool clicked = false;
+    bool allowHover = PollMenuMouse(mx, my, clicked);
     float wheel = WinPlatform::GetMouseWheelDelta();
 
     const WorldPack& pack = m_packs[m_selectedPack];
     const auto& lvls = ActiveLevelList();
     int count = (int)lvls.size();
+    if (count <= 0) return;
     int cols = (count <= 9) ? 3 : 6;
     int rows = (count + cols - 1) / cols;
 
-    if (clicked && PointInRect(mx, my, 10.0f, 8.0f, 70.0f, 24.0f)) {
+    if (clicked && PointInRect(mx, my, 10.0f, 8.0f, 60.0f, 24.0f)) {
         m_world.GetAudio().PlaySoundEffect("mouseup");
         SetScreen(AppScreen::WorldSelect);
         return;
     }
+    const bool allowRush = (pack.id != "extra");
+    const float rushBtnX = pack.hasHardcore ? 214.0f : 386.0f;
+    const float rushBtnW = pack.hasHardcore ? 80.0f : 86.0f;
+    if (allowRush && ((clicked && PointInRect(mx, my, rushBtnX, 8.0f, rushBtnW, 24.0f)) || WinPlatform::WasKeyPressed('G'))) {
+        m_world.GetAudio().PlaySoundEffect("world_select");
+        StartWorldRush();
+        return;
+    }
     if (pack.hasHardcore) {
-        if (clicked && PointInRect(mx, my, 276.0f, 8.0f, 92.0f, 24.0f)) {
+        if (clicked && PointInRect(mx, my, 300.0f, 8.0f, 80.0f, 24.0f)) {
             m_world.GetAudio().PlaySoundEffect("mouseup");
             SelectWorld(m_selectedPack, false);
             return;
         }
-        if (clicked && PointInRect(mx, my, 376.0f, 8.0f, 94.0f, 24.0f)) {
+        if (clicked && PointInRect(mx, my, 386.0f, 8.0f, 86.0f, 24.0f)) {
             m_world.GetAudio().PlaySoundEffect("mouseup");
             SelectWorld(m_selectedPack, true);
             return;
@@ -638,7 +847,7 @@ void GameApp::UpdateLevelSelect() {
         float bx = startX + c * (btnW + gapX);
         float by = startY + r * (btnH + gapY);
         if (PointInRect(mx, my, bx, by, btnW, btnH)) {
-            m_selectedSlot = i;
+            if (allowHover) m_selectedSlot = i;
             if (clicked) {
                 m_world.GetAudio().PlaySoundEffect("mouseup");
                 StartLevel(lvls[i]);
@@ -676,9 +885,8 @@ void GameApp::UpdateCharacterShop() {
     constexpr int kTotalSlots = 11;
     const auto& gp = WinPlatform::GetGamepad();
     float mx = 0.0f, my = 0.0f;
-    WinPlatform::GetMousePos(mx, my);
-    mx -= (WinPlatform::GetBaseVirtualWidth() - 480.0f) * 0.5f;
-    bool clicked = WinPlatform::WasMousePressed(0);
+    bool clicked = false;
+    bool allowHover = PollMenuMouse(mx, my, clicked);
     float wheel = WinPlatform::GetMouseWheelDelta();
 
     if (clicked && PointInRect(mx, my, 10.0f, 6.0f, 66.0f, 20.0f)) {
@@ -748,7 +956,7 @@ void GameApp::UpdateCharacterShop() {
         float x = 10.0f + i * 58.0f;
         float y = 50.0f;
         if (PointInRect(mx, my, x, y, 54.0f, 94.0f)) {
-            m_shopCursor = i;
+            if (allowHover) m_shopCursor = i;
             if (clicked) {
                 activateSlot(i);
                 return;
@@ -760,7 +968,7 @@ void GameApp::UpdateCharacterShop() {
         float x = 14.0f + p * 154.0f;
         float y = 174.0f;
         if (PointInRect(mx, my, x, y, 144.0f, 84.0f)) {
-            m_shopCursor = 8 + p;
+            if (allowHover) m_shopCursor = 8 + p;
             if (clicked) {
                 activateSlot(8 + p);
                 return;
@@ -800,9 +1008,8 @@ void GameApp::UpdateCharacterShop() {
 void GameApp::UpdateSecretsGallery() {
     const auto& gp = WinPlatform::GetGamepad();
     float mx = 0.0f, my = 0.0f;
-    WinPlatform::GetMousePos(mx, my);
-    mx -= (WinPlatform::GetBaseVirtualWidth() - 480.0f) * 0.5f;
-    bool clicked = WinPlatform::WasMousePressed(0);
+    bool clicked = false;
+    bool allowHover = PollMenuMouse(mx, my, clicked);
     float wheel = WinPlatform::GetMouseWheelDelta();
 
     if (clicked && PointInRect(mx, my, 10.0f, 6.0f, 66.0f, 20.0f)) {
@@ -817,7 +1024,7 @@ void GameApp::UpdateSecretsGallery() {
         float x = 16.0f + c * 57.0f;
         float y = 44.0f + r * 58.0f;
         if (PointInRect(mx, my, x, y, 50.0f, 50.0f)) {
-            m_secretCursor = i;
+            if (allowHover) m_secretCursor = i;
         }
     }
 
@@ -841,9 +1048,8 @@ void GameApp::UpdateSecretsGallery() {
 void GameApp::UpdateMissionsList() {
     const auto& gp = WinPlatform::GetGamepad();
     float mx = 0.0f, my = 0.0f;
-    WinPlatform::GetMousePos(mx, my);
-    mx -= (WinPlatform::GetBaseVirtualWidth() - 480.0f) * 0.5f;
-    bool clicked = WinPlatform::WasMousePressed(0);
+    bool clicked = false;
+    bool allowHover = PollMenuMouse(mx, my, clicked);
     float wheel = WinPlatform::GetMouseWheelDelta();
 
     if (clicked && PointInRect(mx, my, 10.0f, 6.0f, 66.0f, 20.0f)) {
@@ -873,7 +1079,7 @@ void GameApp::UpdateMissionsList() {
         float x = 12.0f + c * 230.0f;
         float y = 40.0f + r * 47.0f;
         if (PointInRect(mx, my, x, y, 224.0f, 41.0f)) {
-            m_missionCursor = i;
+            if (allowHover) m_missionCursor = i;
         }
     }
 
@@ -911,12 +1117,11 @@ void GameApp::UpdateMissionsList() {
 }
 
 void GameApp::UpdatePaused() {
-    constexpr int kNumOpts = 11;
+    constexpr int kNumOpts = 13;
     const auto& gp = WinPlatform::GetGamepad();
     float mx = 0.0f, my = 0.0f;
-    WinPlatform::GetMousePos(mx, my);
-    mx -= (WinPlatform::GetBaseVirtualWidth() - 480.0f) * 0.5f;
-    bool clicked = WinPlatform::WasMousePressed(0);
+    bool clicked = false;
+    bool allowHover = PollMenuMouse(mx, my, clicked);
     float wheel = WinPlatform::GetMouseWheelDelta();
 
     auto triggerOpt = [&](int idx) {
@@ -925,12 +1130,16 @@ void GameApp::UpdatePaused() {
             SetScreen(AppScreen::Playing);
         } else if (idx == 1) {
             m_world.GetAudio().PlaySoundEffect("mouseup");
-            m_world.RestartLevel();
-            m_prevLevelDeaths = m_world.GetDeaths();
-            SetScreen(AppScreen::Playing);
+            if (m_rushActive) {
+                StartWorldRush();
+            } else {
+                m_world.RestartLevel();
+                m_prevLevelDeaths = m_world.GetDeaths();
+                SetScreen(AppScreen::Playing);
+            }
         } else if (idx == 2) {
-            // Exact NDK helpDialog (0x39fbe): Skip Level for 3 Mushrooms!
-            if (m_world.HasExitDoor() && !m_world.IsMiniGame() && m_save.totalMushrooms >= 3) {
+            // Exact NDK helpDialog (0x39fbe): Skip Level for 3 Mushrooms! (Disabled during World Rush)
+            if (!m_rushActive && m_world.HasExitDoor() && !m_world.IsMiniGame() && m_save.totalMushrooms >= 3) {
                 m_save.totalMushrooms -= 3;
                 m_save.Save();
                 m_world.GetAudio().PlaySoundEffect("buy");
@@ -949,46 +1158,70 @@ void GameApp::UpdatePaused() {
             SetScreen(AppScreen::CharacterShop);
         } else if (idx == 4) {
             m_world.GetAudio().PlaySoundEffect("mouseup");
-            int prevSlot = m_selectedSlot;
-            SelectWorld(m_selectedPack, m_hardcoreMode);
-            m_selectedSlot = prevSlot;
-            SetScreen(AppScreen::LevelSelect);
+            if (m_editorPlaytest) {
+                SetScreen(AppScreen::LevelEditor);
+            } else {
+                AbortWorldRush();
+                int prevSlot = m_selectedSlot;
+                SelectWorld(m_selectedPack, m_hardcoreMode);
+                m_selectedSlot = prevSlot;
+                SetScreen(AppScreen::LevelSelect);
+            }
         } else if (idx == 5) {
-            m_world.GetAudio().PlaySoundEffect("mouseup");
             m_save.sfxEnabled = !m_save.sfxEnabled;
+            if (m_save.sfxEnabled && m_save.sfxVolume <= 0.01f) {
+                m_save.sfxVolume = 0.50f;
+                m_world.GetAudio().SetSfxVolume(m_save.sfxVolume);
+            }
             m_world.GetAudio().SetSfxEnabled(m_audioPlaybackAllowed && m_save.sfxEnabled);
+            m_world.GetAudio().PlaySoundEffect("mouseup");
             m_save.Save();
         } else if (idx == 6) {
             m_world.GetAudio().PlaySoundEffect("mouseup");
             m_save.musicEnabled = !m_save.musicEnabled;
+            if (m_save.musicEnabled && m_save.musicVolume <= 0.01f) {
+                m_save.musicVolume = 0.50f;
+                m_world.GetAudio().SetMusicVolume(m_save.musicVolume);
+            }
             m_world.GetAudio().SetMusicEnabled(m_audioPlaybackAllowed && m_save.musicEnabled);
             m_save.Save();
             if (m_save.musicEnabled) SyncMusicForCurrentState();
         } else if (idx == 7) {
             m_world.GetAudio().PlaySoundEffect("mouseup");
+            m_save.ghostEnabled = !m_save.ghostEnabled;
+            m_world.SetGhostEnabled(m_save.ghostEnabled);
+            m_save.Save();
+        } else if (idx == 8) {
+            m_world.GetAudio().PlaySoundEffect("mouseup");
+            m_save.fxJuiceEnabled = !m_save.fxJuiceEnabled;
+            m_world.SetJuiceEnabled(m_save.fxJuiceEnabled);
+            m_save.Save();
+        } else if (idx == 9) {
+            m_world.GetAudio().PlaySoundEffect("mouseup");
             WinPlatform::ToggleFullscreen();
             m_save.fullscreen = WinPlatform::IsFullscreen();
             m_save.Save();
-        } else if (idx == 8) {
+        } else if (idx == 10) {
             m_world.GetAudio().PlaySoundEffect("mouseup");
             m_save.widescreen = !m_save.widescreen;
             WinPlatform::SetWidescreen(m_save.widescreen, !WinPlatform::IsFullscreen());
             m_save.Save();
-        } else if (idx == 9) {
+        } else if (idx == 11) {
             m_world.GetAudio().PlaySoundEffect("mouseup");
             m_save.showFps = !m_save.showFps;
             m_save.Save();
-        } else if (idx == 10) {
+        } else if (idx == 12) {
             m_world.GetAudio().PlaySoundEffect("mouseup");
+            AbortWorldRush();
             SetScreen(AppScreen::MainMenu);
         }
     };
 
-    float panelX = 122.0f, panelY = 8.0f, btnW = 236.0f, btnH = 21.0f;
+    float panelX = 122.0f, panelY = 6.0f, btnW = 236.0f, btnH = 19.0f;
     for (int i = 0; i < kNumOpts; ++i) {
-        float by = panelY + 30.0f + i * 24.0f;
+        float by = panelY + 26.0f + i * 21.2f;
         if (PointInRect(mx, my, panelX + 10.0f, by, btnW - 20.0f, btnH)) {
-            m_pauseCursor = i;
+            if (allowHover) m_pauseCursor = i;
             if (clicked) {
                 triggerOpt(i);
                 return;
@@ -1017,6 +1250,10 @@ void GameApp::UpdatePaused() {
         m_save.Save();
         return;
     }
+    if ((decVol || incVol) && m_pauseCursor >= 7 && m_pauseCursor <= 11) {
+        triggerOpt(m_pauseCursor);
+        return;
+    }
 
     if (WinPlatform::WasKeyPressed(VK_ESCAPE) || WinPlatform::WasKeyPressed('P') || gp.pausePressed || gp.backPressed) {
         SetScreen(AppScreen::Playing);
@@ -1036,13 +1273,34 @@ void GameApp::UpdatePaused() {
 void GameApp::UpdateLevelComplete() {
     const auto& gp = WinPlatform::GetGamepad();
     float mx = 0.0f, my = 0.0f;
-    WinPlatform::GetMousePos(mx, my);
-    mx -= (WinPlatform::GetBaseVirtualWidth() - 480.0f) * 0.5f;
-    bool clicked = WinPlatform::WasMousePressed(0);
+    bool clicked = false;
+    bool allowHover = PollMenuMouse(mx, my, clicked);
 
     auto triggerEnd = [&](int idx) {
         m_world.GetAudio().PlaySoundEffect("mouseup");
+        if (m_rushFinished) {
+            m_rushActive = false;
+            m_rushFinished = false;
+            m_world.ClearLevelComplete();
+            if (idx == 0 || idx == 1) {
+                StartWorldRush();
+            } else {
+                SelectWorld(m_selectedPack, m_hardcoreMode);
+                SetScreen(AppScreen::LevelSelect);
+            }
+            return;
+        }
         if (idx == 0) {
+            if (m_editorPlaytest) {
+                m_world.ClearLevelComplete();
+                SetScreen(AppScreen::LevelEditor);
+                return;
+            }
+            if (m_world.IsMiniGame()) {
+                m_world.ClearLevelComplete();
+                SetScreen(AppScreen::MainMenu);
+                return;
+            }
             const auto& lvls = ActiveLevelList();
             if (m_selectedSlot + 1 < (int)lvls.size()) {
                 StartLevel(lvls[m_selectedSlot + 1]);
@@ -1058,19 +1316,23 @@ void GameApp::UpdateLevelComplete() {
             m_prevLevelDeaths = m_world.GetDeaths();
             SetScreen(AppScreen::Playing);
         } else if (idx == 2) {
-            int prevSlot = m_selectedSlot;
             m_world.ClearLevelComplete();
-            SelectWorld(m_selectedPack, m_hardcoreMode);
-            m_selectedSlot = prevSlot;
-            SetScreen(AppScreen::LevelSelect);
+            if (m_world.IsMiniGame()) {
+                SetScreen(AppScreen::MainMenu);
+            } else {
+                int prevSlot = m_selectedSlot;
+                SelectWorld(m_selectedPack, m_hardcoreMode);
+                m_selectedSlot = prevSlot;
+                SetScreen(AppScreen::LevelSelect);
+            }
         }
     };
 
-    float btnY = 204.0f, btnW = 92.0f, btnH = 26.0f;
+    float btnY = 210.0f, btnW = 92.0f, btnH = 26.0f;
     float xs[3] = { 92.0f, 194.0f, 296.0f };
     for (int i = 0; i < 3; ++i) {
         if (PointInRect(mx, my, xs[i], btnY, btnW, btnH)) {
-            m_endCursor = i;
+            if (allowHover) m_endCursor = i;
             if (clicked) {
                 triggerEnd(i);
                 return;
@@ -1094,6 +1356,9 @@ void GameApp::UpdateLevelComplete() {
 void GameApp::Update(float dt) {
     if (m_missionToastTimer > 0.0f) {
         m_missionToastTimer = std::max(0.0f, m_missionToastTimer - dt);
+    }
+    if (m_actionToastTimer > 0.0f) {
+        m_actionToastTimer = std::max(0.0f, m_actionToastTimer - dt);
     }
     if (m_fadeAlpha > 0.0f) {
         m_fadeAlpha = std::max(0.0f, m_fadeAlpha - 4.5f * dt);
@@ -1153,6 +1418,31 @@ void GameApp::Update(float dt) {
         UpdateMissionsList();
         return;
     }
+    if (m_screen == AppScreen::LevelEditor) {
+        bool wantPlaytest = false, wantMenu = false;
+        m_editor.Update(dt, m_world.GetAtlases(), wantPlaytest, wantMenu);
+        if (wantMenu) {
+            SetScreen(AppScreen::MainMenu);
+        } else if (wantPlaytest) {
+            m_editorPlaytest = true;
+            m_rushActive = false;
+            m_rushFinished = false;
+            m_world.SetCharacter(m_save.selectedCharacter);
+            m_world.SetMagnetEnabled(m_save.magnetUnlocked && m_save.magnetEnabled);
+            m_world.SetGhostEnabled(false);
+            m_world.SetJuiceEnabled(m_save.fxJuiceEnabled);
+            m_world.SetHitstopEnabled(m_audioPlaybackAllowed);
+            if (m_world.LoadLevelFromData(m_editor.GetLevelData(), m_editor.GetThemeWorldLevel(), true)) {
+                m_prevLevelDeaths = 0;
+                SetScreen(AppScreen::Playing);
+                ShowActionToast("PLAYTEST MODE  -  PRESS [F5] TO EDIT", {0.42f, 1.0f, 0.56f, 1.0f});
+            } else {
+                m_editorPlaytest = false;
+                ShowActionToast("LEVEL EMPTY - ADD BLOCKS FIRST", {1.0f, 0.45f, 0.35f, 1.0f});
+            }
+        }
+        return;
+    }
     if (m_screen == AppScreen::Paused) {
         UpdatePaused();
         return;
@@ -1189,16 +1479,25 @@ void GameApp::Update(float dt) {
     const float mapBtnX   = baseW - 68.0f;
     if (WinPlatform::WasMousePressed(0)) {
         if (PointInRect(mx, my, mapBtnX, 4.0f, 62.0f, 20.0f)) {
-            int prevSlot = m_selectedSlot;
-            SelectWorld(m_selectedPack, m_hardcoreMode);
-            m_selectedSlot = prevSlot;
-            SetScreen(AppScreen::LevelSelect);
+            if (m_editorPlaytest) {
+                SetScreen(AppScreen::LevelEditor);
+            } else {
+                int prevSlot = m_selectedSlot;
+                SelectWorld(m_selectedPack, m_hardcoreMode);
+                m_selectedSlot = prevSlot;
+                SetScreen(AppScreen::LevelSelect);
+            }
             return;
         }
         if (PointInRect(mx, my, pauseBtnX, 4.0f, 52.0f, 20.0f)) {
             SetScreen(AppScreen::Paused);
             return;
         }
+    }
+
+    if (m_editorPlaytest && WinPlatform::WasKeyPressed(VK_F5)) {
+        SetScreen(AppScreen::LevelEditor);
+        return;
     }
 
     if (WinPlatform::WasKeyPressed(VK_ESCAPE) || WinPlatform::WasKeyPressed('P') || gp.pausePressed) {
@@ -1216,6 +1515,21 @@ void GameApp::Update(float dt) {
         m_world.RestartLevel();
         m_prevLevelDeaths = m_world.GetDeaths();
     }
+    // Definitive Edition: [Q] Quick-Switch Unlocked Hero, [K] Place Practice Checkpoint, [L] Clear Checkpoint
+    if (WinPlatform::WasKeyPressed('Q')) {
+        QuickSwitchHero();
+    }
+    if (WinPlatform::WasKeyPressed('K')) {
+        if (m_rushActive) {
+            ShowActionToast("CHECKPOINTS DISABLED IN WORLD RUSH", {1.0f, 0.55f, 0.35f, 1.0f});
+        } else if (m_world.PlaceCheckpoint()) {
+            ShowActionToast("PRACTICE CHECKPOINT SET  [L: CLEAR]", {0.35f, 0.96f, 1.0f, 1.0f});
+        }
+    }
+    if (WinPlatform::WasKeyPressed('L') && m_world.HasCheckpoint()) {
+        m_world.ClearCheckpoint();
+        ShowActionToast("CHECKPOINT CLEARED  [R: RANKED RUN]", {0.88f, 0.94f, 1.0f, 1.0f});
+    }
     // Powerups: [E] / Gamepad LB = Shield, [F] / Gamepad RB = Slow Motion
     if ((WinPlatform::WasKeyPressed('E') || gp.shieldPressed) && m_save.shieldCount > 0 && !m_world.HasActiveShield()) {
         if (m_world.ActivateShield()) {
@@ -1224,33 +1538,21 @@ void GameApp::Update(float dt) {
         }
     }
     if ((WinPlatform::WasKeyPressed('F') || gp.slowMoPressed) && m_save.slowMoCount > 0 && !m_world.IsTimeSlowActive()) {
-        if (m_world.ActivateTimeSlow()) {
+        if (m_rushActive) {
+            ShowActionToast("SLOW-MO DISABLED IN WORLD RUSH", {1.0f, 0.58f, 0.34f, 1.0f});
+        } else if (m_world.ActivateTimeSlow()) {
             m_save.slowMoCount--;
             m_save.Save();
         }
     }
 
     if (WinPlatform::WasKeyPressed(VK_OEM_6) || WinPlatform::WasKeyPressed(VK_NEXT)) {
-        const auto& lvls = ActiveLevelList();
-        if (m_selectedSlot + 1 < (int)lvls.size()) {
-            StartLevel(lvls[m_selectedSlot + 1]);
-        } else {
-            m_world.LoadNextValidLevel(1);
-            m_prevLevelDeaths = 0;
-            SyncCurrentWorldFromLevel(m_world.GetCurrentLevel());
-            SyncMusicForCurrentState();
-        }
+        CycleCuratedLevel(1);
+        return;
     }
     if (WinPlatform::WasKeyPressed(VK_OEM_4) || WinPlatform::WasKeyPressed(VK_PRIOR)) {
-        const auto& lvls = ActiveLevelList();
-        if (m_selectedSlot > 0) {
-            StartLevel(lvls[m_selectedSlot - 1]);
-        } else {
-            m_world.LoadNextValidLevel(-1);
-            m_prevLevelDeaths = 0;
-            SyncCurrentWorldFromLevel(m_world.GetCurrentLevel());
-            SyncMusicForCurrentState();
-        }
+        CycleCuratedLevel(-1);
+        return;
     }
     if (WinPlatform::WasKeyPressed('1')) StartLevel(1);
     if (WinPlatform::WasKeyPressed('2')) StartLevel(51);
@@ -1291,12 +1593,17 @@ void GameApp::Update(float dt) {
                           gp.specialPressed;
 
     m_world.Update(dt, left, right, jumpPressed, jumpHeld, specialPressed);
+    if (m_rushActive && !m_rushFinished && !m_world.IsLevelComplete()) {
+        m_rushTotalTime += dt;
+    }
 
     // Track lifetime mission counters (deaths, jumps, balloons, portals, fire/electric, shield)
     bool statsChanged = false;
     int curDeaths = m_world.GetDeaths();
     if (curDeaths > m_prevLevelDeaths) {
-        m_save.totalDeaths += (curDeaths - m_prevLevelDeaths);
+        int deltaD = curDeaths - m_prevLevelDeaths;
+        m_save.totalDeaths += deltaD;
+        if (m_rushActive) m_rushTotalDeaths += deltaD;
         m_prevLevelDeaths = curDeaths;
         statsChanged = true;
     }
@@ -1325,33 +1632,80 @@ void GameApp::Update(float dt) {
         EvaluateMissions();
     }
 
-    if (m_world.IsLevelComplete() && m_world.GetCompleteTimer() >= 0.75f) {
+    const float completeDelay = m_rushActive ? 0.50f : 0.75f;
+    if (m_world.IsLevelComplete() && m_world.GetCompleteTimer() >= completeDelay) {
         int curLvl = m_world.GetCurrentLevel();
         const LevelRecord* prevRec = m_save.GetRecord(curLvl);
+        m_lastPrevBestTime = (prevRec && prevRec->completed && prevRec->bestTime > 0.01f) ? prevRec->bestTime : 0.0f;
+        m_lastWasPracticeRun = m_world.UsedPracticeCheckpoint();
         m_lastEarnedStars = m_world.ComputeEarnedStars();
         m_lastClearTime = m_world.GetLevelTime();
         m_lastMushrooms = m_world.GetCollected();
-        m_lastWasNewBest = (!prevRec || !prevRec->completed || m_lastClearTime < prevRec->bestTime);
+        m_lastWasNewBest = !m_lastWasPracticeRun &&
+                           (!prevRec || !prevRec->completed || prevRec->bestTime <= 0.01f || m_lastClearTime < prevRec->bestTime);
 
-        m_save.RecordCompletion(curLvl, m_lastEarnedStars, m_lastClearTime, m_lastMushrooms);
-        m_save.totalMushrooms += m_lastMushrooms;
-        m_save.lifetimeMushrooms += m_lastMushrooms;
-        if (!m_world.IsMiniGame() && m_world.HasExitDoor() && m_lastClearTime <= 5.0f) {
-            m_save.fastClearCount++;
-        }
-        if (m_world.IsMiniGame()) {
-            m_save.miniGameCleared = true;
-            m_save.UnlockChar(7); // Exact NDK helpDialog (0x3a00e): beating The Possible Game unlocks Possible Guy!
-        }
-        m_save.Save();
-        EvaluateMissions();
+        if (!m_lastWasPracticeRun && !m_editorPlaytest) {
+            bool wasWorldAlreadyComplete = !m_world.IsMiniGame();
+            if (wasWorldAlreadyComplete) {
+                for (int lv : ActiveLevelList()) {
+                    const LevelRecord* r = m_save.GetRecord(lv);
+                    if (!r || !r->completed) { wasWorldAlreadyComplete = false; break; }
+                }
+            }
+            if (m_audioPlaybackAllowed && (m_lastWasNewBest || m_cachedGhostLevels.count(curLvl) == 0)) {
+                if (m_world.SaveCurrentRunAsGhost(m_lastClearTime)) {
+                    m_cachedGhostLevels.insert(curLvl);
+                    m_world.LoadPbGhost(curLvl);
+                }
+            }
+            m_save.RecordCompletion(curLvl, m_lastEarnedStars, m_lastClearTime, m_lastMushrooms);
+            m_save.totalMushrooms += m_lastMushrooms;
+            m_save.lifetimeMushrooms += m_lastMushrooms;
+            if (!m_world.IsMiniGame() && m_world.HasExitDoor() && m_lastClearTime <= 5.0f) {
+                m_save.fastClearCount++;
+            }
+            if (m_world.IsMiniGame()) {
+                m_save.miniGameCleared = true;
+                m_save.UnlockChar(7); // Exact NDK helpDialog (0x3a00e): beating The Possible Game unlocks Possible Guy!
+            }
+            m_save.Save();
+            EvaluateMissions();
 
-        // Check if player just completed all levels in active pack!
-        m_lastWasWorldComplete = true;
-        for (int lv : ActiveLevelList()) {
-            const LevelRecord* r = m_save.GetRecord(lv);
-            if (!r || !r->completed) { m_lastWasWorldComplete = false; break; }
+            bool isNowWorldComplete = !m_world.IsMiniGame();
+            if (isNowWorldComplete) {
+                for (int lv : ActiveLevelList()) {
+                    const LevelRecord* r = m_save.GetRecord(lv);
+                    if (!r || !r->completed) { isNowWorldComplete = false; break; }
+                }
+            }
+            m_lastWasWorldComplete = (!wasWorldAlreadyComplete && isNowWorldComplete);
+        } else {
+            m_lastWasWorldComplete = false;
         }
+
+        // World Rush continuous gauntlet: auto-advance seamlessly or show Rush Finish screen!
+        if (m_rushActive) {
+            const auto& lvls = ActiveLevelList();
+            if (m_rushLevelIdx + 1 < (int)lvls.size()) {
+                m_rushLevelIdx++;
+                if (LoadLevel(lvls[(size_t)m_rushLevelIdx])) {
+                    m_selectedSlot = m_rushLevelIdx;
+                    SyncMusicForCurrentState();
+                    char rbuf[64];
+                    std::snprintf(rbuf, sizeof(rbuf), "RUSH %d/%d  -  %.2fs",
+                                  m_rushLevelIdx + 1, (int)lvls.size(), m_rushTotalTime);
+                    ShowActionToast(rbuf, {1.0f, 0.88f, 0.25f, 1.0f});
+                    return;
+                }
+            }
+            // Completed the final level of the World Rush!
+            m_rushFinished = true;
+            m_rushWasNewBest = m_save.RecordRushCompletion(ActiveRushKey(), m_rushTotalTime);
+            m_world.GetAudio().PlaySoundEffect("world_complete_with_applause");
+            SetScreen(AppScreen::LevelComplete);
+            return;
+        }
+
         if (m_lastWasWorldComplete) {
             m_world.GetAudio().PlaySoundEffect("world_complete_with_applause");
         }
@@ -1389,26 +1743,28 @@ void GameApp::DrawMainMenu() {
     std::snprintf(secLbl, sizeof(secLbl), "SECRETS GALLERY  (%d/32)", m_save.GetSecretsCount());
     std::snprintf(misLbl, sizeof(misLbl), "MISSIONS  (%d/18)", m_save.GetCompletedMissionsCount());
 
-    std::string items[6] = {
+    std::string items[7] = {
         "PLAY WORLDS  (180 LEVELS)",
         "CHARACTERS & SHOP",
         secLbl,
         misLbl,
+        "LEVEL EDITOR  [E]",
         "THE POSSIBLE GAME  [H]",
         "QUIT GAME"
     };
 
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < 7; ++i) {
         float bx = ox + 135.0f;
-        float by = 114.0f + i * 28.0f;
+        float by = 104.0f + i * 26.0f;
         bool sel = (i == m_menuCursor);
         Color4 border = sel ? Color4{1.0f, 0.88f, 0.22f, 1.0f} : Color4{0.30f, 0.40f, 0.56f, 0.80f};
         Color4 bg = sel
-            ? (i == 0 ? Color4{0.18f, 0.52f, 0.26f, 0.96f} : Color4{0.20f, 0.36f, 0.58f, 0.96f})
+            ? (i == 0 ? Color4{0.18f, 0.52f, 0.26f, 0.96f}
+                      : (i == 4 ? Color4{0.52f, 0.34f, 0.12f, 0.96f} : Color4{0.20f, 0.36f, 0.58f, 0.96f}))
             : Color4{0.10f, 0.14f, 0.22f, 0.88f};
-        WinPlatform::DrawQuad(bx - 1.5f, by - 1.5f, 213.0f, 27.0f, border);
-        WinPlatform::DrawQuad(bx, by, 210.0f, 24.0f, bg);
-        font.Render(bx + 14.0f, by + 5.0f, items[i].c_str(), 0.28f,
+        WinPlatform::DrawQuad(bx - 1.5f, by - 1.5f, 213.0f, 25.0f, border);
+        WinPlatform::DrawQuad(bx, by, 210.0f, 22.0f, bg);
+        font.Render(bx + 14.0f, by + 4.0f, items[i].c_str(), 0.27f,
                     sel ? Color4{1.0f, 0.96f, 0.42f, 1.0f} : Color4{0.92f, 0.95f, 1.0f, 1.0f});
     }
 
@@ -1440,7 +1796,7 @@ void GameApp::DrawWorldSelect() {
     font.Render(ox + 212.0f, 8.0f, "SHOP [C]", 0.25f, {1.0f, 0.96f, 0.45f, 1.0f});
 
     char starHud[64];
-    std::snprintf(starHud, sizeof(starHud), "STARS %d/540  SEC %d/32", m_save.GetTotalStars(), m_save.GetSecretsCount());
+    std::snprintf(starHud, sizeof(starHud), "STARS %d/%d  SEC %d/32", m_save.GetTotalStars(), m_maxEarnableStars, m_save.GetSecretsCount());
     font.Render(ox + 284.0f, 7.0f, starHud, 0.26f, {1.0f, 0.88f, 0.25f, 1.0f});
 
     font.Render(ox + 14.0f, 36.0f, "MAIN WORLDS & EXTRA", 0.28f, {0.82f, 0.92f, 1.0f, 1.0f});
@@ -1482,10 +1838,24 @@ void GameApp::DrawWorldSelect() {
     WinPlatform::DrawQuad(0.0f, 288.0f, baseW, 32.0f, {0.0f, 0.0f, 0.0f, 0.74f});
     const WorldPack& sp = m_packs[m_selectedPack];
     int pStars = m_save.GetStarsForLevels(sp.casualLevels) + m_save.GetStarsForLevels(sp.hardcoreLevels);
-    int pMax = ((int)sp.casualLevels.size() + (int)sp.hardcoreLevels.size()) * 3;
-    char selBuf[128];
-    std::snprintf(selBuf, sizeof(selBuf), "%s - %s  (%d/%d STARS)  -  HERO: %s",
-                  sp.title.c_str(), sp.subtitle.c_str(), pStars, pMax, World::GetCharacterName(m_save.selectedCharacter));
+    int pGold  = m_save.GetGoldForLevels(sp.casualLevels) + m_save.GetGoldForLevels(sp.hardcoreLevels);
+    int pMax = 0;
+    for (int lv : sp.casualLevels) {
+        auto it = m_levelMetaCache.find(lv);
+        if (it != m_levelMetaCache.end() && it->second.hasExitDoor) pMax += 3;
+    }
+    for (int lv : sp.hardcoreLevels) {
+        auto it = m_levelMetaCache.find(lv);
+        if (it != m_levelMetaCache.end() && it->second.hasExitDoor) pMax += 3;
+    }
+    char selBuf[160];
+    if (pGold > 0) {
+        std::snprintf(selBuf, sizeof(selBuf), "%s - %s  (%d/%d*  %d GOLD)  -  HERO: %s",
+                      sp.title.c_str(), sp.subtitle.c_str(), pStars, pMax, pGold, World::GetCharacterName(m_save.selectedCharacter));
+    } else {
+        std::snprintf(selBuf, sizeof(selBuf), "%s - %s  (%d/%d STARS)  -  HERO: %s",
+                      sp.title.c_str(), sp.subtitle.c_str(), pStars, pMax, World::GetCharacterName(m_save.selectedCharacter));
+    }
     font.Render(ox + 12.0f, 296.0f, selBuf, 0.25f, {1.0f, 0.95f, 0.45f, 1.0f});
 }
 
@@ -1509,20 +1879,30 @@ void GameApp::DrawLevelSelect() {
     int rows = (count + cols - 1) / cols;
 
     WinPlatform::DrawQuad(0.0f, 0.0f, baseW, 38.0f, {0.0f, 0.0f, 0.0f, 0.68f});
-    WinPlatform::DrawQuad(ox + 10.0f, 8.0f, 70.0f, 22.0f, {0.22f, 0.30f, 0.45f, 0.95f});
-    font.Render(ox + 20.0f, 12.0f, "< BACK", 0.28f, {1.0f, 1.0f, 1.0f, 1.0f});
+    WinPlatform::DrawQuad(ox + 10.0f, 8.0f, 60.0f, 22.0f, {0.22f, 0.30f, 0.45f, 0.95f});
+    font.Render(ox + 16.0f, 12.0f, "< BACK", 0.25f, {1.0f, 1.0f, 1.0f, 1.0f});
 
-    std::string hdr = pack.title + " - " + pack.subtitle;
-    if (pack.hasHardcore) hdr += m_hardcoreMode ? " [H]" : " [C]";
-    font.Render(ox + 90.0f, 11.0f, hdr.c_str(), 0.28f, {1.0f, 0.92f, 0.35f, 1.0f});
+    std::string hdr = pack.hasHardcore ? (pack.title + (m_hardcoreMode ? " [H]" : " [C]"))
+                                       : (pack.title + " - " + pack.subtitle);
+    font.Render(ox + 78.0f, 12.0f, hdr.c_str(), 0.25f, {1.0f, 0.92f, 0.35f, 1.0f});
+
+    // Definitive Edition: WORLD RUSH continuous speedrun gauntlet button (all 10 exit-door campaign/bonus worlds)
+    const bool allowRush = (pack.id != "extra");
+    if (allowRush) {
+        const float rushBtnX = ox + (pack.hasHardcore ? 214.0f : 386.0f);
+        const float rushBtnW = pack.hasHardcore ? 80.0f : 86.0f;
+        WinPlatform::DrawQuad(rushBtnX - 1.0f, 7.0f, rushBtnW + 2.0f, 24.0f, {1.0f, 0.80f, 0.22f, 0.92f});
+        WinPlatform::DrawQuad(rushBtnX, 8.0f, rushBtnW, 22.0f, {0.68f, 0.32f, 0.08f, 0.96f});
+        font.Render(rushBtnX + 8.0f, 12.0f, "RUSH [G]", 0.24f, {1.0f, 0.96f, 0.55f, 1.0f});
+    }
 
     if (pack.hasHardcore) {
         Color4 cBg = !m_hardcoreMode ? Color4{0.18f, 0.62f, 0.28f, 0.95f} : Color4{0.15f, 0.18f, 0.24f, 0.9f};
         Color4 hBg = m_hardcoreMode ? Color4{0.78f, 0.20f, 0.20f, 0.95f} : Color4{0.15f, 0.18f, 0.24f, 0.9f};
-        WinPlatform::DrawQuad(ox + 276.0f, 8.0f, 92.0f, 22.0f, cBg);
-        font.Render(ox + 292.0f, 12.0f, "CASUAL", 0.26f, {1, 1, 1, 1});
-        WinPlatform::DrawQuad(ox + 376.0f, 8.0f, 94.0f, 22.0f, hBg);
-        font.Render(ox + 386.0f, 12.0f, "HARDCORE", 0.26f, {1, 1, 1, 1});
+        WinPlatform::DrawQuad(ox + 300.0f, 8.0f, 80.0f, 22.0f, cBg);
+        font.Render(ox + 312.0f, 12.0f, "CASUAL", 0.24f, {1, 1, 1, 1});
+        WinPlatform::DrawQuad(ox + 386.0f, 8.0f, 86.0f, 22.0f, hBg);
+        font.Render(ox + 393.0f, 12.0f, "HARDCORE", 0.24f, {1, 1, 1, 1});
     }
 
     float btnW = (cols == 3) ? 74.0f : 62.0f;
@@ -1543,39 +1923,97 @@ void GameApp::DrawLevelSelect() {
         const LevelRecord* rec = m_save.GetRecord(lvls[i]);
         bool done = (rec && rec->completed);
         int stars = done ? rec->stars : 0;
+        bool isGold = (stars >= 4);
 
-        Color4 border = sel ? Color4{1.0f, 0.88f, 0.20f, 1.0f} : (done ? Color4{0.35f, 0.92f, 0.45f, 0.9f} : Color4{0.40f, 0.48f, 0.62f, 0.85f});
-        Color4 bg = sel ? Color4{0.20f, 0.30f, 0.48f, 0.94f} : Color4{0.10f, 0.14f, 0.22f, 0.86f};
+        Color4 border = sel ? Color4{1.0f, 0.94f, 0.28f, 1.0f}
+                            : (isGold ? Color4{1.0f, 0.78f, 0.14f, 0.98f}
+                                      : (done ? Color4{0.35f, 0.92f, 0.45f, 0.9f} : Color4{0.40f, 0.48f, 0.62f, 0.85f}));
+        Color4 bg = sel ? Color4{0.20f, 0.30f, 0.48f, 0.94f}
+                        : (isGold ? Color4{0.26f, 0.20f, 0.06f, 0.92f} : Color4{0.10f, 0.14f, 0.22f, 0.86f});
         WinPlatform::DrawQuad(bx - 2.0f, by - 2.0f, btnW + 4.0f, btnH + 4.0f, border);
         WinPlatform::DrawQuad(bx, by, btnW, btnH, bg);
 
-        const char* tileSpr = (stars >= 3) ? "2x_map_button_level_gold" : "2x_map_button_level_open";
-        atl.DrawSpriteCentered(tileSpr, bx + btnW * 0.5f, by + btnH * 0.42f, 0.38f, 0.38f);
+        // Exact NDK DrawLevelBox (0x0004b1fe..0x0004b522):
+        // stars == 4 -> GOLD tile (2x_map_button_level_gold, Golden Gamepad with NO overlaid green stars!)
+        // stars == 1..3 -> normal tile (2x_map_button_level_std) + 1..3 green D-pad stars
+        // unbeaten -> open tile (2x_map_button_level_open) + 3 dim sockets
+        const char* tileSpr = isGold ? "2x_map_button_level_gold"
+                                     : (done ? "2x_map_button_level_std" : "2x_map_button_level_open");
+        atl.DrawSpriteCentered(tileSpr, bx + btnW * 0.5f, by + btnH * 0.48f, 0.39f, 0.39f);
 
         char numBuf[16];
         std::snprintf(numBuf, sizeof(numBuf), "%d", i + 1);
-        font.Render(bx + btnW * 0.5f - (i + 1 >= 10 ? 10.0f : 5.0f), by + 9.0f, numBuf, 0.40f, {1.0f, 1.0f, 1.0f, 1.0f});
+        float numX = bx + btnW * 0.5f - (i + 1 >= 10 ? 10.0f : 5.0f);
+        float numY = by + 7.0f;
+        font.Render(numX + 1.0f, numY + 1.0f, numBuf, 0.38f, {0.10f, 0.06f, 0.02f, 0.85f});
+        font.Render(numX, numY, numBuf, 0.38f,
+                    isGold ? Color4{1.0f, 0.99f, 0.88f, 1.0f} : Color4{1.0f, 1.0f, 1.0f, 1.0f});
 
-        for (int s = 0; s < 3; ++s) {
-            float sx = bx + btnW * 0.5f + (s - 1) * 14.0f;
-            float sy = by + btnH - 10.0f;
-            Color4 stCol = (s < stars) ? Color4{1.0f, 1.0f, 1.0f, 1.0f} : Color4{0.25f, 0.28f, 0.36f, 0.55f};
-            atl.DrawSpriteCentered("2x_fxend_star", sx, sy, 0.12f, 0.12f, 0.0f, stCol);
+        if (!isGold) {
+            for (int s = 0; s < 3; ++s) {
+                float sx = bx + btnW * 0.5f + (s - 1) * 12.2f;
+                float sy = by + btnH - 14.5f;
+                if (s < stars) {
+                    atl.DrawSpriteCentered("2x_fxend_star", sx, sy, 0.125f, 0.125f, 0.0f, {1.0f, 1.0f, 1.0f, 1.0f});
+                } else if (!done) {
+                    atl.DrawSpriteCentered("2x_fxend_star", sx, sy, 0.115f, 0.115f, 0.0f, {0.25f, 0.28f, 0.36f, 0.55f});
+                }
+            }
+        }
+
+        // Definitive Edition: Mushroom collected badge (top-left), PB Ghost badge (mid-left) & Secret Radar pip (top-right)
+        auto metaIt = m_levelMetaCache.find(lvls[i]);
+        if (metaIt != m_levelMetaCache.end() && metaIt->second.totalMushrooms > 0) {
+            bool gotAllMush = (rec && rec->completed && rec->bestMushrooms >= metaIt->second.totalMushrooms);
+            Color4 mTint = gotAllMush ? Color4{1.0f, 1.0f, 1.0f, 1.0f} : Color4{0.22f, 0.25f, 0.34f, 0.45f};
+            atl.DrawSpriteCentered("2x_map_button_mushroom", bx + 9.0f, by + 10.0f, 0.24f, 0.24f, 0.0f, mTint);
+        }
+        int secIdx = GetSecretIndexForLevel(lvls[i]);
+        if (secIdx >= 0) {
+            bool found = m_save.HasSecret(secIdx);
+            Color4 secBg = found ? Color4{0.96f, 0.78f, 0.16f, 0.96f} : Color4{0.16f, 0.56f, 0.72f, 0.92f};
+            WinPlatform::DrawRotatedQuad(bx + btnW - 8.0f, by + 8.0f, 9.0f, 9.0f, 45.0f, secBg);
+            font.Render(bx + btnW - 10.5f, by + 3.0f, found ? "S" : "?", 0.18f,
+                        found ? Color4{0.12f, 0.08f, 0.02f, 1.0f} : Color4{1.0f, 0.98f, 0.65f, 1.0f});
+        }
+        if (m_cachedGhostLevels.count(lvls[i]) > 0) {
+            WinPlatform::DrawQuad(bx + 3.0f, by + 19.0f, 9.0f, 9.0f, {0.10f, 0.42f, 0.56f, 0.90f});
+            font.Render(bx + 4.5f, by + 19.2f, "G", 0.16f, {0.48f, 0.98f, 1.0f, 1.0f});
         }
     }
 
-    WinPlatform::DrawQuad(0.0f, 294.0f, baseW, 26.0f, {0.0f, 0.0f, 0.0f, 0.68f});
+    WinPlatform::DrawQuad(0.0f, 294.0f, baseW, 26.0f, {0.0f, 0.0f, 0.0f, 0.72f});
     if (m_selectedSlot >= 0 && m_selectedSlot < count) {
         int lid = lvls[m_selectedSlot];
         const LevelRecord* rec = m_save.GetRecord(lid);
-        char bar[128];
-        if (rec && rec->completed) {
-            std::snprintf(bar, sizeof(bar), "LVL %d  BEST: %.2fs  STARS: %d/3  -  ENTER: PLAY  -  ESC: BACK",
-                          lid, rec->bestTime, rec->stars);
-        } else {
-            std::snprintf(bar, sizeof(bar), "LVL %d  NOT CLEARED  -  ENTER/CLICK: PLAY  -  ESC: BACK", lid);
+        int secIdx = GetSecretIndexForLevel(lid);
+        const char* secTag = (secIdx < 0) ? "" : (m_save.HasSecret(secIdx) ? "  [SEC:OK]" : "  [SEC:?]");
+        char mushTag[28]{};
+        auto metaIt = m_levelMetaCache.find(lid);
+        if (metaIt != m_levelMetaCache.end() && metaIt->second.totalMushrooms > 0) {
+            int gotM = (rec && rec->completed) ? std::min(rec->bestMushrooms, metaIt->second.totalMushrooms) : 0;
+            std::snprintf(mushTag, sizeof(mushTag), "  [MUSH:%d/%d]", gotM, metaIt->second.totalMushrooms);
         }
-        font.Render(ox + 14.0f, 300.0f, bar, 0.25f, {0.92f, 0.95f, 1.0f, 1.0f});
+        float rushPb = allowRush ? m_save.GetRushBestTime(ActiveRushKey()) : 0.0f;
+        char rushTag[32]{};
+        if (rushPb > 0.01f) std::snprintf(rushTag, sizeof(rushTag), "  RUSH PB:%.1fs", rushPb);
+        const char* rushHint = allowRush ? "  -  [G] RUSH" : "  -  ENTER:PLAY";
+        char bar[180];
+        Color4 barCol{ 0.92f, 0.95f, 1.0f, 1.0f };
+        if (rec && rec->completed) {
+            if (rec->stars >= 4) {
+                std::snprintf(bar, sizeof(bar), "LVL %d  BEST:%.2fs  [GOLD]%s%s%s%s",
+                              lid, rec->bestTime, mushTag, secTag, rushTag, rushHint);
+                barCol = { 1.0f, 0.92f, 0.42f, 1.0f };
+            } else {
+                std::snprintf(bar, sizeof(bar), "LVL %d  BEST:%.2fs  %d/3*%s%s%s%s",
+                              lid, rec->bestTime, rec->stars, mushTag, secTag, rushTag, rushHint);
+            }
+        } else {
+            std::snprintf(bar, sizeof(bar), "LVL %d  UNBEATEN%s%s%s%s",
+                          lid, mushTag, secTag, rushTag, allowRush ? "  -  ENTER:PLAY  [G] RUSH" : "  -  ENTER:PLAY");
+        }
+        font.Render(ox + 12.0f, 300.0f, bar, 0.215f, barCol);
     }
 }
 
@@ -1822,15 +2260,16 @@ void GameApp::DrawPausedOverlay() {
     WinPlatform::SetOrthoProjection(baseW, baseH);
     WinPlatform::DrawQuad(0.0f, 0.0f, baseW, baseH, {0.02f, 0.04f, 0.08f, 0.68f});
 
-    float px = ox + 122.0f, py = 8.0f, pw = 236.0f, ph = 304.0f;
+    float px = ox + 122.0f, py = 6.0f, pw = 236.0f, ph = 308.0f;
     WinPlatform::DrawQuad(px - 2.0f, py - 2.0f, pw + 4.0f, ph + 4.0f, {1.0f, 0.88f, 0.25f, 0.95f});
     WinPlatform::DrawQuad(px, py, pw, ph, {0.08f, 0.11f, 0.18f, 0.96f});
 
     const HgeFont& font = m_world.GetFont();
-    font.Render(px + 74.0f, py + 5.0f, "PAUSED", 0.35f, {1.0f, 0.92f, 0.35f, 1.0f});
+    font.Render(px + (m_rushActive ? 54.0f : 74.0f), py + 4.0f,
+                m_rushActive ? "RUSH PAUSED" : "PAUSED", 0.32f, {1.0f, 0.92f, 0.35f, 1.0f});
 
     char skipLbl[48], sfxLbl[48], bgmLbl[48];
-    if (!m_world.HasExitDoor() || m_world.IsMiniGame()) {
+    if (m_rushActive || !m_world.HasExitDoor() || m_world.IsMiniGame()) {
         std::snprintf(skipLbl, sizeof(skipLbl), "SKIP LEVEL  (N/A)");
     } else {
         std::snprintf(skipLbl, sizeof(skipLbl), "SKIP LEVEL  (3 MUSH - %d)", m_save.totalMushrooms);
@@ -1840,26 +2279,28 @@ void GameApp::DrawPausedOverlay() {
     if (m_save.musicEnabled) std::snprintf(bgmLbl, sizeof(bgmLbl), "BGM VOL: < %d%% >", (int)std::round(m_save.musicVolume * 100.0f));
     else std::snprintf(bgmLbl, sizeof(bgmLbl), "BGM VOL: MUTED (< >)");
 
-    std::string labels[11] = {
+    std::string labels[13] = {
         "RESUME  [ESC]",
-        "RESTART LEVEL  [R]",
+        m_rushActive ? "RESTART FULL RUSH" : "RESTART LEVEL  [R]",
         skipLbl,
-        "CHARACTERS & SHOP",
-        "LEVEL / WORLD MAP  [M]",
+        "CHARACTERS & SHOP  [Q:SWAP]",
+        m_rushActive ? "ABORT RUSH -> MAP  [M]" : (m_editorPlaytest ? "BACK TO EDITOR  [F5]" : "LEVEL / WORLD MAP  [M]"),
         sfxLbl,
         bgmLbl,
+        std::string("PB GHOST REPLAY: ") + (m_save.ghostEnabled ? "ON" : "OFF"),
+        std::string("VISUAL FX & JUICE: ") + (m_save.fxJuiceEnabled ? "HIGH" : "CLASSIC"),
         std::string("FULLSCREEN: ") + (WinPlatform::IsFullscreen() ? "ON" : "OFF") + "  [F11]",
         std::string("WIDESCREEN 16:9: ") + (WinPlatform::IsWidescreen() ? "ON" : "OFF") + " [F10]",
         std::string("SHOW FPS: ") + (m_save.showFps ? "ON" : "OFF"),
         "MAIN MENU"
     };
 
-    for (int i = 0; i < 11; ++i) {
-        float by = py + 30.0f + i * 24.0f;
+    for (int i = 0; i < 13; ++i) {
+        float by = py + 26.0f + i * 21.2f;
         bool sel = (i == m_pauseCursor);
         Color4 bg = sel ? Color4{0.22f, 0.46f, 0.72f, 0.96f} : Color4{0.14f, 0.18f, 0.28f, 0.92f};
-        WinPlatform::DrawQuad(px + 10.0f, by, pw - 20.0f, 21.0f, bg);
-        font.Render(px + 16.0f, by + 3.5f, labels[i].c_str(), 0.225f,
+        WinPlatform::DrawQuad(px + 10.0f, by, pw - 20.0f, 19.0f, bg);
+        font.Render(px + 15.0f, by + 3.0f, labels[i].c_str(), 0.21f,
                     sel ? Color4{1.0f, 0.95f, 0.40f, 1.0f} : Color4{0.92f, 0.95f, 1.0f, 1.0f});
     }
 }
@@ -1871,55 +2312,150 @@ void GameApp::DrawLevelCompleteOverlay() {
     WinPlatform::SetOrthoProjection(baseW, baseH);
     WinPlatform::DrawQuad(0.0f, 0.0f, baseW, baseH, {0.02f, 0.04f, 0.08f, 0.72f});
 
-    float px = ox + 76.0f, py = 46.0f, pw = 328.0f, ph = 204.0f;
-    WinPlatform::DrawQuad(px - 2.0f, py - 2.0f, pw + 4.0f, ph + 4.0f, {1.0f, 0.86f, 0.22f, 0.98f});
+    const bool isGoldClear = (!m_rushFinished && !m_lastWasPracticeRun && m_lastEarnedStars >= 4);
+    const Color4 frameCol = (m_rushFinished || isGoldClear)
+        ? Color4{1.0f, 0.84f, 0.16f, 0.98f}
+        : (m_lastWasPracticeRun ? Color4{0.35f, 0.92f, 1.0f, 0.96f}
+                                : (m_lastEarnedStars == 3 ? Color4{0.32f, 0.94f, 0.44f, 0.96f}
+                                                          : Color4{0.42f, 0.74f, 0.96f, 0.94f}));
+
+    float px = ox + 76.0f, py = 42.0f, pw = 328.0f, ph = 212.0f;
+    WinPlatform::DrawQuad(px - 2.0f, py - 2.0f, pw + 4.0f, ph + 4.0f, frameCol);
     WinPlatform::DrawQuad(px, py, pw, ph, {0.08f, 0.12f, 0.20f, 0.96f});
 
     const HgeFont& font = m_world.GetFont();
     auto& atl = m_world.GetAtlases();
 
-    // Rotating golden additive sunbeams behind stars (2x_fxend_beams, exact NDK level-complete showcase)
+    // Rotating additive sunbeams behind award showcase: radiant gold for GOLD/Rush, subtle green/cool for 1..3 stars
+    const Color4 beamCol1 = (m_rushFinished || isGoldClear) ? Color4{1.0f, 0.88f, 0.32f, 0.56f}
+                          : (m_lastEarnedStars == 3 ? Color4{0.38f, 1.0f, 0.50f, 0.34f}
+                                                    : Color4{0.45f, 0.80f, 1.0f, 0.24f});
+    const Color4 beamCol2 = (m_rushFinished || isGoldClear) ? Color4{1.0f, 0.96f, 0.62f, 0.36f}
+                          : Color4{0.62f, 0.92f, 1.0f, 0.18f};
     WinPlatform::SetAdditiveBlending(true);
-    atl.DrawSpriteCentered("2x_fxend_beams", ox + 240.0f, py + 76.0f, 0.35f, 0.35f,
-                           m_endAnimTimer * 28.0f, {1.0f, 0.90f, 0.48f, 0.45f});
-    atl.DrawSpriteCentered("2x_fxend_beams", ox + 240.0f, py + 76.0f, 0.30f, 0.30f,
-                           -m_endAnimTimer * 18.0f + 22.5f, {1.0f, 0.95f, 0.65f, 0.28f});
+    atl.DrawSpriteCentered("2x_fxend_beams", ox + 240.0f, py + 82.0f, 0.36f, 0.36f, m_endAnimTimer * 28.0f, beamCol1);
+    atl.DrawSpriteCentered("2x_fxend_beams", ox + 240.0f, py + 82.0f, 0.30f, 0.30f, -m_endAnimTimer * 18.0f + 22.5f, beamCol2);
     WinPlatform::SetAdditiveBlending(false);
 
-    const char* title = m_lastWasWorldComplete ? "WORLD COMPLETE!" : "LEVEL COMPLETE!";
-    font.Render(px + 66.0f, py + 12.0f, title, 0.46f,
-                m_lastWasWorldComplete ? Color4{1.0f, 0.92f, 0.28f, 1.0f} : Color4{0.35f, 1.0f, 0.45f, 1.0f});
-
-    if (m_lastWasNewBest) {
-        atl.DrawSpriteCentered("2x_fxend_red_newrecord", px + pw - 36.0f, py + 34.0f, 0.46f, 0.46f, -10.0f);
+    // Top banner: authentic NDK 4-tier art text (PERFECT TIME!! / GREAT SCORE! / DECENT WIN! / BASIC VICTORY)
+    if (m_rushFinished || m_lastWasPracticeRun || m_lastWasWorldComplete || m_editorPlaytest || m_world.IsMiniGame()) {
+        const char* title = m_rushFinished ? "WORLD RUSH COMPLETE!"
+                                           : (m_editorPlaytest ? "CUSTOM LEVEL CLEARED!"
+                                           : (m_world.IsMiniGame() ? "MINI-GAME VICTORY!"
+                                           : (m_lastWasPracticeRun ? "PRACTICE CLEAR!" : "WORLD COMPLETE!")));
+        float titleX = (m_rushFinished || m_editorPlaytest) ? (px + 28.0f)
+                     : (m_world.IsMiniGame() ? (px + 42.0f) : (px + 66.0f));
+        Color4 titleCol = (m_rushFinished || m_lastWasWorldComplete || m_world.IsMiniGame()) ? Color4{1.0f, 0.92f, 0.28f, 1.0f}
+                                                                                             : (m_editorPlaytest ? Color4{0.42f, 1.0f, 0.56f, 1.0f}
+                                                                                                                 : Color4{0.42f, 0.96f, 1.0f, 1.0f});
+        font.Render(titleX, py + 12.0f, title, (m_rushFinished || m_editorPlaytest) ? 0.41f : 0.46f, titleCol);
+    } else {
+        const char* rankBanner = (m_lastEarnedStars >= 4) ? "2x_fxend_text_star4"
+                               : (m_lastEarnedStars == 3) ? "2x_fxend_text_star3"
+                               : (m_lastEarnedStars == 2) ? "2x_fxend_text_star2"
+                                                          : "2x_fxend_text_star1";
+        atl.DrawSpriteCentered(rankBanner, ox + 240.0f, py + 24.0f, 0.56f, 0.56f);
     }
 
-    for (int s = 0; s < 3; ++s) {
-        float sx = ox + 240.0f + (s - 1) * 58.0f;
-        float sy = py + 76.0f;
-        Color4 stCol = (s < m_lastEarnedStars) ? Color4{1.0f, 1.0f, 1.0f, 1.0f} : Color4{0.22f, 0.26f, 0.34f, 0.55f};
-        atl.DrawSpriteCentered("2x_fxend_star", sx, sy, 0.38f, 0.38f, 0.0f, stCol);
+    if ((m_rushFinished && m_rushWasNewBest) || (!m_rushFinished && m_lastWasNewBest)) {
+        atl.DrawSpriteCentered("2x_fxend_red_newrecord", px + pw - 34.0f, py + 44.0f, 0.42f, 0.42f, -10.0f);
     }
 
-    char stat1[128];
-    std::snprintf(stat1, sizeof(stat1), "TIME: %.2fs   (3-STAR <= %.1fs   2-STAR <= %.1fs)",
-                  m_lastClearTime, m_world.GetStarTime3(), m_world.GetStarTime2());
-    font.Render(px + 18.0f, py + 110.0f, stat1, 0.24f, {1.0f, 0.95f, 0.85f, 1.0f});
+    // Centerpiece award: UNMISTAKABLY distinct Golden Gamepad for GOLD (4) vs 1/2/3 Green D-Pad Stars!
+    if (m_rushFinished || isGoldClear || m_world.IsMiniGame()) {
+        float pulse = 1.0f + 0.045f * std::sin(m_endAnimTimer * 5.0f);
+        atl.DrawSpriteCentered("2x_cross_joystick_panel_gold", ox + 240.0f, py + 76.0f, 0.36f, 0.32f, 0.0f, {1.0f, 0.96f, 0.80f, 0.38f});
+        atl.DrawSpriteCentered("2x_fxend_goldpad", ox + 240.0f, py + 74.0f, 0.74f * pulse, 0.74f * pulse, -4.0f);
+        WinPlatform::SetAdditiveBlending(true);
+        atl.DrawSpriteCentered("2x_fxend_fxstar", ox + 178.0f, py + 62.0f, 0.30f, 0.30f, m_endAnimTimer * 45.0f, {1.0f, 0.94f, 0.42f, 0.85f});
+        atl.DrawSpriteCentered("2x_fxend_fxstar", ox + 302.0f, py + 84.0f, 0.26f, 0.26f, -m_endAnimTimer * 55.0f, {1.0f, 0.94f, 0.42f, 0.85f});
+        WinPlatform::SetAdditiveBlending(false);
+        const char* subTag = m_rushFinished ? "GOLDEN RUSH TROPHY!"
+                           : (m_world.IsMiniGame() ? "POSSIBLE GAME TROPHY!" : "GOLD GAMEPAD MEDAL!");
+        font.Render(ox + 172.0f, py + 104.0f, subTag, 0.23f, {1.0f, 0.92f, 0.30f, 1.0f});
+    } else {
+        int showStars = std::max(1, std::min(3, m_lastEarnedStars));
+        for (int s = 0; s < 3; ++s) {
+            float sx = ox + 240.0f + (s - 1) * 58.0f;
+            float sy = py + 76.0f;
+            Color4 stCol = (s < showStars) ? Color4{1.0f, 1.0f, 1.0f, 1.0f} : Color4{0.20f, 0.24f, 0.32f, 0.55f};
+            atl.DrawSpriteCentered("2x_fxend_star", sx, sy, 0.38f, 0.38f, 0.0f, stCol);
+        }
+        char tierTag[48];
+        if (m_editorPlaytest) {
+            std::snprintf(tierTag, sizeof(tierTag), "CUSTOM LEVEL PLAYTEST");
+        } else if (m_lastWasPracticeRun) {
+            std::snprintf(tierTag, sizeof(tierTag), "PRACTICE RUN  (UNRANKED)");
+        } else {
+            std::snprintf(tierTag, sizeof(tierTag), "%d / 3 STARS  (BEAT %.1fs FOR GOLD!)",
+                          showStars, m_world.GetStarTimeGold());
+        }
+        font.Render(px + 54.0f, py + 104.0f, tierTag, 0.205f,
+                    (m_lastWasPracticeRun || m_editorPlaytest) ? Color4{0.42f, 0.96f, 1.0f, 1.0f}
+                                                               : (showStars == 3 ? Color4{0.48f, 1.0f, 0.56f, 1.0f} : Color4{0.84f, 0.92f, 1.0f, 1.0f}));
+    }
 
-    const LevelRecord* rec = m_save.GetRecord(m_world.GetCurrentLevel());
-    char stat2[128];
-    std::snprintf(stat2, sizeof(stat2), "MUSHROOMS: %d/%d (+%d BANK)  -  BEST: %.2fs",
-                  m_lastMushrooms, m_world.GetTotalCollectibles(), m_lastMushrooms,
-                  (rec && rec->completed) ? rec->bestTime : m_lastClearTime);
-    font.Render(px + 18.0f, py + 128.0f, stat2, 0.23f, {0.75f, 0.92f, 1.0f, 1.0f});
+    if (m_rushFinished) {
+        int mins = (int)(m_rushTotalTime / 60.0f);
+        float secs = m_rushTotalTime - (float)mins * 60.0f;
+        char r1[128], r2[128];
+        std::snprintf(r1, sizeof(r1), "RUSH TIME: %02d:%05.2f   LEVELS: %d   DEATHS: %d",
+                      mins, secs, (int)ActiveLevelList().size(), m_rushTotalDeaths);
+        font.Render(px + 18.0f, py + 122.0f, r1, 0.23f, {1.0f, 0.95f, 0.85f, 1.0f});
+        float bestR = m_save.GetRushBestTime(ActiveRushKey());
+        std::snprintf(r2, sizeof(r2), "%s   BEST RUSH: %.2fs",
+                      m_rushWasNewBest ? "NEW WORLD RUSH RECORD!" : "WORLD RUSH CLEARED!",
+                      bestR > 0.01f ? bestR : m_rushTotalTime);
+        font.Render(px + 18.0f, py + 139.0f, r2, 0.22f, {0.48f, 1.0f, 0.56f, 1.0f});
+    } else if (m_editorPlaytest) {
+        char e1[128];
+        std::snprintf(e1, sizeof(e1), "CLEAR TIME: %.2fs   DEATHS: %d   MUSHROOMS: %d/%d",
+                      m_lastClearTime, m_world.GetDeaths(), m_lastMushrooms, m_world.GetTotalCollectibles());
+        font.Render(px + 14.0f, py + 122.0f, e1, 0.215f, {1.0f, 0.95f, 0.85f, 1.0f});
+        font.Render(px + 14.0f, py + 139.0f, "PRESS [F5] OR [ENTER] TO RETURN TO LEVEL EDITOR",
+                    0.21f, {0.48f, 1.0f, 0.56f, 1.0f});
+    } else if (m_world.IsMiniGame()) {
+        char mg1[128];
+        std::snprintf(mg1, sizeof(mg1), "THE POSSIBLE GAME CLEARED!   TIME: %.2fs   DEATHS: %d",
+                      m_lastClearTime, m_world.GetDeaths());
+        font.Render(px + 14.0f, py + 122.0f, mg1, 0.205f, {1.0f, 0.95f, 0.85f, 1.0f});
+        font.Render(px + 14.0f, py + 139.0f, "REWARD UNLOCKED: POSSIBLE GUY  (AVAILABLE IN SHOP [C])",
+                    0.20f, {0.48f, 1.0f, 0.56f, 1.0f});
+    } else {
+        char stat1[128];
+        std::snprintf(stat1, sizeof(stat1), "TIME: %.2fs  (GOLD<=%.1fs  3*<=%.1fs  2*<=%.1fs)",
+                      m_lastClearTime, m_world.GetStarTimeGold(), m_world.GetStarTime3(), m_world.GetStarTime2());
+        font.Render(px + 14.0f, py + 122.0f, stat1, 0.215f, {1.0f, 0.95f, 0.85f, 1.0f});
 
-    const char* btnLabels[3] = { "NEXT [ENTER]", "REPLAY [R]", "MAP [M]" };
+        if (m_lastWasPracticeRun) {
+            font.Render(px + 14.0f, py + 139.0f, "PRACTICE CHECKPOINT USED - PB/STARS NOT SAVED",
+                        0.215f, {0.42f, 0.96f, 1.0f, 1.0f});
+        } else {
+            const LevelRecord* rec = m_save.GetRecord(m_world.GetCurrentLevel());
+            char splitTag[40]{};
+            if (m_lastPrevBestTime > 0.01f) {
+                float diff = m_lastClearTime - m_lastPrevBestTime;
+                std::snprintf(splitTag, sizeof(splitTag), " (%+.2fs)", diff);
+            }
+            char stat2[128];
+            std::snprintf(stat2, sizeof(stat2), "MUSHROOMS: %d/%d  -  BEST: %.2fs%s",
+                          m_lastMushrooms, m_world.GetTotalCollectibles(),
+                          (rec && rec->completed) ? rec->bestTime : m_lastClearTime, splitTag);
+            font.Render(px + 14.0f, py + 139.0f, stat2, 0.22f, {0.75f, 0.92f, 1.0f, 1.0f});
+        }
+    }
+
+    const char* btnLabels[3] = {
+        m_rushFinished ? "RUSH AGAIN" : (m_editorPlaytest ? "EDITOR [F5]" : (m_world.IsMiniGame() ? "MENU [ENTER]" : "NEXT [ENTER]")),
+        m_rushFinished ? "RETRY [R]" : "REPLAY [R]",
+        m_world.IsMiniGame() ? "MAIN [M]" : "MAP [M]"
+    };
     float xs[3] = { ox + 92.0f, ox + 194.0f, ox + 296.0f };
     for (int i = 0; i < 3; ++i) {
         bool sel = (i == m_endCursor);
         Color4 bg = sel ? Color4{0.20f, 0.56f, 0.30f, 0.96f} : Color4{0.16f, 0.22f, 0.34f, 0.92f};
-        WinPlatform::DrawQuad(xs[i], 204.0f, 92.0f, 26.0f, bg);
-        font.Render(xs[i] + 8.0f, 210.0f, btnLabels[i], 0.25f,
+        WinPlatform::DrawQuad(xs[i], 210.0f, 92.0f, 26.0f, bg);
+        font.Render(xs[i] + 8.0f, 216.0f, btnLabels[i], 0.25f,
                     sel ? Color4{1.0f, 0.96f, 0.40f, 1.0f} : Color4{1.0f, 1.0f, 1.0f, 1.0f});
     }
 }
@@ -1936,6 +2472,22 @@ void GameApp::DrawMissionToast() {
     }
     std::string msg = "MISSION UNLOCKED: " + m_missionToastTitle;
     m_world.GetFont().Render(ox + 148.0f, 36.0f, msg.c_str(), 0.24f, {0.48f, 1.0f, 0.56f, alpha});
+}
+
+void GameApp::DrawActionToast() {
+    if (m_actionToastTimer <= 0.0f || m_actionToastText.empty()) return;
+    const float baseW = WinPlatform::GetBaseVirtualWidth();
+    float alpha = std::min(1.0f, m_actionToastTimer * 2.2f);
+    const HgeFont& font = m_world.GetFont();
+    float textW = font.GetStringWidth(m_actionToastText.c_str(), 0.23f);
+    float boxW = std::min(baseW - 24.0f, textW + 20.0f);
+    float bx = (baseW - boxW) * 0.5f;
+    float by = 268.0f;
+    Color4 col = m_actionToastColor;
+    col.a *= alpha;
+    WinPlatform::DrawQuad(bx, by, boxW, 20.0f, {0.04f, 0.08f, 0.14f, 0.84f * alpha});
+    WinPlatform::DrawQuad(bx, by, boxW, 1.5f, col);
+    font.Render(bx + 10.0f, by + 4.5f, m_actionToastText.c_str(), 0.23f, col);
 }
 
 void GameApp::Draw() {
@@ -1983,6 +2535,12 @@ void GameApp::Draw() {
         drawFade();
         return;
     }
+    if (m_screen == AppScreen::LevelEditor) {
+        m_editor.Draw(m_world.GetAtlases(), m_world.GetFont());
+        DrawActionToast();
+        drawFade();
+        return;
+    }
 
     m_world.Draw(m_debugOverlay);
 
@@ -1991,29 +2549,53 @@ void GameApp::Draw() {
     auto& atl = m_world.GetAtlases();
     if (!m_world.IsMiniGame()) {
         std::string lbl = FormatCurrentLevelLabel();
-        WinPlatform::DrawQuad(6.0f, 5.0f, 344.0f, 19.0f, {0.0f, 0.0f, 0.0f, 0.52f});
-        font.Render(10.0f, 8.0f, lbl.c_str(), 0.28f, {0.92f, 0.96f, 1.0f, 1.0f});
-
-        // Live color-coded 3-star / 2-star par timer
-        float t = m_world.GetLevelTime();
-        Color4 tCol = (t <= m_world.GetStarTime3()) ? Color4{0.38f, 1.0f, 0.50f, 1.0f}
-                    : ((t <= m_world.GetStarTime2()) ? Color4{1.0f, 0.90f, 0.30f, 1.0f}
-                                                     : Color4{1.0f, 0.72f, 0.65f, 1.0f});
-        char tBuf[32];
-        std::snprintf(tBuf, sizeof(tBuf), "T %.1f/%.0fS", t, m_world.GetStarTime3());
-        font.Render(122.0f, 8.0f, tBuf, 0.28f, tCol);
-
-        char dBuf[24];
-        std::snprintf(dBuf, sizeof(dBuf), "D %d", m_world.GetDeaths());
-        font.Render(220.0f, 8.0f, dBuf, 0.28f, {1.0f, 0.85f, 0.85f, 1.0f});
-
-        if (m_world.HasExitDoor()) {
-            atl.DrawSpriteCentered("2x_gui_mushroom", 282.0f, 14.0f, 0.32f, 0.32f);
-            char mBuf[24];
-            std::snprintf(mBuf, sizeof(mBuf), "%d/%d", m_world.GetCollected(), m_world.GetTotalCollectibles());
-            font.Render(294.0f, 8.0f, mBuf, 0.28f, {1.0f, 0.94f, 0.42f, 1.0f});
+        WinPlatform::DrawQuad(6.0f, 5.0f, 344.0f, 19.0f, {0.0f, 0.0f, 0.0f, 0.54f});
+        if (m_rushActive) {
+            char rHdr[48];
+            std::snprintf(rHdr, sizeof(rHdr), "RUSH %d/%d", m_rushLevelIdx + 1, (int)ActiveLevelList().size());
+            font.Render(10.0f, 8.0f, rHdr, 0.28f, {1.0f, 0.84f, 0.24f, 1.0f});
+            int mins = (int)(m_rushTotalTime / 60.0f);
+            float secs = m_rushTotalTime - (float)mins * 60.0f;
+            char rtBuf[32];
+            std::snprintf(rtBuf, sizeof(rtBuf), "%02d:%05.2f", mins, secs);
+            font.Render(122.0f, 8.0f, rtBuf, 0.28f, {0.42f, 1.0f, 0.58f, 1.0f});
+            char rdBuf[24];
+            std::snprintf(rdBuf, sizeof(rdBuf), "D %d", m_rushTotalDeaths);
+            font.Render(220.0f, 8.0f, rdBuf, 0.28f, {1.0f, 0.82f, 0.82f, 1.0f});
+            font.Render(272.0f, 8.0f, lbl.c_str(), 0.22f, {0.84f, 0.92f, 1.0f, 1.0f});
         } else {
-            font.Render(266.0f, 8.0f, "[SANDBOX]", 0.25f, {0.72f, 0.90f, 1.0f, 1.0f});
+            font.Render(10.0f, 8.0f, lbl.c_str(), 0.28f, {0.92f, 0.96f, 1.0f, 1.0f});
+
+            // Live color-coded 4-tier par timer (GOLD -> 3-STAR -> 2-STAR -> 1-STAR)
+            float t = m_world.GetLevelTime();
+            char tBuf[32];
+            Color4 tCol{ 1.0f, 0.72f, 0.65f, 1.0f };
+            if (t <= m_world.GetStarTimeGold()) {
+                tCol = { 1.0f, 0.88f, 0.20f, 1.0f };
+                std::snprintf(tBuf, sizeof(tBuf), "T %.1f/%.1fG", t, m_world.GetStarTimeGold());
+            } else if (t <= m_world.GetStarTime3()) {
+                tCol = { 0.38f, 1.0f, 0.50f, 1.0f };
+                std::snprintf(tBuf, sizeof(tBuf), "T %.1f/%.0f*", t, m_world.GetStarTime3());
+            } else if (t <= m_world.GetStarTime2()) {
+                tCol = { 1.0f, 0.84f, 0.32f, 1.0f };
+                std::snprintf(tBuf, sizeof(tBuf), "T %.1f/%.0f*", t, m_world.GetStarTime2());
+            } else {
+                std::snprintf(tBuf, sizeof(tBuf), "T %.1fS", t);
+            }
+            font.Render(120.0f, 8.0f, tBuf, 0.265f, tCol);
+
+            char dBuf[24];
+            std::snprintf(dBuf, sizeof(dBuf), "D %d", m_world.GetDeaths());
+            font.Render(220.0f, 8.0f, dBuf, 0.28f, {1.0f, 0.85f, 0.85f, 1.0f});
+
+            if (m_world.HasExitDoor()) {
+                atl.DrawSpriteCentered("2x_gui_mushroom", 282.0f, 14.0f, 0.32f, 0.32f);
+                char mBuf[24];
+                std::snprintf(mBuf, sizeof(mBuf), "%d/%d", m_world.GetCollected(), m_world.GetTotalCollectibles());
+                font.Render(294.0f, 8.0f, mBuf, 0.28f, {1.0f, 0.94f, 0.42f, 1.0f});
+            } else {
+                font.Render(266.0f, 8.0f, "[SANDBOX]", 0.25f, {0.72f, 0.90f, 1.0f, 1.0f});
+            }
         }
 
         // Bottom-left active hero ability & powerup HUD bar (compact spacing when no cooldown bar)
@@ -2040,15 +2622,44 @@ void GameApp::Draw() {
         curX += 60.0f;
 
         char slHud[28];
-        if (m_world.IsTimeSlowActive()) std::snprintf(slHud, sizeof(slHud), "[F]SL:%.1f", m_world.GetTimeSlowRemaining());
-        else std::snprintf(slHud, sizeof(slHud), "[F]SL:%d", m_save.slowMoCount);
-        font.Render(curX, 300.0f, slHud, 0.22f,
-                    m_world.IsTimeSlowActive() ? Color4{0.40f, 0.85f, 1.0f, 1.0f} : Color4{0.84f, 0.88f, 0.94f, 1.0f});
+        Color4 slCol = {0.84f, 0.88f, 0.94f, 1.0f};
+        if (m_rushActive) {
+            std::snprintf(slHud, sizeof(slHud), "[F]SL:LOCK");
+            slCol = {0.48f, 0.52f, 0.58f, 0.78f};
+        } else if (m_world.IsTimeSlowActive()) {
+            std::snprintf(slHud, sizeof(slHud), "[F]SL:%.1f", m_world.GetTimeSlowRemaining());
+            slCol = {0.40f, 0.85f, 1.0f, 1.0f};
+        } else {
+            std::snprintf(slHud, sizeof(slHud), "[F]SL:%d", m_save.slowMoCount);
+        }
+        font.Render(curX, 300.0f, slHud, 0.22f, slCol);
         curX += 58.0f;
 
         if (m_world.IsMagnetEnabled()) {
             font.Render(curX, 300.0f, "MAG", 0.21f, {1.0f, 0.86f, 0.28f, 1.0f});
         }
+
+        // Bottom-right Definitive Edition status pill (Practice Checkpoint / Rush / Editor / PB Ghost pace)
+        char rPill[48];
+        Color4 rPillCol{ 0.78f, 0.86f, 0.96f, 1.0f };
+        if (m_world.HasCheckpoint()) {
+            std::snprintf(rPill, sizeof(rPill), "[PRACTICE - L:CLR]");
+            rPillCol = { 0.35f, 0.96f, 1.0f, 1.0f };
+        } else if (m_rushActive) {
+            std::snprintf(rPill, sizeof(rPill), "[R]RETRY  PURE RUSH");
+            rPillCol = { 1.0f, 0.88f, 0.35f, 1.0f };
+        } else if (m_editorPlaytest) {
+            std::snprintf(rPill, sizeof(rPill), "[F5]EDITOR  [K]CP");
+            rPillCol = { 0.48f, 1.0f, 0.56f, 1.0f };
+        } else if (m_world.IsGhostEnabled() && m_world.HasPbGhost()) {
+            std::snprintf(rPill, sizeof(rPill), "PB %.2fs  [Q]HERO", m_world.GetPbGhostTime());
+            rPillCol = { 0.48f, 0.96f, 1.0f, 1.0f };
+        } else {
+            std::snprintf(rPill, sizeof(rPill), "[Q]HERO  [K]CP");
+        }
+        float pillW = std::max(114.0f, font.GetStringWidth(rPill, 0.205f) + 12.0f);
+        WinPlatform::DrawQuad(baseW - pillW - 6.0f, 297.0f, pillW, 18.0f, {0.0f, 0.0f, 0.0f, 0.50f});
+        font.Render(baseW - pillW, 300.0f, rPill, 0.205f, rPillCol);
     }
 
     // Clickable PAUSE & MAP buttons anchored to HUD top-right (works cleanly in 3:2 and 16:9!)
@@ -2057,7 +2668,7 @@ void GameApp::Draw() {
     WinPlatform::DrawQuad(pauseBtnX, 5.0f, 52.0f, 19.0f, {0.14f, 0.20f, 0.32f, 0.78f});
     font.Render(pauseBtnX + 5.0f, 7.0f, "ESC", 0.28f, {0.90f, 0.95f, 1.0f, 1.0f});
     WinPlatform::DrawQuad(mapBtnX, 5.0f, 62.0f, 19.0f, {0.10f, 0.16f, 0.28f, 0.78f});
-    font.Render(mapBtnX + 6.0f, 7.0f, "MAP [M]", 0.28f, {1.0f, 0.92f, 0.35f, 1.0f});
+    font.Render(mapBtnX + 6.0f, 7.0f, m_editorPlaytest ? "EDIT F5" : "MAP [M]", 0.28f, {1.0f, 0.92f, 0.35f, 1.0f});
 
     // Optional real-time FPS / frame-time badge (SHOW FPS in pause menu or F1 debug mode)
     if (m_save.showFps || m_debugOverlay) {
@@ -2076,10 +2687,13 @@ void GameApp::Draw() {
     }
 
     DrawMissionToast();
+    DrawActionToast();
     drawFade();
 }
 
 void GameApp::Shutdown() {
-    m_save.Save();
+    if (m_audioPlaybackAllowed) {
+        m_save.Save();
+    }
     m_world.Shutdown();
 }

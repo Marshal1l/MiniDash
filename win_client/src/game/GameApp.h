@@ -1,7 +1,10 @@
 #pragma once
 #include "game/World.h"
+#include "game/LevelEditor.h"
 #include "engine/SaveSystem.h"
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 enum class AppScreen {
@@ -11,6 +14,7 @@ enum class AppScreen {
     CharacterShop,
     SecretsGallery,
     MissionsList,
+    LevelEditor,
     Playing,
     Paused,
     LevelComplete
@@ -37,9 +41,17 @@ public:
     void StartLevel(int lvl);
     void SetScreen(AppScreen s);
     void SelectWorld(int packIdx, bool hardcore = false);
+    void StartWorldRush();
+    void AbortWorldRush();
+    bool IsRushActive() const { return m_rushActive; }
+    bool QuickSwitchHero();
+    static int GetSecretIndexForLevel(int lvl);
     void ForceLevelCompleteForPreview(int earnedStars, float clearTime);
     World& GetWorld() { return m_world; }
+    LevelEditor& GetEditor() { return m_editor; }
     SaveSystem& GetSave() { return m_save; }
+    int GetMaxEarnableStars() const { return m_maxEarnableStars; }
+    void RunLegacyGoldUpgradeCheck();
     const std::vector<WorldPack>& GetWorldPacks() const { return m_packs; }
     void Update(float dt);
     void Draw();
@@ -50,11 +62,18 @@ public:
 
 private:
     void BuildWorldPacks();
+    void BuildLevelMetaAndUpgradeLegacyGold();
+    void RefreshGhostCache();
     void SyncCurrentWorldFromLevel(int lvl);
     void SyncMusicForCurrentState();
     void EvaluateMissions();
     const std::vector<int>& ActiveLevelList() const;
+    std::string ActiveRushKey() const;
     std::string FormatCurrentLevelLabel() const;
+    bool PollMenuMouse(float& outMx, float& outMy, bool& outClicked);
+    void CycleCuratedLevel(int dir);
+    void ShowActionToast(const std::string& msg, const Color4& col = {0.42f, 0.96f, 1.0f, 1.0f});
+    void DrawActionToast();
 
     void UpdateMainMenu();
     void UpdateWorldSelect();
@@ -100,8 +119,26 @@ private:
     int m_lastMushrooms = 0;
     bool m_lastWasNewBest = false;
     bool m_lastWasWorldComplete = false;
+    bool m_lastWasPracticeRun = false;
+    float m_lastPrevBestTime = 0.0f;
     int m_prevLevelDeaths = 0;
     float m_endAnimTimer = 0.0f;
+
+    // Definitive Edition: World Rush Speedrun Gauntlet & Action Toast
+    bool m_rushActive = false;
+    bool m_rushFinished = false;
+    bool m_rushWasNewBest = false;
+    int m_rushLevelIdx = 0;
+    float m_rushTotalTime = 0.0f;
+    int m_rushTotalDeaths = 0;
+    float m_actionToastTimer = 0.0f;
+    std::string m_actionToastText;
+    Color4 m_actionToastColor{ 0.42f, 0.96f, 1.0f, 1.0f };
+    std::unordered_set<int> m_cachedGhostLevels;
+    std::unordered_map<int, LevelLoader::LevelMeta> m_levelMetaCache;
+    int m_maxEarnableStars = 528;
+    LevelEditor m_editor;
+    bool m_editorPlaytest = false;
 
     float m_missionToastTimer = 0.0f;
     std::string m_missionToastTitle;
@@ -115,6 +152,8 @@ private:
     float m_mouseIdleTimer = 0.0f;
     float m_lastMouseX = -1.0f;
     float m_lastMouseY = -1.0f;
+    float m_menuMouseX = -1.0f;
+    float m_menuMouseY = -1.0f;
 
     Texture m_mapBgTex{};
     Texture m_levelBgTex{};

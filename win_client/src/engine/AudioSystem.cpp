@@ -10,6 +10,7 @@
 #include <mmsystem.h>
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -42,9 +43,13 @@ namespace {
     };
 
     std::mutex g_mixMutex;
+    std::mutex g_soundsMutex;
     std::vector<ActiveVoice> g_sfxVoices;
     ActiveVoice g_bgmVoice{};
-    bool g_bgmPlaying = false;
+    double g_bgmPosFrac = 0.0;
+    float g_bgmPitchCur = 1.0f;
+    std::atomic<float> g_bgmPitchTarget{ 1.0f };
+    std::atomic<bool> g_bgmPlaying{ false };
     std::atomic<float> g_masterSfxVol{ 0.85f };
     std::atomic<float> g_masterBgmVol{ 0.50f };
 
@@ -73,9 +78,9 @@ namespace {
 
         for (size_t i = 0; i < dstFrames; ++i) {
             double srcPos = i * ratio;
-            size_t idx0 = (size_t)srcPos;
+            size_t idx0 = std::min((size_t)srcPos, srcFrames - 1);
             size_t idx1 = std::min(idx0 + 1, srcFrames - 1);
-            float frac = (float)(srcPos - (double)idx0);
+            float frac = (float)std::max(0.0, std::min(1.0, srcPos - (double)idx0));
 
             if (buf.channels == 1) {
                 float s = src[idx0] * (1.0f - frac) + src[idx1] * frac;
@@ -101,16 +106,41 @@ namespace {
         {
             std::lock_guard<std::mutex> lk(g_mixMutex);
 
-            // 1. Mix looping BGM with live master BGM volume
-            if (g_bgmPlaying && g_bgmVoice.samples && g_bgmVoice.totalFrames > 0) {
+            // 1. Mix looping BGM with live master BGM volume & smooth Slow-Mo time-dilation pitch shifting!
+            if (g_bgmPlaying.load() && g_bgmVoice.samples && g_bgmVoice.totalFrames > 0) {
                 const int volQ8 = (int)(std::max(0.0f, std::min(1.0f, g_masterBgmVol.load())) * 256.0f);
-                for (int i = 0; i < numFrames; ++i) {
-                    size_t f = g_bgmVoice.posFrames++;
-                    if (g_bgmVoice.posFrames >= g_bgmVoice.totalFrames) {
-                        g_bgmVoice.posFrames = 0;
+                const float targetPitch = std::max(0.50f, std::min(1.50f, g_bgmPitchTarget.load()));
+                g_bgmPitchCur += (targetPitch - g_bgmPitchCur) * 0.18f;
+                const size_t totalF = g_bgmVoice.totalFrames;
+                if (std::fabs(g_bgmPitchCur - 1.0f) < 0.002f) {
+                    g_bgmPitchCur = 1.0f;
+                    size_t pos = (size_t)g_bgmPosFrac % totalF;
+                    for (int i = 0; i < numFrames; ++i) {
+                        size_t f = pos++;
+                        if (pos >= totalF) pos = 0;
+                        acc[i * 2 + 0] += ((int32_t)g_bgmVoice.samples[f * 2 + 0] * volQ8) >> 8;
+                        acc[i * 2 + 1] += ((int32_t)g_bgmVoice.samples[f * 2 + 1] * volQ8) >> 8;
                     }
-                    acc[i * 2 + 0] += ((int32_t)g_bgmVoice.samples[f * 2 + 0] * volQ8) >> 8;
-                    acc[i * 2 + 1] += ((int32_t)g_bgmVoice.samples[f * 2 + 1] * volQ8) >> 8;
+                    g_bgmPosFrac = (double)pos;
+                    g_bgmVoice.posFrames = pos;
+                } else {
+                    const double step = (double)g_bgmPitchCur;
+                    for (int i = 0; i < numFrames; ++i) {
+                        size_t f0 = (size_t)g_bgmPosFrac % totalF;
+                        size_t f1 = (f0 + 1 < totalF) ? (f0 + 1) : 0;
+                        float frac = (float)(g_bgmPosFrac - std::floor(g_bgmPosFrac));
+                        float sL = (float)g_bgmVoice.samples[f0 * 2 + 0] * (1.0f - frac) +
+                                   (float)g_bgmVoice.samples[f1 * 2 + 0] * frac;
+                        float sR = (float)g_bgmVoice.samples[f0 * 2 + 1] * (1.0f - frac) +
+                                   (float)g_bgmVoice.samples[f1 * 2 + 1] * frac;
+                        acc[i * 2 + 0] += ((int32_t)sL * volQ8) >> 8;
+                        acc[i * 2 + 1] += ((int32_t)sR * volQ8) >> 8;
+                        g_bgmPosFrac += step;
+                        if (g_bgmPosFrac >= (double)totalF) {
+                            g_bgmPosFrac -= (double)totalF;
+                        }
+                    }
+                    g_bgmVoice.posFrames = (size_t)g_bgmPosFrac % totalF;
                 }
             }
 
@@ -138,8 +168,18 @@ namespace {
             }
         }
 
+        // Soft-knee limiter above +/-26000 eliminates harsh digital clipping during dense multi-SFX mixes
         for (int i = 0; i < numFrames * kMixChannels; ++i) {
             int32_t s = acc[i];
+            constexpr int32_t kKnee = 26000;
+            constexpr int32_t kHeadroom = 6767;
+            if (s > kKnee) {
+                int32_t over = s - kKnee;
+                s = kKnee + (over * kHeadroom) / (over + kHeadroom);
+            } else if (s < -kKnee) {
+                int32_t over = -s - kKnee;
+                s = -(kKnee + (over * kHeadroom) / (over + kHeadroom));
+            }
             if (s > 32767) s = 32767;
             else if (s < -32768) s = -32768;
             outStereo[i] = (int16_t)s;
@@ -166,8 +206,37 @@ namespace {
         }
     }
 
+    void StopMixer() {
+        g_mixerRunning.store(false);
+        if (g_waveEvent) SetEvent(g_waveEvent);
+        if (g_mixerThread.joinable()) g_mixerThread.join();
+        if (g_hwo) {
+            waveOutReset(g_hwo);
+            for (int b = 0; b < kNumBuffers; ++b) {
+                waveOutUnprepareHeader(g_hwo, &g_hdrs[b], sizeof(WAVEHDR));
+            }
+            waveOutClose(g_hwo);
+            g_hwo = nullptr;
+        }
+        if (g_waveEvent) {
+            CloseHandle(g_waveEvent);
+            g_waveEvent = nullptr;
+        }
+        std::lock_guard<std::mutex> lk(g_mixMutex);
+        g_sfxVoices.clear();
+        g_bgmVoice = ActiveVoice{};
+        g_bgmPosFrac = 0.0;
+        g_bgmPitchCur = 1.0f;
+        g_bgmPitchTarget.store(1.0f);
+        g_bgmPlaying.store(false);
+    }
+
     bool EnsureMixerStarted() {
-        if (g_hwo) return true;
+        if (g_hwo) {
+            if (g_mixerRunning.load()) return true;
+            // Previous mixer thread exited (e.g. audio device disconnected); clean up before re-opening
+            StopMixer();
+        }
 
         WAVEFORMATEX wfx{};
         wfx.wFormatTag = WAVE_FORMAT_PCM;
@@ -201,64 +270,74 @@ namespace {
         return true;
     }
 
-    void StopMixer() {
-        if (g_mixerRunning.exchange(false)) {
-            if (g_waveEvent) SetEvent(g_waveEvent);
-            if (g_mixerThread.joinable()) g_mixerThread.join();
-        }
-        if (g_hwo) {
-            waveOutReset(g_hwo);
-            for (int b = 0; b < kNumBuffers; ++b) {
-                waveOutUnprepareHeader(g_hwo, &g_hdrs[b], sizeof(WAVEHDR));
-            }
-            waveOutClose(g_hwo);
-            g_hwo = nullptr;
-        }
-        if (g_waveEvent) {
-            CloseHandle(g_waveEvent);
-            g_waveEvent = nullptr;
-        }
-        std::lock_guard<std::mutex> lk(g_mixMutex);
-        g_sfxVoices.clear();
-        g_bgmVoice = ActiveVoice{};
-        g_bgmPlaying = false;
-    }
-
-    bool g_preloadedCommonSfx = false;
+    std::atomic<bool> g_preloadedCommonSfx{ false };
+    std::atomic<bool> g_preloadCancel{ false };
+    std::thread g_preloadThread;
 }
 
 bool AudioSystem::Init(const std::string& assetsRoot) {
     m_assetsRoot = assetsRoot;
-    g_preloadedCommonSfx = false;
+    g_masterSfxVol.store(m_sfxVolume);
+    g_masterBgmVol.store(m_musicVolume);
+    g_preloadedCommonSfx.store(false);
+    g_preloadCancel.store(false);
     return true;
 }
 
 void AudioSystem::Shutdown() {
+    g_preloadCancel.store(true);
+    if (g_preloadThread.joinable()) {
+        g_preloadThread.join();
+    }
     StopMixer();
-    m_sounds.clear();
+    {
+        std::lock_guard<std::mutex> lk(g_soundsMutex);
+        m_sounds.clear();
+    }
     m_lastPlayMs.clear();
     m_currentMusic.clear();
-    g_preloadedCommonSfx = false;
+    g_preloadedCommonSfx.store(false);
 }
 
 bool AudioSystem::DecodeWav(const std::string& path, SoundBuffer& out) {
     FILE* f = std::fopen(path.c_str(), "rb");
     if (!f) return false;
-    uint8_t hdr[44]{};
-    if (std::fread(hdr, 1, 44, f) != 44 || std::memcmp(hdr, "RIFF", 4) != 0) {
+    uint8_t riff[12]{};
+    if (std::fread(riff, 1, 12, f) != 12 || std::memcmp(riff, "RIFF", 4) != 0 || std::memcmp(riff + 8, "WAVE", 4) != 0) {
         std::fclose(f);
         return false;
     }
-    out.channels = *(uint16_t*)(hdr + 22);
-    out.sampleRate = *(uint32_t*)(hdr + 24);
-    out.bitsPerSample = *(uint16_t*)(hdr + 34);
-    std::fseek(f, 0, SEEK_END);
-    long sz = std::ftell(f);
-    if (sz <= 44) { std::fclose(f); return false; }
-    std::fseek(f, 44, SEEK_SET);
-    out.pcm.resize((size_t)(sz - 44));
-    std::fread(out.pcm.data(), 1, out.pcm.size(), f);
+    bool haveFmt = false, haveData = false;
+    uint16_t audioFmt = 0;
+    while (!haveData) {
+        uint8_t chHdr[8]{};
+        if (std::fread(chHdr, 1, 8, f) != 8) break;
+        uint32_t chSize = *(uint32_t*)(chHdr + 4);
+        if (std::memcmp(chHdr, "fmt ", 4) == 0 && chSize >= 16) {
+            uint8_t fmt[16]{};
+            if (std::fread(fmt, 1, 16, f) != 16) break;
+            audioFmt = *(uint16_t*)(fmt + 0);
+            out.channels = *(uint16_t*)(fmt + 2);
+            out.sampleRate = *(uint32_t*)(fmt + 4);
+            out.bitsPerSample = *(uint16_t*)(fmt + 14);
+            if (chSize > 16) std::fseek(f, (long)(chSize - 16), SEEK_CUR);
+            haveFmt = true;
+        } else if (std::memcmp(chHdr, "data", 4) == 0) {
+            if (!haveFmt || audioFmt != 1 || out.bitsPerSample != 16 || out.channels == 0 || out.sampleRate == 0 || chSize == 0) {
+                break;
+            }
+            out.pcm.resize(chSize);
+            if (std::fread(out.pcm.data(), 1, chSize, f) != chSize) {
+                out.pcm.clear();
+                break;
+            }
+            haveData = true;
+        } else {
+            std::fseek(f, (long)((chSize + 1u) & ~1u), SEEK_CUR);
+        }
+    }
     std::fclose(f);
+    if (!haveFmt || !haveData) return false;
     ConvertToMixFormat(out);
     return true;
 }
@@ -284,24 +363,34 @@ bool AudioSystem::DecodeOggVorbis(const std::string& path, SoundBuffer& out) {
 }
 
 bool AudioSystem::LoadSound(const std::string& name) {
-    auto it = m_sounds.find(name);
-    if (it != m_sounds.end()) return it->second && !it->second->pcm.empty();
+    {
+        std::lock_guard<std::mutex> lk(g_soundsMutex);
+        auto it = m_sounds.find(name);
+        if (it != m_sounds.end()) return it->second && !it->second->pcm.empty();
+    }
 
     auto buf = std::make_shared<SoundBuffer>();
     std::string oggPath = m_assetsRoot + "/sounds/" + name + ".ogg";
     std::string wavPath = m_assetsRoot + "/sounds/" + name + ".wav";
 
-    if (DecodeOggVorbis(oggPath, *buf) || DecodeWav(wavPath, *buf)) {
-        m_sounds[name] = buf;
-        return true;
+    bool ok = DecodeOggVorbis(oggPath, *buf) || DecodeWav(wavPath, *buf);
+    if (!ok) {
+        buf = std::make_shared<SoundBuffer>();
     }
-    // Cache empty entry so missing sounds never hit disk again!
-    m_sounds[name] = std::make_shared<SoundBuffer>();
-    return false;
+    {
+        std::lock_guard<std::mutex> lk(g_soundsMutex);
+        auto it = m_sounds.find(name);
+        if (it != m_sounds.end()) {
+            return it->second && !it->second->pcm.empty();
+        }
+        m_sounds[name] = buf;
+    }
+    return ok;
 }
 
 size_t AudioSystem::TestDecodeOggBytes(const std::string& name) {
     if (!LoadSound(name)) return 0;
+    std::lock_guard<std::mutex> lk(g_soundsMutex);
     auto it = m_sounds.find(name);
     return (it != m_sounds.end() && it->second) ? it->second->pcm.size() : 0;
 }
@@ -309,6 +398,7 @@ size_t AudioSystem::TestDecodeOggBytes(const std::string& name) {
 void AudioSystem::PlaySoundEffect(const std::string& name, float gain) {
     if (!m_sfxEnabled || name.empty() || m_sfxVolume <= 0.005f) return;
     if (!EnsureMixerStarted()) return;
+    PreloadCommonSfx();
 
     // Duplicate SFX throttle (35ms window) prevents clipping when multiple turrets/hazards trigger simultaneously
     uint64_t nowMs = GetTickCount64();
@@ -318,13 +408,20 @@ void AudioSystem::PlaySoundEffect(const std::string& name, float gain) {
     }
     m_lastPlayMs[name] = nowMs;
 
-    if (!m_sounds.count(name)) {
-        LoadSound(name);
+    std::shared_ptr<SoundBuffer> buf;
+    {
+        std::lock_guard<std::mutex> lk(g_soundsMutex);
+        auto it = m_sounds.find(name);
+        if (it != m_sounds.end()) buf = it->second;
     }
-    auto it = m_sounds.find(name);
-    if (it == m_sounds.end() || !it->second || it->second->pcm.empty()) return;
+    if (!buf) {
+        LoadSound(name);
+        std::lock_guard<std::mutex> lk(g_soundsMutex);
+        auto it = m_sounds.find(name);
+        if (it != m_sounds.end()) buf = it->second;
+    }
+    if (!buf || buf->pcm.empty()) return;
 
-    const auto& buf = it->second;
     ActiveVoice vc;
     vc.owner = buf;
     vc.samples = reinterpret_cast<const int16_t*>(buf->pcm.data());
@@ -334,7 +431,7 @@ void AudioSystem::PlaySoundEffect(const std::string& name, float gain) {
     vc.loop = false;
 
     std::lock_guard<std::mutex> lk(g_mixMutex);
-    if (g_sfxVoices.size() >= 18) {
+    if (g_sfxVoices.size() >= 24) {
         g_sfxVoices.erase(g_sfxVoices.begin());
     }
     g_sfxVoices.push_back(std::move(vc));
@@ -346,18 +443,14 @@ void AudioSystem::PlaySoundVariant(const char* const* names, int count, float ga
     PlaySoundEffect(names[idx], gain);
 }
 
-void AudioSystem::StartLoopingMusicBuffer(const std::shared_ptr<SoundBuffer>& buf) {
-    if (!buf || buf->pcm.empty()) {
-        std::lock_guard<std::mutex> lk(g_mixMutex);
-        g_bgmPlaying = false;
-        g_bgmVoice = ActiveVoice{};
-        return;
+void AudioSystem::PreloadCommonSfx() {
+    if (g_preloadedCommonSfx.exchange(true)) return;
+    if (g_preloadThread.joinable()) {
+        g_preloadCancel.store(true);
+        g_preloadThread.join();
     }
-    if (!EnsureMixerStarted()) return;
-
-    // Preload all common gameplay SFX variants once on first music start so first jump/death NEVER stutters!
-    if (!g_preloadedCommonSfx) {
-        g_preloadedCommonSfx = true;
+    g_preloadCancel.store(false);
+    g_preloadThread = std::thread([this]() {
         static const char* kCommonSfx[] = {
             "jump1", "jump2", "jump3", "jump4", "jump5",
             "jump_voice1", "jump_voice2", "jump_voice3", "jump_voice4", "jump_voice5", "jump_voice6", "jump_voice7",
@@ -382,22 +475,35 @@ void AudioSystem::StartLoopingMusicBuffer(const std::shared_ptr<SoundBuffer>& bu
             "bird1", "bird2", "bird3", "bird5", "bird7", "bird9", "bird10", "bird1x", "bird2x", "bird3x"
         };
         for (const char* sfx : kCommonSfx) {
+            if (g_preloadCancel.load()) break;
             LoadSound(sfx);
         }
+    });
+}
+
+void AudioSystem::StartLoopingMusicBuffer(const std::shared_ptr<SoundBuffer>& buf) {
+    if (!buf || buf->pcm.empty()) {
+        std::lock_guard<std::mutex> lk(g_mixMutex);
+        g_bgmPlaying.store(false);
+        g_bgmVoice = ActiveVoice{};
+        return;
     }
+    if (!EnsureMixerStarted()) return;
+    PreloadCommonSfx();
 
     std::lock_guard<std::mutex> lk(g_mixMutex);
     g_bgmVoice.owner = buf;
     g_bgmVoice.samples = reinterpret_cast<const int16_t*>(buf->pcm.data());
     g_bgmVoice.totalFrames = buf->pcm.size() / (sizeof(int16_t) * kMixChannels);
     g_bgmVoice.posFrames = 0;
+    g_bgmPosFrac = 0.0;
     g_bgmVoice.volume = m_musicVolume;
     g_bgmVoice.loop = true;
-    g_bgmPlaying = true;
+    g_bgmPlaying.store(true);
 }
 
 void AudioSystem::PlayMusic(const std::string& name) {
-    if (name == m_currentMusic && g_bgmPlaying) {
+    if (name == m_currentMusic && g_bgmPlaying.load()) {
         return;
     }
     m_currentMusic = name;
@@ -409,12 +515,18 @@ void AudioSystem::PlayMusic(const std::string& name) {
         StopMusic();
         return;
     }
-    StartLoopingMusicBuffer(m_sounds[name]);
+    std::shared_ptr<SoundBuffer> buf;
+    {
+        std::lock_guard<std::mutex> lk(g_soundsMutex);
+        auto it = m_sounds.find(name);
+        if (it != m_sounds.end()) buf = it->second;
+    }
+    StartLoopingMusicBuffer(buf);
 }
 
 void AudioSystem::StopMusic() {
     std::lock_guard<std::mutex> lk(g_mixMutex);
-    g_bgmPlaying = false;
+    g_bgmPlaying.store(false);
     g_bgmVoice = ActiveVoice{};
 }
 
@@ -442,4 +554,8 @@ void AudioSystem::SetSfxVolume(float vol) {
 void AudioSystem::SetMusicVolume(float vol) {
     m_musicVolume = std::max(0.0f, std::min(1.0f, vol));
     g_masterBgmVol.store(m_musicVolume);
+}
+
+void AudioSystem::SetMusicPitchScale(float scale) {
+    g_bgmPitchTarget.store(std::max(0.50f, std::min(1.50f, scale)));
 }

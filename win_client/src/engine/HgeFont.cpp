@@ -42,6 +42,7 @@ bool HgeFont::Load(const std::string& assetsRoot, const std::string& fontName) {
 void HgeFont::Unload() {
     WinPlatform::FreeTexture(m_tex);
     m_glyphs.clear();
+    m_lineHeight = 32.0f;
 }
 
 void HgeFont::Render(float x, float y, const std::string& text, float scale, const Color4& col) const {
@@ -74,11 +75,17 @@ void HgeFont::Render(float x, float y, const std::string& text, float scale, con
 }
 
 float HgeFont::GetStringWidth(const std::string& text, float scale) const {
-    float w = 0.0f;
+    float maxW = 0.0f;
+    float curW = 0.0f;
     for (char c : text) {
+        if (c == '\n') {
+            if (curW > maxW) maxW = curW;
+            curW = 0.0f;
+            continue;
+        }
         auto it = m_glyphs.find(c);
-        if (it == m_glyphs.end()) w += 16.0f * scale;
-        else w += (float)(it->second.pre + it->second.w + it->second.post) * scale;
+        if (it == m_glyphs.end()) curW += 16.0f * scale;
+        else curW += (float)(it->second.pre + it->second.w + it->second.post) * scale;
     }
-    return w;
+    return (curW > maxW) ? curW : maxW;
 }

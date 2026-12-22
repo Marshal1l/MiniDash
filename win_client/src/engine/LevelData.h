@@ -66,11 +66,23 @@ static_assert(sizeof(RawGameRectData) == 284, "RawGameRectData must be 284 bytes
 struct LevelFileData {
     int levelIndex = 0;
     std::vector<RawGameRectData> rects;
-    uint8_t footer[176]{};
+    uint8_t footer[540]{};
+    size_t footerSize = 540;
     bool valid = false;
 };
 
 class LevelLoader {
 public:
+    struct LevelMeta {
+        float goldTime = 0.0f;
+        float starTime3 = 15.0f;
+        int totalMushrooms = 0;
+        bool hasExitDoor = false;
+        bool valid = false;
+    };
+
     static bool LoadLevel(const std::string& assetsRoot, int levelIndex, LevelFileData& out);
+    static bool LoadLevelFromPath(const std::string& fullPath, int levelIndexHint, LevelFileData& out);
+    static bool SaveLevelToPath(const std::string& fullPath, const LevelFileData& data);
+    static bool ReadLevelMeta(const std::string& assetsRoot, int levelIndex, LevelMeta& out);
 };

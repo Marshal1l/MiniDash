@@ -14,11 +14,12 @@ add_executable(MiniDash WIN32
     src/engine/SaveSystem.cpp
     src/game/GameRect.cpp
     src/game/World.cpp
+    src/game/LevelEditor.cpp
     src/game/GameApp.cpp
 )
 
 target_include_directories(MiniDash PRIVATE src)
 target_compile_definitions(MiniDash PRIVATE _CRT_SECURE_NO_WARNINGS)
 target_link_libraries(MiniDash PRIVATE
-    user32 gdi32 opengl32 gdiplus winmm ole32
+    user32 gdi32 opengl32 gdiplus winmm ole32 comdlg32
 )

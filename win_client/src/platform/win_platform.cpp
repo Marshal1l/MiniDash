@@ -4,6 +4,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <commdlg.h>
 #include <mmsystem.h>
 #include <gl/GL.h>
 #include <objidl.h>
@@ -94,7 +95,17 @@ namespace {
     PFNWGLSWAPINTERVALEXTPROC g_wglSwapIntervalEXT = nullptr;
 
     int QueryDisplayHz() {
+        HMONITOR hMon = g_hwnd ? MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTONEAREST) : nullptr;
+        MONITORINFOEXA mi{};
+        mi.cbSize = sizeof(mi);
+        const char* devName = (hMon && GetMonitorInfoA(hMon, &mi)) ? mi.szDevice : nullptr;
         DEVMODEA dm{};
+        dm.dmSize = sizeof(dm);
+        if (devName && EnumDisplaySettingsA(devName, ENUM_CURRENT_SETTINGS, &dm) &&
+            dm.dmDisplayFrequency >= 30 && dm.dmDisplayFrequency <= 500) {
+            return (int)dm.dmDisplayFrequency;
+        }
+        dm = DEVMODEA{};
         dm.dmSize = sizeof(dm);
         if (EnumDisplaySettingsA(nullptr, ENUM_CURRENT_SETTINGS, &dm) &&
             dm.dmDisplayFrequency >= 30 && dm.dmDisplayFrequency <= 500) {
@@ -106,6 +117,7 @@ namespace {
     bool g_keysDown[256]{};
     bool g_keysPrev[256]{};
     bool g_keysPressed[256]{};
+    std::string g_typedText;
     bool g_mouseDown[3]{};
     bool g_mousePrev[3]{};
     bool g_mousePressed[3]{};
@@ -146,6 +158,7 @@ namespace {
     bool g_gpPrevBack = false;
     bool g_gpPrevShield = false;
     bool g_gpPrevSlow = false;
+    bool g_gpNeedResync = true;
 
     void InitXInput() {
         const char* dlls[] = { "xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll" };
@@ -164,9 +177,23 @@ namespace {
         g_gamepadPrev = g_gamepad;
         g_gamepad = GamepadState{};
         if (!g_xinputGetState) return;
-        MiniXInputState st{};
-        if (g_xinputGetState(0, &st) != 0) {
+        // Do not accept background controller input when the game window is unfocused
+        if (g_hwnd && GetForegroundWindow() != g_hwnd) {
             g_gpPrevPause = g_gpPrevRestart = g_gpPrevBack = g_gpPrevShield = g_gpPrevSlow = false;
+            g_gpNeedResync = true;
+            return;
+        }
+        MiniXInputState st{};
+        bool found = false;
+        for (DWORD idx = 0; idx < 4; ++idx) {
+            if (g_xinputGetState(idx, &st) == 0) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            g_gpPrevPause = g_gpPrevRestart = g_gpPrevBack = g_gpPrevShield = g_gpPrevSlow = false;
+            g_gpNeedResync = true;
             return;
         }
 
@@ -185,6 +212,19 @@ namespace {
         bool backNow    = ((b & 0x2000) != 0); // B
         bool shieldNow  = ((b & 0x0100) != 0) || (st.Gamepad.bLeftTrigger > 80); // LB / LT
         bool slowNow    = ((b & 0x0200) != 0); // RB
+
+        if (g_gpNeedResync) {
+            // Suppress spurious rising-edge presses on the first frame after regaining focus or reconnecting
+            g_gamepad.jumpDown = jumpNow;
+            g_gamepad.specialDown = specialNow;
+            g_gpPrevPause = pauseNow;
+            g_gpPrevRestart = restartNow;
+            g_gpPrevBack = backNow;
+            g_gpPrevShield = shieldNow;
+            g_gpPrevSlow = slowNow;
+            g_gpNeedResync = false;
+            return;
+        }
 
         g_gamepad.leftPressed    = g_gamepad.left  && !g_gamepadPrev.left;
         g_gamepad.rightPressed   = g_gamepad.right && !g_gamepadPrev.right;
@@ -329,9 +369,20 @@ namespace {
         case WM_SYSKEYUP:
             if (wParam < 256) g_keysDown[wParam] = false;
             return 0;
+        case WM_CHAR:
+            if (g_typedText.size() < 64 && ((wParam >= 32 && wParam <= 126) || wParam == '\b')) {
+                g_typedText.push_back((char)wParam);
+            }
+            return 0;
         case WM_MOUSEMOVE:
             UpdateMousePosFromLParam(lParam);
             return 0;
+        case WM_NCMOUSEMOVE:
+            if (!g_cursorVisible) {
+                g_cursorVisible = true;
+                ShowCursor(TRUE);
+            }
+            return DefWindowProcA(hwnd, msg, wParam, lParam);
         case WM_MOUSEWHEEL: {
             short delta = (short)HIWORD(wParam);
             g_mouseWheelDelta += (float)delta / 120.0f;
@@ -339,10 +390,14 @@ namespace {
         }
         case WM_LBUTTONDOWN:
             UpdateMousePosFromLParam(lParam);
+            SetCapture(hwnd);
             g_mouseDown[0] = true;
             g_mousePressed[0] = true;
             return 0;
-        case WM_LBUTTONUP:   g_mouseDown[0] = false; return 0;
+        case WM_LBUTTONUP:
+            if (GetCapture() == hwnd) ReleaseCapture();
+            g_mouseDown[0] = false;
+            return 0;
         case WM_RBUTTONDOWN:
             UpdateMousePosFromLParam(lParam);
             g_mouseDown[1] = true;
@@ -355,6 +410,9 @@ namespace {
             g_mousePressed[2] = true;
             return 0;
         case WM_MBUTTONUP:   g_mouseDown[2] = false; return 0;
+        case WM_CAPTURECHANGED:
+            g_mouseDown[0] = false;
+            return 0;
         case WM_DISPLAYCHANGE:
             g_displayHz = QueryDisplayHz();
             return 0;
@@ -363,6 +421,7 @@ namespace {
             std::memset(g_keysDown, 0, sizeof(g_keysDown));
             std::memset(g_keysPrev, 0, sizeof(g_keysPrev));
             std::memset(g_keysPressed, 0, sizeof(g_keysPressed));
+            g_displayHz = QueryDisplayHz();
             QueryPerformanceCounter(&g_lastTime);
             return 0;
         case WM_KILLFOCUS:
@@ -399,10 +458,25 @@ namespace {
 
     std::wstring ToWide(const std::string& s) {
         if (s.empty()) return L"";
-        int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
-        std::wstring ws(n, L'\0');
-        MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), &ws[0], n);
-        return ws;
+        int an = MultiByteToWideChar(CP_ACP, 0, s.c_str(), (int)s.size(), nullptr, 0);
+        std::wstring acp;
+        if (an > 0) {
+            acp.resize((size_t)an);
+            MultiByteToWideChar(CP_ACP, 0, s.c_str(), (int)s.size(), &acp[0], an);
+            if (GetFileAttributesW(acp.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                return acp;
+            }
+        }
+        int un = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.c_str(), (int)s.size(), nullptr, 0);
+        if (un > 0) {
+            std::wstring utf8((size_t)un, L'\0');
+            MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.c_str(), (int)s.size(), &utf8[0], un);
+            if (GetFileAttributesW(utf8.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                return utf8;
+            }
+            return !acp.empty() ? acp : utf8;
+        }
+        return acp;
     }
 }
 
@@ -516,6 +590,7 @@ bool PollEvents() {
     std::memcpy(g_mousePrev, g_mouseDown, sizeof(g_mouseDown));
     std::memset(g_keysPressed, 0, sizeof(g_keysPressed));
     std::memset(g_mousePressed, 0, sizeof(g_mousePressed));
+    g_typedText.clear();
     g_mouseWheelDelta = 0.0f;
 
     MSG msg;
@@ -675,6 +750,7 @@ void SetFullscreen(bool fullscreen) {
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
         g_fullscreen = false;
     }
+    g_displayHz = QueryDisplayHz();
 }
 
 void ToggleFullscreen() { SetFullscreen(!g_fullscreen); }
@@ -701,6 +777,11 @@ double GetTimeSeconds() {
 
 bool IsKeyDown(int vk) { return (vk >= 0 && vk < 256) ? g_keysDown[vk] : false; }
 bool WasKeyPressed(int vk) { return (vk >= 0 && vk < 256) ? (g_keysPressed[vk] || (g_keysDown[vk] && !g_keysPrev[vk])) : false; }
+std::string PopTypedText() {
+    std::string out = std::move(g_typedText);
+    g_typedText.clear();
+    return out;
+}
 void GetMousePos(float& vx, float& vy) { vx = g_mouseX; vy = g_mouseY; }
 bool IsMouseDown(int button) { return (button >= 0 && button < 3) ? g_mouseDown[button] : false; }
 bool WasMousePressed(int button) { return (button >= 0 && button < 3) ? (g_mousePressed[button] || (g_mouseDown[button] && !g_mousePrev[button])) : false; }
@@ -774,9 +855,11 @@ Texture LoadTexture(const std::string& path) {
         }
     }
 
+    FlushBatchInternal();
     GLuint id = 0;
     glGenTextures(1, &id);
     glBindTexture(GL_TEXTURE_2D, id);
+    g_boundTexId = id;
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     constexpr GLenum kClampToEdge = 0x812F; // GL_CLAMP_TO_EDGE (eliminates legacy GL_CLAMP border seams)
@@ -902,6 +985,62 @@ bool SaveFramebufferBMP(const std::string& path) {
     return true;
 }
 
+static void ResetInputsAroundModalDialog() {
+    std::memset(g_keysDown, 0, sizeof(g_keysDown));
+    std::memset(g_keysPrev, 0, sizeof(g_keysPrev));
+    std::memset(g_keysPressed, 0, sizeof(g_keysPressed));
+    g_typedText.clear();
+    std::memset(g_mouseDown, 0, sizeof(g_mouseDown));
+    std::memset(g_mousePrev, 0, sizeof(g_mousePrev));
+    std::memset(g_mousePressed, 0, sizeof(g_mousePressed));
+    g_mouseWheelDelta = 0.0f;
+    g_gpNeedResync = true;
+    SetCursorVisible(true);
+}
+
+bool OpenFileDialog(const char* title, const char* filter, std::string& outPath) {
+    ResetInputsAroundModalDialog();
+    char fileBuf[MAX_PATH * 2]{};
+    OPENFILENAMEA ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_hwnd;
+    ofn.lpstrFilter = filter ? filter : "Mini Dash Level (*.mdlvl;*.txt)\0*.mdlvl;*.txt\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = fileBuf;
+    ofn.nMaxFile = sizeof(fileBuf);
+    ofn.lpstrTitle = title ? title : "Open Level";
+    ofn.Flags = OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST;
+    BOOL ok = GetOpenFileNameA(&ofn);
+    ResetInputsAroundModalDialog();
+    QueryPerformanceCounter(&g_lastTime);
+    if (!ok) return false;
+    outPath = fileBuf;
+    return true;
+}
+
+bool SaveFileDialog(const char* title, const char* filter, const char* defaultExt,
+                    const char* defaultName, std::string& outPath) {
+    ResetInputsAroundModalDialog();
+    char fileBuf[MAX_PATH * 2]{};
+    if (defaultName && defaultName[0]) {
+        std::snprintf(fileBuf, sizeof(fileBuf), "%s", defaultName);
+    }
+    OPENFILENAMEA ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_hwnd;
+    ofn.lpstrFilter = filter ? filter : "Mini Dash Level (*.mdlvl)\0*.mdlvl\0Level Binary (*.txt)\0*.txt\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = fileBuf;
+    ofn.nMaxFile = sizeof(fileBuf);
+    ofn.lpstrDefExt = defaultExt ? defaultExt : "mdlvl";
+    ofn.lpstrTitle = title ? title : "Save Level";
+    ofn.Flags = OFN_NOCHANGEDIR | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+    BOOL ok = GetSaveFileNameA(&ofn);
+    ResetInputsAroundModalDialog();
+    QueryPerformanceCounter(&g_lastTime);
+    if (!ok) return false;
+    outPath = fileBuf;
+    return true;
+}
+
 std::string FindAssetsRoot() {
     char exePath[MAX_PATH]{};
     if (GetModuleFileNameA(nullptr, exePath, MAX_PATH) > 0) {
@@ -930,6 +1069,157 @@ std::string FindAssetsRoot() {
         }
     }
     return "../extracted/assets/game";
+}
+
+std::string GetExeDir() {
+    char exePath[MAX_PATH * 2]{};
+    DWORD len = GetModuleFileNameA(nullptr, exePath, MAX_PATH * 2);
+    if (len == 0 || len >= MAX_PATH * 2) return ".";
+    std::string dir(exePath);
+    for (char& ch : dir) {
+        if (ch == '\\') ch = '/';
+    }
+    size_t pos = dir.find_last_of('/');
+    if (pos == std::string::npos) return ".";
+    dir.resize(pos);
+    while (dir.size() > 1 && dir.back() == '/') {
+        if (dir.size() == 3 && dir[1] == ':') break;
+        dir.pop_back();
+    }
+    return dir;
+}
+
+std::string GetUserDataDir() {
+    return GetExeDir() + "/userdata";
+}
+
+std::string GetSavesDir() {
+    return GetUserDataDir() + "/saves";
+}
+
+std::string GetDefaultSavePath() {
+    return GetSavesDir() + "/minidash_save.cfg";
+}
+
+std::string GetGhostsDir() {
+    return GetUserDataDir() + "/ghosts";
+}
+
+std::string GetCustomLevelsDir() {
+    return GetUserDataDir() + "/levels";
+}
+
+bool EnsureDirectoryTree(const std::string& dirPath) {
+    if (dirPath.empty()) return false;
+    std::string norm = dirPath;
+    for (char& ch : norm) {
+        if (ch == '/') ch = '\\';
+    }
+    while (norm.size() > 1 && norm.back() == '\\') {
+        if (norm.size() == 3 && norm[1] == ':') break;
+        norm.pop_back();
+    }
+    if (norm.empty()) return false;
+    DWORD attr = GetFileAttributesA(norm.c_str());
+    if (attr != INVALID_FILE_ATTRIBUTES) {
+        return (attr & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    }
+
+    size_t start = 0;
+    if (norm.size() >= 3 && norm[1] == ':' && norm[2] == '\\') {
+        start = 3;
+    } else if (norm.size() >= 2 && norm[0] == '\\' && norm[1] == '\\') {
+        start = 2;
+    }
+    for (size_t i = start; i <= norm.size(); ++i) {
+        if (i == norm.size() || norm[i] == '\\') {
+            if (i <= start) continue;
+            std::string sub = norm.substr(0, i);
+            DWORD sa = GetFileAttributesA(sub.c_str());
+            if (sa == INVALID_FILE_ATTRIBUTES) {
+                if (!CreateDirectoryA(sub.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) {
+                    return false;
+                }
+            } else if ((sa & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+                return false;
+            }
+        }
+    }
+    attr = GetFileAttributesA(norm.c_str());
+    return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
+
+static bool CopyFilesByPatternNonDestructive(const std::string& srcDir, const std::string& pattern, const std::string& dstDir) {
+    bool any = false;
+    std::string search = srcDir + "\\" + pattern;
+    WIN32_FIND_DATAA fd{};
+    HANDLE h = FindFirstFileA(search.c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        std::string srcFile = srcDir + "\\" + fd.cFileName;
+        std::string dstFile = dstDir + "\\" + fd.cFileName;
+        if (CopyFileA(srcFile.c_str(), dstFile.c_str(), TRUE)) {
+            any = true;
+        }
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+    return any;
+}
+
+bool MigrateLegacyUserDataFrom(const std::string& legacyRoot, const std::string& targetUserDataDir) {
+    if (legacyRoot.empty() || targetUserDataDir.empty()) return false;
+    std::string savesDir = targetUserDataDir + "/saves";
+    std::string ghostsDir = targetUserDataDir + "/ghosts";
+    std::string levelsDir = targetUserDataDir + "/levels";
+    EnsureDirectoryTree(savesDir);
+    EnsureDirectoryTree(ghostsDir);
+    EnsureDirectoryTree(levelsDir);
+
+    bool any = false;
+    std::string oldSave = legacyRoot + "/minidash_save.cfg";
+    std::string newSave = savesDir + "/minidash_save.cfg";
+    if (GetFileAttributesA(oldSave.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        if (CopyFileA(oldSave.c_str(), newSave.c_str(), TRUE)) {
+            any = true;
+        }
+    }
+    if (CopyFilesByPatternNonDestructive(legacyRoot + "/minidash_ghosts", "*.gho", ghostsDir)) {
+        any = true;
+    }
+    if (CopyFilesByPatternNonDestructive(legacyRoot + "/custom_levels", "*.mdlvl", levelsDir)) {
+        any = true;
+    }
+    if (CopyFilesByPatternNonDestructive(legacyRoot + "/custom_levels", "*.txt", levelsDir)) {
+        any = true;
+    }
+    return any;
+}
+
+void InitUserDataStorage() {
+    std::string ud = GetUserDataDir();
+    EnsureDirectoryTree(GetSavesDir());
+    EnsureDirectoryTree(GetGhostsDir());
+    EnsureDirectoryTree(GetCustomLevelsDir());
+
+    std::string exeDir = GetExeDir();
+    MigrateLegacyUserDataFrom(exeDir, ud);
+
+    char cwdBuf[MAX_PATH * 2]{};
+    DWORD cwdLen = GetCurrentDirectoryA(MAX_PATH * 2, cwdBuf);
+    if (cwdLen > 0 && cwdLen < MAX_PATH * 2) {
+        std::string cwd(cwdBuf);
+        for (char& ch : cwd) {
+            if (ch == '\\') ch = '/';
+        }
+        while (cwd.size() > 1 && cwd.back() == '/') {
+            if (cwd.size() == 3 && cwd[1] == ':') break;
+            cwd.pop_back();
+        }
+        if (_stricmp(cwd.c_str(), exeDir.c_str()) != 0) {
+            MigrateLegacyUserDataFrom(cwd, ud);
+        }
+    }
 }
 
 } // namespace WinPlatform
