@@ -32,7 +32,8 @@ bool LevelLoader::LoadLevelFromPath(const std::string& fullPath, int levelIndexH
 
     size_t gotFooter = std::fread(out.footer, 1, sizeof(out.footer), f);
     std::fclose(f);
-    out.footerSize = (gotFooter > 0) ? sizeof(out.footer) : sizeof(out.footer);
+    (void)gotFooter;
+    out.footerSize = sizeof(out.footer);
     out.valid = true;
     return true;
 }

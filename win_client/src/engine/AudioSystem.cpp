@@ -103,6 +103,8 @@ namespace {
 
     void FillMixBuffer(int16_t* outStereo, int numFrames) {
         int32_t acc[kBufferFrames * kMixChannels]{};
+        std::shared_ptr<SoundBuffer> retired[24];
+        size_t retiredCount = 0;
 
         {
             std::lock_guard<std::mutex> lk(g_mixMutex);
@@ -150,7 +152,14 @@ namespace {
             for (size_t v = 0; v < g_sfxVoices.size();) {
                 ActiveVoice& vc = g_sfxVoices[v];
                 if (!vc.samples || vc.posFrames >= vc.totalFrames) {
-                    g_sfxVoices.erase(g_sfxVoices.begin() + v);
+                    if (retiredCount < 24 && vc.owner) {
+                        retired[retiredCount++] = std::move(vc.owner);
+                    }
+                    vc.samples = nullptr;
+                    if (v + 1 < g_sfxVoices.size()) {
+                        g_sfxVoices[v] = std::move(g_sfxVoices.back());
+                    }
+                    g_sfxVoices.pop_back();
                     continue;
                 }
                 const int volQ8 = (int)(std::min(1.25f, vc.volume * sfxGain) * 256.0f);
@@ -162,7 +171,14 @@ namespace {
                     acc[i * 2 + 1] += ((int32_t)vc.samples[f * 2 + 1] * volQ8) >> 8;
                 }
                 if (vc.posFrames >= vc.totalFrames) {
-                    g_sfxVoices.erase(g_sfxVoices.begin() + v);
+                    if (retiredCount < 24 && vc.owner) {
+                        retired[retiredCount++] = std::move(vc.owner);
+                    }
+                    vc.samples = nullptr;
+                    if (v + 1 < g_sfxVoices.size()) {
+                        g_sfxVoices[v] = std::move(g_sfxVoices.back());
+                    }
+                    g_sfxVoices.pop_back();
                 } else {
                     ++v;
                 }
@@ -277,6 +293,11 @@ namespace {
             waveOutWrite(g_hwo, &g_hdrs[b], sizeof(WAVEHDR));
         }
 
+        {
+            std::lock_guard<std::mutex> lk(g_mixMutex);
+            g_sfxVoices.reserve(24);
+        }
+
         g_mixerRunning.store(true);
         g_mixerThread = std::thread(MixerThreadProc);
         return true;
@@ -327,21 +348,23 @@ bool AudioSystem::DecodeWav(const std::string& path, SoundBuffer& out) {
     }
     bool haveFmt = false, haveData = false;
     uint16_t audioFmt = 0;
+    constexpr uint32_t kMaxWavChunkBytes = 64u * 1024u * 1024u;
     while (!haveData) {
         uint8_t chHdr[8]{};
         if (std::fread(chHdr, 1, 8, f) != 8) break;
         uint32_t chSize = *(uint32_t*)(chHdr + 4);
         if (std::memcmp(chHdr, "fmt ", 4) == 0 && chSize >= 16) {
+            if (chSize > kMaxWavChunkBytes) break;
             uint8_t fmt[16]{};
             if (std::fread(fmt, 1, 16, f) != 16) break;
             audioFmt = *(uint16_t*)(fmt + 0);
             out.channels = *(uint16_t*)(fmt + 2);
             out.sampleRate = *(uint32_t*)(fmt + 4);
             out.bitsPerSample = *(uint16_t*)(fmt + 14);
-            if (chSize > 16) std::fseek(f, (long)(chSize - 16), SEEK_CUR);
+            if (chSize > 16 && std::fseek(f, (long)(chSize - 16), SEEK_CUR) != 0) break;
             haveFmt = true;
         } else if (std::memcmp(chHdr, "data", 4) == 0) {
-            if (!haveFmt || audioFmt != 1 || out.bitsPerSample != 16 || out.channels == 0 || out.sampleRate == 0 || chSize == 0) {
+            if (!haveFmt || audioFmt != 1 || out.bitsPerSample != 16 || out.channels == 0 || out.sampleRate == 0 || chSize == 0 || chSize > kMaxWavChunkBytes) {
                 break;
             }
             out.pcm.resize(chSize);
@@ -351,7 +374,9 @@ bool AudioSystem::DecodeWav(const std::string& path, SoundBuffer& out) {
             }
             haveData = true;
         } else {
-            std::fseek(f, (long)((chSize + 1u) & ~1u), SEEK_CUR);
+            if (chSize > kMaxWavChunkBytes) break;
+            uint32_t skip = (chSize + 1u) & ~1u;
+            if (std::fseek(f, (long)skip, SEEK_CUR) != 0) break;
         }
     }
     std::fclose(f);

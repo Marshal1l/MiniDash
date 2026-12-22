@@ -8,7 +8,7 @@ if not exist build\obj mkdir build\obj
 set OUTEXE=build\MiniDash.exe
 if not "%~1"=="" set OUTEXE=build\%~1
 
-cl /nologo /MT /EHsc /O2 /std:c++17 /W3 /utf-8 /D_CRT_SECURE_NO_WARNINGS ^
+cl /nologo /MT /EHsc /O2 /GL /Gy /Gw /fp:precise /MP /std:c++17 /W4 /utf-8 /D_CRT_SECURE_NO_WARNINGS ^
   /Isrc ^
   src\main.cpp ^
   src\platform\win_platform.cpp ^
@@ -23,7 +23,8 @@ cl /nologo /MT /EHsc /O2 /std:c++17 /W3 /utf-8 /D_CRT_SECURE_NO_WARNINGS ^
   src\game\GameApp.cpp ^
   /Fe:%OUTEXE% ^
   /Fo:build\obj\ ^
-  user32.lib gdi32.lib opengl32.lib gdiplus.lib winmm.lib ole32.lib comdlg32.lib
+  user32.lib gdi32.lib d3d11.lib dxgi.lib d3dcompiler.lib gdiplus.lib winmm.lib ole32.lib comdlg32.lib ^
+  /link /LTCG /OPT:REF /OPT:ICF
 
 if errorlevel 1 exit /b 1
 echo Build succeeded: %OUTEXE%

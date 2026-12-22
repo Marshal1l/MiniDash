@@ -40,16 +40,44 @@ struct GamepadState {
     bool slowMoPressed = false;
 };
 
+struct ShaderLight2D {
+    float u = 0.5f;
+    float v = 0.5f;
+    float radius = 0.25f;
+    float intensity = 1.0f;
+    float r = 1.0f, g = 0.95f, b = 0.85f;
+    float pad = 0.0f;
+};
+
+struct PostFxParams {
+    bool  masterEnabled = true;
+    float bloomStrength = 0.55f;      // 0.00 .. 1.50
+    int   retroFilter = 0;            // 0=OFF (HD), 1=AUTO, 2=CRT, 3=GAMEBOY, 4=NOIR, 5=LCD
+    int   darkLightMode = 0;          // 0=AUTO (Bonus 6), 1=OFF, 2=DIM, 3=DEEP
+    float distortionStrength = 1.0f;  // 0.00 .. 1.50
+    float vignetteStrength = 0.0f;    // 0.00 .. 1.00
+
+    // Per-frame dynamic state
+    int   activeThemeIdx = 0;         // ThemeCatalog 0..9
+    float timeSec = 0.0f;
+    float slowMoAmount = 0.0f;        // 0..1
+    float shockwaveProgress = 0.0f;   // 0..1 (0 = inactive)
+    float shockwaveStrength = 0.0f;   // 0..1
+    float shockwaveU = 0.5f;
+    float shockwaveV = 0.5f;
+    float shockwaveTintR = 0.35f, shockwaveTintG = 0.90f, shockwaveTintB = 1.0f;
+
+    int   lightCount = 0;             // 0..16
+    ShaderLight2D lights[16]{};
+};
+
 namespace WinPlatform {
     bool Init(const char* title, int width, int height);
     void Shutdown();
     bool PollEvents();
     void BeginFrame(float r = 0.08f, float g = 0.09f, float b = 0.12f);
     void EndFrame();
-    void FlushBatch();
 
-    int GetWindowWidth();
-    int GetWindowHeight();
     void SetVirtualResolution(float vw, float vh);
     float GetVirtualWidth();
     float GetVirtualHeight();
@@ -66,7 +94,6 @@ namespace WinPlatform {
     void SetCursorVisible(bool visible);
     bool PopFocusLostFlag();
     bool IsMinimized();
-    bool IsWindowFocused();
     bool IsInSizeMove();
     uint64_t GetFrameIndex();
     void SetFrameCapEnabled(bool enabled);
@@ -79,7 +106,6 @@ namespace WinPlatform {
     float GetFrameTimeMs();
     int GetDisplayRefreshRate();
     void SetVSync(bool enabled);
-    bool IsVSyncEnabled();
 
     bool IsKeyDown(int vk);
     bool WasKeyPressed(int vk);
@@ -109,8 +135,13 @@ namespace WinPlatform {
     void DrawTexturedQuad(uint32_t texId, float x, float y, float w, float h,
                           float u0, float v0, float u1, float v1,
                           const Color4& col = {1,1,1,1}, float angleDeg = 0.0f);
-    void SetScissor(bool enable, int x = 0, int y = 0, int w = 0, int h = 0);
     void SetOrthoProjection(float vw, float vh);
+    void SetPostFxParams(const PostFxParams& params);
+    const PostFxParams& GetPostFxParams();
+    void BeginScenePass(float r = 0.08f, float g = 0.09f, float b = 0.12f);
+    void EndScenePass();
+    const char* GetRendererBackendName();
+    bool IsShaderPipelineReady();
     bool SaveFramebufferBMP(const std::string& path);
     bool OpenFileDialog(const char* title, const char* filter, std::string& outPath);
     bool SaveFileDialog(const char* title, const char* filter, const char* defaultExt,

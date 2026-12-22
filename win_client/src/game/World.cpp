@@ -1,6 +1,7 @@
 #include "game/World.h"
 #include "engine/Loc.h"
 #include "engine/TypeMap.h"
+#include "engine/ThemeCatalog.h"
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -16,7 +17,6 @@
 
 namespace {
     constexpr float kFixedDt = 1.0f / 60.0f;
-    constexpr float kGravity = 1600.0f;            // SetupSprites tid=199 (0x00050c12..0x00050c18): hero gravity = 1600.0!
     constexpr float kMiniGameGravity = 3500.0f;    // SetupSprites tid=199 mini-game mode (0x50fd0..0x51006): g=3500 -> ~72.9px hop!
     constexpr float kWallSlideVy = 40.0f;          // gameRect::ProcessCharacter (0x0005bcdc)
     constexpr float kWaterGravityMul = 0.4f;       // gameRect::Process (0x0005c526): water timer [0x154] -> g * 0.4
@@ -29,11 +29,9 @@ namespace {
     constexpr float kMaxRunSpeed = 350.0f;         // ProcessKeyboardControls (0x00086a72)
     constexpr float kDpadAccelPerFrame = 90.0f;    // ProcessKeyboardControls (0x00086a78): g_dpad_acceleration=90/frame -> 350 in 4 frames
     constexpr float kWallJumpBase = 800.0f;        // gameRect::Jump (0x000575a6)
-    constexpr float kCameraZoom = 0.7f;            // DrawQuestMode GlScale(0.7, 0.7)
     constexpr float kJumpBufferTime = 0.10f;
     constexpr float kPi = 3.14159265f;
     constexpr float kRadToDeg = 57.2957795f;
-    constexpr float kHeroBaseScale = 0.48f;        // SetupSprites tid=199 (0x00050c86): hero[0x478] = 0.48f
     constexpr float kHeroMiniScaleMul = 0.70f;     // ProcessCustom (0x0005b18c): hero[0xb8] = 0.70f -> 0.336f
     constexpr float kHeroGiantScaleMul = 1.45f;    // Symmetric reciprocal of 0.70f for Giant (GrowPortal / Tuning)
     inline float GetHeroScaleMul(int sizeState) {
@@ -202,7 +200,6 @@ namespace {
     }
 
     float WrapAngle(float a) {
-        constexpr float kPi = 3.14159265f;
         while (a > kPi) a -= 2.0f * kPi;
         while (a < -kPi) a += 2.0f * kPi;
         return a;
@@ -210,21 +207,6 @@ namespace {
 
     float RandRange(float lo, float hi) {
         return lo + (hi - lo) * ((float)std::rand() / (float)RAND_MAX);
-    }
-
-    void ComputeAimDir(const GameRect& r, float& dx, float& dy) {
-        if (std::fabs(r.aimAngle) > 0.01f) {
-            dx = std::cos(r.aimAngle);
-            dy = std::sin(r.aimAngle);
-            return;
-        }
-        if (r.rotated90) {
-            dx = 0.0f;
-            dy = r.flipY ? 1.0f : -1.0f;
-        } else {
-            dx = r.flipX ? -1.0f : 1.0f;
-            dy = 0.0f;
-        }
     }
 }
 
@@ -415,14 +397,20 @@ void World::SetCharacter(int charId) {
 
 void World::SetTuning(const WorldTuning& t) {
     int prevSizeOverride = m_tuning.sizeOverride;
+    int prevBgOv = m_tuning.bgOverride;
+    int prevThemeOv = m_tuning.themeOverride;
+    int prevWeatherOv = m_tuning.weatherOverride;
     m_tuning = t;
     m_tuning.gameSpeed = std::max(0.25f, std::min(2.00f, m_tuning.gameSpeed));
     m_tuning.runSpeedMul = std::max(0.50f, std::min(2.00f, m_tuning.runSpeedMul));
     m_tuning.jumpPowerMul = std::max(0.60f, std::min(1.80f, m_tuning.jumpPowerMul));
     m_tuning.gravityMul = std::max(0.25f, std::min(2.00f, m_tuning.gravityMul));
-    m_tuning.cameraZoom = std::max(0.40f, std::min(1.25f, m_tuning.cameraZoom));
     m_tuning.airJumps = std::max(0, std::min(99, m_tuning.airJumps));
     m_tuning.sizeOverride = std::max(0, std::min(3, m_tuning.sizeOverride));
+    m_tuning.bgOverride = std::max(-1, std::min(ThemeCatalog::kBgCount - 1, m_tuning.bgOverride));
+    m_tuning.themeOverride = std::max(-1, std::min(ThemeCatalog::kThemeCount - 1, m_tuning.themeOverride));
+    m_tuning.bgmOverride = std::max(-1, std::min(ThemeCatalog::kBgmCount - 1, m_tuning.bgmOverride));
+    m_tuning.weatherOverride = std::max(-1, std::min(3, m_tuning.weatherOverride));
 
     if (m_tuning.HasGameplayModifiers()) {
         m_usedTuningModifiers = true;
@@ -449,6 +437,70 @@ void World::SetTuning(const WorldTuning& t) {
     if (m_timeSlowTimer <= 0.0f && std::fabs(m_tuning.gameSpeed - 1.0f) < 0.001f) {
         m_audio.SetMusicPitchScale(1.0f);
     }
+    if (prevBgOv != m_tuning.bgOverride || prevThemeOv != m_tuning.themeOverride || prevWeatherOv != m_tuning.weatherOverride) {
+        ApplyVisualOverrides();
+    }
+}
+
+void World::ApplyVisualOverrides() {
+    if (!m_isMiniGame) {
+        const int effBgId = (m_tuning.bgOverride >= 0)
+            ? ThemeCatalog::GetBgCatalogEntry(m_tuning.bgOverride).bgId
+            : m_levelBgId;
+        if (effBgId != m_bgId || !m_bgTex.id) {
+            m_bgId = effBgId;
+            if (const Texture* t = m_atlases.LoadStandalone(GetBackgroundFilename(effBgId))) {
+                m_bgTex = *t;
+            } else {
+                m_bgTex = Texture{};
+            }
+        }
+        if (m_tuning.bgOverride >= 0) {
+            m_bgTint = (effBgId == 10) ? Color4{ 1.0f, 1.0f, 240.0f / 255.0f, 1.0f } : Color4{ 1.0f, 1.0f, 1.0f, 1.0f };
+        } else {
+            m_bgTint = m_levelBgTint;
+        }
+    }
+
+    const int skinTheme = GetActiveSkinThemeIdx();
+    for (auto& r : m_rects) {
+        if (skinTheme >= 0) {
+            r.ApplyThemeSkin(skinTheme, m_atlases);
+        } else {
+            r.ClearThemeSkin();
+            if (m_isCustomLevel) {
+                r.ApplyCustomBoxFitIfNeeded(m_atlases);
+            }
+        }
+    }
+
+    const int effTheme = GetEffectiveThemeIdx();
+    const int effWeather = (m_tuning.weatherOverride >= 0)
+        ? m_tuning.weatherOverride
+        : ThemeCatalog::GetThemeSpec(effTheme).weatherMode;
+    if (effWeather != m_lastEffectiveWeather) {
+        m_lastEffectiveWeather = effWeather;
+        m_weather.clear();
+        m_weatherSpawnTimer = 0.05f;
+    }
+}
+
+int World::CountSkinnedRects() const {
+    int n = 0;
+    for (const auto& r : m_rects) {
+        if (r.skinFitToBox && !r.skinSpriteOverride.empty()) n++;
+    }
+    return n;
+}
+
+std::string World::GetFirstSolidSkinSprite() const {
+    for (const auto& r : m_rects) {
+        if (r.kind == RectKind::Solid && r.mech == MechType::None && !r.isFreeSize &&
+            r.skinFitToBox && !r.skinSpriteOverride.empty()) {
+            return r.skinSpriteOverride;
+        }
+    }
+    return "";
 }
 
 void World::ResetTuning() {
@@ -568,8 +620,31 @@ bool World::ActivateTimeSlow() {
     m_timePixX = m_hero.CenterX() + 18.0f;
     m_timePixY = m_hero.CenterY() - 16.0f;
     m_timePixFacingRight = !m_hero.facingRight;
+    TriggerShockwave(m_hero.CenterX(), m_hero.CenterY(), 0.65f, 0.44f, {0.25f, 0.78f, 1.0f, 1.0f});
     m_audio.PlaySoundEffect("teleport_in");
     return true;
+}
+
+void World::SetShaderVfxConfig(bool enabled, float bloom, int retroFilter, int darkLight, float distortion) {
+    m_vfxEnabled = enabled;
+    m_vfxBloom = std::max(0.0f, std::min(1.5f, bloom));
+    m_vfxRetro = std::max(0, std::min(5, retroFilter));
+    m_vfxDarkLight = std::max(0, std::min(3, darkLight));
+    m_vfxDistortion = std::max(0.0f, std::min(1.5f, distortion));
+}
+
+void World::TriggerShockwave(float wx, float wy, float strength, float duration, const Color4& tint) {
+    m_shockWorldX = wx;
+    m_shockWorldY = wy;
+    m_shockStrength = std::max(0.0f, std::min(1.0f, strength));
+    m_shockMax = std::max(0.05f, duration);
+    m_shockTimer = m_shockMax;
+    m_shockTint = tint;
+}
+
+void World::DebugTriggerShockwave(float strength) {
+    TriggerShockwave(m_hero.CenterX(), m_hero.CenterY(), strength, 0.48f, {0.28f, 0.92f, 1.0f, 1.0f});
+    m_shockTimer = m_shockMax * 0.68f; // Mid-expansion ring for crisp preview
 }
 
 void World::TriggerShake(float mag, float duration) {
@@ -659,8 +734,33 @@ std::string World::ResolveHeroSpriteName(int charId, int animId, int animFrame, 
     return FormatSpriteFrame(cspec.breathPrefix, cspec.breathFrames, fi, false);
 }
 
+void World::SetCameraZoom(float zoom, bool instant) {
+    m_cameraZoom = std::max(0.40f, std::min(1.26f, zoom));
+    if (instant) {
+        const float baseW = WinPlatform::GetBaseVirtualWidth();
+        const float baseH = WinPlatform::GetBaseVirtualHeight();
+        if (m_displayZoom > 0.01f && std::fabs(m_cameraZoom - m_displayZoom) > 1e-4f) {
+            m_camX += (baseW / m_displayZoom - baseW / m_cameraZoom) * 0.5f;
+            m_camY += (baseH / m_displayZoom - baseH / m_cameraZoom) * 0.5f;
+        }
+        m_displayZoom = m_cameraZoom;
+    }
+}
+
+bool World::IsHeroHiddenInUfo() const {
+    if (m_hero.inUfoRectIdx < 0 || m_hero.inUfoRectIdx >= (int)m_rects.size()) return false;
+    const GameRect& u = m_rects[(size_t)m_hero.inUfoRectIdx];
+    return (u.ufoState == 1 && u.ufoAnimFrame >= 3.0f);
+}
+
+float World::GetActiveUfoDrift() const {
+    if (m_hero.inUfoRectIdx < 0 || m_hero.inUfoRectIdx >= (int)m_rects.size()) return -1.0f;
+    const GameRect& u = m_rects[(size_t)m_hero.inUfoRectIdx];
+    return std::hypot(u.centerX - m_hero.CenterX(), u.centerY - m_hero.CenterY());
+}
+
 void World::SpawnHeroAfterimage(const Color4& tint, bool additive) {
-    if (!m_juiceEnabled || m_hero.dead || m_hero.inCannonRectIdx >= 0) return;
+    if (!m_juiceEnabled || m_hero.dead || m_hero.inCannonRectIdx >= 0 || m_hero.inUfoRectIdx >= 0) return;
     if (m_afterimages.size() >= 32) {
         m_afterimages.erase(m_afterimages.begin());
     }
@@ -807,7 +907,7 @@ void World::RecordGhostSample() {
                (onCeil ? 4u : 0u) |
                (onWall ? 8u : 0u) |
                ((!onSurface && !onWall) ? 16u : 0u) |
-               ((m_hero.inCannonRectIdx >= 0) ? 32u : 0u) |
+               ((m_hero.inCannonRectIdx >= 0 || m_hero.inUfoRectIdx >= 0) ? 32u : 0u) |
                (m_hero.sizeState > 0 ? 64u : 0u);
     m_currentRunGhost.push_back(gf);
 }
@@ -877,6 +977,7 @@ bool World::PlaceCheckpoint() {
     m_cpY = m_hero.y1;
     m_cpSizeState = m_hero.sizeState;
     m_cpGravDir = m_hero.gravityDir;
+    m_cpFacingRight = m_hero.facingRight;
     m_cpSwitchActivated = m_switchActivated;
     m_cpPhysTime = m_physTime;
     m_cpRectStates.resize(m_rects.size());
@@ -897,6 +998,8 @@ bool World::PlaceCheckpoint() {
         st.orbitTime = r.orbitTime;
         st.curMoveDirX = r.curMoveDirX;
         st.curMoveDirY = r.curMoveDirY;
+        st.baseX1 = r.baseX1;
+        st.baseY1 = r.baseY1;
         st.rawX1 = r.rawX1;
         st.rawY1 = r.rawY1;
         st.rawX2 = r.rawX2;
@@ -1078,6 +1181,46 @@ int World::CountHiddenAlphaZero() const {
     return cnt;
 }
 
+bool World::GetFirstMovingRollerState(float& outX, float& outY, int& outDirX, int& outDirY, float& outBaseX, float& outBaseY) const {
+    for (const auto& r : m_rects) {
+        if (r.parentIdx < 0 && r.mech == MechType::CrusherRoller &&
+            (r.moveDurationX > 0.01f || r.moveDurationY > 0.01f)) {
+            outX = r.rawX1;
+            outY = r.rawY1;
+            outDirX = r.curMoveDirX;
+            outDirY = r.curMoveDirY;
+            outBaseX = r.baseX1;
+            outBaseY = r.baseY1;
+            return true;
+        }
+    }
+    return false;
+}
+
+float World::GetMaxLinearTrackOutOfBounds() const {
+    float maxOob = 0.0f;
+    for (const auto& r : m_rects) {
+        if (r.parentIdx >= 0) continue;
+        if (r.moveDurationX > 0.01f && std::fabs(r.moveVelX) > 0.1f) {
+            int dir = (r.moveDirX == 0) ? 1 : r.moveDirX;
+            float endX = r.spawnRawX1 + (float)(r.resetOnLoopX ? dir : -dir) * r.moveVelX * r.moveDurationX;
+            float lo = std::min(r.spawnRawX1, endX);
+            float hi = std::max(r.spawnRawX1, endX);
+            if (r.baseX1 < lo) maxOob = std::max(maxOob, lo - r.baseX1);
+            if (r.baseX1 > hi) maxOob = std::max(maxOob, r.baseX1 - hi);
+        }
+        if (r.moveDurationY > 0.01f && std::fabs(r.moveVelY) > 0.1f) {
+            int dir = (r.moveDirY == 0) ? 1 : r.moveDirY;
+            float endY = r.spawnRawY1 + (float)(r.resetOnLoopY ? dir : -dir) * r.moveVelY * r.moveDurationY;
+            float lo = std::min(r.spawnRawY1, endY);
+            float hi = std::max(r.spawnRawY1, endY);
+            if (r.baseY1 < lo) maxOob = std::max(maxOob, lo - r.baseY1);
+            if (r.baseY1 > hi) maxOob = std::max(maxOob, r.baseY1 - hi);
+        }
+    }
+    return maxOob;
+}
+
 void World::ApplyInitialTrackPositions() {
     auto snapRenderPrev = [](GameRect& r) {
         r.prevX1 = r.x1;
@@ -1155,6 +1298,21 @@ bool World::LoadLevelFromData(const LevelFileData& data, int worldThemeLevelInde
     } else {
         m_bgTint = { 1.0f, 1.0f, 1.0f, 1.0f };
     }
+    m_levelBgId = (int)bgId;
+    m_levelBgTint = m_bgTint;
+
+    int32_t mdthMagic = 0, mdthThemeIdx = 0, mdthSkinMode = 0;
+    std::memcpy(&mdthMagic, data.footer + 528, sizeof(int32_t));
+    if (mdthMagic == 0x4D445448) {
+        std::memcpy(&mdthThemeIdx, data.footer + 536, sizeof(int32_t));
+        std::memcpy(&mdthSkinMode, data.footer + 524, sizeof(int32_t));
+        m_levelBaseThemeIdx = ThemeCatalog::ClampThemeIndex((int)mdthThemeIdx);
+        m_levelSkinEnabled = (isCustomLevel && mdthSkinMode != 0);
+    } else {
+        m_levelBaseThemeIdx = ThemeCatalog::GetThemeIndexForLevelId(worldThemeLevelIndex);
+        m_levelSkinEnabled = false;
+    }
+    m_lastEffectiveWeather = -1;
 
     // Parse official 4-tier star time thresholds from footer[160..172]:
     // t0 = GOLD / Golden Gamepad (4), t1 = 3-STAR (3), t2 = 2-STAR (2), t3 = 1-STAR ref (1)
@@ -1202,6 +1360,7 @@ bool World::LoadLevelFromData(const LevelFileData& data, int worldThemeLevelInde
         if (r.kind == RectKind::Collectible) m_totalCollectibles++;
         m_rects.push_back(r);
     }
+    ApplyVisualOverrides();
 
     // Exact portal pairing from ProcessCustom (0x582a0..0x582e6 & 0x5ae4e):
     // param1 >= 0 -> rawRects[i + 1], param1 < 0 -> rawRects[i - 1] BEFORE layer sorting!
@@ -1335,6 +1494,7 @@ bool World::LoadLevelFromData(const LevelFileData& data, int worldThemeLevelInde
     }
     m_hero.jumpsRemaining = GetMaxAirJumps();
 
+    m_displayZoom = m_cameraZoom;
     const float camZoom = GetEffectiveZoom();
     float viewW = WinPlatform::GetBaseVirtualWidth() / camZoom;
     float viewH = WinPlatform::GetBaseVirtualHeight() / camZoom;
@@ -1347,6 +1507,9 @@ bool World::LoadLevelFromData(const LevelFileData& data, int worldThemeLevelInde
     m_levelComplete = false;
     m_completeTimer = 0.0f;
     m_portalCooldown = 0.0f;
+    m_runDustTimer = 0.0f;
+    m_waterBubbleTimer = 0.4f;
+    m_ufoSmokeTimer = 0.0f;
     m_physAccum = 0.0f;
     m_renderAlpha = 1.0f;
     m_queuedJumpPress = false;
@@ -1354,6 +1517,8 @@ bool World::LoadLevelFromData(const LevelFileData& data, int worldThemeLevelInde
     m_shakeTimer = 0.0f;
     m_shakeMag = 0.0f;
     m_hitFlashTimer = 0.0f;
+    m_shockTimer = 0.0f;
+    m_slowMoBlend = 0.0f;
     m_timeSlowTimer = 0.0f;
     m_shieldConsumedFlag = false;
     m_shieldPixX = m_hero.CenterX() - 14.0f;
@@ -1381,6 +1546,7 @@ bool World::LoadLevelFromData(const LevelFileData& data, int worldThemeLevelInde
     m_secretToastSprite.clear();
     m_cpActive = false;
     m_usedPracticeCheckpoint = false;
+    m_cpFacingRight = true;
     m_cpSwitchActivated = false;
     m_cpPhysTime = 0.0f;
     m_cpRectStates.clear();
@@ -1404,17 +1570,6 @@ bool World::LoadLevelFromData(const LevelFileData& data, int worldThemeLevelInde
         m_audio.PlaySoundEffect("character_appearance", 0.65f);
     }
     return true;
-}
-
-bool World::LoadNextValidLevel(int dir) {
-    int cur = m_levelIndex + dir;
-    for (int tries = 0; tries < 220; ++tries) {
-        if (cur < 0) cur = 209;
-        if (cur > 209) cur = 0;
-        if (LoadLevel(cur)) return true;
-        cur += dir;
-    }
-    return false;
 }
 
 void World::ApplyMiniGameOverrides() {
@@ -1477,7 +1632,8 @@ void World::RestartLevel() {
             bool hasTrack = (r.moveDurationX > 0.01f || r.moveDurationY > 0.01f ||
                              (r.orbitSpeed > 0.001f && std::fabs(r.orbitRadius) > 0.5f));
             if (r.mech == MechType::BreakBrick || r.mech == MechType::ToggleBlock ||
-                r.mech == MechType::SwitchButton || r.typeId == 488 || hasTrack) {
+                r.mech == MechType::SwitchButton || r.kind == RectKind::CrumbleBlock ||
+                r.typeId == 488 || hasTrack) {
                 r.active = st.active;
                 r.visible = st.visible;
                 r.isSolid = st.isSolid;
@@ -1492,6 +1648,8 @@ void World::RestartLevel() {
                 r.orbitTime = st.orbitTime;
                 r.curMoveDirX = st.curMoveDirX;
                 r.curMoveDirY = st.curMoveDirY;
+                r.baseX1 = st.baseX1;
+                r.baseY1 = st.baseY1;
                 r.rawX1 = st.rawX1;
                 r.rawY1 = st.rawY1;
                 r.rawX2 = st.rawX2;
@@ -1505,6 +1663,8 @@ void World::RestartLevel() {
                 r.renderPrevRawY1 = r.rawY1;
                 r.renderPrevRawX2 = r.rawX2;
                 r.renderPrevRawY2 = r.rawY2;
+                r.renderPrevAimAngle = r.curAimAngle;
+                r.renderPrevMechTimer = r.mechTimer;
             }
         }
         // Sync entities parented to moving/orbiting platforms so frame 0 has no 1-frame snap.
@@ -1514,6 +1674,8 @@ void World::RestartLevel() {
                 if (r.parentIdx >= 0 && r.parentIdx < (int)m_rects.size()) {
                     const GameRect& p = m_rects[(size_t)r.parentIdx];
                     r.SetRawPos1(p.rawX1 + r.parentOffsetX, p.rawY1 + r.parentOffsetY);
+                    r.baseX1 = r.rawX1;
+                    r.baseY1 = r.rawY1;
                     r.prevX1 = r.x1;
                     r.prevY1 = r.y1;
                     r.renderPrevX1 = r.x1;
@@ -1522,6 +1684,8 @@ void World::RestartLevel() {
                     r.renderPrevRawY1 = r.rawY1;
                     r.renderPrevRawX2 = r.rawX2;
                     r.renderPrevRawY2 = r.rawY2;
+                    r.renderPrevAimAngle = r.curAimAngle;
+                    r.renderPrevMechTimer = r.mechTimer;
                 }
             }
         }
@@ -1621,7 +1785,9 @@ void World::RestartLevel() {
     m_hero.heroAnimId = 0;
     m_hero.heroAnimFrame = 0.0f;
     m_hero.heroFlyVariant = 0;
+    m_hero.facingRight = m_cpActive ? m_cpFacingRight : true;
     m_hero.saltoRemaining = 0.0f;
+    m_hero.saltoSpinDir = 1.0f;
     m_hero.lastAirAngleDeg = 0.0f;
 
     m_particles.clear();
@@ -1635,6 +1801,9 @@ void World::RestartLevel() {
     m_squashY = 1.0f;
     m_afterimageTimer = 0.0f;
     m_portalCooldown = 0.0f;
+    m_runDustTimer = 0.0f;
+    m_waterBubbleTimer = 0.4f;
+    m_ufoSmokeTimer = 0.0f;
     m_physAccum = 0.0f;
     m_physTime = m_cpActive ? m_cpPhysTime : 0.0f;
     m_timeSlowTimer = 0.0f;
@@ -1642,6 +1811,8 @@ void World::RestartLevel() {
     m_shakeTimer = 0.0f;
     m_shakeMag = 0.0f;
     m_hitFlashTimer = 0.0f;
+    m_shockTimer = 0.0f;
+    m_slowMoBlend = 0.0f;
     m_standingRectIdx = -1;
     m_ceilingRectIdx = -1;
     m_wallRectIdx = -1;
@@ -1659,6 +1830,7 @@ void World::RestartLevel() {
     }
 
     // If hero died far from spawn (e.g., high vertical climb or huge level), snap camera closer so hero is immediately visible
+    m_displayZoom = m_cameraZoom;
     const float camZoom = GetEffectiveZoom();
     float viewW = WinPlatform::GetBaseVirtualWidth() / camZoom;
     float viewH = WinPlatform::GetBaseVirtualHeight() / camZoom;
@@ -1821,6 +1993,7 @@ void World::KillHero(const char* sfxName, int deathKind) {
             SpawnBurst(m_hero.CenterX(), m_hero.CenterY(), 8, false);
             TriggerShake(5.0f, 0.22f);
             TriggerHitFlash({0.28f, 0.88f, 1.0f, 0.30f}, 0.14f);
+            TriggerShockwave(m_hero.CenterX(), m_hero.CenterY(), 1.0f, 0.48f, {0.28f, 0.92f, 1.0f, 1.0f});
             if (m_juiceEnabled && m_hitstopEnabled) m_hitstopTimer = 0.030f;
             m_audio.PlaySoundEffect("shield_disappear");
             return;
@@ -1861,14 +2034,21 @@ void World::KillHero(const char* sfxName, int deathKind) {
         SpawnBurst(m_hero.CenterX(), m_hero.CenterY(), 14, true);
         TriggerShake(4.5f, 0.20f);
         TriggerHitFlash({1.0f, 0.14f, 0.10f, 0.26f}, 0.12f);
+        TriggerShockwave(m_hero.CenterX(), m_hero.CenterY(), 0.78f, 0.40f, {1.0f, 0.36f, 0.18f, 1.0f});
     } else if (deathKind == 2 || deathKind == 3) {
         SpawnBurst(m_hero.CenterX(), m_hero.CenterY(), 6, false);
         TriggerShake(5.5f, 0.25f);
-        if (deathKind == 2) TriggerHitFlash({0.42f, 0.85f, 1.0f, 0.30f}, 0.14f);
-        else TriggerHitFlash({1.0f, 0.42f, 0.12f, 0.28f}, 0.14f);
+        if (deathKind == 2) {
+            TriggerHitFlash({0.42f, 0.85f, 1.0f, 0.30f}, 0.14f);
+            TriggerShockwave(m_hero.CenterX(), m_hero.CenterY(), 0.82f, 0.42f, {0.40f, 0.88f, 1.0f, 1.0f});
+        } else {
+            TriggerHitFlash({1.0f, 0.42f, 0.12f, 0.28f}, 0.14f);
+            TriggerShockwave(m_hero.CenterX(), m_hero.CenterY(), 0.82f, 0.42f, {1.0f, 0.46f, 0.16f, 1.0f});
+        }
     } else {
         TriggerShake(3.0f, 0.15f);
         TriggerHitFlash({0.85f, 0.15f, 0.15f, 0.20f}, 0.10f);
+        TriggerShockwave(m_hero.CenterX(), m_hero.CenterY(), 0.60f, 0.36f, {1.0f, 0.30f, 0.22f, 1.0f});
     }
     m_hero.vx = 0.0f;
     m_hero.vy = 0.0f;
@@ -2118,6 +2298,9 @@ void World::Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bo
         if (m_hitFlashTimer > 0.0f) {
             m_hitFlashTimer = std::max(0.0f, m_hitFlashTimer - dt);
         }
+        if (m_shockTimer > 0.0f) {
+            m_shockTimer = std::max(0.0f, m_shockTimer - dt);
+        }
         return;
     }
 
@@ -2125,6 +2308,12 @@ void World::Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bo
     if (m_timeSlowTimer > 0.0f) {
         m_timeSlowTimer = std::max(0.0f, m_timeSlowTimer - dt);
         speedScale *= 0.50f; // Exact ProcessAllRects (0x5cbf6): SlowMo scales simulation dt by 0.5!
+        m_slowMoBlend = std::min(1.0f, m_slowMoBlend + dt * 7.5f);
+    } else {
+        m_slowMoBlend = std::max(0.0f, m_slowMoBlend - dt * 4.5f);
+    }
+    if (m_shockTimer > 0.0f) {
+        m_shockTimer = std::max(0.0f, m_shockTimer - dt);
     }
     float simDt = dt * speedScale;
     if (speedScale < 0.92f) {
@@ -2202,7 +2391,7 @@ void World::Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bo
         for (auto& r : m_rects) {
             if (r.kind == RectKind::ExitDoor && r.doorTriggered) {
                 r.doorAnimFrame = std::min(28.0f, r.doorAnimFrame + 38.0f * dt);
-                float pull = std::min(1.0f, 16.0f * dt);
+                float pull = 1.0f - std::exp(-16.0f * dt);
                 float dx = (r.centerX - m_hero.CenterX()) * pull;
                 float dy = (r.centerY - m_hero.CenterY()) * pull;
                 m_hero.x1 += dx; m_hero.x2 += dx;
@@ -2224,7 +2413,6 @@ void World::Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bo
     }
 
     m_levelTime += simDt;
-    m_heroAnimTimer += simDt;
 
     m_physAccum += simDt;
     int physSteps = 0;
@@ -2353,6 +2541,16 @@ void World::Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bo
     float interpCX = interpHeroX1 + m_hero.Width() * 0.5f;
     float interpCY = interpHeroY1 + m_hero.Height() * 0.5f;
 
+    if (std::fabs(m_cameraZoom - m_displayZoom) > 0.0005f) {
+        float oldZ = m_displayZoom;
+        float zLerp = 1.0f - std::exp(-14.0f * dt);
+        m_displayZoom += (m_cameraZoom - m_displayZoom) * zLerp;
+        if (std::fabs(m_cameraZoom - m_displayZoom) <= 0.0005f) m_displayZoom = m_cameraZoom;
+        const float bW = WinPlatform::GetBaseVirtualWidth();
+        const float bH = WinPlatform::GetBaseVirtualHeight();
+        m_camX += (bW / oldZ - bW / m_displayZoom) * 0.5f;
+        m_camY += (bH / oldZ - bH / m_displayZoom) * 0.5f;
+    }
     const float camZoom = GetEffectiveZoom();
     float viewW = WinPlatform::GetBaseVirtualWidth() / camZoom;
     float viewH = WinPlatform::GetBaseVirtualHeight() / camZoom;
@@ -2370,7 +2568,7 @@ void World::Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bo
         if (m_hero.hasShield) {
             float tx = interpCX + (m_hero.facingRight ? -15.0f : 15.0f);
             float ty = interpCY - 16.0f;
-            float k = std::min(1.0f, 8.0f * simDt);
+            float k = 1.0f - std::exp(-8.0f * simDt);
             m_shieldPixX += (tx - m_shieldPixX) * k;
             m_shieldPixY += (ty - m_shieldPixY) * k;
             if (std::fabs(tx - m_shieldPixX) > 1.5f) {
@@ -2380,7 +2578,7 @@ void World::Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bo
         if (m_timeSlowTimer > 0.0f) {
             float tx = interpCX + (m_hero.facingRight ? 17.0f : -17.0f);
             float ty = interpCY - 18.0f;
-            float k = std::min(1.0f, 6.0f * simDt);
+            float k = 1.0f - std::exp(-6.0f * simDt);
             m_timePixX += (tx - m_timePixX) * k;
             m_timePixY += (ty - m_timePixY) * k;
             if (std::fabs(tx - m_timePixX) > 1.5f) {
@@ -2451,6 +2649,8 @@ void World::UpdateMechanics(float dt) {
 
             if (r.triggered) {
                 bool linearMoved = false;
+                bool loopedX = false;
+                bool loopedY = false;
                 if (r.moveDurationX > 0.01f && std::fabs(r.moveVelX) > 0.1f) {
                     r.moveTimerX -= dt;
                     if (r.curMoveDirX == 0) r.curMoveDirX = r.moveDirX;
@@ -2463,6 +2663,7 @@ void World::UpdateMechanics(float dt) {
                         if (r.resetOnLoopX) {
                             r.baseX1 = r.spawnRawX1;
                             linearMoved = true;
+                            loopedX = true;
                         } else {
                             r.curMoveDirX = -r.curMoveDirX;
                         }
@@ -2482,6 +2683,7 @@ void World::UpdateMechanics(float dt) {
                         if (r.resetOnLoopY) {
                             r.baseY1 = r.spawnRawY1;
                             linearMoved = true;
+                            loopedY = true;
                         } else {
                             r.curMoveDirY = -r.curMoveDirY;
                         }
@@ -2500,6 +2702,18 @@ void World::UpdateMechanics(float dt) {
                 } else if (linearMoved) {
                     r.SetRawPos1(r.baseX1, r.baseY1);
                 }
+                if (loopedX) {
+                    r.prevX1 = r.x1;
+                    r.renderPrevX1 = r.x1;
+                    r.renderPrevRawX1 = r.rawX1;
+                    r.renderPrevRawX2 = r.rawX2;
+                }
+                if (loopedY) {
+                    r.prevY1 = r.y1;
+                    r.renderPrevY1 = r.y1;
+                    r.renderPrevRawY1 = r.rawY1;
+                    r.renderPrevRawY2 = r.rawY2;
+                }
             }
         }
     }
@@ -2515,6 +2729,22 @@ void World::UpdateMechanics(float dt) {
             if (!r.active || r.parentIdx < 0 || r.parentIdx >= (int)m_rects.size()) continue;
             const GameRect& par = m_rects[(size_t)r.parentIdx];
             r.SetRawPos1(par.rawX1 + r.parentOffsetX, par.rawY1 + r.parentOffsetY);
+        }
+    }
+    for (size_t i : m_parentedIndices) {
+        auto& r = m_rects[i];
+        if (!r.active) continue;
+        if (std::fabs(r.x1 - r.prevX1) > 80.0f) {
+            r.prevX1 = r.x1;
+            r.renderPrevX1 = r.x1;
+            r.renderPrevRawX1 = r.rawX1;
+            r.renderPrevRawX2 = r.rawX2;
+        }
+        if (std::fabs(r.y1 - r.prevY1) > 80.0f) {
+            r.prevY1 = r.y1;
+            r.renderPrevY1 = r.y1;
+            r.renderPrevRawY1 = r.rawY1;
+            r.renderPrevRawY2 = r.rawY2;
         }
     }
 
@@ -2972,15 +3202,25 @@ void World::UpdateMechanics(float dt) {
                         m_hero.y2 = m_hero.y1 + hh;
                         m_heroPrevX1 = m_hero.x1;
                         m_heroPrevY1 = m_hero.y1;
+                        r.renderPrevX1 = r.x1;
+                        r.renderPrevY1 = r.y1;
                         m_audio.PlaySoundEffect("jump_into_flying_saucer");
+                        if (m_particles.size() < 320) {
+                            Particle pf;
+                            pf.x = r.centerX;
+                            pf.y = r.centerY - 12.0f;
+                            pf.vx = RandRange(-14.0f, 14.0f);
+                            pf.vy = RandRange(-38.0f, -18.0f);
+                            pf.scale = 0.42f;
+                            pf.maxLife = 0.24f; pf.life = 0.24f;
+                            pf.sprite = "2x_w2_ufo_smoke_20x20";
+                            m_particles.push_back(pf);
+                        }
                     }
                 }
             } else if (r.ufoState == 1) {
                 r.ufoAnimFrame += 25.0f * dt;
-                float follow = std::min(1.0f, dt * 18.0f);
-                float nx1 = r.x1 + (m_hero.CenterX() - r.centerX) * follow;
-                float ny1 = r.y1 + (m_hero.CenterY() - r.centerY) * follow;
-                r.SetPosition(nx1, ny1);
+                r.SetPosition(m_hero.CenterX() - r.Width() * 0.5f, m_hero.CenterY() - r.Height() * 0.5f);
                 r.curAimAngle = std::max(-0.22f, std::min(0.22f, m_hero.vx * 0.0006f));
                 m_hero.jumpHoldTimer = 0.1f;
                 m_ufoSmokeTimer -= dt;
@@ -2988,7 +3228,7 @@ void World::UpdateMechanics(float dt) {
                     m_ufoSmokeTimer = 0.07f;
                     Particle sm;
                     sm.x = r.centerX + RandRange(-8.0f, 8.0f);
-                    sm.y = r.centerY + 12.0f;
+                    sm.y = r.centerY + 18.0f;
                     sm.vx = -m_hero.vx * 0.08f + RandRange(-12.0f, 12.0f);
                     sm.vy = RandRange(28.0f, 52.0f);
                     sm.scale = RandRange(0.32f, 0.48f);
@@ -2998,17 +3238,18 @@ void World::UpdateMechanics(float dt) {
                 }
             } else if (r.ufoState == 2) {
                 r.ufoAnimFrame += 25.0f * dt;
+                r.SetPosition(r.x1, r.y1 + 24.0f * dt);
                 if (r.ufoAnimFrame >= 20.0f) {
                     r.active = false;
                     r.visible = false;
                 }
             }
         }
-        // 10. Pendulum Axe (harmonic arc around rawX1, rawY1)
+        // 10. Pendulum Axe (harmonic arc around pendulumPivotX, pendulumPivotY)
         else if (r.mech == MechType::PendulumAxe) {
             float curAng = r.pendulumBaseAngle + std::sin(r.mechTimer * 2.2f) * 0.90f;
-            float tipX = r.rawX1 + std::cos(curAng) * r.pendulumLength;
-            float tipY = r.rawY1 + std::sin(curAng) * r.pendulumLength;
+            float tipX = r.pendulumPivotX + std::cos(curAng) * r.pendulumLength;
+            float tipY = r.pendulumPivotY + std::sin(curAng) * r.pendulumLength;
             r.x1 = tipX - 18.0f;
             r.x2 = tipX + 18.0f;
             r.y1 = tipY - 18.0f;
@@ -3217,6 +3458,12 @@ void World::StepFixed(float dt, bool moveLeft, bool moveRight, bool jumpPressed,
 
     UpdateHeroPhysics(dt, moveLeft, moveRight, jumpPressed, jumpHeld, specialPressed);
     ResolveCollisions(dt, moveLeft, moveRight, jumpHeld);
+    if (m_hero.inUfoRectIdx >= 0 && m_hero.inUfoRectIdx < (int)m_rects.size()) {
+        GameRect& u = m_rects[(size_t)m_hero.inUfoRectIdx];
+        if (u.ufoState == 1) {
+            u.SetPosition(m_hero.CenterX() - u.Width() * 0.5f, m_hero.CenterY() - u.Height() * 0.5f);
+        }
+    }
 }
 
 void World::PerformCharacterSpecial() {
@@ -3316,7 +3563,6 @@ void World::PerformCharacterSpecial() {
                 SpawnAnimatedFx(m_hero.CenterX(), m_hero.CenterY(), "hero_appear_bolt_", 5, 28.0f, 0.55f, 0.22f, true);
                 m_hero.teleporting = true;
                 m_hero.teleportTargetX = bestX;
-                m_hero.teleportTargetY = m_hero.y1;
                 m_hero.vx = 0.0f;
                 m_hero.vy = 0.0f;
                 m_hero.specialCooldown = cspec.specialCooldown;
@@ -3583,8 +3829,8 @@ void World::UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jump
         m_hero.footstepTimer -= dt;
         if (m_hero.footstepTimer <= 0.0f) {
             m_hero.footstepTimer = 0.27f;
-            WorldId wid = GetWorldIdForLevel(m_levelIndex);
-            const char* stepSfx = (wid == WORLD_1 || wid == WORLD_TUTORIAL) ? "run_grass" : "run_solid";
+            const bool grass = ThemeCatalog::GetThemeSpec(GetEffectiveThemeIdx()).grassStep;
+            const char* stepSfx = grass ? "run_grass" : "run_solid";
             m_audio.PlaySoundEffect(stepSfx, 0.42f);
         }
         m_runDustTimer -= dt;
@@ -4442,7 +4688,11 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
 
 void World::UpdateWeather(float dt) {
     if (m_isMiniGame) return;
-    WorldId wid = GetWorldIdForLevel(m_levelIndex);
+    const int effTheme = GetEffectiveThemeIdx();
+    const int effWeather = (m_tuning.weatherOverride >= 0)
+        ? m_tuning.weatherOverride
+        : ThemeCatalog::GetThemeSpec(effTheme).weatherMode;
+    m_lastEffectiveWeather = effWeather;
     const float camZoom = GetEffectiveZoom();
     const float viewW = WinPlatform::GetBaseVirtualWidth() / camZoom;
     const float viewH = WinPlatform::GetBaseVirtualHeight() / camZoom;
@@ -4466,29 +4716,31 @@ void World::UpdateWeather(float dt) {
         ++i;
     }
 
+    if (effWeather == 3) return;
+
     // Spawn gentle world-themed weather particles (exact NDK AddWeatherFX 0x861a4)
     m_weatherSpawnTimer -= dt;
     if (m_weatherSpawnTimer <= 0.0f && m_weather.size() < 26) {
-        m_weatherSpawnTimer = (wid == WORLD_3) ? 0.35f : 0.48f;
+        m_weatherSpawnTimer = (effWeather == 2) ? 0.35f : 0.48f;
         WeatherParticle wp;
         wp.x = m_camX + RandRange(-40.0f, viewW + 40.0f);
         wp.y = m_camY - 25.0f;
         wp.life = RandRange(5.0f, 8.5f);
-        if (wid == WORLD_1 || wid == WORLD_TUTORIAL) {
+        if (effWeather == 0) {
             wp.vx = RandRange(-22.0f, 18.0f);
             wp.vy = RandRange(28.0f, 52.0f);
             wp.angularVel = RandRange(-70.0f, 70.0f);
             wp.scale = RandRange(0.30f, 0.45f);
             wp.sprite = "2x_w3_weather_particle_leafs_0" + std::to_string((std::rand() % 3) + 1);
             m_weather.push_back(wp);
-        } else if (wid == WORLD_2) {
+        } else if (effWeather == 1) {
             wp.vx = RandRange(-14.0f, 14.0f);
             wp.vy = RandRange(16.0f, 34.0f);
             wp.angularVel = RandRange(-30.0f, 30.0f);
             wp.scale = RandRange(0.24f, 0.38f);
             wp.sprite = "2x_fx_dust";
             m_weather.push_back(wp);
-        } else if (wid == WORLD_3) {
+        } else if (effWeather == 2) {
             wp.vx = RandRange(-18.0f, 18.0f);
             wp.vy = RandRange(35.0f, 65.0f);
             wp.angularVel = RandRange(-90.0f, 90.0f);
@@ -4498,8 +4750,8 @@ void World::UpdateWeather(float dt) {
         }
     }
 
-    // Occasional crossing ambient bird in World 1 / Tutorial
-    if (wid == WORLD_1 || wid == WORLD_TUTORIAL) {
+    // Occasional crossing ambient bird in World 1 / Tutorial / Leaves mode
+    if (effWeather == 0) {
         m_birdSpawnTimer -= dt;
         if (m_birdSpawnTimer <= 0.0f && m_weather.size() < 28) {
             m_birdSpawnTimer = RandRange(7.0f, 14.0f);
@@ -4664,6 +4916,103 @@ void World::Draw(bool debugOverlay) {
     const float baseW = WinPlatform::GetBaseVirtualWidth();
     const float baseH = WinPlatform::GetBaseVirtualHeight();
 
+    // Compute camera & post-processing state before opening HDR scene pass
+    float drawCamX = m_camX;
+    float drawCamY = m_camY;
+    if (m_shakeTimer > 0.0f && m_shakeMag > 0.05f) {
+        drawCamX += RandRange(-m_shakeMag, m_shakeMag);
+        drawCamY += RandRange(-m_shakeMag, m_shakeMag);
+    }
+    const float camZoom = GetEffectiveZoom();
+    const float worldViewW = baseW / camZoom;
+    const float worldViewH = baseH / camZoom;
+
+    PostFxParams fx{};
+    fx.masterEnabled = m_vfxEnabled;
+    fx.bloomStrength = m_vfxBloom;
+    fx.retroFilter = m_vfxRetro;
+    fx.darkLightMode = m_vfxDarkLight;
+    fx.distortionStrength = m_vfxDistortion;
+    fx.vignetteStrength = 0.0f;
+    fx.activeThemeIdx = GetEffectiveThemeIdx();
+    fx.timeSec = m_globalTime;
+    fx.slowMoAmount = m_slowMoBlend;
+    if (m_shockTimer > 0.0f && m_shockMax > 0.01f && m_shockStrength > 0.001f) {
+        fx.shockwaveProgress = std::max(0.0f, std::min(1.0f, 1.0f - (m_shockTimer / m_shockMax)));
+        fx.shockwaveStrength = m_shockStrength;
+        fx.shockwaveU = std::max(0.0f, std::min(1.0f, (m_shockWorldX - drawCamX) / worldViewW));
+        fx.shockwaveV = std::max(0.0f, std::min(1.0f, (m_shockWorldY - drawCamY) / worldViewH));
+        fx.shockwaveTintR = m_shockTint.r;
+        fx.shockwaveTintG = m_shockTint.g;
+        fx.shockwaveTintB = m_shockTint.b;
+    }
+
+    const bool lightsActive = m_vfxEnabled && (m_vfxDarkLight == 2 || m_vfxDarkLight == 3 || (m_vfxDarkLight == 0 && fx.activeThemeIdx == 8));
+    if (lightsActive) {
+        auto pushLight = [&](float wx, float wy, float radWorld, float intensity, float r, float g, float b) {
+            if (fx.lightCount >= 16) return;
+            float u = (wx - drawCamX) / worldViewW;
+            float v = (wy - drawCamY) / worldViewH;
+            float radNorm = radWorld / worldViewH;
+            if (u < -radNorm || u > 1.0f + radNorm || v < -radNorm || v > 1.0f + radNorm) return;
+            ShaderLight2D& l = fx.lights[fx.lightCount++];
+            l.u = u;
+            l.v = v;
+            l.radius = radNorm;
+            l.intensity = intensity;
+            l.r = r; l.g = g; l.b = b;
+            l.pad = 0.0f;
+        };
+        // Hero lantern (brighter cyan-white when Shield is active)
+        if (!m_hero.dead) {
+            if (m_hero.hasShield) {
+                pushLight(m_hero.CenterX(), m_hero.CenterY(), 320.0f, 1.30f, 0.55f, 0.95f, 1.25f);
+            } else {
+                pushLight(m_hero.CenterX(), m_hero.CenterY(), 285.0f, 1.18f, 1.18f, 1.06f, 0.86f);
+            }
+        }
+        // Checkpoint beacon
+        if (m_cpActive && !m_isMiniGame) {
+            pushLight(m_cpX + 7.0f, m_cpY + 12.0f, 120.0f, 0.92f, 0.35f, 0.98f, 1.15f);
+        }
+        // Active lasers (midpoint + endpoints)
+        for (const auto& lb : m_lasers) {
+            if (!lb.active || fx.lightCount >= 16) continue;
+            pushLight((lb.x1 + lb.x2) * 0.5f, (lb.y1 + lb.y2) * 0.5f, 130.0f, 0.95f, 1.25f, 0.32f, 0.24f);
+        }
+        // Projectiles & rockets
+        for (const auto& p : m_projectiles) {
+            if (fx.lightCount >= 16) break;
+            pushLight(p.x, p.y, p.isRocket ? 115.0f : 75.0f, 0.95f, 1.25f, 0.72f, 0.28f);
+        }
+        // Visible glowing world props (Exit door, mushrooms, secrets, portals, active fire)
+        for (size_t idx : m_triggerIndices) {
+            if (fx.lightCount >= 16) break;
+            const auto& r = m_rects[idx];
+            if (!r.active || !r.visible || r.collected) continue;
+            if (r.kind == RectKind::ExitDoor) {
+                pushLight(r.centerX, r.centerY, 200.0f, 1.05f, 0.48f, 1.18f, 0.68f);
+            } else if (r.kind == RectKind::Collectible || r.kind == RectKind::SecretItem) {
+                pushLight(r.centerX, r.centerY, 135.0f, 0.92f, 1.20f, 0.96f, 0.38f);
+            } else if (r.kind == RectKind::Portal) {
+                pushLight(r.centerX, r.centerY, 125.0f, 0.95f, 0.42f, 0.92f, 1.22f);
+            }
+        }
+        for (size_t idx : m_mechIndices) {
+            if (fx.lightCount >= 16) break;
+            const auto& r = m_rects[idx];
+            if (!r.active || !r.visible) continue;
+            if (r.mech == MechType::LavaPillar && r.mechOn) {
+                pushLight(r.centerX, r.centerY, 120.0f, 1.00f, 1.25f, 0.48f, 0.18f);
+            } else if (r.mech == MechType::FireflySwarm) {
+                pushLight(r.centerX, r.centerY, 130.0f, 0.85f, 1.15f, 0.95f, 0.42f);
+            }
+        }
+    }
+
+    WinPlatform::SetPostFxParams(fx);
+    WinPlatform::BeginScenePass(0.08f, 0.09f, 0.12f);
+
     // 1. Background fills baseW x 320 screen with exact footer RGB atmospheric tint & 0.15x wrapping parallax
     WinPlatform::SetOrthoProjection(baseW, baseH);
     if (m_bgTex.id) {
@@ -4696,18 +5045,7 @@ void World::Draw(bool debugOverlay) {
         }
     }
 
-    // Apply decaying camera screen-shake jitter (death / explosion / shield break)
-    float drawCamX = m_camX;
-    float drawCamY = m_camY;
-    if (m_shakeTimer > 0.0f && m_shakeMag > 0.05f) {
-        drawCamX += RandRange(-m_shakeMag, m_shakeMag);
-        drawCamY += RandRange(-m_shakeMag, m_shakeMag);
-    }
-
     // 2. World objects drawn at exact DrawQuestMode GlScale(0.7, 0.7) with high-refresh interpolation
-    const float camZoom = GetEffectiveZoom();
-    const float worldViewW = baseW / camZoom;
-    const float worldViewH = baseH / camZoom;
     WinPlatform::SetOrthoProjection(worldViewW, worldViewH);
 
     // Ambient background weather & birds
@@ -4755,9 +5093,7 @@ void World::Draw(bool debugOverlay) {
         float rad = std::atan2(p.vy, p.vx);
         float ang = p.isRocket ? (rad * kRadToDeg + 180.0f) : (rad * kRadToDeg);
         float sy  = (p.isRocket && p.vx > 0.0f) ? -0.5f : 0.5f;
-        if (m_atlases.FindSprite(p.sprite) || m_atlases.LoadStandalone("images/" + p.sprite + ".png")) {
-            m_atlases.DrawSpriteCentered(p.sprite, px - drawCamX, py - drawCamY, 0.5f, sy, ang);
-        } else {
+        if (!m_atlases.DrawSpriteCentered(p.sprite, px - drawCamX, py - drawCamY, 0.5f, sy, ang)) {
             WinPlatform::DrawQuad(px - p.radius - drawCamX, py - p.radius - drawCamY,
                                   p.radius * 2.0f, p.radius * 2.0f, {1.0f, 0.55f, 0.15f, 1.0f});
         }
@@ -4831,8 +5167,16 @@ void World::Draw(bool debugOverlay) {
                                      m_hero.facingRight ? s : -s, s, 0.0f);
     }
 
-    // Draw Hero (interpolated between 60Hz physics steps; hidden while loaded inside HeroCannon)
+    // Draw Hero (interpolated between 60Hz physics steps; hidden inside HeroCannon or closed-hatch UFO)
     if (!m_hero.dead && m_hero.inCannonRectIdx < 0) {
+        const bool hiddenInUfo = IsHeroHiddenInUfo();
+        float ufoBoardT = -1.0f;
+        float ufoBoardTiltDeg = 0.0f;
+        if (m_hero.inUfoRectIdx >= 0 && m_hero.inUfoRectIdx < (int)m_rects.size() && !hiddenInUfo) {
+            const auto& u = m_rects[(size_t)m_hero.inUfoRectIdx];
+            ufoBoardT = std::max(0.0f, std::min(1.0f, u.ufoAnimFrame / 3.0f));
+            ufoBoardTiltDeg = u.curAimAngle * kRadToDeg;
+        }
         float hx1 = m_hero.x1;
         float hy1 = m_hero.y1;
         if (std::fabs(m_hero.x1 - m_heroPrevX1) < 80.0f && std::fabs(m_hero.y1 - m_heroPrevY1) < 80.0f) {
@@ -4851,14 +5195,21 @@ void World::Draw(bool debugOverlay) {
             heroTint = {0.65f, 0.90f, 1.0f, 0.65f};
         }
 
-        if (m_isMiniGame || m_selectedCharacter == 7) {
+        if (!hiddenInUfo && (m_isMiniGame || m_selectedCharacter == 7)) {
             float pgScale = m_isMiniGame ? 0.34f : (0.40f * sizeMul);
+            float pgAng = m_miniGameAngle;
+            if (ufoBoardT >= 0.0f) {
+                pgScale *= (1.0f - 0.72f * ufoBoardT);
+                heroTint.a *= (1.0f - 0.85f * ufoBoardT);
+                hcy += (-14.0f + 9.0f * ufoBoardT);
+                pgAng = ufoBoardTiltDeg;
+            }
             float pgSx = pgScale * m_squashX;
-            float pgSy = ((!m_isMiniGame && (m_hero.onCeiling || (m_hero.onCeilingSubsteps > 0 && m_hero.surfaceYDir < 0))) ? -pgScale : pgScale) * m_squashY;
-            float eyeDx = m_isMiniGame ? 0.0f : (m_hero.facingRight ? 1.5f : -1.5f) * sizeMul;
-            m_atlases.DrawSpriteCentered("2x_hidgame_hero_b_boo", hcx, hcy, pgSx, pgSy, m_miniGameAngle, heroTint);
-            m_atlases.DrawSpriteCentered("2x_hidgame_hero_b_boo_eye", hcx + eyeDx, hcy, pgSx, pgSy, m_miniGameAngle, heroTint);
-        } else {
+            float pgSy = ((!m_isMiniGame && ufoBoardT < 0.0f && (m_hero.onCeiling || (m_hero.onCeilingSubsteps > 0 && m_hero.surfaceYDir < 0))) ? -pgScale : pgScale) * m_squashY;
+            float eyeDx = m_isMiniGame ? 0.0f : (m_hero.facingRight ? 1.5f : -1.5f) * sizeMul * (ufoBoardT >= 0.0f ? (1.0f - 0.72f * ufoBoardT) : 1.0f);
+            m_atlases.DrawSpriteCentered("2x_hidgame_hero_b_boo", hcx, hcy, pgSx, pgSy, pgAng, heroTint);
+            m_atlases.DrawSpriteCentered("2x_hidgame_hero_b_boo_eye", hcx + eyeDx, hcy, pgSx, pgSy, pgAng, heroTint);
+        } else if (!hiddenInUfo) {
             std::string heroSprite = FormatSpriteFrame(cspec.breathPrefix, cspec.breathFrames, 0, false);
             float sx = m_hero.facingRight ? heroScale : -heroScale;
             float sy = heroScale;
@@ -4871,7 +5222,15 @@ void World::Draw(bool debugOverlay) {
             const bool onWallVis = (!onSurface && m_hero.onWallSlideSubsteps > 0);
             const bool mushJoy = (m_hero.mushroomHappyTimer > 0.0f);
 
-            if (m_levelComplete) {
+            if (ufoBoardT >= 0.0f) {
+                float boardScale = 1.0f - 0.72f * ufoBoardT;
+                heroSprite = FormatSpriteFrame(cspec.breathPrefix, cspec.breathFrames, 0, false);
+                sx = (m_hero.facingRight ? heroScale : -heroScale) * boardScale;
+                sy = heroScale * boardScale;
+                angleDeg = ufoBoardTiltDeg;
+                hcy += (-14.0f + 9.0f * ufoBoardT);
+                heroTint.a *= (1.0f - 0.85f * ufoBoardT);
+            } else if (m_levelComplete) {
                 int f = (int)(m_completeTimer * 30.0f);
                 heroSprite = FormatSpriteFrame(cspec.doorExitPrefix, cspec.doorExitFrames, f, true);
                 hcx += (m_hero.facingRight ? -1.0f : 1.0f);
@@ -5019,11 +5378,12 @@ void World::Draw(bool debugOverlay) {
         }
     }
 
-    // 3. Restore baseW x baseH for HUD/UI
+    // 3. Composite HDR Scene Pass (Bloom / Retro / Dark Lighting / Distortion) then restore sharp HUD/UI
+    WinPlatform::EndScenePass();
     WinPlatform::SetOrthoProjection(baseW, baseH);
 
-    // Subtle cool cyan tint while Slow Motion powerup is active
-    if (m_timeSlowTimer > 0.0f) {
+    // Subtle cool cyan tint while Slow Motion powerup is active (skip when Shader slow-mo warp is active)
+    if (m_timeSlowTimer > 0.0f && (!m_vfxEnabled || m_vfxDistortion <= 0.01f)) {
         float pulse = 0.10f + 0.04f * std::sin(m_globalTime * 10.0f);
         WinPlatform::DrawQuad(0.0f, 0.0f, baseW, baseH, {0.10f, 0.55f, 0.95f, pulse});
     }

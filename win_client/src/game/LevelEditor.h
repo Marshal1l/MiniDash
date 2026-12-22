@@ -3,12 +3,27 @@
 #include "engine/SpriteAtlas.h"
 #include "engine/HgeFont.h"
 #include "game/GameRect.h"
+#include <deque>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
+enum PaletteThemeRole : uint8_t {
+    PTR_None = 0,
+    PTR_Square,     // uses ts.tidBlock40 + ts.sprSquare (proportional thumbnail)
+    PTR_BigSquare,  // uses ts.tidBig60 + ts.sprBigSquare (proportional thumbnail)
+    PTR_Wide,       // uses ts.tidWide100 + ts.sprWide (proportional thumbnail)
+    PTR_Slab,       // uses ts.tidSlab140 + ts.sprSlab (proportional thumbnail)
+    PTR_Brick,      // uses ts.tidBrick + ts.sprBrick
+    PTR_SpikeSmall, // uses ts.tidSpike20 + ts.sprSpikeSmall
+    PTR_SpikeWide,  // uses ts.tidSpike40 + ts.sprSpikeWide
+    PTR_SpikeBig,   // uses ts.tidSpikeBig + ts.sprSpikeWide
+    PTR_Saw         // uses ts.tidSaw40/70 + ts.sprSaw
+};
+
 struct EditorPaletteItem {
     const char* label;
+    const char* labelZh;
     int typeId;
     float w;
     float h;
@@ -19,14 +34,13 @@ struct EditorPaletteItem {
     bool isSpawn;
     bool isPortalPair;
     const char* previewSprite;
-};
-
-struct EditorThemeSpec {
-    const char* label;
-    const char* labelZh;
-    int worldThemeLevel;
-    int bgId;
-    int bgR, bgG, bgB;
+    uint8_t themeRole = PTR_None;
+    int defaultLayer = -1; // -1 = auto (2 for goal/bird, 1 for passable, 0 for solid)
+    float defMoveVelX = 0.0f;
+    float defMoveDurX = 0.0f;
+    float defMoveVelY = 0.0f;
+    float defMoveDurY = 0.0f;
+    float defMovePause = 0.0f;
 };
 
 struct ManagedLevelEntry {
@@ -79,6 +93,10 @@ public:
     void SelectBgPickerForPreview(int tabIdx, int itemIdx = 0);
     void ApplyBackgroundById(int bgId, SpriteAtlasManager& atlases);
     void SetWorldTilesetOnly(int themeIdx, SpriteAtlasManager& atlases);
+    bool IsCanvasSkinEnabled() const { return m_canvasSkinEnabled; }
+    void SetCanvasSkinEnabled(bool enabled, SpriteAtlasManager& atlases);
+    int GetCurrentBgId() const;
+    std::string GetFirstPreviewSolidSprite() const;
     static int GetTotalBackgroundCount();
     static int GetCuratedWebBackgroundCount();
     static int GetBackgroundIdAtCatalogIndex(int idx);
@@ -99,14 +117,20 @@ public:
     void FlipSelected(SpriteAtlasManager& atlases);
     void ClearCanvas(SpriteAtlasManager& atlases);
     void UndoPublic(SpriteAtlasManager& atlases) { Undo(atlases); }
-    void RedoPublic(SpriteAtlasManager& atlases) { Redo(atlases); }
+    static int GetPaletteTabCount();
+    static int GetPaletteItemCount(int tab);
+    static int GetPalettePageSize();
+    bool ValidateAllPaletteItems(SpriteAtlasManager& atlases) const;
+    void SelectPaletteForPreview(int tab, int page = 0, int localItem = 0);
+    void PlacePaletteItemPublic(int tab, int item, float wx, float wy, SpriteAtlasManager& atlases);
+    const std::vector<GameRect>& GetPreviewRects() const { return m_previewRects; }
+    bool ResizeSelected(float dw, float dh, SpriteAtlasManager& atlases);
 
     // Utilities & test helpers
     bool LoadFromFile(const std::string& path, SpriteAtlasManager& atlases);
     bool SaveToFile(const std::string& path);
     bool LoadOfficialTemplate(int levelId, SpriteAtlasManager& atlases);
     void SelectTheme(int themeIdx, SpriteAtlasManager& atlases);
-    std::string PopStatusMessage();
 
     static int ReadFooterInt(const uint8_t* footer, size_t offset);
     static void WriteFooterInt(uint8_t* footer, size_t offset, int val);
@@ -117,6 +141,10 @@ private:
     void PushUndo();
     void Undo(SpriteAtlasManager& atlases);
     void Redo(SpriteAtlasManager& atlases);
+    void StartNewStarterWithUndo(SpriteAtlasManager& atlases);
+    void ApplyLoadedLevelData(LevelFileData&& loaded, const std::string& managedPath,
+                              const std::string& filePath, int remixSourceLevel,
+                              int explicitThemeLevel, SpriteAtlasManager& atlases);
     void EnsureFooterDefaults();
     void SyncThemeFromData(SpriteAtlasManager& atlases);
     void WriteThemeTagToFooter();
@@ -195,9 +223,11 @@ private:
     int m_themeIndex = 0;
     int m_worldThemeLevel = 1;
     int m_templateLevelId = 1;
+    bool m_canvasSkinEnabled = true;
     int m_gridSize = 20;
     int m_toolMode = 0;   // 0 = PLACE, 1 = SELECT / MOVE
-    int m_activeTab = 0;  // 0 = TERRAIN, 1 = HAZARDS, 2 = GIZMOS, 3 = GOALS
+    int m_activeTab = 0;  // 0 = TERRAIN, 1 = HAZARDS, 2 = GIZMOS, 3 = GOALS, 4 = DECOR
+    int m_palettePage = 0;
     int m_activeItem = 0;
     int m_selectedIdx = -1;
     std::vector<int> m_selectedIndices;
@@ -230,7 +260,7 @@ private:
     float m_panLastScreenX = 0.0f;
     float m_panLastScreenY = 0.0f;
 
-    std::vector<LevelFileData> m_undoStack;
-    std::vector<LevelFileData> m_redoStack;
+    std::deque<LevelFileData> m_undoStack;
+    std::deque<LevelFileData> m_redoStack;
     int m_nextUid = 1000;
 };

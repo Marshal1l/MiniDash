@@ -1,6 +1,7 @@
 #include "game/LevelEditor.h"
 #include "engine/Loc.h"
 #include "engine/TypeMap.h"
+#include "engine/ThemeCatalog.h"
 #include "platform/win_platform.h"
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -14,6 +15,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <string_view>
 
 namespace {
     constexpr float kEditorZoom = 0.7f;
@@ -21,147 +23,30 @@ namespace {
     constexpr float kDegToRad = 0.0174532925f;
     constexpr size_t kMaxUndo = 64;
 
-    constexpr int kThemeCount = 10;
+    constexpr int kThemeCount = ThemeCatalog::kThemeCount;
+    constexpr int kFooterSkinModeOff = 524;
     constexpr int kFooterThemeMagicOff = 528;
     constexpr int kFooterWorldLevelOff = 532;
     constexpr int kFooterThemeIdxOff = 536;
     constexpr int kFooterThemeMagic = 0x4D445448; // 'MDTH'
 
-    constexpr float kTopBtnW[11] = { 36.0f, 38.0f, 36.0f, 49.0f, 57.0f, 32.0f, 49.0f, 36.0f, 52.0f, 34.0f, 34.0f };
+    constexpr float kTopBtnW[11] = { 34.0f, 34.0f, 34.0f, 45.0f, 69.0f, 32.0f, 49.0f, 36.0f, 52.0f, 34.0f, 34.0f };
     constexpr float kTopBtnGap = 2.0f;
     constexpr float kInspW = 164.0f;
     constexpr float kInspH = 236.0f;
     constexpr float kBatchInspH = 140.0f;
 
-    constexpr EditorThemeSpec kThemes[kThemeCount] = {
-        { "W1",  "涂鸦", 1,   10, 255, 255, 240 },
-        { "W2",  "工业", 51,   0, 255, 255, 255 },
-        { "W3",  "粘土", 101, 29, 255, 255, 255 },
-        { "B1",  "复古", 151,  6, 255, 255, 255 },
-        { "B2",  "掌机", 161,  7, 255, 255, 255 },
-        { "B3",  "像素", 171, 17, 255, 255, 255 },
-        { "B4",  "黑白", 181, 18, 255, 255, 255 },
-        { "B5",  "怀旧", 191, 24, 255, 255, 255 },
-        { "B6",  "暗夜", 201, 13, 255, 255, 255 },
-        { "TUT", "教学", 41,  31, 255, 255, 255 }
-    };
-
-    const char* GetThemeDisplayLabel(int idx) {
-        int i = std::max(0, std::min(kThemeCount - 1, idx));
-        return Loc::IsZh() ? kThemes[i].labelZh : kThemes[i].label;
-    }
-
-    struct BgCatalogEntry {
-        int bgId;
-        int tab;          // 0=W1, 1=W2, 2=W3, 3=BONUS, 4=VAULT, 5=WEB
-        const char* nameEn;
-        const char* nameZh;
-        const char* tag;  // e.g. "CC0", "OGA-BY", or ""
-    };
-
-    constexpr BgCatalogEntry kBgCatalog[69] = {
-        // Tab 0: W1 / 涂鸦 (9)
-        { 10, 0, "DOODLE CLIFF",     "涂鸦岩壁",     "" },
-        {  5, 0, "DOODLE DUSK",      "涂鸦黄昏",     "" },
-        {  9, 0, "DOODLE VALLEY",    "涂鸦峡谷",     "" },
-        { 11, 0, "DOODLE MEADOW",    "涂鸦草坡",     "" },
-        { 12, 0, "DOODLE RUINS",     "涂鸦遗迹",     "" },
-        { 13, 0, "DOODLE NIGHT",     "涂鸦暗夜",     "" },
-        { 14, 0, "DOODLE HILLS",     "涂鸦远山",     "" },
-        { 15, 0, "DOODLE LAB",       "涂鸦工坊",     "" },
-        {  8, 0, "DOODLE MIST",      "涂鸦薄雾",     "" },
-        // Tab 1: W2 / 工业 (7)
-        {  0, 1, "FACTORY DAWN",     "工业晨雾",     "" },
-        {  1, 1, "FACTORY PIPES",    "钢铁管道",     "" },
-        {  2, 1, "FACTORY SMOG",     "重工烟云",     "" },
-        {  3, 1, "FACTORY SUNSET",   "熔炉落日",     "" },
-        {  4, 1, "FACTORY SKY",      "工业高空",     "" },
-        { 32, 1, "DOODLE ALT A",     "手绘郊野 A",   "" },
-        { 33, 1, "DOODLE ALT B",     "手绘郊野 B",   "" },
-        // Tab 2: W3 / 粘土 (13)
-        { 16, 2, "CLAY SKY 1",       "粘土晴空 1",   "" },
-        { 22, 2, "CLAY GROVE 2",     "粘土林野 2",   "" },
-        { 23, 2, "CLAY RIDGE 3",     "粘土山脊 3",   "" },
-        { 27, 2, "CLAY CANYON 4",    "粘土峡谷 4",   "" },
-        { 28, 2, "CLAY TOWN 5",      "粘土小镇 5",   "" },
-        { 29, 2, "CLAY MEADOW 6",    "粘土原野 6",   "" },
-        { 30, 2, "CLAY DUSK 7",      "粘土黄昏 7",   "" },
-        { 34, 2, "CLAY MIST 8",      "粘土迷雾 8",   "" },
-        { 35, 2, "CLAY HIDDEN 9",    "粘土秘境 9",   "UNUSED" },
-        { 36, 2, "CLAY FROST 10",    "粘土霜野 10",  "" },
-        { 37, 2, "CLAY CAVE 11",     "粘土洞窟 11",  "" },
-        { 38, 2, "CLAY STORM 12",    "粘土阴云 12",  "" },
-        { 39, 2, "CLAY NIGHT 13",    "粘土夜幕 13",  "" },
-        // Tab 3: BONUS / 奖励 (11)
-        { 31, 3, "TUTORIAL SKY",     "教学营晴空",   "" },
-        {  6, 3, "RETRO CITY",       "复古霓虹城",   "" },
-        {  7, 3, "MINI BOY",         "掌机青绿屏",   "" },
-        { 17, 3, "8-BIT WORLD",      "8位像素天空",  "" },
-        { 18, 3, "NOIR SKETCH 1",    "黑白手绘 1",   "" },
-        { 19, 3, "NOIR SKETCH 2",    "黑白手绘 2",   "" },
-        { 20, 3, "NOIR SKETCH 3",    "黑白手绘 3",   "" },
-        { 21, 3, "NOIR SKETCH 4",    "黑白手绘 4",   "" },
-        { 24, 3, "POCKET ZX 1",      "怀旧网格 1",   "" },
-        { 25, 3, "POCKET ZX 2",      "怀旧网格 2",   "" },
-        { 26, 3, "POCKET ZX 3",      "怀旧网格 3",   "" },
-        // Tab 4: VAULT / 典藏 (17 newly excavated 960x640 APK backgrounds)
-        { 40, 4, "DOODLE MAP SKY",   "涂鸦晴空",     "APK" },
-        { 41, 4, "TWILIGHT DUSK",    "紫青暮色",     "APK" },
-        { 42, 4, "MISTY FACTORY",    "迷雾工业",     "APK" },
-        { 43, 4, "CRIMSON FACTORY",  "猩红工厂",     "APK" },
-        { 44, 4, "CLAY FIELDS",      "粘土田野",     "APK" },
-        { 45, 4, "FIERY SUNSET",     "烈焰夕阳",     "APK" },
-        { 46, 4, "RETRO PANORAMA",   "复古全景",     "APK" },
-        { 47, 4, "MINIBOY PANORAMA", "掌机全景",     "APK" },
-        { 48, 4, "8-BIT PANORAMA",   "像素全景",     "APK" },
-        { 49, 4, "NOIR PANORAMA",    "黑白全景",     "APK" },
-        { 51, 4, "ZX PANORAMA",      "怀旧全景",     "APK" },
-        { 52, 4, "DARK PURPLE CITY", "暗夜紫城",     "APK" },
-        { 53, 4, "GEOMETRIC MAZE",   "几何迷宫",     "APK" },
-        { 54, 4, "ABYSS GRADIENT",   "深海渐变",     "APK" },
-        { 55, 4, "OCEAN DIAMOND",    "海蓝菱格",     "APK" },
-        { 56, 4, "FOREST DIAMOND",   "森绿菱格",     "APK" },
-        { 57, 4, "GOLD DIAMOND",     "鎏金菱格",     "APK" },
-        // Tab 5: WEB / 精选网图 (12 curated CC0 / OGA-BY 3.0 backgrounds)
-        { 100, 5, "SUNNY MEADOW",    "晴空草丘",     "CC0" },
-        { 101, 5, "GOLDEN DESERT",   "金沙荒漠",     "CC0" },
-        { 102, 5, "SHROOM GROVE",    "蘑菇奇境",     "CC0" },
-        { 103, 5, "CLOUD VALLEY",    "浮云山谷",     "CC0" },
-        { 104, 5, "MORNING SUNRISE", "破晓晨曦",     "CC0" },
-        { 105, 5, "MILKY WAY",       "浩瀚银河",     "CC0" },
-        { 106, 5, "COSMIC NEBULA",   "紫罗星云",     "CC0" },
-        { 107, 5, "DEEP SPACE",      "深空星海",     "CC0" },
-        { 108, 5, "CANDY LAND",      "糖果王国",     "OGA-BY" },
-        { 109, 5, "FANTASY FOREST",  "奇幻幽林",     "OGA-BY" },
-        { 110, 5, "MYSTIC REALM",    "魔法仙境",     "OGA-BY" },
-        { 111, 5, "TROPICAL BEACH",  "碧海沙滩",     "OGA-BY" }
-    };
-
-    constexpr const char* kBgTabEn[6] = { "W1(9)", "W2(7)", "W3(13)", "BONUS(11)", "VAULT(17)", "WEB(12)" };
-    constexpr const char* kBgTabZh[6] = { "涂鸦(9)", "工业(7)", "粘土(13)", "奖励(11)", "典藏(17)", "精选网图(12)" };
-    constexpr const char* kBgTabNameEn[6] = { "DOODLE WORLD", "INDUSTRIAL", "CLAY TOWN", "BONUS & TUT", "ORIGINAL VAULT", "CURATED WEB" };
-    constexpr const char* kBgTabNameZh[6] = { "涂鸦世界", "工业区", "粘土小镇", "奖励与教学", "原版典藏", "精选网图" };
-
-    int GetBgTabIndices(int tab, int outIndices[32]) {
-        int n = 0;
-        for (int i = 0; i < 69 && n < 32; ++i) {
-            if (kBgCatalog[i].tab == tab) outIndices[n++] = i;
-        }
-        return n;
-    }
+    using ThemeCatalog::GetThemeDisplayLabel;
+    using ThemeCatalog::GetBgTabIndices;
+    using ThemeCatalog::kBgCatalog;
+    using ThemeCatalog::kBgTabEn;
+    using ThemeCatalog::kBgTabZh;
+    using ThemeCatalog::kBgTabNameEn;
+    using ThemeCatalog::kBgTabNameZh;
+    using ThemeCatalog::kThemes;
 
     int ThemeIndexForLevelId(int levelId) {
-        if (levelId == 19 || (levelId >= 41 && levelId <= 47)) return 9;
-        if (levelId == 0 || (levelId >= 1 && levelId <= 40)) return 0;
-        if (levelId >= 51 && levelId <= 99) return 1;
-        if (levelId >= 101 && levelId <= 149) return 2;
-        if (levelId >= 151 && levelId <= 159) return 3;
-        if (levelId >= 161 && levelId <= 169) return 4;
-        if (levelId >= 171 && levelId <= 179) return 5;
-        if (levelId >= 181 && levelId <= 189) return 6;
-        if (levelId >= 191 && levelId <= 199) return 7;
-        if (levelId >= 201 && levelId <= 209) return 8;
-        return 0;
+        return ThemeCatalog::GetThemeIndexForLevelId(levelId);
     }
 
     struct TemplatePackDef {
@@ -255,12 +140,14 @@ namespace {
         return 0;
     }
 
-    constexpr const char* kTabNames[4] = { "TERRAIN", "HAZARDS", "GIZMOS", "GOALS" };
-    constexpr const char* kTabNamesZh[4] = { "地形", "陷阱", "机关", "目标" };
+    constexpr int kTabCount = 5;
+    constexpr int kPalettePerPage = 11;
+    constexpr const char* kTabNames[kTabCount] = { "TERRAIN", "HAZARDS", "GIZMOS", "GOALS", "DECOR" };
+    constexpr const char* kTabNamesZh[kTabCount] = { "地形", "陷阱", "机关", "目标", "装饰" };
 
     const char* GetTabLabel(int t) {
-        return Loc::IsZh() ? kTabNamesZh[std::max(0, std::min(3, t))]
-                           : kTabNames[std::max(0, std::min(3, t))];
+        int i = std::max(0, std::min(kTabCount - 1, t));
+        return Loc::IsZh() ? kTabNamesZh[i] : kTabNames[i];
     }
 
     std::string LocalizeStatusMsg(const std::string& msg) {
@@ -321,6 +208,8 @@ namespace {
         if (starts("TEMPLATE: LVL ")) return "已载入模板关卡: ID " + msg.substr(14);
         if (starts("BACKGROUND: #")) return "已切换背景: #" + msg.substr(13);
         if (starts("TILESET: ")) return "已切换图块风格: " + msg.substr(9);
+        if (msg == "CANVAS SKIN: ON") return "画布换肤: 已开启";
+        if (msg == "CANVAS SKIN: OFF") return "画布换肤: 已关闭 (保留原样)";
         if (msg == "PRESS DELETE AGAIN TO REMOVE") return "再按一次删除以确认";
         if (msg == "CLICK DELETE AGAIN TO REMOVE") return "再点一次删除以确认";
         if (msg == "CLICK CLR? AGAIN TO CLEAR ALL") return "再点一次清空全部";
@@ -338,28 +227,54 @@ namespace {
     const char* GetPaletteLabel(int typeId, const char* fallback) {
         if (!Loc::IsZh()) {
             switch (typeId) {
-            case 7:   return "BLOCK 40";
-            case 1:   return "WIDE 100";
-            case 2:   return "SLAB 140";
-            case 8:   return "BIG 60";
-            case 15:  return "BRICK";
-            case 20:  return "CRUMBLE";
+            case 7:   return "BLOCK";
+            case 107: case 717: case 410: case 404: case 421: case 451: case 471: case 436: case 551: return "BLOCK";
+            case 1:   return "WIDE";
+            case 17:  case 721: case 455: case 470: case 484: return "WIDE";
+            case 2:   return "SLAB";
+            case 19:  case 749: case 457: case 550: return "SLAB";
+            case 3:   return "BRIDGE";
+            case 8:   return "BIG BLK";
+            case 10:  case 718: case 406: case 428: case 454: case 483: return "BIG BLK";
+            case 15:  case 440: case 481: return "BRICK";
+            case 20:  case 68: return "CRUMBLE";
             case 116: return "BELT";
-            case 679: return "ICE";
+            case 679: case 681: return "ICE";
             case 22:  return "WATER";
             case 118: return "SAND";
+            case 422: case 423: return "CLOUD";
+            case 48:  case 50: case 743: case 744: return "PIPE";
+            case 347: return "TRUSS";
+            case 705: return "BALL";
+            case 691: return "ROUNDER";
+            case 572: return "WALL";
             case 115: return "SPIKE 40";
             case 174: return "SPIKE 20";
+            case 603: case 416: case 408: case 424: case 469: case 403: case 496: case 570:
+            case 245: case 407: case 463: case 402: return "SPIKE";
             case 23:  return "BIG SPIKE";
+            case 740: return "THORN";
             case 26:  return "SAW 40";
             case 27:  return "SAW 70";
+            case 21:  return "SAW 100";
+            case 634: case 459: return "SAW";
+            case 464: case 500: return "SPIKEBALL";
+            case 488: return "DEATHBALL";
             case 196: return "TRAP";
-            case 173: return "FLAMER";
+            case 173: return "CHOMP";
+            case 606: return "LADYBUG";
             case 195: return "CHASER";
-            case 183: return "TURRET";
-            case 206: return "ROCKET";
+            case 467: return "ZX MONS";
+            case 183: case 441: return "TURRET";
+            case 206: case 494: return "ROCKET";
             case 651: return "LASER";
-            case 197: return "ROLLER";
+            case 736: return "CHAINSAW";
+            case 197: case 501: return "ROLLER";
+            case 182: return "PENDULUM";
+            case 260: return "FLAMER";
+            case 262: return "BOLTER";
+            case 413: return "LAVA PLR";
+            case 491: return "LAVA";
             case 177: return "BALLOON";
             case 205: return "BUBBLE";
             case 179: return "UFO";
@@ -369,38 +284,82 @@ namespace {
             case 653: return "GROW";
             case 420: return "TOGGLE";
             case 485: return "SWITCH";
+            case 412: return "MOVE H";
+            case 489: return "LIFT V";
+            case 505: return "SPIN 40";
+            case 728: return "WHEEL";
+            case 16:  return "FAN BLK";
             case 0:   return "SPAWN";
             case 58:  return "EXIT";
             case 57:  return "SHROOM";
             case 99:  return "SECRET";
             case 204: return "BIRD";
             case 220: return "FIREFLY";
+            case 9:   case 636: return "GRASS";
+            case 13:  case 43: case 756: return "TREE";
+            case 493: return "PALM";
+            case 70:  case 74: return "LAMP";
+            case 258: return "SPOTLT";
+            case 522: return "ARROW";
+            case 56:  return "FENCE";
+            case 47:  return "GEAR";
+            case 602: return "FAN DEC";
+            case 682: return "CHAIN";
+            case 215: return "BONES";
+            case 251: return "WINDOW";
+            case 29:  return "PISTON";
+            case 587: return "GRAFFITI";
+            case 261: return "FLM POD";
+            case 738: return "CAN POD";
             default:  return fallback;
             }
         }
         switch (typeId) {
-        case 7:   return "草地砖";
-        case 1:   return "宽平台";
-        case 2:   return "长薄板";
-        case 8:   return "大方块";
-        case 15:  return "可碎砖";
-        case 20:  return "塌陷块";
+        case 7:   return "方块";
+        case 107: case 717: case 410: case 404: case 421: case 451: case 471: case 436: case 551: return "方块";
+        case 1:   case 17:  case 721: case 455: case 470: case 484: return "宽平台";
+        case 2:   case 19:  case 749: case 457: case 550: return "长薄板";
+        case 3:   return "长桥";
+        case 8:   case 10:  case 718: case 406: case 428: case 454: case 483: return "大方块";
+        case 15:  case 440: case 481: return "可碎砖";
+        case 20:  case 68: return "塌陷块";
         case 116: return "传送带";
-        case 679: return "冰砖";
+        case 679: case 681: return "冰砖";
         case 22:  return "水流";
         case 118: return "流沙";
+        case 422: case 423: return "云块";
+        case 48:  case 50: case 743: case 744: return "管道";
+        case 347: return "钢架柱";
+        case 705: return "粘土球";
+        case 691: return "圆石块";
+        case 572: return "铁挡墙";
         case 115: return "长尖刺";
         case 174: return "小尖刺";
+        case 603: case 416: case 408: case 424: case 469: case 403: case 496: case 570:
+        case 245: case 407: case 463: case 402: return "尖刺";
         case 23:  return "大尖刺";
+        case 740: return "高棘刺";
         case 26:  return "小电锯";
-        case 27:  return "大电锯";
+        case 27:  return "中电锯";
+        case 21:  return "巨电锯";
+        case 634: case 459: return "电锯";
+        case 464: case 500: return "刺球";
+        case 488: return "暗夜球";
         case 196: return "捕兽夹";
-        case 173: return "喷火怪";
+        case 173: return "咬人怪";
+        case 606: return "瓢虫怪";
         case 195: return "追击怪";
-        case 183: return "子弹炮";
-        case 206: return "导弹塔";
+        case 467: return "怀旧怪";
+        case 183: case 441: return "子弹炮";
+        case 206: case 494: return "导弹塔";
         case 651: return "激光塔";
-        case 197: return "刺滚轮";
+        case 736: return "电锯条";
+        case 197: case 501: return "刺滚轮";
+        case 182: return "摆荡斧";
+        case 260: return "喷火器";
+        case 262: return "电弧球";
+        case 413: return "岩浆柱";
+        case 491: return "岩浆池";
         case 177: return "气球";
         case 205: return "气泡";
         case 179: return "飞碟";
@@ -410,12 +369,33 @@ namespace {
         case 653: return "放大门";
         case 420: return "开关砖";
         case 485: return "开关钮";
+        case 412: return "横移台";
+        case 489: return "升降梯";
+        case 505: return "旋转轮";
+        case 728: return "大风车";
+        case 16:  return "风扇块";
         case 0:   return "出生点";
         case 58:  return "终点门";
         case 57:  return "蘑菇";
         case 99:  return "隐藏彩蛋";
         case 204: return "小鸟";
         case 220: return "萤火虫";
+        case 9:   case 636: return "草丛";
+        case 13:  case 43: case 756: return "树木";
+        case 493: return "棕榈树";
+        case 70:  case 74: return "灯饰";
+        case 258: return "聚光灯";
+        case 522: return "指示牌";
+        case 56:  return "铁护栏";
+        case 47:  return "装饰齿";
+        case 602: return "旋转扇";
+        case 682: return "铁锁链";
+        case 215: return "骸骨";
+        case 251: return "厂房窗";
+        case 29:  return "活塞";
+        case 587: return "涂鸦画";
+        case 261: return "喷火座";
+        case 738: return "炮台座";
         default:  return fallback;
         }
     }
@@ -429,52 +409,130 @@ namespace {
     }
 
     constexpr EditorPaletteItem kTab0Items[] = {
-        { "BLK40",  7,   40, 40, false, 0.0f,   0.0f, 0.0f, false, false, "2x_40x40a" },
-        { "W100",   1,  100, 40, false, 0.0f,   0.0f, 0.0f, false, false, "2x_100x40a" },
-        { "SLAB",   2,  140, 20, false, 0.0f,   0.0f, 0.0f, false, false, "2x_140x20a" },
-        { "BIG60",  8,   60, 60, false, 0.0f,   0.0f, 0.0f, false, false, "2x_60x60a" },
-        { "BRICK", 15,   40, 20, false, 0.0f,   0.0f, 0.0f, false, false, "2x_brick_40x20" },
-        { "FALL",  20,   40, 40, false, 0.0f,   0.0f, 0.0f, false, false, "2x_fallenblock_40x40a" },
-        { "BELT", 116,  140, 20, false, 10.0f, 100.0f, 0.0f, false, false, "2x_w2_elevator_140x20a_01" },
-        { "ICE",  679,   40, 40, false, 0.0f,   0.0f, 0.0f, false, false, "2x_w3_block_ice_40x40a" },
-        { "WATER", 22,   40, 40, true,  10.0f,  80.0f, 0.0f, false, false, "2x_water_40x40_0001" },
-        { "SAND", 118,   40, 40, true,  8.0f,   80.0f, 0.0f, false, false, "2x_sand_40x40_01" }
+        // Page 1: All 11 themed basic sizes (tiny 10x10 -> huge 100x100 & 200x40 bridge)
+        { "MINI 10",  "微块10",   7,   10,  10, false,  0.0f,   0.0f, 0.0f, false, false, "2x_40x40a", PTR_Square },
+        { "BLK 20",   "小块20",   7,   20,  20, false,  0.0f,   0.0f, 0.0f, false, false, "2x_40x40a", PTR_Square },
+        { "BLK 30",   "中块30",   7,   30,  30, false,  0.0f,   0.0f, 0.0f, false, false, "2x_40x40a", PTR_Square },
+        { "BLK 40",   "方砖40",   7,   40,  40, false,  0.0f,   0.0f, 0.0f, false, false, "2x_40x40a", PTR_Square },
+        { "BIG 60",   "大砖60",   8,   60,  60, false,  0.0f,   0.0f, 0.0f, false, false, "2x_60x60a", PTR_BigSquare },
+        { "HUGE 100", "巨砖100",  8,  100, 100, false,  0.0f,   0.0f, 0.0f, false, false, "2x_60x60a", PTR_BigSquare },
+        { "HALF 40",  "半砖40",   1,   40,  20, false,  0.0f,   0.0f, 0.0f, false, false, "2x_100x40a", PTR_Wide },
+        { "SLAB 60",  "短板60",   2,   60,  20, false,  0.0f,   0.0f, 0.0f, false, false, "2x_140x20a", PTR_Slab },
+        { "WIDE 100", "宽台100",  1,  100,  40, false,  0.0f,   0.0f, 0.0f, false, false, "2x_100x40a", PTR_Wide },
+        { "SLAB 140", "长板140",  2,  140,  20, false,  0.0f,   0.0f, 0.0f, false, false, "2x_140x20a", PTR_Slab },
+        { "BRG 200",  "长桥200",  3,  200,  40, false,  0.0f,   0.0f, 0.0f, false, false, "2x_200x40", PTR_Wide },
+        // Page 2: Vertical walls + interactive terrain
+        { "PIL 20",   "小柱20",   7,   20,  40, false,  0.0f,   0.0f, 0.0f, false, false, "2x_40x40a", PTR_Square },
+        { "WALL 20",  "细墙20",   7,   20, 100, false,  0.0f,   0.0f, 0.0f, false, false, "2x_40x40a", PTR_Square },
+        { "WALL 40",  "高墙40",   7,   40, 100, false,  0.0f,   0.0f, 0.0f, false, false, "2x_40x40a", PTR_Square },
+        { "BRICK 40", "可碎砖",  15,   40,  20, false,  0.0f,   0.0f, 0.0f, false, false, "2x_brick_40x20", PTR_Brick },
+        { "BRICK 26", "小碎砖", 440,   26,  26, false,  0.0f,   0.0f, 0.0f, false, false, "2x_bonus2_brick_26x26" },
+        { "FALL 40",  "塌陷块",  20,   40,  40, false,  0.0f,   0.0f, 0.0f, false, false, "2x_fallenblock_40x40a" },
+        { "FALL 80",  "宽塌陷",  68,   80,  40, false,  0.0f,   0.0f, 0.0f, false, false, "2x_fallenblock_80x40a" },
+        { "BELT",     "传送带", 116,  140,  20, false, 10.0f, 100.0f, 0.0f, false, false, "2x_w2_elevator_140x20a_01" },
+        { "ICE 40",   "冰砖",   679,   40,  40, false,  0.0f,   0.0f, 0.0f, false, false, "2x_w3_block_ice_40x40a" },
+        { "ICE 152",  "长冰桥", 681,  152,  40, false,  0.0f,   0.0f, 0.0f, false, false, "2x_w3_block_ice_152x40" },
+        { "WATER",    "水流",    22,   40,  40, true,  10.0f,  80.0f, 0.0f, false, false, "2x_water_40x40_0001" },
+        // Page 3: Material & architectural solids
+        { "SAND",     "流沙",   118,   40,  40, true,   8.0f,  80.0f, 0.0f, false, false, "2x_sand_40x40_01" },
+        { "CLOUD 20", "小云块", 422,   20,  20, false,  0.0f,   0.0f, 0.0f, false, false, "2x_bonus4_cloud_20x20a" },
+        { "CLOUD 60", "云平台", 423,   60,  20, false,  0.0f,   0.0f, 0.0f, false, false, "2x_bonus4_cloud_60x20a" },
+        { "TUBE 20",  "小管块", 743,   20,  20, false,  0.0f,   0.0f, 0.0f, false, false, "2x_w3_tube_20x20" },
+        { "TUBE 42",  "中管块", 744,   42,  42, false,  0.0f,   0.0f, 0.0f, false, false, "2x_w3_tube_42x42" },
+        { "TUBE 80",  "弯管道",  48,   80,  80, false,  0.0f,   0.0f, 0.0f, false, false, "2x_tube_80x80a" },
+        { "PIPE 100", "横管道",  50,  100,  40, false,  0.0f,   0.0f, 0.0f, false, false, "2x_tube_100x40a" },
+        { "TRUSS",    "钢架柱", 347,   20, 100, false,  0.0f,   0.0f, 0.0f, false, false, "2x_w2_bridge_30x100a" },
+        { "BALL 36",  "粘土球", 705,   36,  36, false,  0.0f,   0.0f, 0.0f, false, false, "2x_w3_ball_36x36" },
+        { "ROUND 70", "圆石块", 691,   70,  70, false,  0.0f,   0.0f, 0.0f, false, false, "2x_w3_rounder_70x70a" },
+        { "WALL 50",  "铁挡墙", 572,   50,  80, false,  0.0f,   0.0f, 0.0f, false, false, "2x_wt_wall_50x80" }
     };
 
     constexpr EditorPaletteItem kTab1Items[] = {
-        { "SPK40", 115, 40, 20, true,  0.0f,   0.0f, 0.0f, false, false, "2x_w2_spikes_40x20a" },
-        { "SPK20", 174, 20, 20, true,  0.0f,   0.0f, 0.0f, false, false, "2x_w2_spikes_20x20a" },
-        { "SPKBG",  23, 40, 40, true,  0.0f,   0.0f, 0.0f, false, false, "2x_spikes_40x40a" },
-        { "SAW40",  26, 40, 40, true,  0.0f,   0.0f, 0.0f, false, false, "2x_circular_40x40_01" },
-        { "SAW70",  27, 70, 70, true,  0.0f,   0.0f, 0.0f, false, false, "2x_circular_70x70_01" },
-        { "TRAP",  196, 50, 30, true,  0.0f,   0.0f, 0.0f, false, false, "2x_w2_kapkan_50x30_close_00" },
-        { "FIRE",  173, 20, 30, true,  0.0f,   0.0f, 0.0f, false, false, "2x_w2_monstr_30x20_01" },
-        { "CHASE", 195, 36, 36, true,  0.0f, 130.0f, 0.0f, false, false, "2x_w2_monstr_40x50_sleep_01" },
-        { "GUN",   183, 60, 60, true,  0.0f,   0.0f, 0.0f, false, false, "2x_w2_gun_60x60a" },
-        { "RCKT",  206, 70, 70, true,  0.0f,   0.0f, 0.0f, false, false, "2x_rocket_gun" },
-        { "LASER", 651, 60, 60, true,  0.0f, 220.0f, 0.0f, false, false, "2x_w3_laser_gun" },
-        { "ROLL",  197, 60, 60, true,  0.0f,   0.0f, 0.0f, false, false, "2x_w2_val_60x60_01" }
+        // Page 1: Spikes, saws & spikeballs
+        { "SPK 12",  "微尖刺", 245,  12,  20, true,  0.0f,   0.0f, 0.0f, false, false, "2x_spikes_12x20a", PTR_SpikeSmall },
+        { "SPK 20",  "小尖刺", 174,  20,  20, true,  0.0f,   0.0f, 0.0f, false, false, "2x_w2_spikes_20x20a", PTR_SpikeSmall },
+        { "SPK 40",  "长尖刺", 115,  40,  20, true,  0.0f,   0.0f, 0.0f, false, false, "2x_w2_spikes_40x20a", PTR_SpikeWide },
+        { "SPK BIG", "大尖刺",  23,  40,  40, true,  0.0f,   0.0f, 0.0f, false, false, "2x_spikes_40x40a", PTR_SpikeBig },
+        { "THORN",   "高棘刺", 740,  26,  58, true,  0.0f,   0.0f, 0.0f, false, false, "2x_w3_spike_26x58" },
+        { "SAW 40",  "小电锯",  26,  40,  40, true,  0.0f,   0.0f, 0.0f, false, false, "2x_circular_40x40_01", PTR_Saw },
+        { "SAW 70",  "中电锯",  27,  70,  70, true,  0.0f,   0.0f, 0.0f, false, false, "2x_circular_70x70_01", PTR_Saw },
+        { "SAW 100", "巨电锯",  21, 100, 100, true, 15.0f,  50.0f, 0.0f, false, false, "2x_circular_100x100_01", PTR_Saw },
+        { "ORB 16",  "小刺球", 464,  20,  20, true, 10.0f,   0.0f, 0.0f, false, false, "2x_bonus5_spikeball_16x16_01" },
+        { "ORB 50",  "大刺球", 500,  50,  50, true, 10.0f,   0.0f, 0.0f, false, false, "2x_w2_spikeball_50x50_01" },
+        { "DEATHBL", "暗夜球", 488,  90,  90, true, 10.0f,   0.0f, 0.0f, false, false, "2x_bonus7_deathball_90x80" },
+        // Page 2: Monsters, turrets & chainsaw
+        { "TRAP",    "捕兽夹", 196,  50,  30, true,  0.0f,   0.0f, 0.0f, false, false, "2x_w2_kapkan_50x30_close_00" },
+        { "CHOMP",   "咬人怪", 173,  20,  30, true,  0.0f,   0.0f, 0.0f, false, false, "2x_w2_monstr_30x20_01" },
+        { "LADYBUG", "瓢虫怪", 606,  30,  40, true, 10.0f,   0.0f, 0.0f, false, false, "2x_w3_ladybird_30x40_01" },
+        { "CHASER",  "追击怪", 195,  36,  36, true,  0.0f, 130.0f, 0.0f, false, false, "2x_w2_monstr_40x50_sleep_01" },
+        { "ZX MONS", "怀旧怪", 467,  40,  40, true, 10.0f,  60.0f, 0.0f, false, false, "2x_bonus5_monster_50x40_01" },
+        { "TURRET",  "追踪炮", 183,  60,  60, true,  0.0f,   0.0f, 0.0f, false, false, "2x_w2_gun_60x60a" },
+        { "FIX GUN", "定向炮", 441,  70,  24, true,  2.5f, 110.0f, 0.0f, false, false, "2x_bonus2_gun_pas" },
+        { "ROCKET",  "导弹塔", 206,  70,  70, true,  0.0f,   0.0f, 0.0f, false, false, "2x_rocket_gun" },
+        { "SW RCKT", "开关炮", 494,  50,  30, true, 10.0f, 110.0f, 0.0f, false, false, "2x_bonus7_rocket_pod" },
+        { "LASER",   "激光塔", 651,  60,  60, true,  0.0f, 220.0f, 0.0f, false, false, "2x_w3_laser_gun" },
+        { "CHAIN",   "电锯条", 736, 130,  50, true, 20.0f,   0.0f, 0.0f, false, false, "2x_w3_chainsaw_01" },
+        // Page 3: Rollers, pendulum & elemental
+        { "ROLLER",  "刺滚轮", 197,  60,  60, true,  0.0f,   0.0f, 0.0f, false, false, "2x_w2_val_60x60_01" },
+        { "ROLLER2", "工业轮", 501,  60,  50, true, 10.0f,   0.0f, 0.0f, false, false, "2x_w2_val_60x50_01" },
+        { "AXE",     "摆荡斧", 182,  36,  90, true,  0.0f,   0.0f, 0.0f, false, false, "2x_w2_sekira_90x40_blade1" },
+        { "FLAMER",  "喷火器", 260,  20,  30, true, 10.0f,   0.0f, 0.0f, false, false, "flamer_flame_20x30_01" },
+        { "BOLTER",  "电弧球", 262,  20,  20, true, 10.0f,   0.0f, 0.0f, false, false, "bolter_pod_20x20_01" },
+        { "LAVA PL", "岩浆柱", 413,  20,  20, true, 10.0f,   0.0f, 0.0f, false, false, "2x_bonus3_lavastolb_act_10x20_01" },
+        { "LAVA",    "岩浆池", 491,  40,  40, true, 10.0f,   0.0f, 0.0f, false, false, "2x_bonus7_lava_40x40_01" }
     };
 
     constexpr EditorPaletteItem kTab2Items[] = {
-        { "BLN",   177, 30, 50, true,   0.0f,  0.0f,  0.0f, false, false, "2x_w2_baloon_30x50_stay_01" },
-        { "BUBL",  205, 40, 40, true,   0.0f, 80.0f,  0.0f, false, false, "2x_bubble_stay_01" },
-        { "UFO",   179, 70, 60, true,   0.0f,  0.0f,  0.0f, false, false, "2x_w2_ufo_70x60_open" },
-        { "CANN",  739, 70, 70, true,  22.0f,  0.0f, 60.0f, false, false, "2x_w3_goodturret" },
-        { "PRTL",  654, 40, 40, true,   0.0f,  1.0f,  0.0f, false, true,  "2x_w3_teleport_01" },
-        { "MINI",  652, 40, 40, true,   0.0f,  0.0f,  0.0f, false, false, "2x_w3_portal_red_01" },
-        { "GROW",  653, 40, 40, true,   0.0f,  0.0f,  0.0f, false, false, "2x_w3_portal_green_01" },
-        { "TOGL",  420, 30, 30, false,  0.5f,  0.0f,  0.0f, false, false, "2x_bonus4_block_30x30a" },
-        { "SWTCH", 485, 30, 20, false,  0.0f,  0.0f,  0.0f, false, false, "2x_bonus7_button" }
+        // Page 1
+        { "BALLOON", "气球",   177,  30,  50, true,   0.0f,  0.0f,  0.0f, false, false, "2x_w2_baloon_30x50_stay_01" },
+        { "BUBBLE",  "气泡",   205,  40,  40, true,   0.0f, 80.0f,  0.0f, false, false, "2x_bubble_stay_01" },
+        { "UFO",     "飞碟",   179,  70,  60, true,   0.0f,  0.0f,  0.0f, false, false, "2x_w2_ufo_70x60_open" },
+        { "CANNON",  "大炮",   739,  70,  70, true,  22.0f,  0.0f, 60.0f, false, false, "2x_w3_goodturret" },
+        { "PORTAL",  "传送门", 654,  40,  40, true,   0.0f,  1.0f,  0.0f, false, true,  "2x_w3_teleport_01" },
+        { "SHRINK",  "缩小门", 652,  40,  40, true,   0.0f,  0.0f,  0.0f, false, false, "2x_w3_portal_red_01" },
+        { "GROW",    "放大门", 653,  40,  40, true,   0.0f,  0.0f,  0.0f, false, false, "2x_w3_portal_green_01" },
+        { "TOGGLE",  "开关砖", 420,  30,  30, false,  0.5f,  0.0f,  0.0f, false, false, "2x_bonus4_block_30x30a" },
+        { "SWITCH",  "开关钮", 485,  30,  20, false,  0.0f,  0.0f,  0.0f, false, false, "2x_bonus7_button" },
+        { "MOVE H",  "横移台", 412,  80,  20, false, 10.0f,  0.0f,  0.0f, false, false, "2x_bonus3_elevator_80x20", PTR_None, -1, 80.0f, 1.5f, 0.0f, 0.0f, 0.2f },
+        { "LIFT V",  "升降梯", 489,  80,  20, false, 10.0f,  0.0f,  0.0f, false, false, "2x_bonus7_elevator_80x20", PTR_None, -1, 0.0f, 0.0f, 70.0f, 1.5f, 0.2f },
+        // Page 2
+        { "SPIN 40", "旋转轮", 505,  40,  40, false,  6.0f,  0.0f,  0.0f, false, false, "2x_w2_val_40x40a" },
+        { "WHEEL",   "大风车", 728,  76,  76, false,  2.0f,  0.0f,  0.0f, false, false, "2x_w3_wheel_80x80_a" },
+        { "FAN BLK", "风扇块",  16, 100, 100, false, 10.0f,  0.0f,  0.0f, false, false, "2x_fan_01" }
     };
 
     constexpr EditorPaletteItem kTab3Items[] = {
-        { "SPAWN",   0, 20, 28, true,  0.0f,  0.0f, 0.0f, true,  false, "hero_breath_01" },
-        { "DOOR",   58, 40, 50, true,  0.0f,  0.0f, 0.0f, false, false, "door_01" },
-        { "MUSH",   57, 30, 30, true,  0.0f,  0.0f, 0.0f, false, false, "2x_mushroom" },
-        { "SECR",   99, 30, 30, true,  0.0f, 90.0f, 0.0f, false, false, "secret_item_minecraft" },
-        { "BIRD",  204, 24, 24, true,  0.0f,  0.0f, 0.0f, false, false, "bird_1_stay_01" },
-        { "FLIES", 220, 40, 40, true,  0.0f, 80.0f, 0.0f, false, false, "2x_mushroom_fx" }
+        { "SPAWN",   "出生点",   0, 20, 28, true,  0.0f,  0.0f, 0.0f, true,  false, "hero_breath_01" },
+        { "EXIT",    "终点门",  58, 40, 50, true,  0.0f,  0.0f, 0.0f, false, false, "door_01" },
+        { "SHROOM",  "蘑菇",    57, 30, 30, true,  0.0f,  0.0f, 0.0f, false, false, "2x_mushroom" },
+        { "SECRET",  "隐藏彩蛋",99, 30, 30, true,  0.0f, 90.0f, 0.0f, false, false, "secret_item_minecraft" },
+        { "BIRD",    "小鸟",   204, 24, 24, true,  0.0f,  0.0f, 0.0f, false, false, "bird_1_stay_01" },
+        { "FIREFLY", "萤火虫", 220, 40, 40, true,  0.0f, 80.0f, 0.0f, false, false, "2x_mushroom_fx" }
+    };
+
+    constexpr EditorPaletteItem kTab4Items[] = {
+        // Page 1 (all passable decor; layer 0 except spotlight 258 = layer 2)
+        { "GRASS",   "涂鸦草",   9,  50,  10, true,  0.0f, 0.0f, 0.0f, false, false, "grass_01", PTR_None, 0 },
+        { "C GRASS", "粘土草", 636,  40,  20, true,  0.0f, 0.0f, 0.0f, false, false, "2x_w3_grass_40x20", PTR_None, 0 },
+        { "TREE S",  "小树",    13,  48,  48, true,  0.0f, 0.0f, 0.0f, false, false, "tree_01", PTR_None, 0 },
+        { "TREE M",  "灌木树",  43,  50,  60, true,  0.0f, 0.0f, 0.0f, false, false, "2x_tree_02_50x60", PTR_None, 0 },
+        { "CLAY TR", "粘土树", 756,  90, 140, true,  0.0f, 0.0f, 0.0f, false, false, "2x_w3_tree_90x140", PTR_None, 0 },
+        { "PALM",    "棕榈树", 493,  50,  60, true,  0.0f, 0.0f, 0.0f, false, false, "2x_bonus7_palm", PTR_None, 0 },
+        { "LAMP S",  "小彩灯",  70,  20,  20, true,  8.0f, 0.0f, 0.0f, false, false, "2x_lamp_20x20a_01", PTR_None, 0 },
+        { "LAMP L",  "大吊灯",  74,  40,  40, true,  8.0f, 0.0f, 0.0f, false, false, "2x_lamp_40x40a_01", PTR_None, 0 },
+        { "SPOTLT",  "聚光灯", 258,  36,  56, true,  0.0f, 0.0f, 0.0f, false, false, "2x_baner_light_40x60", PTR_None, 2 },
+        { "ARROW",   "指示牌", 522,  26,  26, true,  0.0f, 0.0f, 0.0f, false, false, "2x_w2_27x27_arrow", PTR_None, 0 },
+        { "FENCE",   "铁护栏",  56, 100,  20, true,  0.0f, 0.0f, 0.0f, false, false, "2x_fence_100x20a", PTR_None, 0 },
+        // Page 2
+        { "GEAR",    "装饰齿",  47,  32,  32, true, 10.0f, 0.0f, 0.0f, false, false, "2x_shesterenka_40x40_01", PTR_None, 0 },
+        { "FAN DEC", "旋转扇", 602,  50,  50, true,  5.0f, 0.0f, 0.0f, false, false, "2x_w3_fanblock_01", PTR_None, 0 },
+        { "CHAIN",   "铁锁链", 682,  18,  86, true,  0.0f, 0.0f, 0.0f, false, false, "2x_w3_chain_18x86", PTR_None, 0 },
+        { "BONES",   "骸骨",   215,  34,  38, true,  0.0f, 0.0f, 0.0f, false, false, "2x_bones_40x40_1", PTR_None, 0 },
+        { "WINDOW",  "厂房窗", 251, 100, 100, true,  0.0f, 0.0f, 0.0f, false, false, "2x_window_100x100a", PTR_None, 0 },
+        { "PISTON",  "活塞",    29,  30,  40, true, 10.0f, 0.0f, 0.0f, false, false, "2x_porshen_40x40_a_01", PTR_None, 0 },
+        { "GRAFF",   "涂鸦画", 587,  80,  52, true,  0.0f, 0.0f, 0.0f, false, false, "2x_w2_graffiti_15", PTR_None, 0 },
+        { "FLM POD", "喷火座", 261,  20,  68, true,  0.0f, 0.0f, 0.0f, false, false, "flamer_pod_20x70", PTR_None, 0 },
+        { "CAN POD", "炮台座", 738,  60,  46, true,  0.0f, 0.0f, 0.0f, false, false, "2x_w3_goodturret_pod", PTR_None, 0 }
     };
 
     const EditorPaletteItem* GetTabItems(int tab, int& outCount) {
@@ -482,16 +540,75 @@ namespace {
         case 0: outCount = (int)(sizeof(kTab0Items) / sizeof(kTab0Items[0])); return kTab0Items;
         case 1: outCount = (int)(sizeof(kTab1Items) / sizeof(kTab1Items[0])); return kTab1Items;
         case 2: outCount = (int)(sizeof(kTab2Items) / sizeof(kTab2Items[0])); return kTab2Items;
-        default: outCount = (int)(sizeof(kTab3Items) / sizeof(kTab3Items[0])); return kTab3Items;
+        case 3: outCount = (int)(sizeof(kTab3Items) / sizeof(kTab3Items[0])); return kTab3Items;
+        default: outCount = (int)(sizeof(kTab4Items) / sizeof(kTab4Items[0])); return kTab4Items;
         }
+    }
+
+    EditorPaletteItem ResolveThemedPaletteItem(int tab, int idx, int themeIdx) {
+        int count = 0;
+        const EditorPaletteItem* items = GetTabItems(tab, count);
+        if (count <= 0) return EditorPaletteItem{};
+        EditorPaletteItem it = items[std::max(0, std::min(count - 1, idx))];
+        const auto& ts = ThemeCatalog::GetThemeTileset(themeIdx);
+        switch (it.themeRole) {
+        case PTR_Square:
+            it.typeId = ts.tidBlock40;
+            it.previewSprite = ts.sprSquare;
+            break;
+        case PTR_BigSquare:
+            it.typeId = ts.tidBig60;
+            it.previewSprite = ts.sprBigSquare;
+            break;
+        case PTR_Wide:
+            it.typeId = ts.tidWide100;
+            it.previewSprite = ts.sprWide;
+            break;
+        case PTR_Slab:
+            it.typeId = ts.tidSlab140;
+            it.previewSprite = ts.sprSlab;
+            break;
+        case PTR_Brick:
+            it.typeId = ts.tidBrick;
+            if (ts.sprBrick) it.previewSprite = ts.sprBrick;
+            break;
+        case PTR_SpikeSmall:
+            it.typeId = ts.tidSpike20;
+            it.previewSprite = ts.sprSpikeSmall;
+            break;
+        case PTR_SpikeWide:
+            it.typeId = ts.tidSpike40;
+            it.previewSprite = ts.sprSpikeWide;
+            break;
+        case PTR_SpikeBig:
+            it.typeId = ts.tidSpikeBig;
+            it.previewSprite = ts.sprSpikeWide;
+            break;
+        case PTR_Saw:
+            if (it.w >= 95.0f) {
+                it.typeId = (ts.tidSaw70 == 27) ? 21 : ts.tidSaw70;
+            } else if (it.w >= 65.0f) {
+                it.typeId = ts.tidSaw70;
+            } else {
+                it.typeId = ts.tidSaw40;
+            }
+            if (ts.sprSaw) it.previewSprite = ts.sprSaw;
+            break;
+        default:
+            break;
+        }
+        return it;
     }
 
     bool HitRect(float px, float py, float x, float y, float w, float h) {
         return px >= x && px <= x + w && py >= y && py <= y + h;
     }
 
-    float FitEdFontScale(const HgeFont& font, const std::string& text, float baseScale, float maxW, float maxH = 0.0f) {
-        if (text.empty()) return baseScale;
+    float FitEdFontScale(const HgeFont& font, std::string_view text, float baseScale, float maxW, float maxH = 0.0f, float* outWidth = nullptr) {
+        if (text.empty()) {
+            if (outWidth) *outWidth = 0.0f;
+            return baseScale;
+        }
         float sc = baseScale;
         if (maxH > 1.0f) {
             float lh1 = font.GetLineHeight(1.0f);
@@ -499,12 +616,28 @@ namespace {
                 sc = std::max(0.11f, maxH / lh1);
             }
         }
-        if (maxW <= 1.0f) return sc;
+        if (maxW <= 1.0f) {
+            if (outWidth) *outWidth = font.GetStringWidth(text, sc);
+            return sc;
+        }
         float w = font.GetStringWidth(text, sc);
-        if (w <= maxW) return sc;
-        if (font.GetStringWidth(text, sc * 0.86f) <= maxW) return sc * 0.86f;
-        if (font.GetStringWidth(text, sc * 0.74f) <= maxW) return sc * 0.74f;
-        return std::max(0.11f, sc * (maxW / std::max(1.0f, w)) * 0.98f);
+        if (w <= maxW) {
+            if (outWidth) *outWidth = w;
+            return sc;
+        }
+        float w1 = font.GetStringWidth(text, sc * 0.86f);
+        if (w1 <= maxW) {
+            if (outWidth) *outWidth = w1;
+            return sc * 0.86f;
+        }
+        float w2 = font.GetStringWidth(text, sc * 0.74f);
+        if (w2 <= maxW) {
+            if (outWidth) *outWidth = w2;
+            return sc * 0.74f;
+        }
+        float fitSc = std::max(0.11f, sc * (maxW / std::max(1.0f, w)) * 0.98f);
+        if (outWidth) *outWidth = font.GetStringWidth(text, fitSc);
+        return fitSc;
     }
 
     void DrawEdPanel(float x, float y, float w, float h,
@@ -564,24 +697,17 @@ namespace {
         WinPlatform::DrawGradientQuadH(x + hw, y, hw, h, midCol, edgeCol);
     }
 
-    void DrawEdCenteredLabel(const HgeFont& font, float x, float w, float textY,
-                             const char* lbl, float baseScale, const Color4& fg, float padX = 4.0f) {
-        float sc = FitEdFontScale(font, lbl, baseScale, std::max(4.0f, w - padX));
-        float tw = font.GetStringWidth(lbl, sc);
-        font.Render(x + std::max(2.0f, (w - tw) * 0.5f), textY, lbl, sc, fg);
-    }
-
     void DrawEdCenteredInBox(const HgeFont& font, float x, float y, float w, float h,
-                             const std::string& lbl, float baseScale, const Color4& fg,
+                             std::string_view lbl, float baseScale, const Color4& fg,
                              float padX = 4.0f, float padY = 2.0f) {
-        float sc = FitEdFontScale(font, lbl, baseScale, std::max(4.0f, w - padX), std::max(4.0f, h - padY));
-        float tw = font.GetStringWidth(lbl, sc);
+        float tw = 0.0f;
+        float sc = FitEdFontScale(font, lbl, baseScale, std::max(4.0f, w - padX), std::max(4.0f, h - padY), &tw);
         float th = font.GetLineHeight(sc);
         font.Render(x + (w - tw) * 0.5f, y + (h - th) * 0.5f, lbl, sc, fg);
     }
 
     void DrawEdLeftInBox(const HgeFont& font, float x, float y, float w, float h,
-                         const std::string& lbl, float baseScale, const Color4& fg,
+                         std::string_view lbl, float baseScale, const Color4& fg,
                          float padL = 5.0f, float padR = 4.0f, float padY = 2.0f) {
         float sc = FitEdFontScale(font, lbl, baseScale, std::max(4.0f, w - padL - padR), std::max(4.0f, h - padY));
         float th = font.GetLineHeight(sc);
@@ -611,6 +737,26 @@ namespace {
         r.colorA = 255;
         r.param1 = param1;
         r.param2 = param2;
+        return r;
+    }
+
+    RawGameRectData MakePaletteRawRect(int uid, const EditorPaletteItem& it, float px, float py) {
+        int layer = (it.defaultLayer >= 0)
+            ? it.defaultLayer
+            : ((it.typeId == 57 || it.typeId == 58 || it.typeId == 99 || it.typeId == 204) ? 2 : (it.passable ? 1 : 0));
+        RawGameRectData r = MakeRawRect(uid, it.typeId, px, py, it.w, it.h, it.passable, layer, it.animSpeed, it.param1, it.param2);
+        if (it.defMoveDurX > 0.01f) {
+            r.moveVelX = it.defMoveVelX;
+            r.moveDurationX = it.defMoveDurX;
+            r.movePauseX = it.defMovePause;
+            r.moveDirX = -1;
+        }
+        if (it.defMoveDurY > 0.01f) {
+            r.moveVelY = it.defMoveVelY;
+            r.moveDurationY = it.defMoveDurY;
+            r.movePauseY = it.defMovePause;
+            r.moveDirY = -1;
+        }
         return r;
     }
 
@@ -671,7 +817,7 @@ namespace {
     }
 
     const char* ThemeLabelForBgId(int bgId) {
-        return kThemes[ThemeIndexForBgId(bgId)].label;
+        return kThemes[ThemeIndexForBgId(bgId)].code;
     }
 
     bool HasLevelExtension(const std::string& fileName) {
@@ -679,6 +825,12 @@ namespace {
         if (low.size() >= 6 && low.compare(low.size() - 6, 6, ".mdlvl") == 0) return true;
         if (low.size() >= 4 && low.compare(low.size() - 4, 4, ".txt") == 0) return true;
         return false;
+    }
+
+    float WrapAimAngle(float a) {
+        while (a > 3.1415926f) a -= 6.2831853f;
+        while (a < -3.1415926f) a += 6.2831853f;
+        return a;
     }
 }
 
@@ -842,6 +994,8 @@ void LevelEditor::SetLibraryOpen(bool open) {
     m_renameBuf.clear();
     m_confirmDeleteIdx = -1;
     m_confirmDeleteTimer = 0.0f;
+    m_lastLibClickIdx = -1;
+    m_lastLibClickTime = -10.0;
     CancelActiveGesture();
     WinPlatform::PopTypedText();
     if (open) {
@@ -979,10 +1133,35 @@ void LevelEditor::SetWorldTilesetOnly(int themeIdx, SpriteAtlasManager& atlases)
     m_themeIndex = (themeIdx % kThemeCount + kThemeCount) % kThemeCount;
     m_worldThemeLevel = kThemes[m_themeIndex].worldThemeLevel;
     m_data.levelIndex = m_worldThemeLevel;
+    m_canvasSkinEnabled = true;
     WriteThemeTagToFooter();
     RebuildPreview(atlases);
     m_statusMsg = std::string("TILESET: ") + GetThemeDisplayLabel(m_themeIndex);
     m_statusTimer = 1.8f;
+}
+
+void LevelEditor::SetCanvasSkinEnabled(bool enabled, SpriteAtlasManager& atlases) {
+    if (m_canvasSkinEnabled == enabled) return;
+    PushUndo();
+    m_canvasSkinEnabled = enabled;
+    WriteThemeTagToFooter();
+    RebuildPreview(atlases);
+    m_statusMsg = enabled ? "CANVAS SKIN: ON" : "CANVAS SKIN: OFF";
+    m_statusTimer = 1.8f;
+}
+
+int LevelEditor::GetCurrentBgId() const {
+    int bgId = ReadFooterInt(m_data.footer, 36);
+    return (bgId == 50) ? 10 : bgId;
+}
+
+std::string LevelEditor::GetFirstPreviewSolidSprite() const {
+    for (const auto& r : m_previewRects) {
+        if (r.kind == RectKind::Solid && r.mech == MechType::None && !r.isFreeSize) {
+            return (!r.skinSpriteOverride.empty()) ? r.skinSpriteOverride : r.spriteName;
+        }
+    }
+    return "";
 }
 
 void LevelEditor::SelectTemplatePackForPreview(int packIdx, bool hardcore, int slotIdx) {
@@ -1065,7 +1244,7 @@ void LevelEditor::RefreshLibrary() {
                         ti = ThemeIndexForLevelId(ReadFooterInt(foot, kFooterWorldLevelOff));
                     }
                     entry.themeIndex = ti;
-                    entry.themeLabel = kThemes[ti].label;
+                    entry.themeLabel = kThemes[ti].code;
                 } else if (gotFoot >= 40) {
                     int bgId = ReadFooterInt(foot, 36);
                     entry.themeIndex = ThemeIndexForBgId(bgId);
@@ -1138,23 +1317,7 @@ bool LevelEditor::LoadManagedLevel(int index, SpriteAtlasManager& atlases) {
         m_statusTimer = 2.4f;
         return false;
     }
-    PushUndo();
-    m_data = std::move(loaded);
-    EnsureFooterDefaults();
-    m_currentManagedFile = path;
-    m_currentFilePath = path;
-    m_remixSourceLevel = 0;
-    m_dirty = false;
-    CancelActiveGesture();
-    ClearSelection();
-    m_nextUid = 1000;
-    for (const auto& r : m_data.rects) {
-        if (r.uid >= m_nextUid) m_nextUid = r.uid + 1;
-    }
-    ResolveThemeFromData(atlases);
-    RebuildPreview(atlases);
-    m_camX = (float)ReadFooterInt(m_data.footer, 56);
-    m_camY = (float)ReadFooterInt(m_data.footer, 60);
+    ApplyLoadedLevelData(std::move(loaded), path, path, 0, -1, atlases);
     m_libCursor = index;
     EnsureLibCursorVisible();
     m_statusMsg = "LOADED: " + ToUpperAscii(ExtractFileStem(path));
@@ -1182,23 +1345,7 @@ bool LevelEditor::ImportExternalFile(const std::string& srcPath, SpriteAtlasMana
             return false;
         }
     }
-    PushUndo();
-    m_data = std::move(loaded);
-    EnsureFooterDefaults();
-    m_currentManagedFile = targetPath;
-    m_currentFilePath = targetPath;
-    m_remixSourceLevel = 0;
-    m_dirty = false;
-    CancelActiveGesture();
-    ClearSelection();
-    m_nextUid = 1000;
-    for (const auto& r : m_data.rects) {
-        if (r.uid >= m_nextUid) m_nextUid = r.uid + 1;
-    }
-    ResolveThemeFromData(atlases);
-    RebuildPreview(atlases);
-    m_camX = (float)ReadFooterInt(m_data.footer, 56);
-    m_camY = (float)ReadFooterInt(m_data.footer, 60);
+    ApplyLoadedLevelData(std::move(loaded), targetPath, targetPath, 0, -1, atlases);
     RefreshLibrary();
     std::string targetCanon = CanonicalPathLower(targetPath);
     for (int i = 0; i < (int)m_library.size(); ++i) {
@@ -1301,6 +1448,8 @@ bool LevelEditor::DeleteLibraryEntry(int index) {
     }
     m_confirmDeleteIdx = -1;
     m_confirmDeleteTimer = 0.0f;
+    m_lastLibClickIdx = -1;
+    m_lastLibClickTime = -10.0;
     RefreshLibrary();
     m_statusMsg = "DELETED: " + ToUpperAscii(entry.name);
     m_statusTimer = 2.2f;
@@ -1309,12 +1458,6 @@ bool LevelEditor::DeleteLibraryEntry(int index) {
 
 int LevelEditor::GetThemeWorldLevel() const {
     return m_worldThemeLevel;
-}
-
-std::string LevelEditor::PopStatusMessage() {
-    std::string out = std::move(m_statusMsg);
-    m_statusMsg.clear();
-    return out;
 }
 
 int LevelEditor::NextUid() {
@@ -1356,6 +1499,7 @@ void LevelEditor::SyncThemeFromData(SpriteAtlasManager& atlases) {
 }
 
 void LevelEditor::WriteThemeTagToFooter() {
+    WriteFooterInt(m_data.footer, kFooterSkinModeOff, m_canvasSkinEnabled ? 1 : 0);
     WriteFooterInt(m_data.footer, kFooterThemeMagicOff, kFooterThemeMagic);
     WriteFooterInt(m_data.footer, kFooterWorldLevelOff, m_worldThemeLevel);
     WriteFooterInt(m_data.footer, kFooterThemeIdxOff, m_themeIndex);
@@ -1366,6 +1510,7 @@ void LevelEditor::ResolveThemeFromData(SpriteAtlasManager& atlases, int explicit
         m_worldThemeLevel = explicitLevelId;
         m_themeIndex = ThemeIndexForLevelId(explicitLevelId);
         m_data.levelIndex = explicitLevelId;
+        m_canvasSkinEnabled = false;
         WriteThemeTagToFooter();
     } else if (ReadFooterInt(m_data.footer, kFooterThemeMagicOff) == kFooterThemeMagic) {
         int wl = ReadFooterInt(m_data.footer, kFooterWorldLevelOff);
@@ -1376,11 +1521,13 @@ void LevelEditor::ResolveThemeFromData(SpriteAtlasManager& atlases, int explicit
         m_themeIndex = ti;
         m_worldThemeLevel = (wl >= 0 && wl <= 250) ? wl : kThemes[ti].worldThemeLevel;
         m_data.levelIndex = m_worldThemeLevel;
+        m_canvasSkinEnabled = (ReadFooterInt(m_data.footer, kFooterSkinModeOff) != 0);
     } else {
         int bgId = ReadFooterInt(m_data.footer, 36);
         m_themeIndex = InferLegacyThemeIndex(bgId, m_data.rects);
         m_worldThemeLevel = kThemes[m_themeIndex].worldThemeLevel;
         m_data.levelIndex = m_worldThemeLevel;
+        m_canvasSkinEnabled = false;
     }
     SyncThemeFromData(atlases);
 }
@@ -1389,6 +1536,7 @@ void LevelEditor::SelectTheme(int themeIdx, SpriteAtlasManager& atlases) {
     m_themeIndex = (themeIdx % kThemeCount + kThemeCount) % kThemeCount;
     const auto& th = kThemes[m_themeIndex];
     m_worldThemeLevel = th.worldThemeLevel;
+    m_canvasSkinEnabled = true;
     WriteFooterInt(m_data.footer, 36, th.bgId);
     WriteFooterInt(m_data.footer, 40, th.bgR);
     WriteFooterInt(m_data.footer, 44, th.bgG);
@@ -1456,6 +1604,11 @@ void LevelEditor::RebuildPreview(SpriteAtlasManager& atlases) {
     for (size_t i = 0; i < m_data.rects.size(); ++i) {
         GameRect gr;
         gr.InitFromRaw(m_data.rects[i], worldId, atlases);
+        if (m_canvasSkinEnabled) {
+            gr.ApplyThemeSkin(m_themeIndex, atlases);
+        } else {
+            gr.ApplyCustomBoxFitIfNeeded(atlases);
+        }
         m_previewRects.push_back(gr);
         m_previewToRawIdx.push_back((int)i);
     }
@@ -1479,15 +1632,48 @@ void LevelEditor::RebuildPreview(SpriteAtlasManager& atlases) {
 
 void LevelEditor::PushUndo() {
     if (m_undoStack.size() >= kMaxUndo) {
-        m_undoStack.erase(m_undoStack.begin());
+        m_undoStack.pop_front();
     }
     m_undoStack.push_back(m_data);
     m_redoStack.clear();
     m_dirty = true;
 }
 
+void LevelEditor::StartNewStarterWithUndo(SpriteAtlasManager& atlases) {
+    LevelFileData prev = m_data;
+    bool hadContent = !prev.rects.empty();
+    InitStarterLevel(atlases);
+    if (hadContent) {
+        if (m_undoStack.size() >= kMaxUndo) m_undoStack.pop_front();
+        m_undoStack.push_back(std::move(prev));
+    }
+}
+
+void LevelEditor::ApplyLoadedLevelData(LevelFileData&& loaded, const std::string& managedPath,
+                                         const std::string& filePath, int remixSourceLevel,
+                                         int explicitThemeLevel, SpriteAtlasManager& atlases) {
+    PushUndo();
+    m_data = std::move(loaded);
+    EnsureFooterDefaults();
+    m_currentManagedFile = managedPath;
+    m_currentFilePath = filePath;
+    m_remixSourceLevel = remixSourceLevel;
+    m_dirty = false;
+    CancelActiveGesture();
+    ClearSelection();
+    m_nextUid = 1000;
+    for (const auto& r : m_data.rects) {
+        if (r.uid >= m_nextUid) m_nextUid = r.uid + 1;
+    }
+    ResolveThemeFromData(atlases, explicitThemeLevel);
+    RebuildPreview(atlases);
+    m_camX = (float)ReadFooterInt(m_data.footer, 56);
+    m_camY = (float)ReadFooterInt(m_data.footer, 60);
+}
+
 void LevelEditor::Undo(SpriteAtlasManager& atlases) {
     if (m_undoStack.empty()) return;
+    if (m_redoStack.size() >= kMaxUndo) m_redoStack.pop_front();
     m_redoStack.push_back(m_data);
     m_data = std::move(m_undoStack.back());
     m_undoStack.pop_back();
@@ -1505,6 +1691,7 @@ void LevelEditor::Undo(SpriteAtlasManager& atlases) {
 
 void LevelEditor::Redo(SpriteAtlasManager& atlases) {
     if (m_redoStack.empty()) return;
+    if (m_undoStack.size() >= kMaxUndo) m_undoStack.pop_front();
     m_undoStack.push_back(m_data);
     m_data = std::move(m_redoStack.back());
     m_redoStack.pop_back();
@@ -1564,7 +1751,9 @@ void LevelEditor::SelectBoxWorld(float x1, float y1, float x2, float y2, bool ad
     if (!additive) m_selectedIndices.clear();
     for (int i = 0; i < (int)m_data.rects.size(); ++i) {
         const auto& r = m_data.rects[(size_t)i];
-        bool overlaps = (r.x2 >= minX && r.x1 <= maxX && r.y2 >= minY && r.y1 <= maxY);
+        float rx1 = std::min(r.x1, r.x2), rx2 = std::max(r.x1, r.x2);
+        float ry1 = std::min(r.y1, r.y2), ry2 = std::max(r.y1, r.y2);
+        bool overlaps = (rx2 >= minX && rx1 <= maxX && ry2 >= minY && ry1 <= maxY);
         if (overlaps && !IsSelected(i)) {
             m_selectedIndices.push_back(i);
         }
@@ -1606,9 +1795,9 @@ int LevelEditor::PickRectAtWorld(float wx, float wy) const {
 
 void LevelEditor::PlaceItemAt(float wx, float wy, SpriteAtlasManager& atlases) {
     int count = 0;
-    const EditorPaletteItem* items = GetTabItems(m_activeTab, count);
+    GetTabItems(m_activeTab, count);
     if (m_activeItem < 0 || m_activeItem >= count) return;
-    const EditorPaletteItem& it = items[m_activeItem];
+    const EditorPaletteItem it = ResolveThemedPaletteItem(m_activeTab, m_activeItem, m_themeIndex);
 
     PushUndo();
     if (it.isSpawn) {
@@ -1632,12 +1821,82 @@ void LevelEditor::PlaceItemAt(float wx, float wy, SpriteAtlasManager& atlases) {
         m_statusMsg = "PLACED PAIRED PORTALS";
         m_statusTimer = 1.8f;
     } else {
-        int layer = (it.typeId == 57 || it.typeId == 58 || it.typeId == 99 || it.typeId == 204) ? 2 : (it.passable ? 1 : 0);
-        RawGameRectData r = MakeRawRect(NextUid(), it.typeId, px, py, it.w, it.h, it.passable, layer, it.animSpeed, it.param1, it.param2);
-        m_data.rects.push_back(r);
+        m_data.rects.push_back(MakePaletteRawRect(NextUid(), it, px, py));
         SelectSingle((int)m_data.rects.size() - 1);
     }
     RebuildPreview(atlases);
+}
+
+int LevelEditor::GetPaletteTabCount() { return kTabCount; }
+
+int LevelEditor::GetPaletteItemCount(int tab) {
+    int cnt = 0;
+    GetTabItems(tab, cnt);
+    return cnt;
+}
+
+int LevelEditor::GetPalettePageSize() { return kPalettePerPage; }
+
+bool LevelEditor::ValidateAllPaletteItems(SpriteAtlasManager& atlases) const {
+    for (int t = 0; t < kTabCount; ++t) {
+        int cnt = 0;
+        GetTabItems(t, cnt);
+        if (cnt <= 0) return false;
+        for (int ti = 0; ti < kThemeCount; ++ti) {
+            for (int i = 0; i < cnt; ++i) {
+                EditorPaletteItem it = ResolveThemedPaletteItem(t, i, ti);
+                if (it.w < 10.0f || it.h < 10.0f) return false;
+                if (it.typeId == 220) continue; // procedural firefly swarm
+                if (!it.previewSprite || !it.previewSprite[0]) return false;
+                int sw = 0, sh = 0;
+                if (!atlases.GetSpriteSize(it.previewSprite, sw, sh) || sw <= 0 || sh <= 0) {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+void LevelEditor::SelectPaletteForPreview(int tab, int page, int localItem) {
+    m_activeTab = std::max(0, std::min(kTabCount - 1, tab));
+    int cnt = 0;
+    GetTabItems(m_activeTab, cnt);
+    int totalPages = std::max(1, (cnt + kPalettePerPage - 1) / kPalettePerPage);
+    m_palettePage = std::max(0, std::min(totalPages - 1, page));
+    int start = m_palettePage * kPalettePerPage;
+    int end = std::min(cnt, start + kPalettePerPage);
+    int idx = start + std::max(0, localItem);
+    m_activeItem = (idx < end) ? idx : start;
+    m_toolMode = 0;
+    CancelActiveGesture();
+}
+
+void LevelEditor::PlacePaletteItemPublic(int tab, int item, float wx, float wy, SpriteAtlasManager& atlases) {
+    m_activeTab = std::max(0, std::min(kTabCount - 1, tab));
+    int cnt = 0;
+    GetTabItems(m_activeTab, cnt);
+    m_activeItem = std::max(0, std::min(std::max(0, cnt - 1), item));
+    m_palettePage = m_activeItem / kPalettePerPage;
+    PlaceItemAt(wx, wy, atlases);
+}
+
+bool LevelEditor::ResizeSelected(float dw, float dh, SpriteAtlasManager& atlases) {
+    SyncSelectedIdx();
+    if (m_selectedIndices.size() != 1) return false;
+    auto& r = m_data.rects[(size_t)m_selectedIndices[0]];
+    float curW = std::fabs(r.x2 - r.x1);
+    float curH = std::fabs(r.y2 - r.y1);
+    float newW = std::max(10.0f, std::min(400.0f, curW + dw));
+    float newH = std::max(10.0f, std::min(400.0f, curH + dh));
+    if (std::fabs(newW - curW) < 0.01f && std::fabs(newH - curH) < 0.01f) return false;
+    PushUndo();
+    float minX = std::min(r.x1, r.x2);
+    float minY = std::min(r.y1, r.y2);
+    r.x1 = minX; r.x2 = minX + newW;
+    r.y1 = minY; r.y2 = minY + newH;
+    RebuildPreview(atlases);
+    return true;
 }
 
 void LevelEditor::DeleteSelected(SpriteAtlasManager& atlases) {
@@ -1691,31 +1950,30 @@ void LevelEditor::FlipSelected(SpriteAtlasManager& atlases) {
         auto& r = m_data.rects[(size_t)m_selectedIndices[0]];
         r.flipX = r.flipX ? 0 : 1;
         if (std::fabs(r.moveVelX) > 0.001f) r.moveVelX = -r.moveVelX;
-        if (r.typeId == 183 || r.typeId == 206 || r.typeId == 651 || r.typeId == 739) {
-            float a = 3.1415926f - r.aimAngle;
-            while (a > 3.1415926f) a -= 6.2831853f;
-            while (a < -3.1415926f) a += 6.2831853f;
-            r.aimAngle = a;
+        if (r.typeId == 183 || r.typeId == 206 || r.typeId == 441 || r.typeId == 494 || r.typeId == 651 || r.typeId == 739) {
+            r.aimAngle = WrapAimAngle(3.1415926f - r.aimAngle);
         }
         m_statusMsg = "FLIPPED OBJECT";
     } else {
         float minX = 1e9f, maxX = -1e9f;
         for (int idx : m_selectedIndices) {
             const auto& r = m_data.rects[(size_t)idx];
-            if (r.x1 < minX) minX = r.x1;
-            if (r.x2 > maxX) maxX = r.x2;
+            float rx1 = std::min(r.x1, r.x2), rx2 = std::max(r.x1, r.x2);
+            if (rx1 < minX) minX = rx1;
+            if (rx2 > maxX) maxX = rx2;
         }
         float midX = (minX + maxX) * 0.5f;
         for (int idx : m_selectedIndices) {
             auto& r = m_data.rects[(size_t)idx];
-            float nw = r.x2 - r.x1;
-            float nx1 = 2.0f * midX - r.x2;
+            float rx1 = std::min(r.x1, r.x2), rx2 = std::max(r.x1, r.x2);
+            float rw = rx2 - rx1;
+            float nx1 = 2.0f * midX - rx2;
             r.x1 = nx1;
-            r.x2 = nx1 + nw;
+            r.x2 = nx1 + rw;
             r.flipX = r.flipX ? 0 : 1;
-            r.moveVelX = -r.moveVelX;
-            if (r.typeId == 183 || r.typeId == 206 || r.typeId == 651 || r.typeId == 739) {
-                r.aimAngle = 3.1415926f - r.aimAngle;
+            if (std::fabs(r.moveVelX) > 0.001f) r.moveVelX = -r.moveVelX;
+            if (r.typeId == 183 || r.typeId == 206 || r.typeId == 441 || r.typeId == 494 || r.typeId == 651 || r.typeId == 739) {
+                r.aimAngle = WrapAimAngle(3.1415926f - r.aimAngle);
             }
         }
         m_statusMsg = "FLIPPED " + std::to_string(m_selectedIndices.size()) + " OBJECTS";
@@ -1742,20 +2000,7 @@ bool LevelEditor::LoadFromFile(const std::string& path, SpriteAtlasManager& atla
         m_statusTimer = 2.4f;
         return false;
     }
-    PushUndo();
-    m_data = std::move(loaded);
-    EnsureFooterDefaults();
-    m_currentFilePath = path;
-    CancelActiveGesture();
-    ClearSelection();
-    m_nextUid = 1000;
-    for (const auto& r : m_data.rects) {
-        if (r.uid >= m_nextUid) m_nextUid = r.uid + 1;
-    }
-    ResolveThemeFromData(atlases);
-    RebuildPreview(atlases);
-    m_camX = (float)ReadFooterInt(m_data.footer, 56);
-    m_camY = (float)ReadFooterInt(m_data.footer, 60);
+    ApplyLoadedLevelData(std::move(loaded), m_currentManagedFile, path, m_remixSourceLevel, -1, atlases);
     m_statusMsg = "IMPORTED LEVEL SUCCESSFULLY";
     m_statusTimer = 2.2f;
     return true;
@@ -1775,14 +2020,14 @@ bool LevelEditor::SaveToFile(const std::string& path) {
 
 bool LevelEditor::LoadOfficialTemplate(int levelId, SpriteAtlasManager& atlases) {
     std::string p = m_assetsRoot + "/levels/level" + std::to_string(levelId) + ".txt";
-    if (!LoadFromFile(p, atlases)) return false;
+    LevelFileData loaded;
+    if (!LevelLoader::LoadLevelFromPath(p, GetThemeWorldLevel(), loaded)) {
+        m_statusMsg = "LOAD FAILED";
+        m_statusTimer = 2.4f;
+        return false;
+    }
     m_templateLevelId = levelId;
-    m_currentFilePath.clear(); // Don't accidentally overwrite official campaign files
-    m_currentManagedFile.clear();
-    m_remixSourceLevel = levelId;
-    m_dirty = false;
-    ResolveThemeFromData(atlases, levelId);
-    RebuildPreview(atlases);
+    ApplyLoadedLevelData(std::move(loaded), "", "", levelId, levelId, atlases);
     m_statusMsg = "TEMPLATE: LVL " + std::to_string(levelId);
     m_statusTimer = 2.2f;
     return true;
@@ -1908,10 +2153,7 @@ void LevelEditor::UpdateLibraryModal(float dt, SpriteAtlasManager& atlases, bool
         return;
     }
     if (HitRect(mx, my, px + mw - 130.0f, py + 6.0f, 46.0f, 20.0f)) {
-        LevelFileData prev = m_data;
-        bool hadContent = !prev.rects.empty();
-        InitStarterLevel(atlases);
-        if (hadContent) m_undoStack.push_back(std::move(prev));
+        StartNewStarterWithUndo(atlases);
         SetLibraryOpen(false);
         return;
     }
@@ -2363,10 +2605,7 @@ void LevelEditor::UpdateTemplateModal(float /*dt*/, SpriteAtlasManager& atlases,
     // Bottom 3 action buttons (y = py + 216, h = 24)
     const float by = py + 216.0f;
     if (HitRect(mx, my, px + 8.0f, by, 126.0f, 24.0f)) {
-        LevelFileData prev = m_data;
-        bool hadContent = !prev.rects.empty();
-        InitStarterLevel(atlases);
-        if (hadContent) m_undoStack.push_back(std::move(prev));
+        StartNewStarterWithUndo(atlases);
         SetTemplateOpen(false);
         return;
     }
@@ -2570,7 +2809,7 @@ void LevelEditor::UpdateBgPickerModal(float /*dt*/, SpriteAtlasManager& atlases)
     const float baseW = WinPlatform::GetBaseVirtualWidth();
     const float baseH = WinPlatform::GetBaseVirtualHeight();
     const float mw = 444.0f;
-    const float mh = 266.0f;
+    const float mh = 286.0f;
     const float px = (baseW - mw) * 0.5f;
     const float py = (baseH - mh) * 0.5f;
     WinPlatform::PopTypedText();
@@ -2602,6 +2841,8 @@ void LevelEditor::UpdateBgPickerModal(float /*dt*/, SpriteAtlasManager& atlases)
 
     if (WinPlatform::WasKeyPressed('Q')) { switchTab(m_bgTab - 1); return; }
     if (WinPlatform::WasKeyPressed('E')) { switchTab(m_bgTab + 1); return; }
+    if (WinPlatform::WasKeyPressed(VK_OEM_4)) { SetWorldTilesetOnly(m_themeIndex + kThemeCount - 1, atlases); return; }
+    if (WinPlatform::WasKeyPressed(VK_OEM_6)) { SetWorldTilesetOnly(m_themeIndex + 1, atlases); return; }
     if (WinPlatform::WasKeyPressed(VK_PRIOR)) {
         m_bgPage = (m_bgPage + pages - 1) % pages;
         m_bgCursor = m_bgPage * 6;
@@ -2667,7 +2908,7 @@ void LevelEditor::UpdateBgPickerModal(float /*dt*/, SpriteAtlasManager& atlases)
     }
     // 6 category tabs
     for (int t = 0; t < 6; ++t) {
-        if (HitRect(mx, my, px + 7.5f + t * 72.0f, py + 33.0f, 69.0f, 19.0f)) {
+        if (HitRect(mx, my, px + 7.5f + t * 72.0f, py + 32.0f, 69.0f, 19.0f)) {
             switchTab(t);
             return;
         }
@@ -2680,8 +2921,8 @@ void LevelEditor::UpdateBgPickerModal(float /*dt*/, SpriteAtlasManager& atlases)
         int col = i % 3;
         int row = i / 3;
         float cx = px + 12.0f + col * 142.0f;
-        float cy = py + 57.0f + row * 75.0f;
-        if (HitRect(mx, my, cx, cy, 136.0f, 69.0f)) {
+        float cy = py + 55.0f + row * 73.0f;
+        if (HitRect(mx, my, cx, cy, 136.0f, 68.0f)) {
             double now = WinPlatform::GetTimeSeconds();
             if (localIdx == m_lastBgClickIdx && (now - m_lastBgClickTime) < 0.35) {
                 m_bgCursor = localIdx;
@@ -2695,21 +2936,31 @@ void LevelEditor::UpdateBgPickerModal(float /*dt*/, SpriteAtlasManager& atlases)
             return;
         }
     }
-    // Bottom controls row (y = py + 208)
-    const float by = py + 208.0f;
-    if (HitRect(mx, my, px + 86.0f, by + 3.0f, 22.0f, 18.0f)) {
+    // Tileset row (y = py + 202, h = 26): < / style / > / 5-tile preview strip / skin toggle
+    const float ty = py + 202.0f;
+    if (HitRect(mx, my, px + 67.0f, ty + 3.0f, 18.0f, 20.0f)) {
         SetWorldTilesetOnly(m_themeIndex + kThemeCount - 1, atlases);
         return;
     }
-    if (HitRect(mx, my, px + 202.0f, by + 3.0f, 22.0f, 18.0f)) {
+    if (HitRect(mx, my, px + 141.0f, ty + 3.0f, 18.0f, 20.0f)) {
         SetWorldTilesetOnly(m_themeIndex + 1, atlases);
         return;
     }
-    if (HitRect(mx, my, px + 236.0f, by, 118.0f, 24.0f)) {
+    if (HitRect(mx, my, px + 163.0f, ty + 2.0f, 174.0f, 22.0f)) {
+        SetWorldTilesetOnly(m_themeIndex + 1, atlases);
+        return;
+    }
+    if (HitRect(mx, my, px + 341.0f, ty + 3.0f, 88.0f, 20.0f)) {
+        SetCanvasSkinEnabled(!m_canvasSkinEnabled, atlases);
+        return;
+    }
+    // Action row (y = py + 232, h = 24)
+    const float ay = py + 232.0f;
+    if (HitRect(mx, my, px + 244.0f, ay, 112.0f, 24.0f)) {
         applyCurrent();
         return;
     }
-    if (HitRect(mx, my, px + 360.0f, by, 72.0f, 24.0f)) {
+    if (HitRect(mx, my, px + 362.0f, ay, 70.0f, 24.0f)) {
         SetBgPickerOpen(false);
         return;
     }
@@ -2719,7 +2970,7 @@ void LevelEditor::DrawBgPickerModal(SpriteAtlasManager& atlases, const HgeFont& 
     const float baseW = WinPlatform::GetBaseVirtualWidth();
     const float baseH = WinPlatform::GetBaseVirtualHeight();
     const float mw = 444.0f;
-    const float mh = 266.0f;
+    const float mh = 286.0f;
     const float px = (baseW - mw) * 0.5f;
     const float py = (baseH - mh) * 0.5f;
     const float pulse = 0.5f + 0.5f * std::sin(m_animTime * 5.2f);
@@ -2768,21 +3019,20 @@ void LevelEditor::DrawBgPickerModal(SpriteAtlasManager& atlases, const HgeFont& 
     for (int t = 0; t < 6; ++t) {
         bool act = (t == m_bgTab);
         float tx = px + 7.5f + t * 72.0f;
-        DrawEdButton(tx, py + 33.0f, 69.0f, 19.0f,
+        DrawEdButton(tx, py + 32.0f, 69.0f, 19.0f,
                      act ? (t == 5 ? Color4{0.22f, 0.56f, 0.44f, 0.98f} : Color4{0.34f, 0.32f, 0.72f, 0.98f})
                          : Color4{0.12f, 0.17f, 0.29f, 0.94f},
                      act ? (t == 5 ? Color4{0.10f, 0.32f, 0.26f, 0.98f} : Color4{0.18f, 0.16f, 0.44f, 0.98f})
                          : Color4{0.07f, 0.10f, 0.18f, 0.94f},
                      act ? Color4{1.0f, 0.86f + 0.10f * pulse, 0.28f, 1.0f} : Color4{0.30f, 0.42f, 0.62f, 0.76f},
                      act, 0.8f);
-        DrawEdCenteredInBox(font, tx, py + 33.0f, 69.0f, 19.0f,
+        DrawEdCenteredInBox(font, tx, py + 32.0f, 69.0f, 19.0f,
                             Loc::IsZh() ? kBgTabZh[t] : kBgTabEn[t], 0.21f,
                             act ? Color4{1.0f, 0.97f, 0.58f, 1.0f} : Color4{0.84f, 0.90f, 1.0f, 1.0f}, 3.0f, 1.5f);
     }
 
     // 3x2 Live Visual Thumbnail Grid (lazy loads ONLY the 6 visible textures)
-    int activeBgId = ReadFooterInt(m_data.footer, 36);
-    if (activeBgId == 50) activeBgId = 10;
+    int activeBgId = GetCurrentBgId();
     const int startIdx = curPage * 6;
     for (int i = 0; i < 6; ++i) {
         int localIdx = startIdx + i;
@@ -2791,23 +3041,23 @@ void LevelEditor::DrawBgPickerModal(SpriteAtlasManager& atlases, const HgeFont& 
         int col = i % 3;
         int row = i / 3;
         float cx = px + 12.0f + col * 142.0f;
-        float cy = py + 57.0f + row * 75.0f;
+        float cy = py + 55.0f + row * 73.0f;
         bool sel = (localIdx == curSlot);
         bool isCur = (item.bgId == activeBgId);
 
-        DrawEdButton(cx, cy, 136.0f, 69.0f,
+        DrawEdButton(cx, cy, 136.0f, 68.0f,
                      sel ? Color4{0.26f, 0.42f, 0.72f, 0.98f} : Color4{0.11f, 0.16f, 0.28f, 0.94f},
                      sel ? Color4{0.13f, 0.23f, 0.44f, 0.98f} : Color4{0.06f, 0.09f, 0.17f, 0.94f},
                      sel ? Color4{1.0f, 0.86f + 0.10f * pulse, 0.24f, 1.0f}
                          : (isCur ? Color4{0.44f, 0.96f, 0.60f, 0.92f} : Color4{0.28f, 0.40f, 0.60f, 0.78f}),
                      sel, sel ? 1.5f : 0.8f);
 
-        DrawEdRecessedBox(cx + 4.0f, cy + 4.0f, 128.0f, 46.0f,
+        DrawEdRecessedBox(cx + 4.0f, cy + 4.0f, 128.0f, 45.0f,
                           {0.03f, 0.05f, 0.10f, 0.96f},
                           sel ? Color4{0.98f, 0.88f, 0.40f, 0.85f} : Color4{0.24f, 0.34f, 0.50f, 0.72f});
         if (const Texture* tex = atlases.LoadStandalone(GetBackgroundFilename(item.bgId))) {
             if (tex->id) {
-                WinPlatform::DrawTexturedQuad(tex->id, cx + 5.0f, cy + 5.0f, 126.0f, 44.0f,
+                WinPlatform::DrawTexturedQuad(tex->id, cx + 5.0f, cy + 5.0f, 126.0f, 43.0f,
                                               0.0f, 0.0f, 1.0f, 1.0f, {1, 1, 1, 1});
             }
         }
@@ -2821,56 +3071,76 @@ void LevelEditor::DrawBgPickerModal(SpriteAtlasManager& atlases, const HgeFont& 
             DrawEdCenteredInBox(font, cx + 100.0f, cy + 6.0f, 30.0f, 12.0f, Loc::L("NOW", "当前"), 0.175f,
                                 {0.94f, 1.0f, 0.94f, 1.0f}, 2.0f, 0.5f);
         }
-        DrawEdCenteredInBox(font, cx + 4.0f, cy + 51.5f, 128.0f, 14.5f,
+        DrawEdCenteredInBox(font, cx + 4.0f, cy + 50.5f, 128.0f, 14.5f,
                             Loc::L(item.nameEn, item.nameZh), 0.215f,
                             sel ? Color4{1.0f, 0.96f, 0.56f, 1.0f} : Color4{0.92f, 0.95f, 1.0f, 1.0f}, 4.0f, 1.0f);
     }
 
-    // Bottom Controls Row (y = py + 208)
-    const float by = py + 208.0f;
-    DrawEdRecessedBox(px + 12.0f, by, 218.0f, 24.0f,
-                      {0.04f, 0.07f, 0.14f, 0.94f}, {0.30f, 0.46f, 0.68f, 0.80f});
-    DrawEdLeftInBox(font, px + 12.0f, by, 72.0f, 24.0f, Loc::L("TILESET:", "图块风格:"), 0.22f,
-                    {0.78f, 0.90f, 1.0f, 1.0f}, 8.0f, 2.0f, 2.0f);
-    DrawEdButton(px + 86.0f, by + 3.0f, 22.0f, 18.0f,
+    // Tileset Row (y = py + 202, h = 26) with LIVE 5-Tile Sample Strip & Canvas Skin Toggle
+    const float ty = py + 202.0f;
+    DrawEdRecessedBox(px + 12.0f, ty, 420.0f, 26.0f,
+                      {0.04f, 0.07f, 0.14f, 0.95f}, {0.36f, 0.50f, 0.76f, 0.84f});
+    DrawEdLeftInBox(font, px + 14.0f, ty, 52.0f, 26.0f, Loc::L("TILESET:", "图块风格:"), 0.21f,
+                    {0.80f, 0.92f, 1.0f, 1.0f}, 4.0f, 1.0f, 1.5f);
+    DrawEdButton(px + 67.0f, ty + 3.0f, 18.0f, 20.0f,
                  {0.22f, 0.34f, 0.56f, 0.96f}, {0.12f, 0.19f, 0.34f, 0.96f},
                  {0.46f, 0.70f, 0.96f, 0.90f}, false, 0.8f);
-    DrawEdCenteredInBox(font, px + 86.0f, by + 3.0f, 22.0f, 18.0f, "<", 0.25f, {1, 1, 1, 1}, 2.0f, 1.0f);
-    DrawEdRecessedBox(px + 110.0f, by + 3.0f, 90.0f, 18.0f,
-                      {0.02f, 0.04f, 0.09f, 0.96f}, {0.58f, 0.46f, 0.88f, 0.78f});
-    DrawEdCenteredInBox(font, px + 110.0f, by + 3.0f, 90.0f, 18.0f, GetThemeDisplayLabel(m_themeIndex), 0.225f,
-                        {0.92f, 0.86f, 1.0f, 1.0f}, 4.0f, 1.5f);
-    DrawEdButton(px + 202.0f, by + 3.0f, 22.0f, 18.0f,
+    DrawEdCenteredInBox(font, px + 67.0f, ty + 3.0f, 18.0f, 20.0f, "<", 0.245f, {1, 1, 1, 1}, 1.0f, 1.0f);
+    DrawEdRecessedBox(px + 87.0f, ty + 3.0f, 52.0f, 20.0f,
+                      {0.02f, 0.04f, 0.09f, 0.96f}, {0.64f, 0.50f, 0.94f, 0.86f});
+    DrawEdCenteredInBox(font, px + 87.0f, ty + 3.0f, 52.0f, 20.0f, GetThemeDisplayLabel(m_themeIndex), 0.22f,
+                        {0.96f, 0.90f, 1.0f, 1.0f}, 3.0f, 1.5f);
+    DrawEdButton(px + 141.0f, ty + 3.0f, 18.0f, 20.0f,
                  {0.22f, 0.34f, 0.56f, 0.96f}, {0.12f, 0.19f, 0.34f, 0.96f},
                  {0.46f, 0.70f, 0.96f, 0.90f}, false, 0.8f);
-    DrawEdCenteredInBox(font, px + 202.0f, by + 3.0f, 22.0f, 18.0f, ">", 0.25f, {1, 1, 1, 1}, 2.0f, 1.0f);
+    DrawEdCenteredInBox(font, px + 141.0f, ty + 3.0f, 18.0f, 20.0f, ">", 0.245f, {1, 1, 1, 1}, 1.0f, 1.0f);
 
-    DrawEdButton(px + 236.0f, by, 118.0f, 24.0f,
-                 {0.20f, 0.68f, 0.36f, 0.98f}, {0.10f, 0.40f, 0.20f, 0.98f},
-                 {0.48f, 0.98f, 0.60f, 0.98f}, true, 1.5f);
-    DrawEdCenteredInBox(font, px + 236.0f, by, 118.0f, 24.0f, Loc::L("APPLY BG", "应用此背景"), 0.25f,
-                        {1.0f, 0.98f, 0.68f, 1.0f}, 6.0f, 2.0f);
+    // Live 5-Tile Sample Preview Strip (Square / Wide / Slab / Spike / Saw)
+    ThemeCatalog::DrawThemeSampleStrip(atlases, px + 163.0f, ty + 2.0f, 174.0f, 22.0f, m_themeIndex);
 
-    DrawEdButton(px + 360.0f, by, 72.0f, 24.0f,
-                 {0.24f, 0.30f, 0.44f, 0.96f}, {0.13f, 0.17f, 0.27f, 0.96f},
-                 {0.46f, 0.58f, 0.78f, 0.88f}, false, 1.2f);
-    DrawEdCenteredInBox(font, px + 360.0f, by, 72.0f, 24.0f, Loc::L("CLOSE", "关闭"), 0.245f, {1, 1, 1, 1}, 4.0f, 2.0f);
+    // Canvas Skin Toggle Button
+    DrawEdButton(px + 341.0f, ty + 3.0f, 88.0f, 20.0f,
+                 m_canvasSkinEnabled ? Color4{0.18f, 0.60f, 0.34f, 0.98f} : Color4{0.22f, 0.28f, 0.40f, 0.96f},
+                 m_canvasSkinEnabled ? Color4{0.09f, 0.36f, 0.18f, 0.98f} : Color4{0.12f, 0.16f, 0.25f, 0.96f},
+                 m_canvasSkinEnabled ? Color4{0.46f, 0.98f, 0.58f, 0.96f} : Color4{0.46f, 0.56f, 0.74f, 0.84f},
+                 m_canvasSkinEnabled, 0.8f);
+    DrawEdCenteredInBox(font, px + 341.0f, ty + 3.0f, 88.0f, 20.0f,
+                        m_canvasSkinEnabled ? Loc::L("SKIN: ON", "画布换肤:开") : Loc::L("SKIN: OFF", "画布换肤:关"),
+                        0.21f, m_canvasSkinEnabled ? Color4{1.0f, 0.98f, 0.70f, 1.0f} : Color4{0.84f, 0.90f, 0.98f, 1.0f},
+                        3.0f, 1.5f);
 
-    // Footer info strip
+    // Action Row (y = py + 232, h = 24)
+    const float ay = py + 232.0f;
     const auto& selItem = kBgCatalog[ids[curSlot]];
-    DrawEdRecessedBox(px + 12.0f, py + 238.0f, 420.0f, 20.0f,
-                      {0.03f, 0.06f, 0.12f, 0.94f}, {0.26f, 0.40f, 0.60f, 0.70f});
-    char foot[160];
-    std::snprintf(foot, sizeof(foot),
-                  Loc::L("#%d  %s  -  %s%s%s  -  DBL-CLICK/ENTER APPLY  -  Q/E TAB",
-                         "#%d  %s  ·  %s%s%s  ·  双击/回车应用  ·  Q/E 切分类"),
+    DrawEdRecessedBox(px + 12.0f, ay, 226.0f, 24.0f,
+                      {0.03f, 0.06f, 0.12f, 0.94f}, {0.26f, 0.40f, 0.60f, 0.74f});
+    char infoBuf[96];
+    std::snprintf(infoBuf, sizeof(infoBuf), "#%d  %s  ·  %s%s",
                   selItem.bgId,
                   Loc::L(selItem.nameEn, selItem.nameZh),
                   Loc::IsZh() ? kBgTabNameZh[selItem.tab] : kBgTabNameEn[selItem.tab],
-                  (selItem.tag && selItem.tag[0]) ? " [" : "",
-                  (selItem.tag && selItem.tag[0]) ? (std::string(selItem.tag) + "]").c_str() : "");
-    DrawEdCenteredInBox(font, px + 12.0f, py + 238.0f, 420.0f, 20.0f, foot, 0.205f,
-                        {0.80f, 0.92f, 1.0f, 1.0f}, 8.0f, 2.0f);
+                  (selItem.tag && selItem.tag[0]) ? (std::string(" [") + selItem.tag + "]").c_str() : "");
+    DrawEdLeftInBox(font, px + 12.0f, ay, 226.0f, 24.0f, infoBuf, 0.215f,
+                    {0.84f, 0.94f, 1.0f, 1.0f}, 8.0f, 6.0f, 2.0f);
+
+    DrawEdButton(px + 244.0f, ay, 112.0f, 24.0f,
+                 {0.20f, 0.68f, 0.36f, 0.98f}, {0.10f, 0.40f, 0.20f, 0.98f},
+                 {0.48f, 0.98f, 0.60f, 0.98f}, true, 1.5f);
+    DrawEdCenteredInBox(font, px + 244.0f, ay, 112.0f, 24.0f, Loc::L("APPLY BG", "应用此背景"), 0.245f,
+                        {1.0f, 0.98f, 0.68f, 1.0f}, 6.0f, 2.0f);
+
+    DrawEdButton(px + 362.0f, ay, 70.0f, 24.0f,
+                 {0.24f, 0.30f, 0.44f, 0.96f}, {0.13f, 0.17f, 0.27f, 0.96f},
+                 {0.46f, 0.58f, 0.78f, 0.88f}, false, 1.2f);
+    DrawEdCenteredInBox(font, px + 362.0f, ay, 70.0f, 24.0f, Loc::L("CLOSE", "关闭"), 0.24f, {1, 1, 1, 1}, 4.0f, 2.0f);
+
+    // Footer hint strip (y = py + 260, h = 19)
+    DrawEdRecessedBox(px + 12.0f, py + 260.0f, 420.0f, 19.0f,
+                      {0.03f, 0.06f, 0.12f, 0.94f}, {0.26f, 0.40f, 0.60f, 0.70f});
+    DrawEdCenteredInBox(font, px + 12.0f, py + 260.0f, 420.0f, 19.0f,
+                        Loc::L("DBL-CLICK/ENTER: APPLY BG  -  Q/E: TAB  -  [/]: TILESET & SKIN",
+                               "双击/回车应用背景  ·  Q/E 切分类  ·  [/] 切图块风格 (联动工具栏/画布/试玩音乐)"),
+                        0.195f, {0.78f, 0.90f, 1.0f, 1.0f}, 6.0f, 1.5f);
 }
 
 void LevelEditor::Update(float dt, SpriteAtlasManager& atlases, bool& outPlaytest, bool& outBackToMenu) {
@@ -2966,17 +3236,39 @@ void LevelEditor::Update(float dt, SpriteAtlasManager& atlases, bool& outPlaytes
         return;
     }
 
-    if (!ctrl && WinPlatform::WasKeyPressed('V')) m_toolMode = 1 - m_toolMode;
+    if (!ctrl && WinPlatform::WasKeyPressed('V')) { m_toolMode = 1 - m_toolMode; CancelActiveGesture(); }
     if (!ctrl && WinPlatform::WasKeyPressed('G')) {
         if (m_gridSize == 20) m_gridSize = 40;
         else if (m_gridSize == 40) m_gridSize = 10;
-        else if (m_gridSize == 10) m_gridSize = 1;
+        else if (m_gridSize == 10) m_gridSize = 5;
+        else if (m_gridSize == 5) m_gridSize = 1;
         else m_gridSize = 20;
     }
-    if (!ctrl && WinPlatform::WasKeyPressed('1')) { m_activeTab = 0; m_activeItem = 0; m_painting = false; }
-    if (!ctrl && WinPlatform::WasKeyPressed('2')) { m_activeTab = 1; m_activeItem = 0; m_painting = false; }
-    if (!ctrl && WinPlatform::WasKeyPressed('3')) { m_activeTab = 2; m_activeItem = 0; m_painting = false; }
-    if (!ctrl && WinPlatform::WasKeyPressed('4')) { m_activeTab = 3; m_activeItem = 0; m_painting = false; }
+    if (!ctrl && WinPlatform::WasKeyPressed('1')) { m_activeTab = 0; m_palettePage = 0; m_activeItem = 0; CancelActiveGesture(); }
+    if (!ctrl && WinPlatform::WasKeyPressed('2')) { m_activeTab = 1; m_palettePage = 0; m_activeItem = 0; CancelActiveGesture(); }
+    if (!ctrl && WinPlatform::WasKeyPressed('3')) { m_activeTab = 2; m_palettePage = 0; m_activeItem = 0; CancelActiveGesture(); }
+    if (!ctrl && WinPlatform::WasKeyPressed('4')) { m_activeTab = 3; m_palettePage = 0; m_activeItem = 0; CancelActiveGesture(); }
+    if (!ctrl && WinPlatform::WasKeyPressed('5')) { m_activeTab = 4; m_palettePage = 0; m_activeItem = 0; CancelActiveGesture(); }
+    if (!ctrl && WinPlatform::WasKeyPressed(VK_PRIOR)) {
+        int cnt = 0;
+        GetTabItems(m_activeTab, cnt);
+        int totalPages = std::max(1, (cnt + kPalettePerPage - 1) / kPalettePerPage);
+        if (totalPages > 1) {
+            m_palettePage = (m_palettePage + totalPages - 1) % totalPages;
+            m_activeItem = m_palettePage * kPalettePerPage;
+            m_painting = false;
+        }
+    }
+    if (!ctrl && WinPlatform::WasKeyPressed(VK_NEXT)) {
+        int cnt = 0;
+        GetTabItems(m_activeTab, cnt);
+        int totalPages = std::max(1, (cnt + kPalettePerPage - 1) / kPalettePerPage);
+        if (totalPages > 1) {
+            m_palettePage = (m_palettePage + 1) % totalPages;
+            m_activeItem = m_palettePage * kPalettePerPage;
+            m_painting = false;
+        }
+    }
     if (!ctrl && WinPlatform::WasKeyPressed(VK_HOME)) {
         m_camX = (float)ReadFooterInt(m_data.footer, 56);
         m_camY = (float)ReadFooterInt(m_data.footer, 60);
@@ -3004,13 +3296,11 @@ void LevelEditor::Update(float dt, SpriteAtlasManager& atlases, bool& outPlaytes
         if (!ctrl && m_selectedIndices.size() == 1 && WinPlatform::WasKeyPressed('R')) {
             PushUndo();
             auto& r = m_data.rects[(size_t)m_selectedIndices[0]];
-            if (r.typeId == 183 || r.typeId == 206 || r.typeId == 651 || r.typeId == 739) {
-                r.aimAngle += 45.0f * kDegToRad;
-                while (r.aimAngle > 3.1415926f) r.aimAngle -= 6.2831853f;
-                while (r.aimAngle < -3.1415926f) r.aimAngle += 6.2831853f;
+            if (r.typeId == 183 || r.typeId == 206 || r.typeId == 441 || r.typeId == 494 || r.typeId == 651 || r.typeId == 739) {
+                r.aimAngle = WrapAimAngle(r.aimAngle + 45.0f * kDegToRad);
             } else {
                 r.rotated90 = r.rotated90 ? 0 : 1;
-                float w = r.x2 - r.x1, h = r.y2 - r.y1;
+                float w = std::fabs(r.x2 - r.x1), h = std::fabs(r.y2 - r.y1);
                 float cx = (r.x1 + r.x2) * 0.5f, cy = (r.y1 + r.y2) * 0.5f;
                 r.x1 = cx - h * 0.5f; r.x2 = cx + h * 0.5f;
                 r.y1 = cy - w * 0.5f; r.y2 = cy + w * 0.5f;
@@ -3057,7 +3347,8 @@ void LevelEditor::Update(float dt, SpriteAtlasManager& atlases, bool& outPlaytes
             if (hitIdx == 3) {
                 m_confirmClear = false; m_confirmClearTimer = 0.0f;
                 if (m_gridSize == 20) m_gridSize = 1;
-                else if (m_gridSize == 1) m_gridSize = 10;
+                else if (m_gridSize == 1) m_gridSize = 5;
+                else if (m_gridSize == 5) m_gridSize = 10;
                 else if (m_gridSize == 10) m_gridSize = 40;
                 else m_gridSize = 20;
                 return;
@@ -3076,21 +3367,19 @@ void LevelEditor::Update(float dt, SpriteAtlasManager& atlases, bool& outPlaytes
         }
         if (hitIdx == 0) { m_confirmClear = false; m_confirmClearTimer = 0.0f; outBackToMenu = true; return; }
         if (hitIdx == 1) { m_confirmClear = false; m_confirmClearTimer = 0.0f; outPlaytest = true; return; }
-        if (hitIdx == 2) { m_confirmClear = false; m_confirmClearTimer = 0.0f; m_toolMode = 1 - m_toolMode; return; }
+        if (hitIdx == 2) { CancelActiveGesture(); m_toolMode = 1 - m_toolMode; return; }
         if (hitIdx == 3) {
             m_confirmClear = false; m_confirmClearTimer = 0.0f;
             if (m_gridSize == 20) m_gridSize = 40;
             else if (m_gridSize == 40) m_gridSize = 10;
-            else if (m_gridSize == 10) m_gridSize = 1;
+            else if (m_gridSize == 10) m_gridSize = 5;
+            else if (m_gridSize == 5) m_gridSize = 1;
             else m_gridSize = 20;
             return;
         }
         if (hitIdx == 4) { m_confirmClear = false; m_confirmClearTimer = 0.0f; SetBgPickerOpen(true); return; }
         if (hitIdx == 5) {
-            LevelFileData prev = m_data;
-            bool hadContent = !prev.rects.empty();
-            InitStarterLevel(atlases);
-            if (hadContent) m_undoStack.push_back(std::move(prev));
+            StartNewStarterWithUndo(atlases);
             return;
         }
         if (hitIdx == 6) {
@@ -3137,28 +3426,46 @@ void LevelEditor::Update(float dt, SpriteAtlasManager& atlases, bool& outPlaytes
     // 2. Bottom Palette Hit-Tests (y >= 266)
     int itemCount = 0;
     GetTabItems(m_activeTab, itemCount);
-    if (std::fabs(wheel) > 0.1f && my >= 266.0f) {
+    const int totalPages = std::max(1, (itemCount + kPalettePerPage - 1) / kPalettePerPage);
+    m_palettePage = std::max(0, std::min(totalPages - 1, m_palettePage));
+    if (std::fabs(wheel) > 0.1f && my > 24.0f) {
         m_activeItem = (m_activeItem + (wheel < 0 ? 1 : -1) + itemCount) % itemCount;
-        m_painting = false;
-    } else if (std::fabs(wheel) > 0.1f && my > 24.0f && my < 266.0f) {
-        m_activeItem = (m_activeItem + (wheel < 0 ? 1 : -1) + itemCount) % itemCount;
+        m_palettePage = m_activeItem / kPalettePerPage;
         m_painting = false;
     }
     if (lClick && my >= 266.0f) {
         if (my <= 284.0f) {
-            for (int t = 0; t < 4; ++t) {
-                if (HitRect(mx, my, 4.0f + t * 62.0f, 267.0f, 59.0f, 16.0f)) {
+            for (int t = 0; t < kTabCount; ++t) {
+                if (HitRect(mx, my, 4.0f + t * 44.0f, 267.0f, 42.0f, 16.0f)) {
                     m_activeTab = t;
+                    m_palettePage = 0;
                     m_activeItem = 0;
+                    CancelActiveGesture();
+                    return;
+                }
+            }
+            if (totalPages > 1) {
+                if (HitRect(mx, my, 228.0f, 267.0f, 16.0f, 16.0f)) {
+                    m_palettePage = (m_palettePage + totalPages - 1) % totalPages;
+                    m_activeItem = m_palettePage * kPalettePerPage;
+                    m_painting = false;
+                    return;
+                }
+                if (HitRect(mx, my, 272.0f, 267.0f, 16.0f, 16.0f)) {
+                    m_palettePage = (m_palettePage + 1) % totalPages;
+                    m_activeItem = m_palettePage * kPalettePerPage;
                     m_painting = false;
                     return;
                 }
             }
         } else {
-            float cellW = std::min(40.0f, (baseW - 8.0f) / (float)std::max(1, itemCount));
-            for (int i = 0; i < itemCount; ++i) {
-                if (HitRect(mx, my, 4.0f + i * cellW, 285.0f, cellW - 2.0f, 32.0f)) {
-                    m_activeItem = i;
+            int pageStart = m_palettePage * kPalettePerPage;
+            int pageEnd = std::min(itemCount, pageStart + kPalettePerPage);
+            int visCount = std::max(1, pageEnd - pageStart);
+            float cellW = std::min(42.5f, (baseW - 8.0f) / (float)visCount);
+            for (int k = 0; k < visCount; ++k) {
+                if (HitRect(mx, my, 4.0f + k * cellW, 285.0f, cellW - 2.0f, 32.0f)) {
+                    m_activeItem = pageStart + k;
                     m_toolMode = 0;
                     m_painting = false;
                     return;
@@ -3185,50 +3492,51 @@ void LevelEditor::Update(float dt, SpriteAtlasManager& atlases, bool& outPlaytes
     if (lClick && singleSel && inInspector) {
         auto& r = m_data.rects[(size_t)m_selectedIndices[0]];
         auto rowHit = [&](int row, float xOff, float w) {
-            return HitRect(mx, my, inspX + xOff, 46.0f + row * 20.0f, w, 17.0f);
+            return HitRect(mx, my, inspX + xOff, 45.0f + row * 18.0f, w, 15.5f);
         };
         auto applyEdit = [&](auto fn) {
             PushUndo();
             fn();
             RebuildPreview(atlases);
         };
+        const float szStep = (m_gridSize == 5) ? 5.0f : 10.0f;
         if (rowHit(0, 6.0f, 74.0f))  applyEdit([&]() { r.flipX = r.flipX ? 0 : 1; });
         else if (rowHit(0, 84.0f, 74.0f)) applyEdit([&]() {
             r.rotated90 = r.rotated90 ? 0 : 1;
-            float w = r.x2 - r.x1, h = r.y2 - r.y1;
+            float w = std::fabs(r.x2 - r.x1), h = std::fabs(r.y2 - r.y1);
             float cx = (r.x1 + r.x2) * 0.5f, cy = (r.y1 + r.y2) * 0.5f;
             r.x1 = cx - h * 0.5f; r.x2 = cx + h * 0.5f;
             r.y1 = cy - w * 0.5f; r.y2 = cy + w * 0.5f;
         });
-        else if (rowHit(1, 111.0f, 22.0f)) applyEdit([&]() {
-            r.aimAngle -= 45.0f * kDegToRad;
-            while (r.aimAngle > 3.1415926f) r.aimAngle -= 6.2831853f;
-            while (r.aimAngle < -3.1415926f) r.aimAngle += 6.2831853f;
+        else if (rowHit(1, 46.0f, 15.0f))  ResizeSelected(-szStep, 0.0f, atlases);
+        else if (rowHit(1, 62.0f, 15.0f))  ResizeSelected(szStep, 0.0f, atlases);
+        else if (rowHit(1, 124.0f, 15.0f)) ResizeSelected(0.0f, -szStep, atlases);
+        else if (rowHit(1, 140.0f, 15.0f)) ResizeSelected(0.0f, szStep, atlases);
+        else if (rowHit(2, 111.0f, 22.0f)) applyEdit([&]() {
+            r.aimAngle = WrapAimAngle(r.aimAngle - 45.0f * kDegToRad);
         });
-        else if (rowHit(1, 137.0f, 22.0f)) applyEdit([&]() {
-            r.aimAngle += 45.0f * kDegToRad;
-            while (r.aimAngle > 3.1415926f) r.aimAngle -= 6.2831853f;
-            while (r.aimAngle < -3.1415926f) r.aimAngle += 6.2831853f;
+        else if (rowHit(2, 137.0f, 22.0f)) applyEdit([&]() {
+            r.aimAngle = WrapAimAngle(r.aimAngle + 45.0f * kDegToRad);
         });
-        else if (rowHit(2, 111.0f, 22.0f)) applyEdit([&]() { r.moveVelX -= 40.0f; });
-        else if (rowHit(2, 137.0f, 22.0f)) applyEdit([&]() { r.moveVelX += 40.0f; });
-        else if (rowHit(3, 111.0f, 22.0f)) applyEdit([&]() { r.moveDurationX = std::max(0.0f, r.moveDurationX - 0.5f); });
-        else if (rowHit(3, 137.0f, 22.0f)) applyEdit([&]() { r.moveDurationX += 0.5f; });
-        else if (rowHit(4, 111.0f, 22.0f)) applyEdit([&]() { r.moveVelY -= 40.0f; });
-        else if (rowHit(4, 137.0f, 22.0f)) applyEdit([&]() { r.moveVelY += 40.0f; });
-        else if (rowHit(5, 111.0f, 22.0f)) applyEdit([&]() { r.moveDurationY = std::max(0.0f, r.moveDurationY - 0.5f); });
-        else if (rowHit(5, 137.0f, 22.0f)) applyEdit([&]() { r.moveDurationY += 0.5f; });
-        else if (rowHit(6, 111.0f, 22.0f)) applyEdit([&]() { r.movePauseX = r.movePauseY = std::max(0.0f, r.movePauseX - 0.25f); });
-        else if (rowHit(6, 137.0f, 22.0f)) applyEdit([&]() { r.movePauseX = r.movePauseY = r.movePauseX + 0.25f; });
-        else if (rowHit(7, 111.0f, 22.0f)) applyEdit([&]() { r.orbitRadius = std::max(0.0f, r.orbitRadius - 20.0f); });
-        else if (rowHit(7, 137.0f, 22.0f)) applyEdit([&]() { r.orbitRadius += 20.0f; if (r.orbitSpeed < 0.1f) r.orbitSpeed = 1.0f; });
-        else if (rowHit(8, 111.0f, 22.0f)) applyEdit([&]() { r.orbitSpeed = std::max(0.0f, r.orbitSpeed - 0.5f); });
-        else if (rowHit(8, 137.0f, 22.0f)) applyEdit([&]() { r.orbitSpeed += 0.5f; });
-        else if (rowHit(9, 5.0f, 50.0f))  applyEdit([&]() { r.orbitPendulumMode = r.orbitPendulumMode ? 0 : 1; if (r.orbitAmp < 0.1f) r.orbitAmp = 1.0f; });
-        else if (rowHit(9, 111.0f, 22.0f)) applyEdit([&]() { r.param1 -= 20.0f; });
-        else if (rowHit(9, 137.0f, 22.0f)) applyEdit([&]() { r.param1 += 20.0f; });
-        else if (rowHit(10, 6.0f, 74.0f)) CloneSelected(atlases);
-        else if (rowHit(10, 84.0f, 74.0f)) DeleteSelected(atlases);
+        else if (rowHit(3, 111.0f, 22.0f)) applyEdit([&]() { r.moveVelX -= 40.0f; });
+        else if (rowHit(3, 137.0f, 22.0f)) applyEdit([&]() { r.moveVelX += 40.0f; });
+        else if (rowHit(4, 111.0f, 22.0f)) applyEdit([&]() { r.moveDurationX = std::max(0.0f, r.moveDurationX - 0.5f); });
+        else if (rowHit(4, 137.0f, 22.0f)) applyEdit([&]() { r.moveDurationX += 0.5f; });
+        else if (rowHit(5, 111.0f, 22.0f)) applyEdit([&]() { r.moveVelY -= 40.0f; });
+        else if (rowHit(5, 137.0f, 22.0f)) applyEdit([&]() { r.moveVelY += 40.0f; });
+        else if (rowHit(6, 111.0f, 22.0f)) applyEdit([&]() { r.moveDurationY = std::max(0.0f, r.moveDurationY - 0.5f); });
+        else if (rowHit(6, 137.0f, 22.0f)) applyEdit([&]() { r.moveDurationY += 0.5f; });
+        else if (rowHit(7, 111.0f, 22.0f)) applyEdit([&]() { r.movePauseX = r.movePauseY = std::max(0.0f, r.movePauseX - 0.25f); });
+        else if (rowHit(7, 137.0f, 22.0f)) applyEdit([&]() { r.movePauseX = r.movePauseY = r.movePauseX + 0.25f; });
+        else if (rowHit(8, 111.0f, 22.0f)) applyEdit([&]() { r.orbitRadius = std::max(0.0f, r.orbitRadius - 20.0f); });
+        else if (rowHit(8, 137.0f, 22.0f)) applyEdit([&]() { r.orbitRadius += 20.0f; if (r.orbitSpeed < 0.1f) r.orbitSpeed = 1.0f; });
+        else if (rowHit(9, 111.0f, 22.0f)) applyEdit([&]() { r.orbitSpeed = std::max(0.0f, r.orbitSpeed - 0.5f); });
+        else if (rowHit(9, 137.0f, 22.0f)) applyEdit([&]() { r.orbitSpeed += 0.5f; });
+        else if (rowHit(10, 5.0f, 50.0f))  applyEdit([&]() { r.orbitPendulumMode = r.orbitPendulumMode ? 0 : 1; if (r.orbitAmp < 0.1f) r.orbitAmp = 1.0f; });
+        else if (rowHit(10, 111.0f, 22.0f)) applyEdit([&]() { r.param1 -= 20.0f; });
+        else if (rowHit(10, 137.0f, 22.0f)) applyEdit([&]() { r.param1 += 20.0f; });
+        else if (rowHit(11, 6.0f, 74.0f)) CloneSelected(atlases);
+        else if (rowHit(11, 84.0f, 74.0f)) DeleteSelected(atlases);
         return;
     }
 
@@ -3304,18 +3612,16 @@ void LevelEditor::Update(float dt, SpriteAtlasManager& atlases, bool& outPlaytes
             }
         } else {
             int count = 0;
-            const EditorPaletteItem* items = GetTabItems(m_activeTab, count);
+            GetTabItems(m_activeTab, count);
             if (m_activeItem >= 0 && m_activeItem < count) {
-                const auto& it = items[m_activeItem];
+                const EditorPaletteItem it = ResolveThemedPaletteItem(m_activeTab, m_activeItem, m_themeIndex);
                 if (it.isSpawn || it.isPortalPair) {
                     PlaceItemAt(wx, wy, atlases);
                 } else {
                     float px = SnapCoord(wx - it.w * 0.5f);
                     float py = SnapCoord(wy - it.h * 0.5f);
                     PushUndo();
-                    int layer = (it.typeId == 57 || it.typeId == 58 || it.typeId == 99 || it.typeId == 204) ? 2 : (it.passable ? 1 : 0);
-                    RawGameRectData r = MakeRawRect(NextUid(), it.typeId, px, py, it.w, it.h, it.passable, layer, it.animSpeed, it.param1, it.param2);
-                    m_data.rects.push_back(r);
+                    m_data.rects.push_back(MakePaletteRawRect(NextUid(), it, px, py));
                     SelectSingle((int)m_data.rects.size() - 1);
                     RebuildPreview(atlases);
                     m_painting = true;
@@ -3330,24 +3636,24 @@ void LevelEditor::Update(float dt, SpriteAtlasManager& atlases, bool& outPlaytes
     // Left-click hold flush grid-paint (stepped by item size anchored at stroke origin)
     if (m_painting && lDown && onCanvas) {
         int count = 0;
-        const EditorPaletteItem* items = GetTabItems(m_activeTab, count);
+        GetTabItems(m_activeTab, count);
         if (m_activeItem >= 0 && m_activeItem < count) {
-            const auto& it = items[m_activeItem];
+            const EditorPaletteItem it = ResolveThemedPaletteItem(m_activeTab, m_activeItem, m_themeIndex);
             float stepX = std::max(10.0f, it.w);
             float stepY = std::max(10.0f, it.h);
             float gx = m_paintOriginX + std::round((wx - it.w * 0.5f - m_paintOriginX) / stepX) * stepX;
             float gy = m_paintOriginY + std::round((wy - it.h * 0.5f - m_paintOriginY) / stepY) * stepY;
             bool exists = false;
             for (const auto& er : m_data.rects) {
-                if (er.typeId == it.typeId && std::fabs(er.x1 - gx) < 2.0f && std::fabs(er.y1 - gy) < 2.0f) {
+                if (er.typeId == it.typeId &&
+                    std::fabs(er.x1 - gx) < 2.0f && std::fabs(er.y1 - gy) < 2.0f &&
+                    std::fabs((er.x2 - er.x1) - it.w) < 2.0f && std::fabs((er.y2 - er.y1) - it.h) < 2.0f) {
                     exists = true;
                     break;
                 }
             }
             if (!exists) {
-                int layer = (it.typeId == 57 || it.typeId == 58 || it.typeId == 99 || it.typeId == 204) ? 2 : (it.passable ? 1 : 0);
-                RawGameRectData r = MakeRawRect(NextUid(), it.typeId, gx, gy, it.w, it.h, it.passable, layer, it.animSpeed, it.param1, it.param2);
-                m_data.rects.push_back(r);
+                m_data.rects.push_back(MakePaletteRawRect(NextUid(), it, gx, gy));
                 SelectSingle((int)m_data.rects.size() - 1);
                 RebuildPreview(atlases);
                 m_paintCount++;
@@ -3417,7 +3723,26 @@ void LevelEditor::Draw(SpriteAtlasManager& atlases, const HgeFont& font) {
     const float camLeft = m_camX - viewW * 0.5f;
     const float camTop  = m_camY - viewH * 0.5f;
 
-    // 1. Background
+    // 1. Background (inside HDR Scene Pass so F6 Shader controls preview live in Editor)
+    PostFxParams edFx = WinPlatform::GetPostFxParams();
+    edFx.activeThemeIdx = m_themeIndex;
+    edFx.timeSec = m_animTime;
+    edFx.slowMoAmount = 0.0f;
+    edFx.shockwaveProgress = 0.0f;
+    edFx.shockwaveStrength = 0.0f;
+    edFx.lightCount = 0;
+    if (edFx.masterEnabled && (edFx.darkLightMode == 2 || edFx.darkLightMode == 3 || (edFx.darkLightMode == 0 && m_themeIndex == 8))) {
+        float spWX = (float)ReadFooterInt(m_data.footer, 56);
+        float spWY = (float)ReadFooterInt(m_data.footer, 60);
+        edFx.lights[0].u = std::max(0.0f, std::min(1.0f, (spWX - camLeft) / viewW));
+        edFx.lights[0].v = std::max(0.0f, std::min(1.0f, (spWY - camTop) / viewH));
+        edFx.lights[0].radius = 0.55f;
+        edFx.lights[0].intensity = 1.15f;
+        edFx.lights[0].r = 1.15f; edFx.lights[0].g = 1.05f; edFx.lights[0].b = 0.88f;
+        edFx.lightCount = 1;
+    }
+    WinPlatform::SetPostFxParams(edFx);
+    WinPlatform::BeginScenePass(0.10f, 0.13f, 0.20f);
     WinPlatform::SetOrthoProjection(baseW, baseH);
     if (m_bgTex.id) {
         const float tileW = 480.0f;
@@ -3448,11 +3773,11 @@ void LevelEditor::Draw(SpriteAtlasManager& atlases, const HgeFont& font) {
     WinPlatform::SetOrthoProjection(viewW, viewH);
 
     // Subtle snap grid overlay
-    if (m_gridSize >= 10) {
-        float gStep = (float)m_gridSize;
+    if (m_gridSize >= 5) {
+        float gStep = (m_gridSize == 5) ? 10.0f : (float)m_gridSize;
         float gx0 = std::floor(camLeft / gStep) * gStep;
         float gy0 = std::floor(camTop / gStep) * gStep;
-        Color4 gCol{ 1.0f, 1.0f, 1.0f, 0.10f };
+        Color4 gCol{ 1.0f, 1.0f, 1.0f, (m_gridSize == 5) ? 0.08f : 0.10f };
         for (float gx = gx0; gx < camLeft + viewW + gStep; gx += gStep) {
             WinPlatform::DrawQuad(gx - camLeft, 0.0f, 0.8f, viewH, gCol);
         }
@@ -3462,8 +3787,10 @@ void LevelEditor::Draw(SpriteAtlasManager& atlases, const HgeFont& font) {
     }
 
     // Draw all rects using real GameRect sprites
+    const bool hasSelection = !m_selectedIndices.empty();
     for (size_t i = 0; i < m_previewRects.size(); ++i) {
-        m_previewRects[i].Draw(atlases, camLeft, camTop, m_animTime, false, 1.0f);
+        const GameRect& pr = m_previewRects[i];
+        pr.Draw(atlases, camLeft, camTop, m_animTime, false, 1.0f);
         int rawIdx = m_previewToRawIdx[i];
         const auto& raw = m_data.rects[(size_t)rawIdx];
         float cx = (raw.x1 + raw.x2) * 0.5f - camLeft;
@@ -3477,23 +3804,41 @@ void LevelEditor::Draw(SpriteAtlasManager& atlases, const HgeFont& font) {
             int effY = raw.resetOnLoopY ? dY : -dY;
             float ex = cx + (float)effX * raw.moveVelX * raw.moveDurationX;
             float ey = cy + (float)effY * raw.moveVelY * raw.moveDurationY;
-            DrawLineSeg(cx, cy, ex, ey, 2.0f, {0.30f, 0.96f, 1.0f, 0.82f});
-            WinPlatform::DrawQuad(ex - 4.0f, ey - 4.0f, 8.0f, 8.0f, {1.0f, 0.92f, 0.28f, 0.92f});
-        }
-        if (raw.orbitSpeed > 0.001f && raw.orbitRadius > 0.5f) {
-            int segs = 20;
-            for (int s = 0; s < segs; ++s) {
-                float a0 = (float)s / (float)segs * 6.2831853f;
-                float a1 = (float)(s + 1) / (float)segs * 6.2831853f;
-                DrawLineSeg(cx + std::sin(a0) * raw.orbitRadius, cy + std::cos(a0) * raw.orbitRadius,
-                            cx + std::sin(a1) * raw.orbitRadius, cy + std::cos(a1) * raw.orbitRadius,
-                            1.5f, {1.0f, 0.65f, 0.20f, 0.65f});
+            float minX = std::min(cx, ex), maxX = std::max(cx, ex);
+            float minY = std::min(cy, ey), maxY = std::max(cy, ey);
+            if (maxX >= -16.0f && minX <= viewW + 16.0f && maxY >= -16.0f && minY <= viewH + 16.0f) {
+                DrawLineSeg(cx, cy, ex, ey, 2.0f, {0.30f, 0.96f, 1.0f, 0.82f});
+                WinPlatform::DrawQuad(ex - 4.0f, ey - 4.0f, 8.0f, 8.0f, {1.0f, 0.92f, 0.28f, 0.92f});
             }
         }
-        if (IsSelected(rawIdx)) {
-            DrawRectOutline(m_previewRects[i].x1 - camLeft - 2.0f, m_previewRects[i].y1 - camTop - 2.0f,
-                            m_previewRects[i].Width() + 4.0f, m_previewRects[i].Height() + 4.0f,
-                            2.2f, {1.0f, 0.90f, 0.22f, 1.0f});
+        if (raw.orbitSpeed > 0.001f && raw.orbitRadius > 0.5f) {
+            float rad = raw.orbitRadius;
+            if (cx + rad >= -16.0f && cx - rad <= viewW + 16.0f &&
+                cy + rad >= -16.0f && cy - rad <= viewH + 16.0f) {
+                constexpr int segs = 20;
+                float prevX = cx;
+                float prevY = cy + rad;
+                for (int s = 1; s <= segs; ++s) {
+                    float a = (float)s / (float)segs * 6.2831853f;
+                    float nx = cx + std::sin(a) * rad;
+                    float ny = cy + std::cos(a) * rad;
+                    DrawLineSeg(prevX, prevY, nx, ny, 1.5f, {1.0f, 0.65f, 0.20f, 0.65f});
+                    prevX = nx;
+                    prevY = ny;
+                }
+            }
+        }
+        if (hasSelection) {
+            float sx = pr.x1 - camLeft;
+            float sy = pr.y1 - camTop;
+            float sw = pr.Width();
+            float sh = pr.Height();
+            if (sx + sw >= -16.0f && sx <= viewW + 16.0f && sy + sh >= -16.0f && sy <= viewH + 16.0f) {
+                if (IsSelected(rawIdx)) {
+                    DrawRectOutline(sx - 2.0f, sy - 2.0f, sw + 4.0f, sh + 4.0f,
+                                    2.2f, {1.0f, 0.90f, 0.22f, 1.0f});
+                }
+            }
         }
     }
 
@@ -3528,9 +3873,9 @@ void LevelEditor::Draw(SpriteAtlasManager& atlases, const HgeFont& font) {
         DrawRectOutline(ex, ey, 20.0f, 20.0f, 1.8f, {1.0f, 0.35f, 0.35f, 0.95f});
     } else if (!m_libraryOpen && !m_templateOpen && !m_bgPickerOpen && !inInspectorDraw && m_toolMode == 0 && !m_boxSelecting && my > 24.0f && my < 266.0f) {
         int itemCount = 0;
-        const EditorPaletteItem* items = GetTabItems(m_activeTab, itemCount);
+        GetTabItems(m_activeTab, itemCount);
         if (m_activeItem >= 0 && m_activeItem < itemCount) {
-            const auto& it = items[m_activeItem];
+            const EditorPaletteItem it = ResolveThemedPaletteItem(m_activeTab, m_activeItem, m_themeIndex);
             if (it.isSpawn) {
                 float wx = SnapCoord(camLeft + mx / kEditorZoom) - camLeft;
                 float wy = SnapCoord(camTop + my / kEditorZoom) - camTop;
@@ -3539,15 +3884,16 @@ void LevelEditor::Draw(SpriteAtlasManager& atlases, const HgeFont& font) {
             } else {
                 float wx = SnapCoord(camLeft + mx / kEditorZoom - it.w * 0.5f) - camLeft;
                 float wy = SnapCoord(camTop + my / kEditorZoom - it.h * 0.5f) - camTop;
-                if (it.previewSprite) {
-                    atlases.DrawSpriteCentered(it.previewSprite, wx + it.w * 0.5f, wy + it.h * 0.5f, 0.48f, 0.48f, 0.0f, {1, 1, 1, 0.52f});
+                if (it.previewSprite && it.previewSprite[0]) {
+                    atlases.DrawSprite(it.previewSprite, wx, wy, it.w, it.h, false, 0.0f, {1, 1, 1, 0.55f}, false);
                 }
                 DrawRectOutline(wx, wy, it.w, it.h, 1.2f, {0.42f, 0.96f, 1.0f, 0.78f});
             }
         }
     }
 
-    // 3. UI Overlay (baseW x baseH)
+    // 3. UI Overlay (baseW x baseH, sharp above Scene Post-FX)
+    WinPlatform::EndScenePass();
     WinPlatform::SetOrthoProjection(baseW, baseH);
     const float pulse = 0.5f + 0.5f * std::sin(m_animTime * 5.2f);
 
@@ -3569,9 +3915,9 @@ void LevelEditor::Draw(SpriteAtlasManager& atlases, const HgeFont& font) {
         DrawEdCenteredInBox(font, bx, 2.0f, w, 19.5f, lbl, 0.225f, fg, 3.0f, 2.0f);
         bx += w + kTopBtnGap;
     };
-    char gridBuf[32], themeBuf[32], lvlsBuf[32];
+    char gridBuf[32], themeBuf[48], lvlsBuf[32];
     std::snprintf(gridBuf, sizeof(gridBuf), m_gridSize > 1 ? Loc::L("GRID:%d", "网格:%d") : Loc::L("GRID:OFF", "网格:关"), m_gridSize);
-    std::snprintf(themeBuf, sizeof(themeBuf), Loc::L("BG:%s", "背景:%s"), GetThemeDisplayLabel(m_themeIndex));
+    std::snprintf(themeBuf, sizeof(themeBuf), Loc::L("BG:%s", "背景:%s"), ThemeCatalog::GetBgDisplayName(GetCurrentBgId()));
     std::snprintf(lvlsBuf, sizeof(lvlsBuf), Loc::L("LIB(%d)", "关卡库(%d)"), (int)m_library.size());
 
     drawBtn(Loc::L("<MENU", "<返回"),
@@ -3663,36 +4009,55 @@ void LevelEditor::Draw(SpriteAtlasManager& atlases, const HgeFont& font) {
         DrawEdLeftInBox(font, inspX, 28.0f, inspW, 16.0f, hdr, 0.23f, {1.0f, 0.93f, 0.38f, 1.0f}, 7.0f, 4.0f, 1.5f);
 
         auto drawPM = [&](int row, const char* lbl, bool active) {
-            float ry = 46.0f + row * 20.0f;
+            float ry = 45.0f + row * 18.0f;
             Color4 slotBg = (row % 2 == 0) ? Color4{0.04f, 0.07f, 0.14f, 0.94f}
                                            : Color4{0.06f, 0.10f, 0.18f, 0.94f};
             Color4 slotBorder = active ? Color4{0.92f, 0.78f, 0.30f, 0.72f}
                                        : Color4{0.22f, 0.34f, 0.52f, 0.68f};
-            DrawEdRecessedBox(inspX + 5.0f, ry, 102.0f, 17.0f, slotBg, slotBorder);
-            DrawEdLeftInBox(font, inspX + 5.0f, ry, 102.0f, 17.0f, lbl, 0.22f,
+            DrawEdRecessedBox(inspX + 5.0f, ry, 102.0f, 15.5f, slotBg, slotBorder);
+            DrawEdLeftInBox(font, inspX + 5.0f, ry, 102.0f, 15.5f, lbl, 0.21f,
                             active ? Color4{1.0f, 0.95f, 0.62f, 1.0f} : Color4{0.84f, 0.92f, 1.0f, 1.0f}, 5.0f, 3.0f, 1.5f);
-            DrawEdButton(inspX + 111.0f, ry, 22.0f, 17.0f,
+            DrawEdButton(inspX + 111.0f, ry, 22.0f, 15.5f,
                          {0.24f, 0.34f, 0.54f, 0.98f}, {0.13f, 0.20f, 0.34f, 0.98f},
                          {0.44f, 0.66f, 0.92f, 0.90f}, false, 1.0f);
-            DrawEdButton(inspX + 137.0f, ry, 22.0f, 17.0f,
+            DrawEdButton(inspX + 137.0f, ry, 22.0f, 15.5f,
                          {0.24f, 0.34f, 0.54f, 0.98f}, {0.13f, 0.20f, 0.34f, 0.98f},
                          {0.44f, 0.66f, 0.92f, 0.90f}, false, 1.0f);
-            DrawEdCenteredInBox(font, inspX + 111.0f, ry, 22.0f, 17.0f, "-", 0.28f, {1, 1, 1, 1}, 2.0f, 1.0f);
-            DrawEdCenteredInBox(font, inspX + 137.0f, ry, 22.0f, 17.0f, "+", 0.28f, {1, 1, 1, 1}, 2.0f, 1.0f);
+            DrawEdCenteredInBox(font, inspX + 111.0f, ry, 22.0f, 15.5f, "-", 0.26f, {1, 1, 1, 1}, 2.0f, 1.0f);
+            DrawEdCenteredInBox(font, inspX + 137.0f, ry, 22.0f, 15.5f, "+", 0.26f, {1, 1, 1, 1}, 2.0f, 1.0f);
         };
-        DrawEdButton(inspX + 6.0f, 46.0f, 74.0f, 17.0f,
+        DrawEdButton(inspX + 6.0f, 45.0f, 74.0f, 15.5f,
                      r.flipX ? Color4{0.18f, 0.60f, 0.52f, 0.98f} : Color4{0.22f, 0.32f, 0.48f, 0.96f},
                      r.flipX ? Color4{0.09f, 0.36f, 0.32f, 0.98f} : Color4{0.12f, 0.19f, 0.31f, 0.96f},
                      r.flipX ? Color4{0.44f, 0.96f, 0.84f, 0.96f} : Color4{0.42f, 0.58f, 0.78f, 0.86f},
                      r.flipX != 0, 1.0f);
-        DrawEdCenteredInBox(font, inspX + 6.0f, 46.0f, 74.0f, 17.0f, r.flipX ? Loc::L("FLIP X:ON", "水平翻转:开") : Loc::L("FLIP X:OFF", "水平翻转:关"), 0.21f, {1, 1, 1, 1}, 3.0f, 1.5f);
+        DrawEdCenteredInBox(font, inspX + 6.0f, 45.0f, 74.0f, 15.5f, r.flipX ? Loc::L("FLIP X:ON", "水平翻转:开") : Loc::L("FLIP X:OFF", "水平翻转:关"), 0.205f, {1, 1, 1, 1}, 3.0f, 1.5f);
 
-        DrawEdButton(inspX + 84.0f, 46.0f, 74.0f, 17.0f,
+        DrawEdButton(inspX + 84.0f, 45.0f, 74.0f, 15.5f,
                      r.rotated90 ? Color4{0.28f, 0.52f, 0.84f, 0.98f} : Color4{0.22f, 0.32f, 0.48f, 0.96f},
                      r.rotated90 ? Color4{0.14f, 0.28f, 0.54f, 0.98f} : Color4{0.12f, 0.19f, 0.31f, 0.96f},
                      r.rotated90 ? Color4{1.0f, 0.84f, 0.30f, 0.96f}  : Color4{0.42f, 0.58f, 0.78f, 0.86f},
                      r.rotated90 != 0, 1.0f);
-        DrawEdCenteredInBox(font, inspX + 84.0f, 46.0f, 74.0f, 17.0f, r.rotated90 ? Loc::L("ROT 90:ON", "旋转90°:开") : Loc::L("ROT 90:OFF", "旋转90°:关"), 0.21f, {1, 1, 1, 1}, 3.0f, 1.5f);
+        DrawEdCenteredInBox(font, inspX + 84.0f, 45.0f, 74.0f, 15.5f, r.rotated90 ? Loc::L("ROT 90:ON", "旋转90°:开") : Loc::L("ROT 90:OFF", "旋转90°:关"), 0.205f, {1, 1, 1, 1}, 3.0f, 1.5f);
+
+        // Row 1: Free Width / Height resize (10..400px, step 10px or 5px when grid=5)
+        float r1y = 45.0f + 18.0f;
+        char wBuf[24], hBuf[24];
+        std::snprintf(wBuf, sizeof(wBuf), Loc::L("W:%.0f", "宽:%.0f"), std::fabs(r.x2 - r.x1));
+        std::snprintf(hBuf, sizeof(hBuf), Loc::L("H:%.0f", "高:%.0f"), std::fabs(r.y2 - r.y1));
+        DrawEdRecessedBox(inspX + 5.0f, r1y, 40.0f, 15.5f, {0.06f, 0.10f, 0.18f, 0.94f}, {0.36f, 0.66f, 0.92f, 0.78f});
+        DrawEdCenteredInBox(font, inspX + 5.0f, r1y, 40.0f, 15.5f, wBuf, 0.20f, {0.82f, 0.94f, 1.0f, 1.0f}, 2.0f, 1.0f);
+        DrawEdButton(inspX + 46.0f, r1y, 15.0f, 15.5f, {0.24f, 0.34f, 0.54f, 0.98f}, {0.13f, 0.20f, 0.34f, 0.98f}, {0.44f, 0.66f, 0.92f, 0.90f}, false, 0.8f);
+        DrawEdButton(inspX + 62.0f, r1y, 15.0f, 15.5f, {0.24f, 0.34f, 0.54f, 0.98f}, {0.13f, 0.20f, 0.34f, 0.98f}, {0.44f, 0.66f, 0.92f, 0.90f}, false, 0.8f);
+        DrawEdCenteredInBox(font, inspX + 46.0f, r1y, 15.0f, 15.5f, "-", 0.245f, {1, 1, 1, 1}, 1.0f, 1.0f);
+        DrawEdCenteredInBox(font, inspX + 62.0f, r1y, 15.0f, 15.5f, "+", 0.245f, {1, 1, 1, 1}, 1.0f, 1.0f);
+
+        DrawEdRecessedBox(inspX + 83.0f, r1y, 40.0f, 15.5f, {0.06f, 0.10f, 0.18f, 0.94f}, {0.36f, 0.66f, 0.92f, 0.78f});
+        DrawEdCenteredInBox(font, inspX + 83.0f, r1y, 40.0f, 15.5f, hBuf, 0.20f, {0.82f, 0.94f, 1.0f, 1.0f}, 2.0f, 1.0f);
+        DrawEdButton(inspX + 124.0f, r1y, 15.0f, 15.5f, {0.24f, 0.34f, 0.54f, 0.98f}, {0.13f, 0.20f, 0.34f, 0.98f}, {0.44f, 0.66f, 0.92f, 0.90f}, false, 0.8f);
+        DrawEdButton(inspX + 140.0f, r1y, 15.0f, 15.5f, {0.24f, 0.34f, 0.54f, 0.98f}, {0.13f, 0.20f, 0.34f, 0.98f}, {0.44f, 0.66f, 0.92f, 0.90f}, false, 0.8f);
+        DrawEdCenteredInBox(font, inspX + 124.0f, r1y, 15.0f, 15.5f, "-", 0.245f, {1, 1, 1, 1}, 1.0f, 1.0f);
+        DrawEdCenteredInBox(font, inspX + 140.0f, r1y, 15.0f, 15.5f, "+", 0.245f, {1, 1, 1, 1}, 1.0f, 1.0f);
 
         char b1[40], b2[40], b3[40], b4[40], b5[40], b6[40], b7[40], b8[40], b9[40];
         std::snprintf(b1, sizeof(b1), Loc::L("AIM %.0f DEG", "发射角度 %.0f°"), r.aimAngle * kRadToDeg);
@@ -3704,50 +4069,50 @@ void LevelEditor::Draw(SpriteAtlasManager& atlases, const HgeFont& font) {
         std::snprintf(b7, sizeof(b7), Loc::L("ORBIT R %.0f", "环绕半径 %.0f"), r.orbitRadius);
         std::snprintf(b8, sizeof(b8), Loc::L("ORBIT W %.1f", "环绕速度 %.1f"), r.orbitSpeed);
         std::snprintf(b9, sizeof(b9), Loc::L("P1 %.0f", "参数 %.0f"), r.param1);
-        drawPM(1, b1, std::fabs(r.aimAngle) > 0.001f);
-        drawPM(2, b2, std::fabs(r.moveVelX) > 0.001f);
-        drawPM(3, b3, std::fabs(r.moveDurationX) > 0.001f);
-        drawPM(4, b4, std::fabs(r.moveVelY) > 0.001f);
-        drawPM(5, b5, std::fabs(r.moveDurationY) > 0.001f);
-        drawPM(6, b6, std::fabs(r.movePauseX) > 0.001f);
-        drawPM(7, b7, std::fabs(r.orbitRadius) > 0.001f);
-        drawPM(8, b8, std::fabs(r.orbitSpeed) > 0.001f);
+        drawPM(2, b1, std::fabs(r.aimAngle) > 0.001f);
+        drawPM(3, b2, std::fabs(r.moveVelX) > 0.001f);
+        drawPM(4, b3, std::fabs(r.moveDurationX) > 0.001f);
+        drawPM(5, b4, std::fabs(r.moveVelY) > 0.001f);
+        drawPM(6, b5, std::fabs(r.moveDurationY) > 0.001f);
+        drawPM(7, b6, std::fabs(r.movePauseX) > 0.001f);
+        drawPM(8, b7, std::fabs(r.orbitRadius) > 0.001f);
+        drawPM(9, b8, std::fabs(r.orbitSpeed) > 0.001f);
 
-        float r9y = 46.0f + 9 * 20.0f;
+        float r10y = 45.0f + 10 * 18.0f;
         bool pendOn = (r.orbitPendulumMode != 0);
-        DrawEdButton(inspX + 5.0f, r9y, 50.0f, 17.0f,
+        DrawEdButton(inspX + 5.0f, r10y, 50.0f, 15.5f,
                      pendOn ? Color4{0.80f, 0.48f, 0.14f, 0.98f} : Color4{0.20f, 0.28f, 0.42f, 0.96f},
                      pendOn ? Color4{0.48f, 0.24f, 0.05f, 0.98f} : Color4{0.11f, 0.16f, 0.26f, 0.96f},
                      pendOn ? Color4{1.0f, 0.80f, 0.30f, 0.96f}  : Color4{0.38f, 0.52f, 0.70f, 0.85f},
                      pendOn, 1.0f);
-        DrawEdCenteredInBox(font, inspX + 5.0f, r9y, 50.0f, 17.0f, pendOn ? Loc::L("SWING:ON", "摆动:开") : Loc::L("SWING:OFF", "摆动:关"), 0.205f, {1, 1, 1, 1}, 2.0f, 1.5f);
+        DrawEdCenteredInBox(font, inspX + 5.0f, r10y, 50.0f, 15.5f, pendOn ? Loc::L("SWING:ON", "摆动:开") : Loc::L("SWING:OFF", "摆动:关"), 0.195f, {1, 1, 1, 1}, 2.0f, 1.0f);
         bool p1Nz = (std::fabs(r.param1) > 0.001f);
-        DrawEdRecessedBox(inspX + 58.0f, r9y, 49.0f, 17.0f,
+        DrawEdRecessedBox(inspX + 58.0f, r10y, 49.0f, 15.5f,
                           {0.04f, 0.07f, 0.14f, 0.94f},
                           p1Nz ? Color4{0.92f, 0.78f, 0.30f, 0.72f} : Color4{0.22f, 0.34f, 0.52f, 0.68f});
-        DrawEdCenteredInBox(font, inspX + 58.0f, r9y, 49.0f, 17.0f, b9, 0.205f,
-                            p1Nz ? Color4{1.0f, 0.95f, 0.62f, 1.0f} : Color4{0.84f, 0.92f, 1.0f, 1.0f}, 2.0f, 1.5f);
-        DrawEdButton(inspX + 111.0f, r9y, 22.0f, 17.0f,
+        DrawEdCenteredInBox(font, inspX + 58.0f, r10y, 49.0f, 15.5f, b9, 0.195f,
+                            p1Nz ? Color4{1.0f, 0.95f, 0.62f, 1.0f} : Color4{0.84f, 0.92f, 1.0f, 1.0f}, 2.0f, 1.0f);
+        DrawEdButton(inspX + 111.0f, r10y, 22.0f, 15.5f,
                      {0.24f, 0.34f, 0.54f, 0.98f}, {0.13f, 0.20f, 0.34f, 0.98f},
                      {0.44f, 0.66f, 0.92f, 0.90f}, false, 1.0f);
-        DrawEdButton(inspX + 137.0f, r9y, 22.0f, 17.0f,
+        DrawEdButton(inspX + 137.0f, r10y, 22.0f, 15.5f,
                      {0.24f, 0.34f, 0.54f, 0.98f}, {0.13f, 0.20f, 0.34f, 0.98f},
                      {0.44f, 0.66f, 0.92f, 0.90f}, false, 1.0f);
-        DrawEdCenteredInBox(font, inspX + 111.0f, r9y, 22.0f, 17.0f, "-", 0.28f, {1, 1, 1, 1}, 2.0f, 1.0f);
-        DrawEdCenteredInBox(font, inspX + 137.0f, r9y, 22.0f, 17.0f, "+", 0.28f, {1, 1, 1, 1}, 2.0f, 1.0f);
+        DrawEdCenteredInBox(font, inspX + 111.0f, r10y, 22.0f, 15.5f, "-", 0.26f, {1, 1, 1, 1}, 2.0f, 1.0f);
+        DrawEdCenteredInBox(font, inspX + 137.0f, r10y, 22.0f, 15.5f, "+", 0.26f, {1, 1, 1, 1}, 2.0f, 1.0f);
 
-        float r10y = 46.0f + 10 * 20.0f;
-        DrawEdButton(inspX + 6.0f, r10y, 74.0f, 17.0f,
+        float r11y = 45.0f + 11 * 18.0f;
+        DrawEdButton(inspX + 6.0f, r11y, 74.0f, 15.5f,
                      {0.20f, 0.62f, 0.36f, 0.98f}, {0.10f, 0.36f, 0.18f, 0.98f},
                      {0.46f, 0.94f, 0.58f, 0.94f}, false, 1.0f);
-        DrawEdCenteredInBox(font, inspX + 6.0f, r10y, 74.0f, 17.0f, Loc::L("CLONE", "复制物体"), 0.225f, {1, 1, 1, 1}, 3.0f, 1.5f);
-        DrawEdButton(inspX + 84.0f, r10y, 74.0f, 17.0f,
+        DrawEdCenteredInBox(font, inspX + 6.0f, r11y, 74.0f, 15.5f, Loc::L("CLONE", "复制物体"), 0.215f, {1, 1, 1, 1}, 3.0f, 1.5f);
+        DrawEdButton(inspX + 84.0f, r11y, 74.0f, 15.5f,
                      {0.76f, 0.22f, 0.22f, 0.98f}, {0.46f, 0.10f, 0.10f, 0.98f},
                      {0.98f, 0.44f, 0.44f, 0.94f}, false, 1.0f);
-        DrawEdCenteredInBox(font, inspX + 84.0f, r10y, 74.0f, 17.0f, Loc::L("DELETE", "删除物体"), 0.225f, {1, 1, 1, 1}, 3.0f, 1.5f);
+        DrawEdCenteredInBox(font, inspX + 84.0f, r11y, 74.0f, 15.5f, Loc::L("DELETE", "删除物体"), 0.215f, {1, 1, 1, 1}, 3.0f, 1.5f);
     }
 
-    // Bottom Palette Bar
+    // Bottom Palette Bar (5 tabs + < 1/3 > pagination + proportional thumbnails)
     WinPlatform::DrawGradientQuad(0.0f, 262.0f, baseW, 4.0f,
                                   {0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.24f});
     WinPlatform::DrawGradientQuad(0.0f, 266.0f, baseW, 54.0f,
@@ -3755,26 +4120,46 @@ void LevelEditor::Draw(SpriteAtlasManager& atlases, const HgeFont& font) {
     DrawEdSplitHairline(0.0f, 265.5f, baseW, 1.5f,
                         {0.20f, 0.68f, 0.92f, 0.24f}, {1.0f, 0.88f, 0.34f, 0.84f});
 
-    for (int t = 0; t < 4; ++t) {
+    for (int t = 0; t < kTabCount; ++t) {
         bool act = (t == m_activeTab);
-        float tx = 4.0f + t * 62.0f;
-        DrawEdButton(tx, 267.0f, 59.0f, 16.0f,
+        float tx = 4.0f + t * 44.0f;
+        DrawEdButton(tx, 267.0f, 42.0f, 16.0f,
                      act ? Color4{0.24f, 0.56f, 0.88f, 0.98f} : Color4{0.16f, 0.22f, 0.34f, 0.94f},
                      act ? Color4{0.12f, 0.32f, 0.58f, 0.98f} : Color4{0.09f, 0.13f, 0.22f, 0.94f},
                      act ? Color4{1.0f, 0.86f, 0.28f, 0.98f}  : Color4{0.34f, 0.46f, 0.64f, 0.80f},
                      act, 1.0f);
-        DrawEdCenteredInBox(font, tx, 267.0f, 59.0f, 16.0f, GetTabLabel(t), 0.23f,
-                            act ? Color4{1.0f, 0.96f, 0.46f, 1.0f} : Color4{0.84f, 0.90f, 1.0f, 1.0f}, 4.0f, 1.5f);
+        DrawEdCenteredInBox(font, tx, 267.0f, 42.0f, 16.0f, GetTabLabel(t), 0.22f,
+                            act ? Color4{1.0f, 0.96f, 0.46f, 1.0f} : Color4{0.84f, 0.90f, 1.0f, 1.0f}, 3.0f, 1.5f);
+    }
+
+    int itemCount = 0;
+    GetTabItems(m_activeTab, itemCount);
+    const int totalPages = std::max(1, (itemCount + kPalettePerPage - 1) / kPalettePerPage);
+    const int curPage = std::max(0, std::min(totalPages - 1, m_palettePage));
+    if (totalPages > 1) {
+        DrawEdButton(228.0f, 267.0f, 16.0f, 16.0f,
+                     {0.22f, 0.34f, 0.56f, 0.96f}, {0.12f, 0.19f, 0.34f, 0.96f},
+                     {0.46f, 0.70f, 0.96f, 0.90f}, false, 0.8f);
+        DrawEdCenteredInBox(font, 228.0f, 267.0f, 16.0f, 16.0f, "<", 0.23f, {1, 1, 1, 1}, 1.0f, 1.0f);
+        DrawEdRecessedBox(245.0f, 267.0f, 26.0f, 16.0f,
+                          {0.03f, 0.06f, 0.13f, 0.95f}, {0.34f, 0.52f, 0.78f, 0.82f});
+        char pgBuf[16];
+        std::snprintf(pgBuf, sizeof(pgBuf), "%d/%d", curPage + 1, totalPages);
+        DrawEdCenteredInBox(font, 245.0f, 267.0f, 26.0f, 16.0f, pgBuf, 0.195f, {0.88f, 0.96f, 1.0f, 1.0f}, 2.0f, 1.0f);
+        DrawEdButton(272.0f, 267.0f, 16.0f, 16.0f,
+                     {0.22f, 0.34f, 0.56f, 0.96f}, {0.12f, 0.19f, 0.34f, 0.96f},
+                     {0.46f, 0.70f, 0.96f, 0.90f}, false, 0.8f);
+        DrawEdCenteredInBox(font, 272.0f, 267.0f, 16.0f, 16.0f, ">", 0.23f, {1, 1, 1, 1}, 1.0f, 1.0f);
     }
 
     // Status or managed file info pill on right side of palette header
-    const float pillX = 254.0f;
-    const float pillW = std::max(40.0f, baseW - 258.0f);
+    const float pillX = (totalPages > 1) ? 292.0f : 228.0f;
+    const float pillW = std::max(40.0f, baseW - pillX - 4.0f);
     if (m_statusTimer > 0.0f && !m_statusMsg.empty()) {
         std::string dispSt = LocalizeStatusMsg(m_statusMsg);
         DrawEdRecessedBox(pillX, 267.0f, pillW, 16.0f,
                           {0.04f, 0.11f, 0.10f, 0.94f}, {0.36f, 0.88f, 0.54f, 0.82f});
-        DrawEdLeftInBox(font, pillX, 267.0f, pillW, 16.0f, dispSt, 0.215f, {0.48f, 1.0f, 0.62f, 1.0f}, 6.0f, 4.0f, 1.5f);
+        DrawEdLeftInBox(font, pillX, 267.0f, pillW, 16.0f, dispSt, 0.21f, {0.48f, 1.0f, 0.62f, 1.0f}, 6.0f, 4.0f, 1.5f);
     } else {
         DrawEdRecessedBox(pillX, 267.0f, pillW, 16.0f,
                           {0.03f, 0.06f, 0.13f, 0.94f},
@@ -3782,18 +4167,20 @@ void LevelEditor::Draw(SpriteAtlasManager& atlases, const HgeFont& font) {
         char stBuf[80];
         std::string curName = GetCurrentLevelDisplayName();
         if (curName.size() > 11) curName = curName.substr(0, 10) + ".";
-        std::snprintf(stBuf, sizeof(stBuf), Loc::L("[%s%s] %d OBJ  [T]TMPL  [L]LIB", "[%s%s] %d 物体  [T]模板  [L]关卡库"),
+        std::snprintf(stBuf, sizeof(stBuf), Loc::L("[%s%s] %d OBJ [T]TMPL [L]LIB", "[%s%s] %d物体 [T]模板 [L]库"),
                       curName.c_str(), m_dirty ? "*" : "", (int)m_data.rects.size());
-        DrawEdLeftInBox(font, pillX, 267.0f, pillW, 16.0f, stBuf, 0.215f,
+        DrawEdLeftInBox(font, pillX, 267.0f, pillW, 16.0f, stBuf, 0.21f,
                         m_dirty ? Color4{1.0f, 0.90f, 0.45f, 1.0f} : Color4{0.76f, 0.86f, 0.98f, 1.0f}, 6.0f, 4.0f, 1.5f);
     }
 
-    int itemCount = 0;
-    const EditorPaletteItem* items = GetTabItems(m_activeTab, itemCount);
-    float cellW = std::min(40.0f, (baseW - 8.0f) / (float)std::max(1, itemCount));
-    for (int i = 0; i < itemCount; ++i) {
-        const auto& it = items[i];
-        float ix = 4.0f + i * cellW;
+    const int pageStart = curPage * kPalettePerPage;
+    const int pageEnd = std::min(itemCount, pageStart + kPalettePerPage);
+    const int visCount = std::max(1, pageEnd - pageStart);
+    float cellW = std::min(42.5f, (baseW - 8.0f) / (float)visCount);
+    for (int k = 0; k < (pageEnd - pageStart); ++k) {
+        const int i = pageStart + k;
+        const EditorPaletteItem it = ResolveThemedPaletteItem(m_activeTab, i, m_themeIndex);
+        float ix = 4.0f + k * cellW;
         float iy = 285.0f;
         float cardW = cellW - 2.0f;
         bool sel = (i == m_activeItem);
@@ -3806,13 +4193,40 @@ void LevelEditor::Draw(SpriteAtlasManager& atlases, const HgeFont& font) {
             WinPlatform::DrawQuad(ix + 2.0f, iy + 29.5f, std::max(1.0f, cardW - 4.0f), 1.5f,
                                   {1.0f, 0.86f + 0.10f * pulse, 0.24f, 0.82f});
         }
+        const bool isThemedSlot = (it.themeRole != PTR_None);
+        const Color4 thumbBg = (isThemedSlot && m_themeIndex == 4)
+            ? Color4{0.58f, 0.72f, 0.50f, 0.92f}
+            : ((isThemedSlot && (m_themeIndex == 6 || m_themeIndex == 7))
+                ? Color4{0.20f, 0.24f, 0.30f, 0.92f}
+                : (sel ? Color4{0.08f, 0.15f, 0.29f, 0.82f} : Color4{0.05f, 0.08f, 0.14f, 0.84f}));
         DrawEdRecessedBox(ix + 3.0f, iy + 2.0f, std::max(4.0f, cardW - 6.0f), 17.0f,
-                          sel ? Color4{0.08f, 0.15f, 0.29f, 0.82f} : Color4{0.05f, 0.08f, 0.14f, 0.84f},
+                          thumbBg,
                           sel ? Color4{0.44f, 0.74f, 1.0f, 0.52f}  : Color4{0.20f, 0.30f, 0.46f, 0.46f});
-        if (it.previewSprite && atlases.FindSprite(it.previewSprite)) {
-            const SpriteEntry* sp = atlases.FindSprite(it.previewSprite);
-            float fit = std::min(22.0f / std::max(1, sp->w), 15.0f / std::max(1, sp->h));
-            atlases.DrawSpriteCentered(it.previewSprite, ix + cardW * 0.5f, iy + 10.5f, fit, fit);
+        int spW = 0, spH = 0;
+        if (it.previewSprite && atlases.GetSpriteSize(it.previewSprite, spW, spH) && spW > 0 && spH > 0) {
+            float dw = 12.0f, dh = 12.0f;
+            if (it.themeRole >= PTR_Square && it.themeRole <= PTR_Slab) {
+                if (std::fabs(it.w - it.h) < 1.0f) {
+                    float sz = 12.0f;
+                    if (it.w <= 12.0f) sz = 6.5f;
+                    else if (it.w <= 22.0f) sz = 8.5f;
+                    else if (it.w <= 32.0f) sz = 10.5f;
+                    else if (it.w <= 42.0f) sz = 12.0f;
+                    else if (it.w <= 64.0f) sz = 13.5f;
+                    else sz = 14.5f;
+                    dw = sz;
+                    dh = sz;
+                } else {
+                    float fit = std::min(26.0f / std::max(1.0f, it.w), 14.0f / std::max(1.0f, it.h));
+                    dw = std::max(3.5f, it.w * fit);
+                    dh = std::max(3.5f, it.h * fit);
+                }
+            } else {
+                float fit = std::min(26.0f / (float)spW, 14.0f / (float)spH);
+                dw = (float)spW * fit;
+                dh = (float)spH * fit;
+            }
+            atlases.DrawSprite(it.previewSprite, ix + cardW * 0.5f - dw * 0.5f, iy + 10.5f - dh * 0.5f, dw, dh);
         } else if (it.typeId == 22) {
             float sx = ix + cardW * 0.5f - 10.0f;
             WinPlatform::DrawQuad(sx, iy + 4.0f, 20.0f, 13.0f, {0.18f, 0.56f, 0.88f, 0.88f});
@@ -3827,7 +4241,8 @@ void LevelEditor::Draw(SpriteAtlasManager& atlases, const HgeFont& font) {
             WinPlatform::DrawQuad(sx + 13.0f, iy + 10.5f, 2.0f, 2.0f, {0.98f, 0.90f, 0.64f, 0.85f});
             WinPlatform::DrawQuad(sx + 8.0f, iy + 13.5f, 2.0f, 2.0f, {0.66f, 0.52f, 0.24f, 0.80f});
         }
-        DrawEdCenteredInBox(font, ix, iy + 19.5f, cardW, 11.0f, GetPaletteLabel(it.typeId, it.label), 0.195f,
+        const char* cardLbl = Loc::IsZh() ? it.labelZh : it.label;
+        DrawEdCenteredInBox(font, ix, iy + 19.5f, cardW, 11.0f, cardLbl, 0.19f,
                             sel ? Color4{1.0f, 0.96f, 0.50f, 1.0f} : Color4{0.86f, 0.92f, 1.0f, 1.0f}, 2.0f, 1.0f);
     }
 

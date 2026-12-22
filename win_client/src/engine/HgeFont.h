@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -28,15 +29,16 @@ public:
     size_t GetBucketCount() const { return m_buckets.size(); }
     float GetBaseScale() const { return m_baseScale; }
 
-    void Render(float x, float y, const std::string& text,
+    void Render(float x, float y, std::string_view text,
                 float scale = 1.0f, const Color4& col = {1, 1, 1, 1}) const;
-    float GetStringWidth(const std::string& text, float scale = 1.0f) const;
+    float GetStringWidth(std::string_view text, float scale = 1.0f) const;
     float GetLineHeight(float scale = 1.0f) const;
 
 private:
     struct SizeBucket {
         Texture tex{};
-        std::unordered_map<uint32_t, HgeGlyph> glyphs;
+        HgeGlyph asciiGlyphs[128]{};
+        bool hasAscii[128]{};
         int glyphH = 16;
         int targetPxH = 16;
         uint64_t lastUse = 0;
@@ -58,7 +60,8 @@ private:
 
     // Legacy bitmap .fnt state
     Texture m_tex{};
-    std::unordered_map<char, HgeGlyph> m_glyphs;
+    HgeGlyph m_asciiGlyphs[128]{};
+    bool m_hasAscii[128]{};
     float m_lineHeight = 32.0f;
     float m_baseScale = 1.0f;
     mutable std::unique_ptr<HgeFont> m_cjkFallback;

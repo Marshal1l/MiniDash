@@ -67,6 +67,7 @@ struct GameRect {
     bool isSolid = false;
     bool origSolid = false;
     bool flipX = false;
+    bool origFlipX = false;
     bool flipY = false;
     bool rotated90 = false;
     bool isFreeSize = false;
@@ -74,7 +75,6 @@ struct GameRect {
     bool spinVisual = false;
     float scale = 1.0f;
     float aimAngle = 0.0f;
-    float angleRad = 0.0f;
     float animSpeed = 10.0f;
     float rawAnimSpeed = 0.0f;  // Exact authored raw.animSpeed (may be 0 for static tid=420!)
     int hitPadX = 0;
@@ -134,6 +134,12 @@ struct GameRect {
     RectKind kind = RectKind::Decor;
     MechType mech = MechType::None;
     std::string spriteName;
+    std::string skinSpriteOverride;
+    bool skinFitToBox = false;
+    bool skinIsSpike = false;
+    bool skinIsSaw = false;
+    int  skinTileCols = 1;
+    int  skinTileRows = 1;
     std::vector<std::string> animFrames;
     bool visible = true;
     bool collected = false;
@@ -156,6 +162,8 @@ struct GameRect {
     float patrolDir = 1.0f;
     float pendulumBaseAngle = 0.0f;
     float pendulumLength = 0.0f;
+    float pendulumPivotX = 0.0f;
+    float pendulumPivotY = 0.0f;
     bool buttonPressed = false;
     bool trapTriggered = false;
     bool trapKillChecked = false;
@@ -170,7 +178,6 @@ struct GameRect {
     float cannonCooldown = 0.0f;
     float cannonHoldTimer = 0.0f;
     float laserCharge = 0.0f;
-    bool heroOnThis = false;
     bool brickBreaking = false;
     float brickBreakTimer = 0.0f;
     float portalCooldown = 0.0f;
@@ -235,7 +242,6 @@ struct GameRect {
     float jarioFloatTimer = 0.0f; // Jario air hover while holding Jump (NDK [0x124])
     bool teleporting = false;     // Stickman short-distance teleport (NDK [0x44c])
     float teleportTargetX = 0.0f;
-    float teleportTargetY = 0.0f;
     float gravityDir = 1.0f;      // +1 normal, -1 inverted (Zombie Boy gravity flip!)
     bool hasShield = false;       // Shield powerup (NDK [0x45c])
     float invulnTimer = 0.0f;     // Post-shield 2.0s invulnerability (NDK [0x460])
@@ -250,6 +256,9 @@ struct GameRect {
 
     void InitFromRaw(const RawGameRectData& raw, int worldId, SpriteAtlasManager& atlases);
     void SetupSpriteAndKind(int worldId, SpriteAtlasManager& atlases);
+    void ClearThemeSkin();
+    void ApplyThemeSkin(int themeIdx, SpriteAtlasManager& atlases);
+    void ApplyCustomBoxFitIfNeeded(SpriteAtlasManager& atlases);
     void UpdateCoordinates();
     void ResetMechanicState();
     void SetPosition(float nx1, float ny1);

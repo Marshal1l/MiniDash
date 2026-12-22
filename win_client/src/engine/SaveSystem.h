@@ -36,7 +36,6 @@ public:
     bool IsCharUnlocked(int charId) const;
     void UnlockChar(int charId);
     void UnlockAllChars();
-    int GetUnlockedCharsCount() const;
 
     // 18 Official Missions / Achievements (bitmask 0..17)
     bool HasMission(int idx) const;
@@ -55,8 +54,14 @@ public:
     bool fullscreen = false;
     bool widescreen = false;
     bool showFps = false;
+    float cameraZoom = 0.70f; // 0.40 .. 1.26 (default 0.70 = 100%)
     bool ghostEnabled = true;
     bool fxJuiceEnabled = true;
+    bool  vfxEnabled = true;
+    float vfxBloom = 0.55f;
+    int   vfxRetroFilter = 0; // 0=OFF (HD), 1=AUTO, 2=CRT, 3=GAMEBOY, 4=NOIR, 5=LCD
+    int   vfxDarkLight = 0;   // 0=AUTO, 1=OFF, 2=DIM, 3=DEEP
+    float vfxDistortion = 1.0f;
     std::string fontPreset = "nunito";
     float fontScale = 1.0f;
     int fontEffect = 1; // 0=OFF, 1=SHADOW, 2=THIN, 3=BOLD

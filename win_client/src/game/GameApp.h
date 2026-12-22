@@ -103,6 +103,9 @@ private:
     void OpenTuningModal();
     void UpdateTuningModal();
     void DrawTuningModal();
+    void SyncShaderVfxFromSave();
+    void ApplyCameraZoom(float newZoom, bool saveImmediately, bool instantWorld = false);
+    void FlushPendingZoomSave();
     void DrawTelemetryHud();
     void DrawLevelCompleteOverlay();
     void DrawMissionToast();
@@ -169,6 +172,7 @@ private:
     bool m_prevRawLeft = false;
     bool m_prevRawRight = false;
     float m_fadeAlpha = 0.0f;
+    float m_zoomSaveTimer = 0.0f;
     float m_mouseIdleTimer = 0.0f;
     float m_lastMouseX = -1.0f;
     float m_lastMouseY = -1.0f;

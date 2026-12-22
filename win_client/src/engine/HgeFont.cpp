@@ -6,7 +6,7 @@
 #include <cstring>
 
 namespace {
-    uint32_t DecodeUtf8(const std::string& text, size_t& idx) {
+    uint32_t DecodeUtf8(std::string_view text, size_t& idx) {
         if (idx >= text.size()) return 0;
         uint8_t b0 = (uint8_t)text[idx];
         if (b0 < 0x80u) {
@@ -40,7 +40,7 @@ namespace {
         return (uint32_t)'?';
     }
 
-    bool ContainsNonAscii(const std::string& s) {
+    bool ContainsNonAscii(std::string_view s) {
         for (unsigned char c : s) {
             if (c >= 0x80u) return true;
         }
@@ -97,7 +97,11 @@ bool HgeFont::Load(const std::string& assetsRoot, const std::string& fontName) {
             if (!p) continue;
             HgeGlyph g{};
             if (std::sscanf(p + 1, "%d,%d,%d,%d,%d,%d", &g.x, &g.y, &g.w, &g.h, &g.pre, &g.post) == 6) {
-                m_glyphs[ch] = g;
+                unsigned char uch = (unsigned char)ch;
+                if (uch < 128u) {
+                    m_asciiGlyphs[uch] = g;
+                    m_hasAscii[uch] = true;
+                }
                 if ((float)g.h > m_lineHeight) m_lineHeight = (float)g.h;
             }
         }
@@ -135,7 +139,10 @@ bool HgeFont::LoadTrueType(const std::string& ttfPath, const std::string& system
     b.targetPxH = kSeedPxH;
     b.lastUse = ++m_useCounter;
     for (const auto& bg : baked) {
-        b.glyphs[bg.cp] = { bg.x, bg.y, bg.w, bg.h, bg.pre, bg.post };
+        if (bg.cp < 128u) {
+            b.asciiGlyphs[bg.cp] = { bg.x, bg.y, bg.w, bg.h, bg.pre, bg.post };
+            b.hasAscii[bg.cp] = true;
+        }
         if (bg.h > b.glyphH) b.glyphH = bg.h;
     }
     m_buckets[kSeedPxH] = std::move(b);
@@ -151,7 +158,7 @@ void HgeFont::Unload() {
     ClearBuckets();
     WinPlatform::FreeTexture(m_tex);
     m_cjkFallback.reset();
-    m_glyphs.clear();
+    std::memset(m_hasAscii, 0, sizeof(m_hasAscii));
     m_lineHeight = 32.0f;
     m_baseScale = 1.0f;
     m_isTrueType = false;
@@ -251,7 +258,10 @@ HgeFont::SizeBucket* HgeFont::GetOrBakeBucket(int targetPxH) const {
     b.targetPxH = targetPxH;
     b.lastUse = ++m_useCounter;
     for (const auto& bg : baked) {
-        b.glyphs[bg.cp] = { bg.x, bg.y, bg.w, bg.h, bg.pre, bg.post };
+        if (bg.cp < 128u) {
+            b.asciiGlyphs[bg.cp] = { bg.x, bg.y, bg.w, bg.h, bg.pre, bg.post };
+            b.hasAscii[bg.cp] = true;
+        }
         if (bg.h > b.glyphH) b.glyphH = bg.h;
     }
     auto res = m_buckets.emplace(targetPxH, std::move(b));
@@ -325,7 +335,7 @@ HgeFont* HgeFont::EnsureCjkFallback() const {
     return m_cjkFallback.get();
 }
 
-void HgeFont::Render(float x, float y, const std::string& text, float scale, const Color4& col) const {
+void HgeFont::Render(float x, float y, std::string_view text, float scale, const Color4& col) const {
     if (text.empty()) return;
     if (m_isTrueType) {
         float pxX = std::max(0.25f, WinPlatform::GetViewportScaleX());
@@ -358,8 +368,7 @@ void HgeFont::Render(float x, float y, const std::string& text, float scale, con
             float useTw = tw, useTh = th;
             float drawY = asciiY;
             if (cp < 128u) {
-                auto it = b->glyphs.find(cp);
-                if (it != b->glyphs.end()) gPtr = &it->second;
+                if (b->hasAscii[cp]) gPtr = &b->asciiGlyphs[cp];
             } else {
                 gPtr = GetOrBakeCjkGlyph(*b, cp);
                 if (gPtr && b->cjkTex.id) {
@@ -408,12 +417,12 @@ void HgeFont::Render(float x, float y, const std::string& text, float scale, con
             cy += m_lineHeight * scale;
             continue;
         }
-        auto it = m_glyphs.find(c);
-        if (it == m_glyphs.end()) {
+        unsigned char uc = (unsigned char)c;
+        if (uc >= 128u || !m_hasAscii[uc]) {
             cx += 16.0f * scale;
             continue;
         }
-        const HgeGlyph& g = it->second;
+        const HgeGlyph& g = m_asciiGlyphs[uc];
         cx += (float)g.pre * scale;
         float u0 = (float)g.x / tw;
         float v0 = (float)g.y / th;
@@ -424,7 +433,7 @@ void HgeFont::Render(float x, float y, const std::string& text, float scale, con
     }
 }
 
-float HgeFont::GetStringWidth(const std::string& text, float scale) const {
+float HgeFont::GetStringWidth(std::string_view text, float scale) const {
     if (text.empty()) return 0.0f;
     if (m_isTrueType) {
         float pxX = std::max(0.25f, WinPlatform::GetViewportScaleX());
@@ -446,8 +455,7 @@ float HgeFont::GetStringWidth(const std::string& text, float scale) const {
             }
             const HgeGlyph* gPtr = nullptr;
             if (cp < 128u) {
-                auto it = b->glyphs.find(cp);
-                if (it != b->glyphs.end()) gPtr = &it->second;
+                if (b->hasAscii[cp]) gPtr = &b->asciiGlyphs[cp];
             } else {
                 gPtr = GetOrBakeCjkGlyph(*b, cp);
             }
@@ -472,9 +480,9 @@ float HgeFont::GetStringWidth(const std::string& text, float scale) const {
             curW = 0.0f;
             continue;
         }
-        auto it = m_glyphs.find(c);
-        if (it == m_glyphs.end()) curW += 16.0f * scale;
-        else curW += (float)(it->second.pre + it->second.w + it->second.post) * scale;
+        unsigned char uc = (unsigned char)c;
+        if (uc >= 128u || !m_hasAscii[uc]) curW += 16.0f * scale;
+        else curW += (float)(m_asciiGlyphs[uc].pre + m_asciiGlyphs[uc].w + m_asciiGlyphs[uc].post) * scale;
     }
     return (curW > maxW) ? curW : maxW;
 }

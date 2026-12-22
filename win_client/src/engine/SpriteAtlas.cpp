@@ -63,7 +63,24 @@ bool SpriteAtlasManager::LoadAtlas(const std::string& atlasName) {
             entry.y = vals[7];
             entry.texIndex = baseTexIdx + p;
 
-            m_sprites[name] = entry;
+            auto existing = m_spriteIndex.find(name);
+            if (existing != m_spriteIndex.end()) {
+                SpriteEntry& dst = m_spritePool[existing->second];
+                dst.page = entry.page;
+                dst.x = entry.x;
+                dst.y = entry.y;
+                dst.w = entry.w;
+                dst.h = entry.h;
+                dst.padLeft = entry.padLeft;
+                dst.padTop = entry.padTop;
+                dst.offsetX = entry.offsetX;
+                dst.offsetY = entry.offsetY;
+                dst.texIndex = entry.texIndex;
+            } else {
+                size_t idx = m_spritePool.size();
+                m_spritePool.push_back(std::move(entry));
+                m_spriteIndex.emplace(std::string_view(m_spritePool.back().name), idx);
+            }
         }
     }
 
@@ -72,17 +89,18 @@ bool SpriteAtlasManager::LoadAtlas(const std::string& atlasName) {
     return true;
 }
 
-const Texture* SpriteAtlasManager::LoadStandalone(const std::string& relPath) {
+const Texture* SpriteAtlasManager::LoadStandalone(std::string_view relPath) {
     auto it = m_standaloneMap.find(relPath);
     if (it != m_standaloneMap.end()) return &m_textures[it->second];
     if (m_failedStandalone.count(relPath)) return nullptr;
 
-    Texture tex = WinPlatform::LoadTexture(m_root + "/" + relPath);
+    std::string relStr(relPath);
+    Texture tex = WinPlatform::LoadTexture(m_root + "/" + relStr);
     if (!tex.id) {
         std::string fallbacks[3] = {
-            WinPlatform::GetExeDir() + "/../assets/" + relPath,
-            "assets/" + relPath,
-            "win_client/assets/" + relPath
+            WinPlatform::GetExeDir() + "/../assets/" + relStr,
+            "assets/" + relStr,
+            "win_client/assets/" + relStr
         };
         for (const auto& fb : fallbacks) {
             tex = WinPlatform::LoadTexture(fb);
@@ -90,19 +108,52 @@ const Texture* SpriteAtlasManager::LoadStandalone(const std::string& relPath) {
         }
     }
     if (!tex.id) {
-        m_failedStandalone.insert(relPath);
+        m_standaloneKeys.push_back(std::move(relStr));
+        m_failedStandalone.insert(std::string_view(m_standaloneKeys.back()));
         return nullptr;
     }
     size_t idx = m_textures.size();
     m_textures.push_back(tex);
-    m_standaloneMap[relPath] = idx;
+    m_standaloneKeys.push_back(std::move(relStr));
+    m_standaloneMap.emplace(std::string_view(m_standaloneKeys.back()), idx);
     return &m_textures[idx];
 }
 
-const SpriteEntry* SpriteAtlasManager::FindSprite(const std::string& name) const {
-    auto it = m_sprites.find(name);
-    if (it != m_sprites.end()) return &it->second;
+const Texture* SpriteAtlasManager::LoadStandaloneBySpriteName(std::string_view name) {
+    char pathBuf[256];
+    if (name.size() + 12 <= sizeof(pathBuf)) {
+        int n = std::snprintf(pathBuf, sizeof(pathBuf), "images/%.*s.png", (int)name.size(), name.data());
+        if (n > 0 && (size_t)n < sizeof(pathBuf)) {
+            return LoadStandalone(std::string_view(pathBuf, (size_t)n));
+        }
+    }
+    std::string relPath;
+    relPath.reserve(name.size() + 11);
+    relPath.append("images/").append(name).append(".png");
+    return LoadStandalone(relPath);
+}
+
+const SpriteEntry* SpriteAtlasManager::FindSprite(std::string_view name) const {
+    auto it = m_spriteIndex.find(name);
+    if (it != m_spriteIndex.end()) return &m_spritePool[it->second];
     return nullptr;
+}
+
+bool SpriteAtlasManager::GetSpriteSize(std::string_view name, int& outW, int& outH) {
+    outW = 0;
+    outH = 0;
+    if (name.empty()) return false;
+    if (const SpriteEntry* sp = FindSprite(name)) {
+        outW = sp->w;
+        outH = sp->h;
+        return (sp->w > 0 && sp->h > 0);
+    }
+    if (const Texture* st = LoadStandaloneBySpriteName(name)) {
+        outW = st->width;
+        outH = st->height;
+        return (st->width > 0 && st->height > 0);
+    }
+    return false;
 }
 
 std::vector<std::string> SpriteAtlasManager::ResolveAnimSequence(const std::string& firstName) {
@@ -129,7 +180,7 @@ std::vector<std::string> SpriteAtlasManager::ResolveAnimSequence(const std::stri
         if (digits == 4) std::snprintf(buf, sizeof(buf), "%04d", f);
         else std::snprintf(buf, sizeof(buf), "%02d", f);
         std::string cand = prefix + buf;
-        if (FindSprite(cand) || LoadStandalone("images/" + cand + ".png")) {
+        if (FindSprite(cand) || LoadStandaloneBySpriteName(cand)) {
             seq.push_back(cand);
         } else {
             break;
@@ -138,8 +189,9 @@ std::vector<std::string> SpriteAtlasManager::ResolveAnimSequence(const std::stri
     return seq;
 }
 
-void SpriteAtlasManager::DrawSprite(const std::string& name, float x, float y, float w, float h,
+bool SpriteAtlasManager::DrawSprite(std::string_view name, float x, float y, float w, float h,
                                     bool flipX, float angleDeg, const Color4& col, bool flipY) {
+    if (name.empty()) return false;
     const SpriteEntry* sp = FindSprite(name);
     if (sp && sp->texIndex >= 0 && (size_t)sp->texIndex < m_textures.size()) {
         const Texture& tex = m_textures[(size_t)sp->texIndex];
@@ -155,23 +207,26 @@ void SpriteAtlasManager::DrawSprite(const std::string& name, float x, float y, f
             if (flipX) { float t = u0; u0 = u1; u1 = t; }
             if (flipY) { float t = v0; v0 = v1; v1 = t; }
             WinPlatform::DrawTexturedQuad(tex.id, x, y, w, h, u0, v0, u1, v1, col, angleDeg);
-            return;
+            return true;
         }
     }
 
-    const Texture* st = LoadStandalone("images/" + name + ".png");
+    const Texture* st = LoadStandaloneBySpriteName(name);
     if (st && st->id) {
         float u0 = flipX ? 1.0f : 0.0f;
         float u1 = flipX ? 0.0f : 1.0f;
         float v0 = flipY ? 1.0f : 0.0f;
         float v1 = flipY ? 0.0f : 1.0f;
         WinPlatform::DrawTexturedQuad(st->id, x, y, w, h, u0, v0, u1, v1, col, angleDeg);
+        return true;
     }
+    return false;
 }
 
-void SpriteAtlasManager::DrawSpriteCentered(const std::string& name, float cx, float cy,
+bool SpriteAtlasManager::DrawSpriteCentered(std::string_view name, float cx, float cy,
                                             float scaleX, float scaleY, float angleDeg,
                                             const Color4& col) {
+    if (name.empty()) return false;
     bool flipX = scaleX < 0.0f;
     bool flipY = scaleY < 0.0f;
     float sx = flipX ? -scaleX : scaleX;
@@ -208,11 +263,11 @@ void SpriteAtlasManager::DrawSpriteCentered(const std::string& name, float cx, f
             if (flipY) { float t = v0; v0 = v1; v1 = t; }
             WinPlatform::DrawTexturedQuad(tex.id, cx + rotOffX - w * 0.5f, cy + rotOffY - h * 0.5f,
                                           w, h, u0, v0, u1, v1, col, angleDeg);
-            return;
+            return true;
         }
     }
 
-    const Texture* st = LoadStandalone("images/" + name + ".png");
+    const Texture* st = LoadStandaloneBySpriteName(name);
     if (st && st->id) {
         float w = (float)st->width * sx;
         float h = (float)st->height * sy;
@@ -222,21 +277,9 @@ void SpriteAtlasManager::DrawSpriteCentered(const std::string& name, float cx, f
         float v1 = flipY ? 0.0f : 1.0f;
         WinPlatform::DrawTexturedQuad(st->id, cx - w * 0.5f, cy - h * 0.5f,
                                       w, h, u0, v0, u1, v1, col, angleDeg);
+        return true;
     }
-}
-
-void SpriteAtlasManager::DrawSpriteNative(const std::string& name, float x, float y,
-                                          float scale, bool flipX, float angleDeg,
-                                          const Color4& col) {
-    const SpriteEntry* sp = FindSprite(name);
-    if (sp) {
-        DrawSprite(name, x, y, (float)sp->w * scale, (float)sp->h * scale, flipX, angleDeg, col);
-        return;
-    }
-    const Texture* st = LoadStandalone("images/" + name + ".png");
-    if (st && st->id) {
-        DrawSprite(name, x, y, (float)st->width * scale, (float)st->height * scale, flipX, angleDeg, col);
-    }
+    return false;
 }
 
 void SpriteAtlasManager::Clear() {
@@ -244,8 +287,10 @@ void SpriteAtlasManager::Clear() {
         WinPlatform::FreeTexture(t);
     }
     m_textures.clear();
+    m_spriteIndex.clear();
     m_standaloneMap.clear();
     m_failedStandalone.clear();
-    m_sprites.clear();
+    m_spritePool.clear();
+    m_standaloneKeys.clear();
     m_loadedAtlases.clear();
 }

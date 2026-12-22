@@ -20,8 +20,11 @@ struct WorldTuning {
     int   sizeOverride = 0;       // 0=AUTO, 1=MINI, 2=NORMAL, 3=GIANT
     bool  mirrorControls = false; // Swap Left <-> Right
     bool  infPowerups = false;    // Free [E] Shield & [F] Slow-Mo
-    float cameraZoom = 0.70f;     // 0.40 .. 1.25 (default 0.70)
     bool  showTelemetry = false;  // Live POS/VEL/JMP/STATE HUD readout
+    int   bgOverride = -1;        // -1=AUTO, 0..68 = ThemeCatalog bg index
+    int   themeOverride = -1;     // -1=AUTO, 0..9  = ThemeCatalog theme index
+    int   bgmOverride = -1;       // -1=AUTO, 0..8  = ThemeCatalog bgm index
+    int   weatherOverride = -1;   // -1=AUTO, 0=LEAVES, 1=DUST, 2=STARS, 3=OFF
 
     void ResetDefaults() { *this = WorldTuning{}; }
     bool HasGameplayModifiers() const {
@@ -45,8 +48,11 @@ struct WorldTuning {
         if (sizeOverride != 0) c++;
         if (mirrorControls) c++;
         if (infPowerups) c++;
-        if (std::fabs(cameraZoom - 0.70f) > 0.001f) c++;
         if (showTelemetry) c++;
+        if (bgOverride >= 0) c++;
+        if (themeOverride >= 0) c++;
+        if (bgmOverride >= 0) c++;
+        if (weatherOverride >= 0) c++;
         return c;
     }
 };
@@ -133,7 +139,6 @@ public:
     void Shutdown();
     bool LoadLevel(int levelIndex);
     bool LoadLevelFromData(const LevelFileData& data, int worldThemeLevelIndex, bool isCustomLevel = false);
-    bool LoadNextValidLevel(int dir);
     void RestartLevel();
 
     void Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bool jumpHeld, bool specialPressed = false);
@@ -206,6 +211,9 @@ public:
     void DebugTriggerBalloonBounce();
     void DebugTeleportHero(float cx, float cy);
     void DebugTriggerHitstop(float sec) { m_hitstopTimer = sec; }
+    void DebugKillHero() { KillHero("death1", 1); }
+    bool GetFirstMovingRollerState(float& outX, float& outY, int& outDirX, int& outDirY, float& outBaseX, float& outBaseY) const;
+    float GetMaxLinearTrackOutOfBounds() const;
     bool IsHeroInCannonFlight() const { return m_hero.cannonFlightRectIdx >= 0; }
     bool CanQuickSwitchHero() const {
         return !m_isMiniGame && !m_levelComplete && !m_hero.dead &&
@@ -252,6 +260,8 @@ public:
     void ApplyFontConfig(const std::string& presetId, float userScale, int effectMode);
     bool ImportCustomFontFile(const std::string& srcPath, std::string& outPresetId);
     void SetHitstopEnabled(bool enabled) { m_hitstopEnabled = enabled; }
+    void SetShaderVfxConfig(bool enabled, float bloom, int retroFilter, int darkLight, float distortion);
+    void DebugTriggerShockwave(float strength = 1.0f);
     size_t GetAfterimageCount() const { return m_afterimages.size(); }
     size_t GetDeathMarkerCount() const { return m_deathMarkers.size(); }
 
@@ -266,7 +276,17 @@ public:
     void ResetTuning();
     bool UsedTuningModifiers() const { return m_usedTuningModifiers; }
     int GetMaxAirJumps() const { return (m_tuning.airJumps >= 99) ? 99 : std::max(0, m_tuning.airJumps); }
-    float GetEffectiveZoom() const { return std::max(0.40f, std::min(1.25f, m_tuning.cameraZoom)); }
+    void SetCameraZoom(float zoom, bool instant = false);
+    float GetCameraZoom() const { return m_cameraZoom; }
+    float GetEffectiveZoom() const { return std::max(0.40f, std::min(1.26f, m_displayZoom)); }
+    bool IsHeroInUfo() const { return m_hero.inUfoRectIdx >= 0; }
+    bool IsHeroHiddenInUfo() const;
+    float GetActiveUfoDrift() const;
+    int GetEffectiveBgId() const { return m_bgId; }
+    int GetEffectiveThemeIdx() const { return (m_tuning.themeOverride >= 0) ? m_tuning.themeOverride : m_levelBaseThemeIdx; }
+    int GetActiveSkinThemeIdx() const { return (m_tuning.themeOverride >= 0) ? m_tuning.themeOverride : (m_levelSkinEnabled ? m_levelBaseThemeIdx : -1); }
+    int CountSkinnedRects() const;
+    std::string GetFirstSolidSkinSprite() const;
 
     const HgeFont& GetFont() const { return m_font; }
     SpriteAtlasManager& GetAtlases() { return m_atlases; }
@@ -275,6 +295,7 @@ public:
 private:
     void ApplyInitialTrackPositions();
     void ApplyMiniGameOverrides();
+    void ApplyVisualOverrides();
     void RebuildBuckets();
     void DepenetrateHeroFromSolids(bool avoidHazards);
     void ApplyCharacterStats();
@@ -295,6 +316,7 @@ private:
     void SpawnBrickDebris(const GameRect& r);
     void TriggerShake(float mag, float duration);
     void TriggerHitFlash(const Color4& col, float duration);
+    void TriggerShockwave(float wx, float wy, float strength, float duration, const Color4& tint);
     void TriggerSquash(float sx, float sy);
     void SpawnHeroAfterimage(const Color4& tint, bool additive = true);
     std::string ResolveHeroSpriteName(int charId, int animId, int animFrame, bool onSurface, bool onWall,
@@ -312,6 +334,11 @@ private:
     Texture m_bgTex{};
     int m_bgId = 10;
     Color4 m_bgTint{ 1.0f, 1.0f, 1.0f, 1.0f };
+    int m_levelBgId = 10;
+    Color4 m_levelBgTint{ 1.0f, 1.0f, 1.0f, 1.0f };
+    int m_levelBaseThemeIdx = 0;
+    bool m_levelSkinEnabled = false;
+    int m_lastEffectiveWeather = -1;
     float m_portalCooldown = 0.0f;
     float m_physAccum = 0.0f;
     float m_physTime = 0.0f;      // Dedicated deterministic 360Hz substep clock for orbits/pendulums
@@ -326,6 +353,18 @@ private:
     float m_hitFlashTimer = 0.0f;
     float m_hitFlashMax = 0.12f;
     Color4 m_hitFlashColor{ 1.0f, 0.18f, 0.12f, 0.28f };
+    bool  m_vfxEnabled = true;
+    float m_vfxBloom = 0.55f;
+    int   m_vfxRetro = 0;
+    int   m_vfxDarkLight = 0;
+    float m_vfxDistortion = 1.0f;
+    float m_slowMoBlend = 0.0f;
+    float m_shockTimer = 0.0f;
+    float m_shockMax = 0.45f;
+    float m_shockStrength = 0.0f;
+    float m_shockWorldX = 0.0f;
+    float m_shockWorldY = 0.0f;
+    Color4 m_shockTint{ 0.30f, 0.92f, 1.0f, 1.0f };
     int m_selectedCharacter = 0;  // 0..7
     bool m_magnetEnabled = false;
     float m_timeSlowTimer = 0.0f;
@@ -372,6 +411,8 @@ private:
 
     float m_camX = 0.0f;
     float m_camY = 0.0f;
+    float m_cameraZoom = 0.70f;   // Target official zoom (0.40 .. 1.26, default 0.70 = 100%)
+    float m_displayZoom = 0.70f;  // Smoothly interpolated active render zoom
     float m_worldTop = 0.0f;
     float m_worldBottom = 6000.0f;
     float m_rawSpawnX = 5000.0f;
@@ -388,7 +429,6 @@ private:
     float m_levelTime = 0.0f;
     bool m_levelComplete = false;
     float m_completeTimer = 0.0f;
-    float m_heroAnimTimer = 0.0f;
     bool m_isMiniGame = false;
     bool m_isCustomLevel = false;
     float m_miniGameMaxX = 0.0f;
@@ -431,6 +471,7 @@ private:
         float orbitTime = 0.0f;
         int curMoveDirX = 0;
         int curMoveDirY = 0;
+        float baseX1 = 0.0f, baseY1 = 0.0f;
         float rawX1 = 0.0f, rawY1 = 0.0f, rawX2 = 0.0f, rawY2 = 0.0f;
     };
     bool m_cpActive = false;
@@ -439,6 +480,7 @@ private:
     float m_cpY = 0.0f;
     int m_cpSizeState = 0;
     float m_cpGravDir = 1.0f;
+    bool m_cpFacingRight = true;
     bool m_cpSwitchActivated = false;
     float m_cpPhysTime = 0.0f;
     std::vector<RectCpState> m_cpRectStates;

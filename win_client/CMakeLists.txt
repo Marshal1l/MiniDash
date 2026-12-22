@@ -21,5 +21,5 @@ add_executable(MiniDash WIN32
 target_include_directories(MiniDash PRIVATE src)
 target_compile_definitions(MiniDash PRIVATE _CRT_SECURE_NO_WARNINGS)
 target_link_libraries(MiniDash PRIVATE
-    user32 gdi32 opengl32 gdiplus winmm ole32 comdlg32
+    user32 gdi32 d3d11 dxgi d3dcompiler gdiplus winmm ole32 comdlg32
 )

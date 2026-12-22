@@ -6,9 +6,18 @@
 #include <windows.h>
 #include <commdlg.h>
 #include <mmsystem.h>
-#include <gl/GL.h>
 #include <objidl.h>
+#ifdef _MSC_VER
+#pragma warning(push, 3)
+#endif
+#include <d3d11.h>
+#include <dxgi1_5.h>
+#include <d3dcompiler.h>
+#include <wrl/client.h>
 #include <gdiplus.h>
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 #ifdef min
 #undef min
 #endif
@@ -23,12 +32,74 @@
 #include <memory>
 #include <unordered_map>
 
+using Microsoft::WRL::ComPtr;
+
 namespace {
     HWND g_hwnd = nullptr;
-    HDC g_hdc = nullptr;
-    HGLRC g_hglrc = nullptr;
     ULONG_PTR g_gdiplusToken = 0;
     bool g_running = true;
+
+    // Direct3D 11 + DXGI Flip Model core objects
+    ComPtr<ID3D11Device>           g_device;
+    ComPtr<ID3D11DeviceContext>    g_ctx;
+    ComPtr<IDXGISwapChain1>        g_swapChain;
+    ComPtr<ID3D11RenderTargetView> g_backBufferRTV;
+
+    // HDR offscreen scene & dual-resolution Bloom targets
+    ComPtr<ID3D11Texture2D>          g_sceneTex;
+    ComPtr<ID3D11RenderTargetView>   g_sceneRTV;
+    ComPtr<ID3D11ShaderResourceView> g_sceneSRV;
+    ComPtr<ID3D11Texture2D>          g_bloomHalfTex[2];
+    ComPtr<ID3D11RenderTargetView>   g_bloomHalfRTV[2];
+    ComPtr<ID3D11ShaderResourceView> g_bloomHalfSRV[2];
+    ComPtr<ID3D11Texture2D>          g_bloomQuarterTex[2];
+    ComPtr<ID3D11RenderTargetView>   g_bloomQuarterRTV[2];
+    ComPtr<ID3D11ShaderResourceView> g_bloomQuarterSRV[2];
+    ComPtr<ID3D11Texture2D>          g_stagingTex;
+    int g_stagingW = 0, g_stagingH = 0;
+
+    // Pipeline states & shaders
+    ComPtr<ID3D11VertexShader>       g_vsSprite;
+    ComPtr<ID3D11PixelShader>        g_psSprite;
+    ComPtr<ID3D11InputLayout>        g_spriteLayout;
+    ComPtr<ID3D11VertexShader>       g_vsFullscreen;
+    ComPtr<ID3D11PixelShader>        g_psBloomExtract;
+    ComPtr<ID3D11PixelShader>        g_psBloomBlur;
+    ComPtr<ID3D11PixelShader>        g_psPostComposite;
+    ComPtr<ID3D11Buffer>             g_vb;
+    ComPtr<ID3D11Buffer>             g_ib;
+    ComPtr<ID3D11Buffer>             g_cbOrtho;
+    ComPtr<ID3D11Buffer>             g_cbBlur;
+    ComPtr<ID3D11Buffer>             g_cbPost;
+    ComPtr<ID3D11SamplerState>       g_samplerLinear;
+    ComPtr<ID3D11SamplerState>       g_samplerPoint;
+    ComPtr<ID3D11BlendState>         g_blendAlpha;
+    ComPtr<ID3D11BlendState>         g_blendAdditive;
+    ComPtr<ID3D11RasterizerState>    g_rasterState;
+    ComPtr<ID3D11DepthStencilState>  g_depthState;
+    ComPtr<ID3D11Texture2D>          g_whiteTex;
+    ComPtr<ID3D11ShaderResourceView> g_whiteSRV;
+
+    struct D3DTextureSlot {
+        ComPtr<ID3D11Texture2D>          tex;
+        ComPtr<ID3D11ShaderResourceView> srv;
+        int width = 0;
+        int height = 0;
+        bool nearest = false;
+        bool alive = false;
+    };
+    std::vector<D3DTextureSlot> g_textures(1); // index 0 reserved as null
+    std::vector<uint32_t> g_freeTexIds;
+
+    int g_swapW = 0, g_swapH = 0;
+    int g_rtVpW = 0, g_rtVpH = 0;
+    bool g_pendingResize = false;
+    bool g_allowTearing = false;
+    bool g_isFlipModel = false;
+    bool g_shadersReady = false;
+    bool g_inScenePass = false;
+    const char* g_backendName = "D3D11";
+    PostFxParams g_postFx{};
 
     int g_winW = 960;
     int g_winH = 640;
@@ -92,7 +163,7 @@ namespace {
     float g_fps = 60.0f;
     float g_frameTimeMs = 16.67f;
     uint32_t g_boundTexId = 0;
-    bool g_tex2dEnabled = false;
+    bool g_boundNearest = false;
     int g_fpsFrameCount = 0;
     double g_fpsAccumSec = 0.0;
     int g_displayHz = 60;
@@ -103,7 +174,6 @@ namespace {
     bool g_frameCapEnabled = true;
     bool g_fontBakeBudgetEnabled = true;
     bool g_vsyncEnabled = true;
-    bool g_hasWglSwapInterval = false;
     bool g_timerPeriodSet = false;
 
     struct CachedPrivateFont {
@@ -111,9 +181,6 @@ namespace {
         std::unique_ptr<Gdiplus::PrivateFontCollection> collection;
     };
     std::unordered_map<std::string, CachedPrivateFont> g_privFontCache;
-
-    typedef BOOL(WINAPI* PFNWGLSWAPINTERVALEXTPROC)(int interval);
-    PFNWGLSWAPINTERVALEXTPROC g_wglSwapIntervalEXT = nullptr;
 
     int QueryDisplayHz() {
         HMONITOR hMon = g_hwnd ? MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTONEAREST) : nullptr;
@@ -188,6 +255,28 @@ namespace {
     bool g_gpPrevShield = false;
     bool g_gpPrevSlow = false;
     bool g_gpNeedResync = true;
+
+    void ResetInputState(HWND hwnd, bool markFocusLost, bool restoreCursor) {
+        std::memset(g_keysDown, 0, sizeof(g_keysDown));
+        std::memset(g_keysPrev, 0, sizeof(g_keysPrev));
+        std::memset(g_keysPressed, 0, sizeof(g_keysPressed));
+        g_typedText.clear();
+        std::memset(g_mouseDown, 0, sizeof(g_mouseDown));
+        std::memset(g_mousePrev, 0, sizeof(g_mousePrev));
+        std::memset(g_mousePressed, 0, sizeof(g_mousePressed));
+        g_mouseWheelDelta = 0.0f;
+        g_gpNeedResync = true;
+        if (hwnd && GetCapture() == hwnd) {
+            ReleaseCapture();
+        }
+        if (markFocusLost) {
+            g_focusLostFlag = true;
+        }
+        if (restoreCursor && !g_cursorVisible) {
+            g_cursorVisible = true;
+            ShowCursor(TRUE);
+        }
+    }
 
     void InitXInput() {
         const char* dlls[] = { "xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll" };
@@ -276,66 +365,745 @@ namespace {
         g_gpPrevSlow    = slowNow;
     }
 
-    // OpenGL 2D SpriteBatch (batches consecutive textured/untextured quads via vertex arrays!)
+    // Direct3D 11 2D SpriteBatch + Ring Dynamic Vertex Buffer + Embedded HLSL Post-FX Shaders
     struct BatchVertex {
         float x, y;
         float u, v;
         float r, g, b, a;
     };
+    struct CbOrtho {
+        float scaleX, scaleY, pad0, pad1;
+    };
+    struct CbBlur {
+        float texelX, texelY, threshold, knee;
+    };
+    struct CbPost {
+        float timeSec, aspect, bloomStrength, distStrength;
+        float slowMo, shockProg, shockStr, vignette;
+        float shockU, shockV, retroMode, darkMode;
+        float shockR, shockG, shockB, lightCountF;
+        float vpW, vpH, invVpW, invVpH;
+        ShaderLight2D lights[16];
+    };
+    static_assert(sizeof(CbOrtho) % 16 == 0, "CbOrtho must be 16-byte aligned");
+    static_assert(sizeof(CbBlur) % 16 == 0, "CbBlur must be 16-byte aligned");
+    static_assert(sizeof(CbPost) % 16 == 0, "CbPost must be 16-byte aligned");
+
     constexpr int kMaxBatchQuads = 1024;
+    constexpr int kRingMaxQuads = 8192;
     BatchVertex g_batchVerts[kMaxBatchQuads * 4];
-    uint16_t g_batchIndices[kMaxBatchQuads * 6];
-    bool g_batchIndicesReady = false;
+    int g_ringCursorQuads = 0;
     int g_batchQuadCount = 0;
     uint32_t g_batchTexId = 0;
     bool g_batchTextured = false;
+    bool g_orthoValid = false;
+    float g_orthoW = 0.0f;
+    float g_orthoH = 0.0f;
 
-    void EnsureBatchIndices() {
-        if (g_batchIndicesReady) return;
+    constexpr const char* kHlslSpriteSrc = R"(
+cbuffer CbOrtho : register(b0) {
+    float4 uOrtho; // x = 2/vw, y = -2/vh, z = emissiveMul
+};
+struct VSIn {
+    float2 pos : POSITION;
+    float2 uv  : TEXCOORD0;
+    float4 col : COLOR0;
+};
+struct PSIn {
+    float4 pos : SV_POSITION;
+    float2 uv  : TEXCOORD0;
+    float4 col : COLOR0;
+};
+PSIn VS_Sprite(VSIn i) {
+    PSIn o;
+    o.pos = float4(i.pos.x * uOrtho.x - 1.0f, i.pos.y * uOrtho.y + 1.0f, 0.0f, 1.0f);
+    o.uv = i.uv;
+    o.col = i.col;
+    return o;
+}
+Texture2D gTex : register(t0);
+SamplerState gSamp : register(s0);
+float4 PS_Sprite(PSIn i) : SV_TARGET {
+    float4 c = gTex.Sample(gSamp, i.uv) * i.col;
+    return float4(c.rgb * uOrtho.z, c.a);
+}
+)";
+
+    constexpr const char* kHlslPostSrc = R"(
+struct FSPosUV {
+    float4 pos : SV_POSITION;
+    float2 uv  : TEXCOORD0;
+};
+FSPosUV VS_Fullscreen(uint vid : SV_VertexID) {
+    FSPosUV o;
+    float2 uv = float2((vid << 1) & 2, vid & 2);
+    o.uv = uv;
+    o.pos = float4(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f, 0.0f, 1.0f);
+    return o;
+}
+
+Texture2D gScene : register(t0);
+Texture2D gBloomH : register(t1);
+Texture2D gBloomQ : register(t2);
+SamplerState gLinear : register(s0);
+
+cbuffer CbBlur : register(b0) {
+    float4 uBlur; // x=texelX, y=texelY, z=threshold, w=knee
+};
+
+float4 PS_BloomExtract(FSPosUV i) : SV_TARGET {
+    float2 tx = uBlur.xy;
+    float3 c0 = gScene.Sample(gLinear, i.uv + float2(-tx.x, -tx.y)).rgb;
+    float3 c1 = gScene.Sample(gLinear, i.uv + float2( tx.x, -tx.y)).rgb;
+    float3 c2 = gScene.Sample(gLinear, i.uv + float2(-tx.x,  tx.y)).rgb;
+    float3 c3 = gScene.Sample(gLinear, i.uv + float2( tx.x,  tx.y)).rgb;
+    float3 col = (c0 + c1 + c2 + c3) * 0.25f;
+    float br = max(col.r, max(col.g, col.b));
+    float thr = uBlur.z;
+    float knee = max(0.001f, uBlur.w);
+    float soft = clamp(br - thr + knee, 0.0f, 2.0f * knee);
+    soft = (soft * soft) / (4.0f * knee);
+    float contrib = max(soft, br - thr) / max(br, 1e-4f);
+    return float4(col * max(0.0f, contrib), 1.0f);
+}
+
+float4 PS_BloomBlur(FSPosUV i) : SV_TARGET {
+    float2 off = uBlur.xy;
+    float3 col = gScene.Sample(gLinear, i.uv).rgb * 0.2270270f;
+    col += gScene.Sample(gLinear, i.uv + off * 1.3846154f).rgb * 0.3162162f;
+    col += gScene.Sample(gLinear, i.uv - off * 1.3846154f).rgb * 0.3162162f;
+    col += gScene.Sample(gLinear, i.uv + off * 3.2307692f).rgb * 0.0702703f;
+    col += gScene.Sample(gLinear, i.uv - off * 3.2307692f).rgb * 0.0702703f;
+    return float4(col, 1.0f);
+}
+
+struct GpuLight {
+    float4 posRadInt; // x=u, y=v, z=radius, w=intensity
+    float4 colPad;    // xyz=rgb
+};
+
+cbuffer CbPost : register(b0) {
+    float4 uP0; // x=time, y=aspect, z=bloomStr, w=distStr
+    float4 uP1; // x=slowMo, y=shockProg, z=shockStr, w=vignette
+    float4 uP2; // x=shockU, y=shockV, z=retroMode, w=darkMode
+    float4 uP3; // x=shockR, y=shockG, z=shockB, w=lightCount
+    float4 uP4; // x=vpW, y=vpH, z=invVpW, w=invVpH
+    GpuLight uLights[16];
+};
+
+float Hash21(float2 p) {
+    p = frac(p * float2(123.34f, 456.21f));
+    p += dot(p, p + 45.32f);
+    return frac(p.x * p.y);
+}
+
+float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
+    float timeSec = uP0.x;
+    float aspect = max(0.5f, uP0.y);
+    float bloomStr = uP0.z;
+    float distStr = uP0.w;
+    float slowMo = saturate(uP1.x);
+    float shockProg = uP1.y;
+    float shockStr = uP1.z;
+    float vigBase = uP1.w;
+    float2 shockCenter = uP2.xy;
+    int retroMode = (int)(uP2.z + 0.5f);
+    int darkMode = (int)(uP2.w + 0.5f);
+    float3 shockTint = uP3.xyz;
+    int lightCount = (int)(uP3.w + 0.5f);
+
+    float2 uv = i.uv;
+    bool outsideCrt = false;
+
+    // 1. Subtle CRT barrel curve when CRT filter active
+    if (retroMode == 1) {
+        float2 cc = uv * 2.0f - 1.0f;
+        float r2 = dot(cc, cc);
+        cc *= 1.0f + 0.012f * r2;
+        uv = cc * 0.5f + 0.5f;
+        if (uv.x < 0.0f || uv.x > 1.0f || uv.y < 0.0f || uv.y > 1.0f) {
+            outsideCrt = true;
+            uv = saturate(uv);
+        }
+    }
+
+    // 2. Shockwave ripple & slow-mo radial edge warp
+    float2 uvOffset = float2(0.0f, 0.0f);
+    float caOffset = 0.0f;
+    float ringGlow = 0.0f;
+
+    if (distStr > 0.001f && shockProg > 0.001f && shockProg < 1.0f && shockStr > 0.001f) {
+        float2 diff = uv - shockCenter;
+        float2 dAsp = float2(diff.x * aspect, diff.y);
+        float dist = max(1e-4f, length(dAsp));
+        float waveR = shockProg * 0.85f;
+        float waveW = 0.064f;
+        float band = 1.0f - abs(dist - waveR) / waveW;
+        if (band > 0.0f) {
+            float fade = (1.0f - shockProg) * (1.0f - shockProg);
+            float env = sin(band * 3.1415926f) * fade * shockStr * distStr;
+            float2 dir = diff / max(1e-4f, length(diff));
+            uvOffset += dir * (env * 0.022f);
+            caOffset += env * 0.008f;
+            ringGlow += env * 0.32f;
+        }
+    }
+
+    if (distStr > 0.001f && slowMo > 0.001f) {
+        float2 cc = uv - 0.5f;
+        float r = length(cc * float2(aspect, 1.0f));
+        float edge = smoothstep(0.28f, 0.92f, r);
+        float breathe = 1.0f + 0.25f * sin(timeSec * 4.5f);
+        float warp = edge * slowMo * distStr * breathe;
+        uvOffset += cc * (warp * 0.020f);
+        caOffset += warp * 0.0045f;
+    }
+
+    float2 sampleUv = saturate(uv + uvOffset);
+    float3 col;
+    if (caOffset > 0.0002f) {
+        float2 caDir = normalize(sampleUv - 0.5f + float2(1e-5f, 0.0f)) * caOffset;
+        col.r = gScene.Sample(gLinear, saturate(sampleUv + caDir)).r;
+        col.g = gScene.Sample(gLinear, sampleUv).g;
+        col.b = gScene.Sample(gLinear, saturate(sampleUv - caDir)).b;
+    } else {
+        col = gScene.Sample(gLinear, sampleUv).rgb;
+    }
+
+    // 2.5 Zero-ringing 5-tap Contrast Adaptive Sharpening (CAS) in HD mode
+    if (retroMode == 0) {
+        float2 px = uP4.zw;
+        float3 n = gScene.Sample(gLinear, saturate(sampleUv + float2(0.0f, -px.y))).rgb;
+        float3 s = gScene.Sample(gLinear, saturate(sampleUv + float2(0.0f,  px.y))).rgb;
+        float3 w = gScene.Sample(gLinear, saturate(sampleUv + float2(-px.x, 0.0f))).rgb;
+        float3 e = gScene.Sample(gLinear, saturate(sampleUv + float2( px.x, 0.0f))).rgb;
+        float3 mn = min(col, min(min(n, s), min(w, e)));
+        float3 mx = max(col, max(max(n, s), max(w, e)));
+        float3 amp = sqrt(saturate(min(mn, 1.0f - mx) / max(mx, 1e-4f)));
+        float3 wt = amp * (-0.115f);
+        float3 sharp = (col + (n + s + w + e) * wt) / (1.0f + 4.0f * wt);
+        col = clamp(sharp, mn, mx);
+    }
+
+    // 3. Multi-scale HDR Bloom (only true >1.0 emissive additive glows) + lossless SDR highlight preservation
+    if (bloomStr > 0.001f) {
+        float3 bH = gBloomH.Sample(gLinear, sampleUv).rgb;
+        float3 bQ = gBloomQ.Sample(gLinear, sampleUv).rgb;
+        col += (bH * 0.48f + bQ * 0.65f) * bloomStr;
+    }
+    if (ringGlow > 0.001f) {
+        col += shockTint * ringGlow;
+    }
+    float3 over = max(col - 1.0f, 0.0f);
+    col = min(col, 1.0f) + (over.gbr + over.brg) * 0.16f;
+
+    // 4. Slow-Mo time dilation cool tint
+    if (slowMo > 0.001f) {
+        float lum = dot(col, float3(0.299f, 0.587f, 0.114f));
+        float3 cool = lerp(col, lum.xxx * float3(0.76f, 0.95f, 1.18f), 0.32f * slowMo);
+        col = lerp(col, cool + float3(0.02f, 0.08f, 0.14f) * slowMo, slowMo);
+    }
+
+    // 5. Dynamic 2D dark lighting (Bonus 6 Only One AUTO, or forced DIM / DEEP)
+    if (darkMode > 0) {
+        float3 amb = (darkMode == 2) ? float3(0.34f, 0.38f, 0.50f) : float3(0.58f, 0.62f, 0.72f);
+        float3 lightAcc = amb;
+        float3 hazeAcc = float3(0.0f, 0.0f, 0.0f);
+        [loop]
+        for (int li = 0; li < lightCount && li < 16; ++li) {
+            float2 lpos = uLights[li].posRadInt.xy;
+            float lrad = max(0.02f, uLights[li].posRadInt.z);
+            float lint = uLights[li].posRadInt.w;
+            float3 lcol = uLights[li].colPad.xyz;
+            float2 delta = (sampleUv - lpos) * float2(aspect, 1.0f);
+            float d = length(delta);
+            if (d < lrad) {
+                float t = 1.0f - d / lrad;
+                float att = t * t * (0.35f + 0.65f * t) * lint;
+                lightAcc += lcol * att;
+                hazeAcc += lcol * (t * t * t * lint * 0.06f);
+            }
+        }
+        col = col * min(lightAcc, float3(1.45f, 1.45f, 1.45f)) + hazeAcc;
+    }
+
+    // 6. Retro / Handheld Screen Filters
+    if (retroMode == 1) {
+        // CRT: soft anti-moiré scanlines + subtle aperture grille
+        float scan = 0.94f + 0.06f * cos(sampleUv.y * 320.0f * 6.2831853f);
+        float triad = sampleUv.x * uP4.x * 0.3333f * 6.2831853f;
+        float3 mask = float3(
+            0.975f + 0.025f * sin(triad),
+            0.975f + 0.025f * sin(triad + 2.094f),
+            0.975f + 0.025f * sin(triad + 4.188f)
+        );
+        col *= scan * mask * 1.04f;
+    } else if (retroMode == 2) {
+        // GameBoy DMG smooth 4-shade olive LCD + crisp soft pixel grid
+        float lum = saturate(dot(col, float3(0.299f, 0.587f, 0.114f)) * 1.08f);
+        float3 cDark = float3(0.06f, 0.22f, 0.06f);
+        float3 cMidD = float3(0.19f, 0.38f, 0.19f);
+        float3 cMidL = float3(0.55f, 0.67f, 0.06f);
+        float3 cLite = float3(0.61f, 0.74f, 0.06f);
+        float s01 = smoothstep(0.18f, 0.32f, lum);
+        float s12 = smoothstep(0.44f, 0.58f, lum);
+        float s23 = smoothstep(0.70f, 0.84f, lum);
+        float3 dmg = lerp(lerp(lerp(cDark, cMidD, s01), cMidL, s12), cLite, s23);
+        float gx = smoothstep(0.0f, 0.16f, frac(sampleUv.x * 240.0f)) * smoothstep(0.0f, 0.16f, 1.0f - frac(sampleUv.x * 240.0f));
+        float gy = smoothstep(0.0f, 0.16f, frac(sampleUv.y * 160.0f)) * smoothstep(0.0f, 0.16f, 1.0f - frac(sampleUv.y * 160.0f));
+        float lcd = 0.92f + 0.08f * (gx * gy);
+        col = lerp(col, dmg * lcd, 0.84f);
+    } else if (retroMode == 3) {
+        // Noir cinema monochrome keeping pure white paper clean + fine film grain
+        float lum = dot(col, float3(0.299f, 0.587f, 0.114f));
+        float con = saturate((lum - 0.5f) * 1.18f + 0.52f);
+        float grainMask = saturate(1.0f - con * 0.65f);
+        float grain = (Hash21(floor(sampleUv * uP4.xy) + frac(timeSec * 17.0f) * 100.0f) - 0.5f) * 0.022f * grainMask;
+        col = saturate(float3(con * 0.985f, con * 0.99f, con * 1.01f) + grain);
+    } else if (retroMode == 4) {
+        // Pocket LCD soft dot-matrix + mild saturation boost
+        float lum = dot(col, float3(0.299f, 0.587f, 0.114f));
+        col = lerp(lum.xxx, col, 1.12f);
+        float dx = abs(frac(sampleUv.x * 240.0f) - 0.5f) * 2.0f;
+        float dy = abs(frac(sampleUv.y * 160.0f) - 0.5f) * 2.0f;
+        float grid = 1.0f - 0.08f * max(smoothstep(0.76f, 1.0f, dx), smoothstep(0.76f, 1.0f, dy));
+        col *= grid * 1.02f;
+    }
+
+    // 7. Vignette only during slow-mo, CRT, or Noir (zero darkening in default HD / dark mode)
+    float vig = vigBase + slowMo * 0.22f;
+    if (retroMode == 1) vig += 0.10f;
+    else if (retroMode == 3) vig += 0.08f;
+    if (vig > 0.001f) {
+        float2 vc = uv * 2.0f - 1.0f;
+        float vd = dot(vc, vc);
+        col *= saturate(1.0f - vd * vig * 0.42f);
+    }
+
+    if (outsideCrt) {
+        col = float3(0.01f, 0.01f, 0.02f);
+    }
+    return float4(saturate(col), 1.0f);
+}
+)";
+
+    bool CompileHlsl(const char* src, const char* entry, const char* target, ComPtr<ID3DBlob>& outBlob) {
+        ComPtr<ID3DBlob> err;
+        UINT flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3;
+        HRESULT hr = D3DCompile(src, std::strlen(src), nullptr, nullptr, nullptr, entry, target, flags, 0, &outBlob, &err);
+        if (FAILED(hr) || !outBlob) {
+            if (err) {
+                OutputDebugStringA((const char*)err->GetBufferPointer());
+            }
+            return false;
+        }
+        return true;
+    }
+
+    void ReleaseSceneAndBloomTargets() {
+        g_sceneSRV.Reset();
+        g_sceneRTV.Reset();
+        g_sceneTex.Reset();
+        for (int i = 0; i < 2; ++i) {
+            g_bloomHalfSRV[i].Reset();
+            g_bloomHalfRTV[i].Reset();
+            g_bloomHalfTex[i].Reset();
+            g_bloomQuarterSRV[i].Reset();
+            g_bloomQuarterRTV[i].Reset();
+            g_bloomQuarterTex[i].Reset();
+        }
+        g_rtVpW = 0;
+        g_rtVpH = 0;
+    }
+
+    bool CreateRenderTargetPair(int w, int h, DXGI_FORMAT fmt,
+                                ComPtr<ID3D11Texture2D>& tex,
+                                ComPtr<ID3D11RenderTargetView>& rtv,
+                                ComPtr<ID3D11ShaderResourceView>& srv) {
+        tex.Reset();
+        rtv.Reset();
+        srv.Reset();
+        D3D11_TEXTURE2D_DESC td{};
+        td.Width = (UINT)std::max(1, w);
+        td.Height = (UINT)std::max(1, h);
+        td.MipLevels = 1;
+        td.ArraySize = 1;
+        td.Format = fmt;
+        td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_DEFAULT;
+        td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        if (FAILED(g_device->CreateTexture2D(&td, nullptr, &tex))) return false;
+        if (FAILED(g_device->CreateRenderTargetView(tex.Get(), nullptr, &rtv))) return false;
+        if (FAILED(g_device->CreateShaderResourceView(tex.Get(), nullptr, &srv))) return false;
+        return true;
+    }
+
+    bool EnsureSceneAndBloomTargets(int vpW, int vpH) {
+        vpW = std::max(1, vpW);
+        vpH = std::max(1, vpH);
+        if (g_sceneRTV && g_rtVpW == vpW && g_rtVpH == vpH) return true;
+        if (!g_device) return false;
+
+        ID3D11ShaderResourceView* nullSrvs[3] = { nullptr, nullptr, nullptr };
+        g_ctx->PSSetShaderResources(0, 3, nullSrvs);
+        ReleaseSceneAndBloomTargets();
+
+        const DXGI_FORMAT hdrFmt = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        if (!CreateRenderTargetPair(vpW, vpH, hdrFmt, g_sceneTex, g_sceneRTV, g_sceneSRV)) return false;
+        int hw = std::max(1, vpW / 2), hh = std::max(1, vpH / 2);
+        int qw = std::max(1, vpW / 4), qh = std::max(1, vpH / 4);
+        for (int i = 0; i < 2; ++i) {
+            if (!CreateRenderTargetPair(hw, hh, hdrFmt, g_bloomHalfTex[i], g_bloomHalfRTV[i], g_bloomHalfSRV[i])) return false;
+            if (!CreateRenderTargetPair(qw, qh, hdrFmt, g_bloomQuarterTex[i], g_bloomQuarterRTV[i], g_bloomQuarterSRV[i])) return false;
+        }
+        g_rtVpW = vpW;
+        g_rtVpH = vpH;
+        return true;
+    }
+
+    bool CreateBackBufferRTV() {
+        g_backBufferRTV.Reset();
+        ComPtr<ID3D11Texture2D> bb;
+        if (FAILED(g_swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), &bb))) return false;
+        if (FAILED(g_device->CreateRenderTargetView(bb.Get(), nullptr, &g_backBufferRTV))) return false;
+        return true;
+    }
+
+    void ApplyOrthoCB(float vw, float vh) {
+        if (!g_ctx || !g_cbOrtho) return;
+        D3D11_MAPPED_SUBRESOURCE ms{};
+        if (SUCCEEDED(g_ctx->Map(g_cbOrtho.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
+            CbOrtho* cb = (CbOrtho*)ms.pData;
+            cb->scaleX = (vw > 0.001f) ? (2.0f / vw) : 1.0f;
+            cb->scaleY = (vh > 0.001f) ? (-2.0f / vh) : -1.0f;
+            cb->pad0 = (g_inScenePass && g_additiveBlend) ? 1.55f : 1.0f; // emissiveMul
+            cb->pad1 = 0.0f;
+            g_ctx->Unmap(g_cbOrtho.Get(), 0);
+        }
+    }
+
+    void BindSpritePipeline() {
+        if (!g_ctx) return;
+        ID3D11Buffer* vb = g_vb.Get();
+        UINT stride = sizeof(BatchVertex);
+        UINT offset = 0;
+        g_ctx->IASetInputLayout(g_spriteLayout.Get());
+        g_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        g_ctx->IASetVertexBuffers(0, 1, &vb, &stride, &offset);
+        g_ctx->IASetIndexBuffer(g_ib.Get(), DXGI_FORMAT_R16_UINT, 0);
+        g_ctx->VSSetShader(g_vsSprite.Get(), nullptr, 0);
+        g_ctx->PSSetShader(g_psSprite.Get(), nullptr, 0);
+        ID3D11Buffer* cb = g_cbOrtho.Get();
+        g_ctx->VSSetConstantBuffers(0, 1, &cb);
+        g_ctx->PSSetConstantBuffers(0, 1, &cb);
+        g_ctx->RSSetState(g_rasterState.Get());
+        g_ctx->OMSetDepthStencilState(g_depthState.Get(), 0);
+        g_ctx->OMSetBlendState(g_additiveBlend ? g_blendAdditive.Get() : g_blendAlpha.Get(), nullptr, 0xFFFFFFFF);
+        ID3D11SamplerState* samp = g_boundNearest ? g_samplerPoint.Get() : g_samplerLinear.Get();
+        g_ctx->PSSetSamplers(0, 1, &samp);
+        g_boundTexId = UINT32_MAX;
+    }
+
+    bool InitD3D11() {
+        UINT createFlags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+        D3D_FEATURE_LEVEL reqLevels[] = {
+            D3D_FEATURE_LEVEL_11_1,
+            D3D_FEATURE_LEVEL_11_0,
+            D3D_FEATURE_LEVEL_10_1,
+            D3D_FEATURE_LEVEL_10_0
+        };
+        D3D_FEATURE_LEVEL gotLevel = D3D_FEATURE_LEVEL_10_0;
+        HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, createFlags,
+                                       reqLevels, 4, D3D11_SDK_VERSION, &g_device, &gotLevel, &g_ctx);
+        bool usedWarp = false;
+        if (FAILED(hr)) {
+            hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, createFlags,
+                                   reqLevels, 4, D3D11_SDK_VERSION, &g_device, &gotLevel, &g_ctx);
+            usedWarp = true;
+        }
+        if (FAILED(hr) || !g_device || !g_ctx) return false;
+
+        ComPtr<IDXGIDevice> dxgiDev;
+        ComPtr<IDXGIAdapter> adapter;
+        ComPtr<IDXGIFactory2> factory;
+        if (FAILED(g_device.As(&dxgiDev)) || FAILED(dxgiDev->GetAdapter(&adapter)) ||
+            FAILED(adapter->GetParent(__uuidof(IDXGIFactory2), &factory))) {
+            return false;
+        }
+        factory->MakeWindowAssociation(g_hwnd, DXGI_MWA_NO_ALT_ENTER);
+
+        g_allowTearing = false;
+        ComPtr<IDXGIFactory5> factory5;
+        if (SUCCEEDED(factory.As(&factory5))) {
+            BOOL tearing = FALSE;
+            if (SUCCEEDED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tearing, sizeof(tearing)))) {
+                g_allowTearing = (tearing == TRUE);
+            }
+        }
+
+        if (g_hwnd && !IsIconic(g_hwnd)) {
+            RECT cr{};
+            if (GetClientRect(g_hwnd, &cr)) {
+                g_winW = std::max(1, (int)(cr.right - cr.left));
+                g_winH = std::max(1, (int)(cr.bottom - cr.top));
+            }
+        }
+        DXGI_SWAP_CHAIN_DESC1 scd{};
+        scd.Width = (UINT)std::max(1, g_winW);
+        scd.Height = (UINT)std::max(1, g_winH);
+        scd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        scd.SampleDesc.Count = 1;
+        scd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        scd.BufferCount = 2;
+        scd.Scaling = DXGI_SCALING_STRETCH;
+        scd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        scd.Flags = g_allowTearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
+
+        g_isFlipModel = true;
+        hr = factory->CreateSwapChainForHwnd(g_device.Get(), g_hwnd, &scd, nullptr, nullptr, &g_swapChain);
+        if (FAILED(hr)) {
+            scd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+            hr = factory->CreateSwapChainForHwnd(g_device.Get(), g_hwnd, &scd, nullptr, nullptr, &g_swapChain);
+        }
+        if (FAILED(hr)) {
+            g_allowTearing = false;
+            g_isFlipModel = false;
+            scd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+            scd.Flags = 0;
+            hr = factory->CreateSwapChainForHwnd(g_device.Get(), g_hwnd, &scd, nullptr, nullptr, &g_swapChain);
+        }
+        if (FAILED(hr) || !g_swapChain) return false;
+
+        ComPtr<IDXGISwapChain2> sc2;
+        if (g_isFlipModel && SUCCEEDED(g_swapChain.As(&sc2))) {
+            sc2->SetMaximumFrameLatency(1);
+        }
+        g_swapW = g_winW;
+        g_swapH = g_winH;
+        g_backendName = usedWarp ? "D3D11 (WARP)" : (g_isFlipModel ? "D3D11 (Flip)" : "D3D11");
+
+        if (!CreateBackBufferRTV()) return false;
+
+        // Compile embedded HLSL shaders
+        ComPtr<ID3DBlob> vsSpBlob, psSpBlob, vsFsBlob, psExBlob, psBlBlob, psPostBlob;
+        if (!CompileHlsl(kHlslSpriteSrc, "VS_Sprite", "vs_4_0", vsSpBlob)) return false;
+        if (!CompileHlsl(kHlslSpriteSrc, "PS_Sprite", "ps_4_0", psSpBlob)) return false;
+        if (FAILED(g_device->CreateVertexShader(vsSpBlob->GetBufferPointer(), vsSpBlob->GetBufferSize(), nullptr, &g_vsSprite))) return false;
+        if (FAILED(g_device->CreatePixelShader(psSpBlob->GetBufferPointer(), psSpBlob->GetBufferSize(), nullptr, &g_psSprite))) return false;
+
+        D3D11_INPUT_ELEMENT_DESC ied[3] = {
+            { "POSITION", 0, DXGI_FORMAT_R32G32_FLOAT,       0, 0,  D3D11_INPUT_PER_VERTEX_DATA, 0 },
+            { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT,       0, 8,  D3D11_INPUT_PER_VERTEX_DATA, 0 },
+            { "COLOR",    0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 16, D3D11_INPUT_PER_VERTEX_DATA, 0 }
+        };
+        if (FAILED(g_device->CreateInputLayout(ied, 3, vsSpBlob->GetBufferPointer(), vsSpBlob->GetBufferSize(), &g_spriteLayout))) return false;
+
+        g_shadersReady =
+            CompileHlsl(kHlslPostSrc, "VS_Fullscreen", "vs_4_0", vsFsBlob) &&
+            CompileHlsl(kHlslPostSrc, "PS_BloomExtract", "ps_4_0", psExBlob) &&
+            CompileHlsl(kHlslPostSrc, "PS_BloomBlur", "ps_4_0", psBlBlob) &&
+            CompileHlsl(kHlslPostSrc, "PS_PostComposite", "ps_4_0", psPostBlob) &&
+            SUCCEEDED(g_device->CreateVertexShader(vsFsBlob->GetBufferPointer(), vsFsBlob->GetBufferSize(), nullptr, &g_vsFullscreen)) &&
+            SUCCEEDED(g_device->CreatePixelShader(psExBlob->GetBufferPointer(), psExBlob->GetBufferSize(), nullptr, &g_psBloomExtract)) &&
+            SUCCEEDED(g_device->CreatePixelShader(psBlBlob->GetBufferPointer(), psBlBlob->GetBufferSize(), nullptr, &g_psBloomBlur)) &&
+            SUCCEEDED(g_device->CreatePixelShader(psPostBlob->GetBufferPointer(), psPostBlob->GetBufferSize(), nullptr, &g_psPostComposite));
+
+        // Dynamic ring vertex buffer + immutable quad index buffer
+        D3D11_BUFFER_DESC vbd{};
+        vbd.ByteWidth = (UINT)(kRingMaxQuads * 4 * sizeof(BatchVertex));
+        vbd.Usage = D3D11_USAGE_DYNAMIC;
+        vbd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+        vbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        if (FAILED(g_device->CreateBuffer(&vbd, nullptr, &g_vb))) return false;
+
+        std::vector<uint16_t> idx(kMaxBatchQuads * 6);
         for (int i = 0; i < kMaxBatchQuads; ++i) {
             uint16_t base = (uint16_t)(i * 4);
-            g_batchIndices[i * 6 + 0] = base + 0;
-            g_batchIndices[i * 6 + 1] = base + 1;
-            g_batchIndices[i * 6 + 2] = base + 2;
-            g_batchIndices[i * 6 + 3] = base + 0;
-            g_batchIndices[i * 6 + 4] = base + 2;
-            g_batchIndices[i * 6 + 5] = base + 3;
+            idx[i * 6 + 0] = base + 0;
+            idx[i * 6 + 1] = base + 1;
+            idx[i * 6 + 2] = base + 2;
+            idx[i * 6 + 3] = base + 0;
+            idx[i * 6 + 4] = base + 2;
+            idx[i * 6 + 5] = base + 3;
         }
-        g_batchIndicesReady = true;
+        D3D11_BUFFER_DESC ibd{};
+        ibd.ByteWidth = (UINT)(idx.size() * sizeof(uint16_t));
+        ibd.Usage = D3D11_USAGE_IMMUTABLE;
+        ibd.BindFlags = D3D11_BIND_INDEX_BUFFER;
+        D3D11_SUBRESOURCE_DATA initIdx{ idx.data(), 0, 0 };
+        if (FAILED(g_device->CreateBuffer(&ibd, &initIdx, &g_ib))) return false;
+
+        auto makeCB = [&](UINT byteSize, ComPtr<ID3D11Buffer>& outBuf) -> bool {
+            D3D11_BUFFER_DESC cbd{};
+            cbd.ByteWidth = byteSize;
+            cbd.Usage = D3D11_USAGE_DYNAMIC;
+            cbd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+            cbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+            return SUCCEEDED(g_device->CreateBuffer(&cbd, nullptr, &outBuf));
+        };
+        if (!makeCB(sizeof(CbOrtho), g_cbOrtho)) return false;
+        if (!makeCB(sizeof(CbBlur), g_cbBlur)) return false;
+        if (!makeCB(sizeof(CbPost), g_cbPost)) return false;
+
+        // Samplers
+        D3D11_SAMPLER_DESC sd{};
+        sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        sd.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+        sd.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+        sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+        sd.MaxLOD = D3D11_FLOAT32_MAX;
+        if (FAILED(g_device->CreateSamplerState(&sd, &g_samplerLinear))) return false;
+        sd.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+        if (FAILED(g_device->CreateSamplerState(&sd, &g_samplerPoint))) return false;
+
+        // Blend states (alpha & additive)
+        D3D11_BLEND_DESC bd{};
+        bd.RenderTarget[0].BlendEnable = TRUE;
+        bd.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
+        bd.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+        bd.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+        bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+        bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+        bd.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+        if (FAILED(g_device->CreateBlendState(&bd, &g_blendAlpha))) return false;
+        bd.RenderTarget[0].DestBlend = D3D11_BLEND_ONE;
+        bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO;
+        bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+        if (FAILED(g_device->CreateBlendState(&bd, &g_blendAdditive))) return false;
+
+        // Rasterizer & Depth states
+        D3D11_RASTERIZER_DESC rd{};
+        rd.FillMode = D3D11_FILL_SOLID;
+        rd.CullMode = D3D11_CULL_NONE;
+        rd.DepthClipEnable = TRUE;
+        if (FAILED(g_device->CreateRasterizerState(&rd, &g_rasterState))) return false;
+
+        D3D11_DEPTH_STENCIL_DESC dsd{};
+        dsd.DepthEnable = FALSE;
+        dsd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+        if (FAILED(g_device->CreateDepthStencilState(&dsd, &g_depthState))) return false;
+
+        // 1x1 white texture for untextured solid & gradient quads
+        uint32_t whitePx = 0xFFFFFFFFu;
+        D3D11_TEXTURE2D_DESC wtd{};
+        wtd.Width = 1;
+        wtd.Height = 1;
+        wtd.MipLevels = 1;
+        wtd.ArraySize = 1;
+        wtd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        wtd.SampleDesc.Count = 1;
+        wtd.Usage = D3D11_USAGE_IMMUTABLE;
+        wtd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SUBRESOURCE_DATA winit{ &whitePx, 4, 0 };
+        if (FAILED(g_device->CreateTexture2D(&wtd, &winit, &g_whiteTex))) return false;
+        if (FAILED(g_device->CreateShaderResourceView(g_whiteTex.Get(), nullptr, &g_whiteSRV))) return false;
+
+        UpdateViewportRect();
+        if (g_shadersReady) {
+            EnsureSceneAndBloomTargets(g_vpW, g_vpH);
+        }
+        g_ringCursorQuads = 0;
+        g_orthoValid = false;
+        BindSpritePipeline();
+        return true;
+    }
+
+    Texture CreateD3DTextureInternal(const uint8_t* rgba, int w, int h, bool nearestFilter) {
+        Texture tex{};
+        if (!g_device || !rgba || w <= 0 || h <= 0) return tex;
+        D3D11_TEXTURE2D_DESC td{};
+        td.Width = (UINT)w;
+        td.Height = (UINT)h;
+        td.MipLevels = 1;
+        td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_DEFAULT;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SUBRESOURCE_DATA initData{ rgba, (UINT)(w * 4), 0 };
+
+        D3DTextureSlot slot;
+        slot.width = w;
+        slot.height = h;
+        slot.nearest = nearestFilter;
+        slot.alive = true;
+        if (FAILED(g_device->CreateTexture2D(&td, &initData, &slot.tex))) return tex;
+        if (FAILED(g_device->CreateShaderResourceView(slot.tex.Get(), nullptr, &slot.srv))) return tex;
+
+        uint32_t id = 0;
+        if (!g_freeTexIds.empty()) {
+            id = g_freeTexIds.back();
+            g_freeTexIds.pop_back();
+            g_textures[id] = std::move(slot);
+        } else {
+            id = (uint32_t)g_textures.size();
+            g_textures.push_back(std::move(slot));
+        }
+        tex.id = id;
+        tex.width = w;
+        tex.height = h;
+        return tex;
     }
 
     void FlushBatchInternal() {
-        if (g_batchQuadCount <= 0) return;
-        EnsureBatchIndices();
-        if (g_batchTextured) {
-            if (!g_tex2dEnabled) {
-                glEnable(GL_TEXTURE_2D);
-                g_tex2dEnabled = true;
+        if (g_batchQuadCount <= 0 || !g_ctx || !g_vb) return;
+        const int numQuads = g_batchQuadCount;
+        const bool wantTex = g_batchTextured && g_batchTexId > 0 && g_batchTexId < g_textures.size() && g_textures[g_batchTexId].alive;
+        const uint32_t effectiveId = wantTex ? g_batchTexId : 0;
+
+        if (effectiveId != g_boundTexId) {
+            ID3D11ShaderResourceView* srv = wantTex ? g_textures[effectiveId].srv.Get() : g_whiteSRV.Get();
+            g_ctx->PSSetShaderResources(0, 1, &srv);
+            bool wantNearest = wantTex ? g_textures[effectiveId].nearest : false;
+            if (wantNearest != g_boundNearest || g_boundTexId == UINT32_MAX) {
+                ID3D11SamplerState* samp = wantNearest ? g_samplerPoint.Get() : g_samplerLinear.Get();
+                g_ctx->PSSetSamplers(0, 1, &samp);
+                g_boundNearest = wantNearest;
             }
-            if (g_boundTexId != g_batchTexId) {
-                glBindTexture(GL_TEXTURE_2D, g_batchTexId);
-                g_boundTexId = g_batchTexId;
-            }
-            glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-            glTexCoordPointer(2, GL_FLOAT, sizeof(BatchVertex), &g_batchVerts[0].u);
-        } else {
-            if (g_tex2dEnabled) {
-                glDisable(GL_TEXTURE_2D);
-                g_tex2dEnabled = false;
-            }
-            glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+            g_boundTexId = effectiveId;
         }
-        glEnableClientState(GL_VERTEX_ARRAY);
-        glEnableClientState(GL_COLOR_ARRAY);
-        glVertexPointer(2, GL_FLOAT, sizeof(BatchVertex), &g_batchVerts[0].x);
-        glColorPointer(4, GL_FLOAT, sizeof(BatchVertex), &g_batchVerts[0].r);
-        glDrawElements(GL_TRIANGLES, g_batchQuadCount * 6, GL_UNSIGNED_SHORT, g_batchIndices);
-        glDisableClientState(GL_COLOR_ARRAY);
-        glDisableClientState(GL_VERTEX_ARRAY);
-        if (g_batchTextured) {
-            glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+
+        D3D11_MAP mapType = D3D11_MAP_WRITE_NO_OVERWRITE;
+        if (g_ringCursorQuads + numQuads > kRingMaxQuads) {
+            g_ringCursorQuads = 0;
+            mapType = D3D11_MAP_WRITE_DISCARD;
+        }
+        D3D11_MAPPED_SUBRESOURCE ms{};
+        if (SUCCEEDED(g_ctx->Map(g_vb.Get(), 0, mapType, 0, &ms))) {
+            BatchVertex* dst = (BatchVertex*)ms.pData + (size_t)g_ringCursorQuads * 4;
+            std::memcpy(dst, g_batchVerts, (size_t)numQuads * 4 * sizeof(BatchVertex));
+            g_ctx->Unmap(g_vb.Get(), 0);
+            g_ctx->DrawIndexed((UINT)(numQuads * 6), 0, g_ringCursorQuads * 4);
+            g_ringCursorQuads += numQuads;
         }
         g_batchQuadCount = 0;
+    }
+
+    void RunBlurPass(ID3D11ShaderResourceView* srcSRV, ID3D11RenderTargetView* dstRTV,
+                     int dstW, int dstH, float texelX, float texelY,
+                     ID3D11PixelShader* ps, float threshold = 0.0f, float knee = 0.0f) {
+        ID3D11ShaderResourceView* nullSrvs[3] = { nullptr, nullptr, nullptr };
+        g_ctx->PSSetShaderResources(0, 3, nullSrvs);
+        g_ctx->OMSetRenderTargets(1, &dstRTV, nullptr);
+
+        D3D11_VIEWPORT vp{ 0.0f, 0.0f, (float)dstW, (float)dstH, 0.0f, 1.0f };
+        g_ctx->RSSetViewports(1, &vp);
+
+        D3D11_MAPPED_SUBRESOURCE ms{};
+        if (SUCCEEDED(g_ctx->Map(g_cbBlur.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
+            CbBlur* cb = (CbBlur*)ms.pData;
+            cb->texelX = texelX;
+            cb->texelY = texelY;
+            cb->threshold = threshold;
+            cb->knee = knee;
+            g_ctx->Unmap(g_cbBlur.Get(), 0);
+        }
+        g_ctx->PSSetShader(ps, nullptr, 0);
+        ID3D11Buffer* cb = g_cbBlur.Get();
+        g_ctx->PSSetConstantBuffers(0, 1, &cb);
+        g_ctx->PSSetShaderResources(0, 1, &srcSRV);
+        g_ctx->Draw(3, 0);
     }
 
     void PushQuadToBatch(bool textured, uint32_t texId,
@@ -400,6 +1168,7 @@ namespace {
             g_winH = HIWORD(lParam);
             if (g_winW < 1) g_winW = 1;
             if (g_winH < 1) g_winH = 1;
+            g_pendingResize = true;
             UpdateViewportRect();
             if (!g_inSizeMove && (wParam == SIZE_MAXIMIZED || wParam == SIZE_RESTORED) && g_hwnd) {
                 RefreshDisplayHz(false);
@@ -448,6 +1217,7 @@ namespace {
             g_mousePressed[0] = true;
             return 0;
         case WM_LBUTTONUP:
+            UpdateMousePosFromLParam(lParam);
             g_mouseDown[0] = false;
             if (!g_mouseDown[0] && !g_mouseDown[1] && !g_mouseDown[2] && GetCapture() == hwnd) {
                 ReleaseCapture();
@@ -460,6 +1230,7 @@ namespace {
             g_mousePressed[1] = true;
             return 0;
         case WM_RBUTTONUP:
+            UpdateMousePosFromLParam(lParam);
             g_mouseDown[1] = false;
             if (!g_mouseDown[0] && !g_mouseDown[1] && !g_mouseDown[2] && GetCapture() == hwnd) {
                 ReleaseCapture();
@@ -472,31 +1243,28 @@ namespace {
             g_mousePressed[2] = true;
             return 0;
         case WM_MBUTTONUP:
+            UpdateMousePosFromLParam(lParam);
             g_mouseDown[2] = false;
             if (!g_mouseDown[0] && !g_mouseDown[1] && !g_mouseDown[2] && GetCapture() == hwnd) {
                 ReleaseCapture();
             }
             return 0;
         case WM_CAPTURECHANGED:
-            g_mouseDown[0] = false;
-            g_mouseDown[1] = false;
-            g_mouseDown[2] = false;
+            std::memset(g_mouseDown, 0, sizeof(g_mouseDown));
+            std::memset(g_mousePrev, 0, sizeof(g_mousePrev));
+            std::memset(g_mousePressed, 0, sizeof(g_mousePressed));
             return 0;
         case WM_DISPLAYCHANGE:
             RefreshDisplayHz(true);
             return 0;
         case WM_ENTERSIZEMOVE:
             g_inSizeMove = true;
-            std::memset(g_keysDown, 0, sizeof(g_keysDown));
-            std::memset(g_keysPrev, 0, sizeof(g_keysPrev));
-            std::memset(g_keysPressed, 0, sizeof(g_keysPressed));
+            ResetInputState(hwnd, false, false);
             QueryPerformanceCounter(&g_lastTime);
             return 0;
         case WM_EXITSIZEMOVE:
             g_inSizeMove = false;
-            std::memset(g_keysDown, 0, sizeof(g_keysDown));
-            std::memset(g_keysPrev, 0, sizeof(g_keysPrev));
-            std::memset(g_keysPressed, 0, sizeof(g_keysPressed));
+            ResetInputState(hwnd, false, false);
             RefreshDisplayHz(true);
             QueryPerformanceCounter(&g_lastTime);
             return 0;
@@ -505,32 +1273,12 @@ namespace {
             return 0;
         case WM_KILLFOCUS:
             g_windowFocused = false;
-            std::memset(g_keysDown, 0, sizeof(g_keysDown));
-            std::memset(g_keysPrev, 0, sizeof(g_keysPrev));
-            std::memset(g_keysPressed, 0, sizeof(g_keysPressed));
-            std::memset(g_mouseDown, 0, sizeof(g_mouseDown));
-            std::memset(g_mousePrev, 0, sizeof(g_mousePrev));
-            std::memset(g_mousePressed, 0, sizeof(g_mousePressed));
-            g_focusLostFlag = true;
-            if (!g_cursorVisible) {
-                g_cursorVisible = true;
-                ShowCursor(TRUE);
-            }
+            ResetInputState(hwnd, true, true);
             return 0;
         case WM_ACTIVATEAPP:
             g_windowFocused = (wParam != FALSE);
             if (wParam == FALSE) {
-                std::memset(g_keysDown, 0, sizeof(g_keysDown));
-                std::memset(g_keysPrev, 0, sizeof(g_keysPrev));
-                std::memset(g_keysPressed, 0, sizeof(g_keysPressed));
-                std::memset(g_mouseDown, 0, sizeof(g_mouseDown));
-                std::memset(g_mousePrev, 0, sizeof(g_mousePrev));
-                std::memset(g_mousePressed, 0, sizeof(g_mousePressed));
-                g_focusLostFlag = true;
-                if (!g_cursorVisible) {
-                    g_cursorVisible = true;
-                    ShowCursor(TRUE);
-                }
+                ResetInputState(hwnd, true, true);
             }
             return 0;
         }
@@ -579,6 +1327,8 @@ namespace {
         int finalGlyphH = 0;
         float drawY = 0.0f;
         std::vector<std::pair<int, int>> disk;
+        std::vector<uint8_t> maskBuf;
+        std::vector<uint8_t> rowMaxBuf;
         void Reset() {
             gfx.reset();
             scratch.reset();
@@ -589,6 +1339,8 @@ namespace {
             targetPxH = 0;
             effectMode = -1;
             disk.clear();
+            maskBuf.clear();
+            rowMaxBuf.clear();
         }
     };
     CjkScratchState g_cjkScratch;
@@ -622,20 +1374,201 @@ namespace {
         return g_resolvedCjkFamily;
     }
 
+    bool IsKnownLatinOnlyTtf(const std::string& ttfPath) {
+        static constexpr const char* kLatinOnly[5] = {
+            "Nunito-Bold.ttf", "Outfit-Bold.ttf", "Fredoka-SemiBold.ttf",
+            "JetBrainsMono-Bold.ttf", "Silkscreen-Regular.ttf"
+        };
+        for (const char* lo : kLatinOnly) {
+            if (ttfPath.find(lo) != std::string::npos) return true;
+        }
+        return false;
+    }
+
+    bool IsKnownCjkSystemFamily(const std::string& systemFamily) {
+        return systemFamily == "Microsoft YaHei UI" || systemFamily == "Microsoft YaHei" ||
+               systemFamily == "SimHei" || systemFamily == "SimSun";
+    }
+
+    struct GlyphEffectParams {
+        int outlineR = 0;
+        int shDx = 0;
+        int shDy = 0;
+        int pad = 1;
+        float shMul = 0.0f;
+        float outlineMaxA = 0.0f;
+    };
+
+    GlyphEffectParams ComputeGlyphEffectParams(int targetPxH, int effectMode) {
+        GlyphEffectParams fx;
+        if (effectMode == 1) { // SHADOW
+            fx.shDx = std::max(1, targetPxH / 18);
+            fx.shDy = std::max(1, targetPxH / 14);
+            fx.shMul = 0.78f;
+        } else if (effectMode == 2) { // THIN
+            fx.outlineR = std::max(1, targetPxH / 15);
+            fx.outlineMaxA = 235.0f;
+        } else if (effectMode == 3) { // BOLD
+            fx.outlineR = std::max(2, targetPxH / 10);
+            fx.outlineMaxA = 245.0f;
+            fx.shDx = std::max(1, targetPxH / 18);
+            fx.shDy = std::max(1, targetPxH / 14);
+            fx.shMul = 0.62f;
+        }
+        fx.pad = std::max(fx.outlineR, std::max(fx.shDx, fx.shDy)) + 1;
+        return fx;
+    }
+
+    void BuildOutlineDisk(int outlineR, std::vector<std::pair<int, int>>& outDisk) {
+        outDisk.clear();
+        if (outlineR <= 0) return;
+        for (int dy = -outlineR; dy <= outlineR; ++dy) {
+            for (int dx = -outlineR; dx <= outlineR; ++dx) {
+                if (dx * dx + dy * dy <= outlineR * outlineR) outDisk.push_back({ dx, dy });
+            }
+        }
+        std::sort(outDisk.begin(), outDisk.end(), [](const auto& a, const auto& b) {
+            return (a.first * a.first + a.second * a.second) < (b.first * b.first + b.second * b.second);
+        });
+    }
+
+    int ChooseGdiFontStyle(Gdiplus::FontFamily* fam, bool isPrivateTtf) {
+        if (isPrivateTtf) {
+            if (fam->IsStyleAvailable(Gdiplus::FontStyleRegular)) return Gdiplus::FontStyleRegular;
+            if (fam->IsStyleAvailable(Gdiplus::FontStyleBold)) return Gdiplus::FontStyleBold;
+        } else {
+            if (fam->IsStyleAvailable(Gdiplus::FontStyleBold)) return Gdiplus::FontStyleBold;
+            if (fam->IsStyleAvailable(Gdiplus::FontStyleRegular)) return Gdiplus::FontStyleRegular;
+        }
+        return Gdiplus::FontStyleRegular;
+    }
+
+    bool CompositeScratchBitmapToRgba(Gdiplus::Bitmap& bmp, int scratchW, int finalGlyphH,
+                                      const GlyphEffectParams& fx,
+                                      const std::vector<std::pair<int, int>>& disk,
+                                      std::vector<uint8_t>& mask,
+                                      std::vector<uint8_t>& rowMax,
+                                      std::vector<uint8_t>& outRgba,
+                                      int& outCropX0, int& outGw, int& outMinX, int& outMaxX) {
+        Gdiplus::Rect rect(0, 0, scratchW, finalGlyphH);
+        Gdiplus::BitmapData bd{};
+        if (bmp.LockBits(&rect, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &bd) != Gdiplus::Ok) {
+            return false;
+        }
+        int minX = scratchW, maxX = -1, minY = finalGlyphH, maxY = -1;
+        mask.assign((size_t)scratchW * (size_t)finalGlyphH, 0);
+        rowMax.assign((size_t)finalGlyphH, 0);
+        const uint8_t* src = (const uint8_t*)bd.Scan0;
+        for (int y = 0; y < finalGlyphH; ++y) {
+            const uint8_t* row = src + y * bd.Stride;
+            uint8_t rMax = 0;
+            for (int x = 0; x < scratchW; ++x) {
+                uint8_t cov = row[x * 4 + 2]; // R channel on pure-white-over-black
+                mask[(size_t)y * scratchW + x] = cov;
+                if (cov > rMax) rMax = cov;
+                if (cov > 4) {
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+            rowMax[(size_t)y] = rMax;
+        }
+        bmp.UnlockBits(&bd);
+
+        if (maxX < minX || maxY < minY) {
+            return false;
+        }
+
+        const int pad = fx.pad;
+        const int cropX0 = std::max(0, minX - pad);
+        const int cropX1 = std::min(scratchW - 1, maxX + pad);
+        const int cropY0 = std::max(0, minY - pad);
+        const int cropY1 = std::min(finalGlyphH - 1, maxY + pad);
+        const int gw = cropX1 - cropX0 + 1;
+        outRgba.assign((size_t)gw * (size_t)finalGlyphH * 4, 0);
+
+        for (int y = cropY0; y <= cropY1; ++y) {
+            for (int x = 0; x < gw; ++x) {
+                int sx = cropX0 + x;
+                uint8_t fillU8 = mask[(size_t)y * scratchW + sx];
+                size_t di = ((size_t)y * gw + x) * 4;
+                if (fillU8 == 255) {
+                    outRgba[di + 0] = 255;
+                    outRgba[di + 1] = 255;
+                    outRgba[di + 2] = 255;
+                    outRgba[di + 3] = 255;
+                    continue;
+                }
+                float fillA = (float)fillU8;
+
+                float shA = 0.0f;
+                if (fx.shMul > 0.0f) {
+                    int ssx = sx - fx.shDx;
+                    int ssy = y - fx.shDy;
+                    if (ssx >= 0 && ssx < scratchW && ssy >= 0 && ssy < finalGlyphH) {
+                        shA = (float)mask[(size_t)ssy * scratchW + ssx] * fx.shMul;
+                    }
+                }
+
+                float outA = 0.0f;
+                if (fx.outlineR > 0) {
+                    uint8_t m = 0;
+                    for (const auto& o : disk) {
+                        int oy = y + o.second;
+                        if (oy < 0 || oy >= finalGlyphH || rowMax[(size_t)oy] <= m) continue;
+                        int ox = sx + o.first;
+                        if (ox >= 0 && ox < scratchW) {
+                            uint8_t v = mask[(size_t)oy * scratchW + ox];
+                            if (v > m) {
+                                m = v;
+                                if (m == 255) break;
+                            }
+                        }
+                    }
+                    outA = (float)m * (fx.outlineMaxA / 255.0f);
+                }
+
+                if (shA <= 0.5f && outA <= 0.5f && fillA <= 0.5f) continue;
+
+                float r = 0, gc = 0, b = 0, a = 0;
+                auto blendOver = [&](float sr, float sg, float sb, float sa255) {
+                    float sa = sa255 / 255.0f;
+                    float oa = sa + a * (1.0f - sa);
+                    if (oa > 1e-5f) {
+                        r = (sr * sa + r * a * (1.0f - sa)) / oa;
+                        gc = (sg * sa + gc * a * (1.0f - sa)) / oa;
+                        b = (sb * sa + b * a * (1.0f - sa)) / oa;
+                    }
+                    a = oa;
+                };
+                if (shA > 0.5f)  blendOver(8.0f, 12.0f, 20.0f, shA);
+                if (outA > 0.5f) blendOver(10.0f, 14.0f, 24.0f, outA);
+                if (fillA > 0.5f) blendOver(255.0f, 255.0f, 255.0f, fillA);
+
+                if (a > 0.002f) {
+                    outRgba[di + 0] = (uint8_t)std::min(255.0f, std::max(0.0f, r));
+                    outRgba[di + 1] = (uint8_t)std::min(255.0f, std::max(0.0f, gc));
+                    outRgba[di + 2] = (uint8_t)std::min(255.0f, std::max(0.0f, b));
+                    outRgba[di + 3] = (uint8_t)std::min(255.0f, std::max(0.0f, a * 255.0f));
+                }
+            }
+        }
+        outCropX0 = cropX0;
+        outGw = gw;
+        outMinX = minX;
+        outMaxX = maxX;
+        return true;
+    }
+
     bool CheckFontSupportsCjk(const std::string& ttfPath, const std::string& systemFamily, Gdiplus::FontFamily* fam) {
         if (!fam || !fam->IsAvailable()) return false;
         if (!ttfPath.empty()) {
-            const char* latinOnly[5] = {
-                "Nunito-Bold.ttf", "Outfit-Bold.ttf", "Fredoka-SemiBold.ttf",
-                "JetBrainsMono-Bold.ttf", "Silkscreen-Regular.ttf"
-            };
-            for (const char* lo : latinOnly) {
-                if (ttfPath.find(lo) != std::string::npos) return false;
-            }
+            if (IsKnownLatinOnlyTtf(ttfPath)) return false;
         } else {
             if (systemFamily == "Bahnschrift") return false;
-            if (systemFamily == "Microsoft YaHei UI" || systemFamily == "Microsoft YaHei" ||
-                systemFamily == "SimHei" || systemFamily == "SimSun") return true;
+            if (IsKnownCjkSystemFamily(systemFamily)) return true;
         }
         std::string key = ttfPath.empty() ? ("sys:" + systemFamily) : ("file:" + ttfPath);
         auto it = g_cjkSupportCache.find(key);
@@ -663,20 +1596,21 @@ namespace {
         Gdiplus::Rect rc(0, 0, 24, 24);
         Gdiplus::BitmapData d1{}, d2{};
         bool diff = false;
-        if (bm1.LockBits(&rc, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &d1) == Gdiplus::Ok &&
-            bm2.LockBits(&rc, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &d2) == Gdiplus::Ok) {
-            int nonZero1 = 0;
-            for (int y = 0; y < 24; ++y) {
-                const uint8_t* r1 = (const uint8_t*)d1.Scan0 + y * d1.Stride;
-                const uint8_t* r2 = (const uint8_t*)d2.Scan0 + y * d2.Stride;
-                for (int x = 0; x < 24; ++x) {
-                    if (r1[x * 4 + 2] > 16) nonZero1++;
-                    if (std::abs((int)r1[x * 4 + 2] - (int)r2[x * 4 + 2]) > 8) diff = true;
+        if (bm1.LockBits(&rc, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &d1) == Gdiplus::Ok) {
+            if (bm2.LockBits(&rc, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &d2) == Gdiplus::Ok) {
+                int nonZero1 = 0;
+                for (int y = 0; y < 24; ++y) {
+                    const uint8_t* r1 = (const uint8_t*)d1.Scan0 + y * d1.Stride;
+                    const uint8_t* r2 = (const uint8_t*)d2.Scan0 + y * d2.Stride;
+                    for (int x = 0; x < 24; ++x) {
+                        if (r1[x * 4 + 2] > 16) nonZero1++;
+                        if (std::abs((int)r1[x * 4 + 2] - (int)r2[x * 4 + 2]) > 8) diff = true;
+                    }
                 }
+                if (nonZero1 == 0) diff = false;
+                bm2.UnlockBits(&d2);
             }
-            if (nonZero1 == 0) diff = false;
             bm1.UnlockBits(&d1);
-            bm2.UnlockBits(&d2);
         }
         g_cjkSupportCache[key] = diff;
         return diff;
@@ -709,6 +1643,7 @@ namespace {
                 }
                 if (entry.collection->GetFamilyCount() <= 0) return nullptr;
                 if (g_privFontCache.size() >= 32) {
+                    g_cjkScratch.Reset();
                     g_privFontCache.clear();
                 }
                 auto res = g_privFontCache.emplace(ttfPath, std::move(entry));
@@ -736,6 +1671,7 @@ namespace WinPlatform {
 
 bool Init(const char* title, int width, int height) {
     EnableDpiAwareness();
+    g_running = true;
     g_winW = width;
     g_winH = height;
     g_focusLostFlag = false;
@@ -751,7 +1687,7 @@ bool Init(const char* title, int width, int height) {
 
     HINSTANCE hInst = GetModuleHandleA(nullptr);
     WNDCLASSA wc{};
-    wc.style = CS_OWNDC | CS_HREDRAW | CS_VREDRAW;
+    wc.style = CS_HREDRAW | CS_VREDRAW;
     wc.lpfnWndProc = WndProc;
     wc.hInstance = hInst;
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
@@ -769,33 +1705,15 @@ bool Init(const char* title, int width, int height) {
         nullptr, nullptr, hInst, nullptr);
     if (!g_hwnd) return false;
 
-    g_hdc = GetDC(g_hwnd);
-    if (!g_hdc) { Shutdown(); return false; }
-    PIXELFORMATDESCRIPTOR pfd{};
-    pfd.nSize = sizeof(pfd);
-    pfd.nVersion = 1;
-    pfd.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
-    pfd.iPixelType = PFD_TYPE_RGBA;
-    pfd.cColorBits = 32;
-    pfd.cAlphaBits = 8;
-    pfd.cDepthBits = 16;
-    pfd.iLayerType = PFD_MAIN_PLANE;
-
-    int pf = ChoosePixelFormat(g_hdc, &pfd);
-    if (!pf || !SetPixelFormat(g_hdc, pf, &pfd)) { Shutdown(); return false; }
-    g_hglrc = wglCreateContext(g_hdc);
-    if (!g_hglrc || !wglMakeCurrent(g_hdc, g_hglrc)) { Shutdown(); return false; }
-
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDisable(GL_DEPTH_TEST);
+    if (!InitD3D11()) {
+        Shutdown();
+        return false;
+    }
 
     if (timeBeginPeriod(1) == TIMERR_NOERROR) {
         g_timerPeriodSet = true;
     }
     RefreshDisplayHz(true);
-    g_wglSwapIntervalEXT = (PFNWGLSWAPINTERVALEXTPROC)wglGetProcAddress("wglSwapIntervalEXT");
-    g_hasWglSwapInterval = (g_wglSwapIntervalEXT != nullptr);
     SetVSync(true);
 
     QueryPerformanceFrequency(&g_freq);
@@ -803,12 +1721,12 @@ bool Init(const char* title, int width, int height) {
     g_lastTime = g_startTime;
     g_frameStart = g_startTime;
     InitXInput();
-    EnsureBatchIndices();
     return true;
 }
 
 void Shutdown() {
-    FlushBatchInternal();
+    if (g_inScenePass) g_inScenePass = false;
+    g_batchQuadCount = 0;
     if (!g_cursorVisible) {
         g_cursorVisible = true;
         ShowCursor(TRUE);
@@ -822,21 +1740,55 @@ void Shutdown() {
         timeEndPeriod(1);
         g_timerPeriodSet = false;
     }
-    if (g_hglrc) {
-        wglMakeCurrent(nullptr, nullptr);
-        wglDeleteContext(g_hglrc);
-        g_hglrc = nullptr;
+
+    if (g_ctx) {
+        g_ctx->ClearState();
+        g_ctx->Flush();
     }
-    if (g_hdc && g_hwnd) {
-        ReleaseDC(g_hwnd, g_hdc);
-        g_hdc = nullptr;
-    }
+    g_textures.clear();
+    g_textures.resize(1);
+    g_freeTexIds.clear();
+    g_stagingTex.Reset();
+    g_stagingW = g_stagingH = 0;
+    ReleaseSceneAndBloomTargets();
+    g_backBufferRTV.Reset();
+    g_whiteSRV.Reset();
+    g_whiteTex.Reset();
+    g_depthState.Reset();
+    g_rasterState.Reset();
+    g_blendAdditive.Reset();
+    g_blendAlpha.Reset();
+    g_samplerPoint.Reset();
+    g_samplerLinear.Reset();
+    g_cbPost.Reset();
+    g_cbBlur.Reset();
+    g_cbOrtho.Reset();
+    g_ib.Reset();
+    g_vb.Reset();
+    g_psPostComposite.Reset();
+    g_psBloomBlur.Reset();
+    g_psBloomExtract.Reset();
+    g_vsFullscreen.Reset();
+    g_spriteLayout.Reset();
+    g_psSprite.Reset();
+    g_vsSprite.Reset();
+    g_swapChain.Reset();
+    g_ctx.Reset();
+    g_device.Reset();
+    g_shadersReady = false;
+    g_orthoValid = false;
+    g_boundTexId = 0;
+
     if (g_hwnd) {
         DestroyWindow(g_hwnd);
         g_hwnd = nullptr;
     }
     g_cjkScratch.Reset();
+    g_orthoValid = false;
     g_privFontCache.clear();
+    g_cjkSupportCache.clear();
+    g_cjkFamilyResolved = false;
+    g_resolvedCjkFamily.clear();
     if (g_gdiplusToken) {
         Gdiplus::GdiplusShutdown(g_gdiplusToken);
         g_gdiplusToken = 0;
@@ -891,45 +1843,76 @@ bool PollEvents() {
 void BeginFrame(float r, float g, float b) {
     g_frameIndex++;
     g_batchQuadCount = 0;
+    g_inScenePass = false;
+    if (g_hwnd && !IsIconic(g_hwnd)) {
+        RECT cr{};
+        if (GetClientRect(g_hwnd, &cr)) {
+            int cw = std::max(1, (int)(cr.right - cr.left));
+            int ch = std::max(1, (int)(cr.bottom - cr.top));
+            if (cw != g_winW || ch != g_winH) {
+                g_winW = cw;
+                g_winH = ch;
+                g_pendingResize = true;
+            }
+        }
+    }
     UpdateViewportRect();
-    glViewport(0, 0, g_winW, g_winH);
-    glClearColor(0.02f, 0.02f, 0.04f, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
 
-    glViewport(g_vpX, g_vpY, g_vpW, g_vpH);
-    glEnable(GL_SCISSOR_TEST);
-    glScissor(g_vpX, g_vpY, g_vpW, g_vpH);
-    glClearColor(r, g, b, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
-    glDisable(GL_SCISSOR_TEST);
+    if (g_swapChain && g_device && g_ctx && (g_pendingResize || g_winW != g_swapW || g_winH != g_swapH)) {
+        g_pendingResize = false;
+        if (g_winW >= 1 && g_winH >= 1) {
+            g_ctx->OMSetRenderTargets(0, nullptr, nullptr);
+            ID3D11ShaderResourceView* nullSrvs[3] = { nullptr, nullptr, nullptr };
+            g_ctx->PSSetShaderResources(0, 3, nullSrvs);
+            g_backBufferRTV.Reset();
+            g_ctx->Flush();
+            UINT scFlags = g_allowTearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
+            HRESULT hr = g_swapChain->ResizeBuffers(0, (UINT)g_winW, (UINT)g_winH, DXGI_FORMAT_UNKNOWN, scFlags);
+            if (SUCCEEDED(hr)) {
+                g_swapW = g_winW;
+                g_swapH = g_winH;
+            }
+            CreateBackBufferRTV();
+        }
+    }
+    if (g_shadersReady && (g_vpW != g_rtVpW || g_vpH != g_rtVpH)) {
+        EnsureSceneAndBloomTargets(g_vpW, g_vpH);
+    }
+    if (!g_ctx || !g_backBufferRTV) return;
 
-    glMatrixMode(GL_PROJECTION);
-    glLoadIdentity();
-    glOrtho(0.0, (double)g_virtW, (double)g_virtH, 0.0, -1.0, 1.0);
-    glMatrixMode(GL_MODELVIEW);
-    glLoadIdentity();
-    g_boundTexId = 0;
-    g_tex2dEnabled = false;
+    ID3D11RenderTargetView* rtv = g_backBufferRTV.Get();
+    g_ctx->OMSetRenderTargets(1, &rtv, nullptr);
+    const float borderCol[4] = { 0.02f, 0.02f, 0.04f, 1.0f };
+    g_ctx->ClearRenderTargetView(rtv, borderCol);
+
+    D3D11_VIEWPORT vp{ (float)g_vpX, (float)g_vpY, (float)g_vpW, (float)g_vpH, 0.0f, 1.0f };
+    g_ctx->RSSetViewports(1, &vp);
+
     g_additiveBlend = false;
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDisable(GL_TEXTURE_2D);
-}
+    BindSpritePipeline();
+    ApplyOrthoCB(g_virtW, g_virtH);
+    g_orthoW = g_virtW;
+    g_orthoH = g_virtH;
+    g_orthoValid = true;
 
-void FlushBatch() {
-    FlushBatchInternal();
+    // Fill game viewport background cleanly (ClearRenderTargetView ignores Viewport in D3D11)
+    DrawQuad(0.0f, 0.0f, g_virtW, g_virtH, { r, g, b, 1.0f });
 }
 
 void EndFrame() {
+    if (g_inScenePass) EndScenePass();
     FlushBatchInternal();
-    SwapBuffers(g_hdc);
+    if (g_swapChain) {
+        UINT syncInterval = g_vsyncEnabled ? 1u : 0u;
+        UINT presentFlags = (!g_vsyncEnabled && g_allowTearing) ? DXGI_PRESENT_ALLOW_TEARING : 0u;
+        g_swapChain->Present(syncInterval, presentFlags);
+    }
     if (!g_frameCapEnabled) return;
 
     double targetSec = 0.0;
     if (!g_windowFocused) {
         targetSec = 1.0 / 30.0;
-    } else if (g_vsyncEnabled && !g_hasWglSwapInterval && g_displayHz > 0) {
-        targetSec = 1.0 / (double)g_displayHz;
-    } else if (g_vsyncEnabled && g_hasWglSwapInterval && g_displayHz > 0) {
+    } else if (g_vsyncEnabled && g_displayHz > 0) {
         targetSec = 1.0 / (double)(g_displayHz + 4);
     } else if (!g_vsyncEnabled) {
         int capHz = std::max(300, g_displayHz);
@@ -963,9 +1946,7 @@ void EndFrame() {
     }
 }
 
-int GetWindowWidth() { return g_winW; }
-int GetWindowHeight() { return g_winH; }
-void SetVirtualResolution(float vw, float vh) { g_virtW = vw; g_virtH = vh; }
+void SetVirtualResolution(float vw, float vh) { g_virtW = vw; g_virtH = vh; g_orthoValid = false; }
 float GetVirtualWidth() { return g_virtW; }
 float GetVirtualHeight() { return g_virtH; }
 float GetBaseVirtualWidth() { return g_baseVirtW; }
@@ -979,6 +1960,7 @@ void SetWidescreen(bool enabled, bool resizeWindow) {
     g_baseVirtH = 320.0f;
     g_virtW = g_baseVirtW;
     g_virtH = g_baseVirtH;
+    g_orthoValid = false;
     if (resizeWindow && g_hwnd && !g_fullscreen && !IsZoomed(g_hwnd) && !IsIconic(g_hwnd)) {
         int desiredClientW = (int)(g_winH * (g_baseVirtW / g_baseVirtH) + 0.5f);
         if (desiredClientW < 480) desiredClientW = 480;
@@ -996,7 +1978,10 @@ void SetAdditiveBlending(bool additive) {
     if (g_additiveBlend == additive) return;
     FlushBatchInternal();
     g_additiveBlend = additive;
-    glBlendFunc(GL_SRC_ALPHA, additive ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
+    if (g_ctx) {
+        g_ctx->OMSetBlendState(additive ? g_blendAdditive.Get() : g_blendAlpha.Get(), nullptr, 0xFFFFFFFF);
+        ApplyOrthoCB(g_virtW, g_virtH);
+    }
 }
 
 void SetCursorVisible(bool visible) {
@@ -1012,7 +1997,6 @@ bool PopFocusLostFlag() {
 }
 
 bool IsMinimized() { return g_hwnd && IsIconic(g_hwnd); }
-bool IsWindowFocused() { return g_windowFocused; }
 bool IsInSizeMove() { return g_inSizeMove; }
 uint64_t GetFrameIndex() { return g_frameIndex; }
 void SetFrameCapEnabled(bool enabled) { g_frameCapEnabled = enabled; }
@@ -1053,12 +2037,7 @@ int GetDisplayRefreshRate() { return g_displayHz; }
 
 void SetVSync(bool enabled) {
     g_vsyncEnabled = enabled;
-    if (g_wglSwapIntervalEXT) {
-        g_wglSwapIntervalEXT(enabled ? 1 : 0);
-    }
 }
-
-bool IsVSyncEnabled() { return g_vsyncEnabled; }
 
 double GetTimeSeconds() {
     LARGE_INTEGER now;
@@ -1147,51 +2126,29 @@ Texture LoadTexture(const std::string& path) {
     }
 
     FlushBatchInternal();
-    GLuint id = 0;
-    glGenTextures(1, &id);
-    glBindTexture(GL_TEXTURE_2D, id);
-    g_boundTexId = id;
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    constexpr GLenum kClampToEdge = 0x812F; // GL_CLAMP_TO_EDGE (eliminates legacy GL_CLAMP border seams)
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, kClampToEdge);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, kClampToEdge);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
-
-    tex.id = id;
-    tex.width = w;
-    tex.height = h;
-    return tex;
+    return CreateD3DTextureInternal(rgba.data(), w, h, false);
 }
 
 Texture CreateTextureFromRGBA(const uint8_t* rgba, int w, int h, bool nearestFilter) {
     Texture tex{};
     if (!rgba || w <= 0 || h <= 0) return tex;
     FlushBatchInternal();
-    GLuint id = 0;
-    glGenTextures(1, &id);
-    glBindTexture(GL_TEXTURE_2D, id);
-    g_boundTexId = id;
-    GLint filt = nearestFilter ? GL_NEAREST : GL_LINEAR;
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filt);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filt);
-    constexpr GLenum kClampToEdge = 0x812F;
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, kClampToEdge);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, kClampToEdge);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-    tex.id = id;
-    tex.width = w;
-    tex.height = h;
-    return tex;
+    return CreateD3DTextureInternal(rgba, w, h, nearestFilter);
 }
 
 void UpdateTextureSubRect(const Texture& tex, int x, int y, int w, int h, const uint8_t* rgba) {
-    if (!tex.id || !rgba || w <= 0 || h <= 0) return;
+    if (!g_ctx || !tex.id || !rgba || w <= 0 || h <= 0) return;
+    if (tex.id >= g_textures.size() || !g_textures[tex.id].alive) return;
     if (x < 0 || y < 0 || x + w > tex.width || y + h > tex.height) return;
     FlushBatchInternal();
-    glBindTexture(GL_TEXTURE_2D, tex.id);
-    g_boundTexId = tex.id;
-    glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    D3D11_BOX box{};
+    box.left = (UINT)x;
+    box.top = (UINT)y;
+    box.front = 0;
+    box.right = (UINT)(x + w);
+    box.bottom = (UINT)(y + h);
+    box.back = 1;
+    g_ctx->UpdateSubresource(g_textures[tex.id].tex.Get(), 0, &box, rgba, (UINT)(w * 4), 0);
 }
 
 bool RasterizeTrueTypeAtlas(const std::string& ttfPath, const std::string& systemFamily,
@@ -1207,115 +2164,30 @@ bool RasterizeTrueTypeAtlas(const std::string& ttfPath, const std::string& syste
     targetPxH = std::max(9, std::min(128, targetPxH));
     effectMode = std::max(0, std::min(3, effectMode));
 
-    Gdiplus::FontFamily* pFamily = nullptr;
     Gdiplus::FontFamily privFamily;
-
-    if (!ttfPath.empty()) {
-        auto cit = g_privFontCache.find(ttfPath);
-        if (cit == g_privFontCache.end()) {
-            std::wstring wPath = ToWide(ttfPath);
-            FILE* ff = _wfopen(wPath.c_str(), L"rb");
-            if (!ff) return false;
-            std::fseek(ff, 0, SEEK_END);
-            long fsz = std::ftell(ff);
-            std::fseek(ff, 0, SEEK_SET);
-            if (fsz <= 0 || fsz > 64 * 1024 * 1024) {
-                std::fclose(ff);
-                return false;
-            }
-            CachedPrivateFont entry;
-            entry.bytes.resize((size_t)fsz);
-            size_t got = std::fread(entry.bytes.data(), 1, (size_t)fsz, ff);
-            std::fclose(ff);
-            if (got != (size_t)fsz) return false;
-            entry.collection = std::make_unique<Gdiplus::PrivateFontCollection>();
-            if (entry.collection->AddMemoryFont(entry.bytes.data(), (INT)entry.bytes.size()) != Gdiplus::Ok) {
-                return false;
-            }
-            if (entry.collection->GetFamilyCount() <= 0) return false;
-            if (g_privFontCache.size() >= 32) {
-                g_privFontCache.clear();
-            }
-            auto res = g_privFontCache.emplace(ttfPath, std::move(entry));
-            cit = res.first;
-        }
-        int found = 0;
-        if (cit->second.collection->GetFamilies(1, &privFamily, &found) != Gdiplus::Ok || found <= 0 || !privFamily.IsAvailable()) {
-            return false;
-        }
-        pFamily = &privFamily;
-    } else {
-        std::wstring wFam = ToWide(systemFamily.empty() ? "Segoe UI" : systemFamily);
-        Gdiplus::FontFamily cand(wFam.c_str());
-        if (cand.IsAvailable()) {
-            // Copy via clone into heap or construct directly below
-            pFamily = cand.Clone();
-        } else {
-            Gdiplus::FontFamily fb1(L"Segoe UI");
-            if (fb1.IsAvailable()) pFamily = fb1.Clone();
-            else {
-                Gdiplus::FontFamily fb2(L"Arial");
-                if (fb2.IsAvailable()) pFamily = fb2.Clone();
-            }
-        }
-    }
+    bool isPrivFamily = false;
+    Gdiplus::FontFamily* pFamily = CreatePrivateOrSystemFamily(ttfPath, systemFamily, privFamily, isPrivFamily);
     if (!pFamily || !pFamily->IsAvailable()) {
-        if (pFamily && pFamily != &privFamily) delete pFamily;
+        if (pFamily && !isPrivFamily) delete pFamily;
         return false;
     }
 
-    int chosenStyle = Gdiplus::FontStyleRegular;
-    if (!ttfPath.empty()) {
-        if (pFamily->IsStyleAvailable(Gdiplus::FontStyleRegular)) chosenStyle = Gdiplus::FontStyleRegular;
-        else if (pFamily->IsStyleAvailable(Gdiplus::FontStyleBold)) chosenStyle = Gdiplus::FontStyleBold;
-    } else {
-        if (pFamily->IsStyleAvailable(Gdiplus::FontStyleBold)) chosenStyle = Gdiplus::FontStyleBold;
-        else if (pFamily->IsStyleAvailable(Gdiplus::FontStyleRegular)) chosenStyle = Gdiplus::FontStyleRegular;
-    }
-
+    int chosenStyle = ChooseGdiFontStyle(pFamily, !ttfPath.empty());
     const float emPx = std::max(6.0f, (float)targetPxH * (pixelCrisp ? 0.64f : 0.80f));
     Gdiplus::Font font(pFamily, emPx, chosenStyle, Gdiplus::UnitPixel);
-    if (pFamily != &privFamily) delete pFamily;
+    if (!isPrivFamily) delete pFamily;
     if (font.GetLastStatus() != Gdiplus::Ok) return false;
 
-    int outlineR = 0;
-    int shDx = 0, shDy = 0;
-    float shMul = 0.0f;
-    float outlineMaxA = 0.0f;
-    if (effectMode == 1) { // SHADOW
-        shDx = std::max(1, targetPxH / 18);
-        shDy = std::max(1, targetPxH / 14);
-        shMul = 0.78f;
-    } else if (effectMode == 2) { // THIN
-        outlineR = std::max(1, targetPxH / 15);
-        outlineMaxA = 235.0f;
-    } else if (effectMode == 3) { // BOLD
-        outlineR = std::max(2, targetPxH / 10);
-        outlineMaxA = 245.0f;
-        shDx = std::max(1, targetPxH / 18);
-        shDy = std::max(1, targetPxH / 14);
-        shMul = 0.62f;
-    }
-    const int pad = std::max(outlineR, std::max(shDx, shDy)) + 1;
+    const GlyphEffectParams fx = ComputeGlyphEffectParams(targetPxH, effectMode);
+    const int pad = fx.pad;
     const float lineH = font.GetHeight((float)96.0f);
     const int scratchW = std::max(24, targetPxH * 2 + pad * 2);
     const int scratchH = std::max(targetPxH + 4, (int)std::ceil(lineH) + pad * 2 + 2);
     const int finalGlyphH = std::max(targetPxH, scratchH);
     const float drawY = std::max((float)pad, std::floor(((float)finalGlyphH - lineH) * 0.5f));
 
-    // Precompute circular disk offsets for outline dilation
-    struct Off { int dx, dy; };
-    std::vector<Off> disk;
-    if (outlineR > 0) {
-        for (int dy = -outlineR; dy <= outlineR; ++dy) {
-            for (int dx = -outlineR; dx <= outlineR; ++dx) {
-                if (dx * dx + dy * dy <= outlineR * outlineR) disk.push_back({ dx, dy });
-            }
-        }
-        std::sort(disk.begin(), disk.end(), [](const Off& a, const Off& b) {
-            return (a.dx * a.dx + a.dy * a.dy) < (b.dx * b.dx + b.dy * b.dy);
-        });
-    }
+    std::vector<std::pair<int, int>> disk;
+    BuildOutlineDisk(fx.outlineR, disk);
 
     Gdiplus::StringFormat sf(Gdiplus::StringFormat::GenericTypographic());
     sf.SetFormatFlags(sf.GetFormatFlags() | Gdiplus::StringFormatFlagsMeasureTrailingSpaces);
@@ -1340,6 +2212,8 @@ bool RasterizeTrueTypeAtlas(const std::string& ttfPath, const std::string& syste
     };
     std::vector<RawGlyph> raws;
     raws.reserve(95);
+    std::vector<uint8_t> maskBuf;
+    std::vector<uint8_t> rowMaxBuf;
 
     int maxDigitAdv = 0;
     for (int code = 32; code <= 126; ++code) {
@@ -1363,116 +2237,14 @@ bool RasterizeTrueTypeAtlas(const std::string& ttfPath, const std::string& syste
         g.Clear(Gdiplus::Color(255, 0, 0, 0));
         g.DrawString(wch, 1, &font, Gdiplus::PointF((float)pad, drawY), &sf, &whiteBrush);
 
-        Gdiplus::Rect rect(0, 0, scratchW, finalGlyphH);
-        Gdiplus::BitmapData bd{};
-        if (scratch.LockBits(&rect, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &bd) != Gdiplus::Ok) {
-            continue;
-        }
-
-        int minX = scratchW, maxX = -1;
-        int minY = finalGlyphH, maxY = -1;
-        std::vector<uint8_t> mask((size_t)scratchW * (size_t)finalGlyphH, 0);
-        std::vector<uint8_t> rowMax((size_t)finalGlyphH, 0);
-        const uint8_t* src = (const uint8_t*)bd.Scan0;
-        for (int y = 0; y < finalGlyphH; ++y) {
-            const uint8_t* row = src + y * bd.Stride;
-            uint8_t rMax = 0;
-            for (int x = 0; x < scratchW; ++x) {
-                uint8_t cov = row[x * 4 + 2]; // R channel on pure-white-over-black
-                mask[(size_t)y * scratchW + x] = cov;
-                if (cov > rMax) rMax = cov;
-                if (cov > 4) {
-                    if (x < minX) minX = x;
-                    if (x > maxX) maxX = x;
-                    if (y < minY) minY = y;
-                    if (y > maxY) maxY = y;
-                }
-            }
-            rowMax[(size_t)y] = rMax;
-        }
-        scratch.UnlockBits(&bd);
-
-        if (maxX < minX || maxY < minY) {
+        int cropX0 = 0, gw = 0, minX = 0, maxX = -1;
+        if (!CompositeScratchBitmapToRgba(scratch, scratchW, finalGlyphH, fx, disk, maskBuf, rowMaxBuf, rg.rgba, cropX0, gw, minX, maxX)) {
             rg.isSpace = true;
             rg.post = rg.advPx;
             raws.push_back(std::move(rg));
             continue;
         }
-
-        int cropX0 = std::max(0, minX - pad);
-        int cropX1 = std::min(scratchW - 1, maxX + pad);
-        int cropY0 = std::max(0, minY - pad);
-        int cropY1 = std::min(finalGlyphH - 1, maxY + pad);
-        int gw = cropX1 - cropX0 + 1;
         rg.w = gw;
-        rg.rgba.assign((size_t)gw * (size_t)finalGlyphH * 4, 0);
-
-        for (int y = cropY0; y <= cropY1; ++y) {
-            for (int x = 0; x < gw; ++x) {
-                int sx = cropX0 + x;
-                uint8_t fillU8 = mask[(size_t)y * scratchW + sx];
-                size_t di = ((size_t)y * gw + x) * 4;
-                if (fillU8 == 255) {
-                    rg.rgba[di + 0] = 255;
-                    rg.rgba[di + 1] = 255;
-                    rg.rgba[di + 2] = 255;
-                    rg.rgba[di + 3] = 255;
-                    continue;
-                }
-                float fillA = (float)fillU8;
-
-                float shA = 0.0f;
-                if (shMul > 0.0f) {
-                    int ssx = sx - shDx;
-                    int ssy = y - shDy;
-                    if (ssx >= 0 && ssx < scratchW && ssy >= 0 && ssy < finalGlyphH) {
-                        shA = (float)mask[(size_t)ssy * scratchW + ssx] * shMul;
-                    }
-                }
-
-                float outA = 0.0f;
-                if (outlineR > 0) {
-                    uint8_t m = 0;
-                    for (const auto& o : disk) {
-                        int oy = y + o.dy;
-                        if (oy < 0 || oy >= finalGlyphH || rowMax[(size_t)oy] <= m) continue;
-                        int ox = sx + o.dx;
-                        if (ox >= 0 && ox < scratchW) {
-                            uint8_t v = mask[(size_t)oy * scratchW + ox];
-                            if (v > m) {
-                                m = v;
-                                if (m == 255) break;
-                            }
-                        }
-                    }
-                    outA = (float)m * (outlineMaxA / 255.0f);
-                }
-
-                if (shA <= 0.5f && outA <= 0.5f && fillA <= 0.5f) continue;
-
-                float r = 0, gc = 0, b = 0, a = 0;
-                auto blendOver = [&](float sr, float sg, float sb, float sa255) {
-                    float sa = sa255 / 255.0f;
-                    float oa = sa + a * (1.0f - sa);
-                    if (oa > 1e-5f) {
-                        r = (sr * sa + r * a * (1.0f - sa)) / oa;
-                        gc = (sg * sa + gc * a * (1.0f - sa)) / oa;
-                        b = (sb * sa + b * a * (1.0f - sa)) / oa;
-                    }
-                    a = oa;
-                };
-                if (shA > 0.5f)  blendOver(8.0f, 12.0f, 20.0f, shA);
-                if (outA > 0.5f) blendOver(10.0f, 14.0f, 24.0f, outA);
-                if (fillA > 0.5f) blendOver(255.0f, 255.0f, 255.0f, fillA);
-
-                if (a > 0.002f) {
-                    rg.rgba[di + 0] = (uint8_t)std::min(255.0f, std::max(0.0f, r));
-                    rg.rgba[di + 1] = (uint8_t)std::min(255.0f, std::max(0.0f, gc));
-                    rg.rgba[di + 2] = (uint8_t)std::min(255.0f, std::max(0.0f, b));
-                    rg.rgba[di + 3] = (uint8_t)std::min(255.0f, std::max(0.0f, a * 255.0f));
-                }
-            }
-        }
 
         // Align glyph origin relative to pad
         rg.pre = cropX0 - pad;
@@ -1559,15 +2331,7 @@ bool RasterizeSingleGlyph(const std::string& ttfPath, const std::string& systemF
     std::string chosenKey;
     if (codepoint >= 128) {
         if (!ttfPath.empty()) {
-            const char* latinOnly[5] = {
-                "Nunito-Bold.ttf", "Outfit-Bold.ttf", "Fredoka-SemiBold.ttf",
-                "JetBrainsMono-Bold.ttf", "Silkscreen-Regular.ttf"
-            };
-            bool knownLatin = false;
-            for (const char* lo : latinOnly) {
-                if (ttfPath.find(lo) != std::string::npos) { knownLatin = true; break; }
-            }
-            if (!knownLatin) {
+            if (!IsKnownLatinOnlyTtf(ttfPath)) {
                 Gdiplus::FontFamily privF;
                 bool isPriv = false;
                 Gdiplus::FontFamily* pF = CreatePrivateOrSystemFamily(ttfPath, systemFamily, privF, isPriv);
@@ -1575,8 +2339,7 @@ bool RasterizeSingleGlyph(const std::string& ttfPath, const std::string& systemF
                 if (pF && !isPriv) delete pF;
             }
         } else if (!systemFamily.empty() && systemFamily != "Bahnschrift") {
-            if (systemFamily == "Microsoft YaHei UI" || systemFamily == "Microsoft YaHei" ||
-                systemFamily == "SimHei" || systemFamily == "SimSun") {
+            if (IsKnownCjkSystemFamily(systemFamily)) {
                 useRequested = true;
             } else {
                 Gdiplus::FontFamily privF;
@@ -1605,14 +2368,7 @@ bool RasterizeSingleGlyph(const std::string& ttfPath, const std::string& systemF
             if (pFamily && !isPriv) delete pFamily;
             return false;
         }
-        int chosenStyle = Gdiplus::FontStyleRegular;
-        if (!resolvedTtf.empty()) {
-            if (pFamily->IsStyleAvailable(Gdiplus::FontStyleRegular)) chosenStyle = Gdiplus::FontStyleRegular;
-            else if (pFamily->IsStyleAvailable(Gdiplus::FontStyleBold)) chosenStyle = Gdiplus::FontStyleBold;
-        } else {
-            if (pFamily->IsStyleAvailable(Gdiplus::FontStyleBold)) chosenStyle = Gdiplus::FontStyleBold;
-            else if (pFamily->IsStyleAvailable(Gdiplus::FontStyleRegular)) chosenStyle = Gdiplus::FontStyleRegular;
-        }
+        int chosenStyle = ChooseGdiFontStyle(pFamily, !resolvedTtf.empty());
         const float emPx = std::max(6.0f, (float)targetPxH * (pixelCrisp ? 0.64f : 0.78f));
         g_cjkScratch.font = std::make_unique<Gdiplus::Font>(pFamily, emPx, chosenStyle, Gdiplus::UnitPixel);
         if (!isPriv) delete pFamily;
@@ -1621,52 +2377,27 @@ bool RasterizeSingleGlyph(const std::string& ttfPath, const std::string& systemF
             return false;
         }
 
-        int outlineR = 0, shDx = 0, shDy = 0;
-        float shMul = 0.0f, outlineMaxA = 0.0f;
-        if (effectMode == 1) {
-            shDx = std::max(1, targetPxH / 18);
-            shDy = std::max(1, targetPxH / 14);
-            shMul = 0.78f;
-        } else if (effectMode == 2) {
-            outlineR = std::max(1, targetPxH / 15);
-            outlineMaxA = 235.0f;
-        } else if (effectMode == 3) {
-            outlineR = std::max(2, targetPxH / 10);
-            outlineMaxA = 245.0f;
-            shDx = std::max(1, targetPxH / 18);
-            shDy = std::max(1, targetPxH / 14);
-            shMul = 0.62f;
-        }
-        const int pad = std::max(outlineR, std::max(shDx, shDy)) + 1;
+        const GlyphEffectParams fx = ComputeGlyphEffectParams(targetPxH, effectMode);
         const float lineH = g_cjkScratch.font->GetHeight(96.0f);
-        const int scratchW = std::max(28, targetPxH * 2 + pad * 2);
-        const int scratchH = std::max(targetPxH + 4, (int)std::ceil(lineH) + pad * 2 + 2);
+        const int scratchW = std::max(28, targetPxH * 2 + fx.pad * 2);
+        const int scratchH = std::max(targetPxH + 4, (int)std::ceil(lineH) + fx.pad * 2 + 2);
         const int finalGlyphH = std::max(targetPxH, scratchH);
 
-        g_cjkScratch.outlineR = outlineR;
-        g_cjkScratch.shDx = shDx;
-        g_cjkScratch.shDy = shDy;
-        g_cjkScratch.shMul = shMul;
-        g_cjkScratch.outlineMaxA = outlineMaxA;
-        g_cjkScratch.pad = pad;
+        g_cjkScratch.outlineR = fx.outlineR;
+        g_cjkScratch.shDx = fx.shDx;
+        g_cjkScratch.shDy = fx.shDy;
+        g_cjkScratch.shMul = fx.shMul;
+        g_cjkScratch.outlineMaxA = fx.outlineMaxA;
+        g_cjkScratch.pad = fx.pad;
         g_cjkScratch.scratchW = scratchW;
         g_cjkScratch.finalGlyphH = finalGlyphH;
-        g_cjkScratch.drawY = std::max((float)pad, std::floor(((float)finalGlyphH - lineH) * 0.5f));
+        g_cjkScratch.drawY = std::max((float)fx.pad, std::floor(((float)finalGlyphH - lineH) * 0.5f));
         g_cjkScratch.familyKey = chosenKey;
         g_cjkScratch.targetPxH = targetPxH;
         g_cjkScratch.effectMode = effectMode;
         g_cjkScratch.pixelCrisp = pixelCrisp;
 
-        if (outlineR > 0) {
-            for (int dy = -outlineR; dy <= outlineR; ++dy) {
-                for (int dx = -outlineR; dx <= outlineR; ++dx) {
-                    if (dx * dx + dy * dy <= outlineR * outlineR) g_cjkScratch.disk.push_back({ dx, dy });
-                }
-            }
-            std::sort(g_cjkScratch.disk.begin(), g_cjkScratch.disk.end(), [](const auto& a, const auto& b) {
-                return (a.first * a.first + a.second * a.second) < (b.first * b.first + b.second * b.second);
-            });
-        }
+        BuildOutlineDisk(fx.outlineR, g_cjkScratch.disk);
 
         g_cjkScratch.scratch = std::make_unique<Gdiplus::Bitmap>(scratchW, finalGlyphH, PixelFormat32bppARGB);
         g_cjkScratch.gfx = std::make_unique<Gdiplus::Graphics>(g_cjkScratch.scratch.get());
@@ -1709,113 +2440,21 @@ bool RasterizeSingleGlyph(const std::string& ttfPath, const std::string& systemF
     g_cjkScratch.gfx->DrawString(wch, wlen, g_cjkScratch.font.get(), Gdiplus::PointF((float)pad, g_cjkScratch.drawY),
                                  g_cjkScratch.sf.get(), g_cjkScratch.brush.get());
 
-    Gdiplus::Rect rect(0, 0, scratchW, finalGlyphH);
-    Gdiplus::BitmapData bd{};
-    if (g_cjkScratch.scratch->LockBits(&rect, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &bd) != Gdiplus::Ok) {
-        return false;
-    }
-    int minX = scratchW, maxX = -1, minY = finalGlyphH, maxY = -1;
-    std::vector<uint8_t> mask((size_t)scratchW * (size_t)finalGlyphH, 0);
-    std::vector<uint8_t> rowMax((size_t)finalGlyphH, 0);
-    const uint8_t* src = (const uint8_t*)bd.Scan0;
-    for (int y = 0; y < finalGlyphH; ++y) {
-        const uint8_t* row = src + y * bd.Stride;
-        uint8_t rMax = 0;
-        for (int x = 0; x < scratchW; ++x) {
-            uint8_t cov = row[x * 4 + 2];
-            mask[(size_t)y * scratchW + x] = cov;
-            if (cov > rMax) rMax = cov;
-            if (cov > 4) {
-                if (x < minX) minX = x;
-                if (x > maxX) maxX = x;
-                if (y < minY) minY = y;
-                if (y > maxY) maxY = y;
-            }
-        }
-        rowMax[(size_t)y] = rMax;
-    }
-    g_cjkScratch.scratch->UnlockBits(&bd);
+    GlyphEffectParams fx;
+    fx.outlineR = g_cjkScratch.outlineR;
+    fx.shDx = g_cjkScratch.shDx;
+    fx.shDy = g_cjkScratch.shDy;
+    fx.pad = g_cjkScratch.pad;
+    fx.shMul = g_cjkScratch.shMul;
+    fx.outlineMaxA = g_cjkScratch.outlineMaxA;
 
-    if (maxX < minX || maxY < minY) {
+    int cropX0 = 0, gw = 0, minX = 0, maxX = -1;
+    if (!CompositeScratchBitmapToRgba(*g_cjkScratch.scratch, scratchW, finalGlyphH, fx, g_cjkScratch.disk,
+                                      g_cjkScratch.maskBuf, g_cjkScratch.rowMaxBuf,
+                                      outRgba, cropX0, gw, minX, maxX)) {
         outGlyph.h = finalGlyphH;
         outGlyph.post = advPx;
         return true;
-    }
-
-    int cropX0 = std::max(0, minX - pad);
-    int cropX1 = std::min(scratchW - 1, maxX + pad);
-    int cropY0 = std::max(0, minY - pad);
-    int cropY1 = std::min(finalGlyphH - 1, maxY + pad);
-    int gw = cropX1 - cropX0 + 1;
-    outRgba.assign((size_t)gw * (size_t)finalGlyphH * 4, 0);
-
-    const int outlineR = g_cjkScratch.outlineR;
-    const int shDx = g_cjkScratch.shDx;
-    const int shDy = g_cjkScratch.shDy;
-    const float shMul = g_cjkScratch.shMul;
-    const float outlineMaxA = g_cjkScratch.outlineMaxA;
-
-    for (int y = cropY0; y <= cropY1; ++y) {
-        for (int x = 0; x < gw; ++x) {
-            int sx = cropX0 + x;
-            uint8_t fillU8 = mask[(size_t)y * scratchW + sx];
-            size_t di = ((size_t)y * gw + x) * 4;
-            if (fillU8 == 255) {
-                outRgba[di + 0] = 255;
-                outRgba[di + 1] = 255;
-                outRgba[di + 2] = 255;
-                outRgba[di + 3] = 255;
-                continue;
-            }
-            float fillA = (float)fillU8;
-            float shA = 0.0f;
-            if (shMul > 0.0f) {
-                int ssx = sx - shDx;
-                int ssy = y - shDy;
-                if (ssx >= 0 && ssx < scratchW && ssy >= 0 && ssy < finalGlyphH) {
-                    shA = (float)mask[(size_t)ssy * scratchW + ssx] * shMul;
-                }
-            }
-            float outA = 0.0f;
-            if (outlineR > 0) {
-                uint8_t m = 0;
-                for (const auto& o : g_cjkScratch.disk) {
-                    int oy = y + o.second;
-                    if (oy < 0 || oy >= finalGlyphH || rowMax[(size_t)oy] <= m) continue;
-                    int ox = sx + o.first;
-                    if (ox >= 0 && ox < scratchW) {
-                        uint8_t v = mask[(size_t)oy * scratchW + ox];
-                        if (v > m) {
-                            m = v;
-                            if (m == 255) break;
-                        }
-                    }
-                }
-                outA = (float)m * (outlineMaxA / 255.0f);
-            }
-            if (shA <= 0.5f && outA <= 0.5f && fillA <= 0.5f) continue;
-
-            float r = 0, gc = 0, b = 0, a = 0;
-            auto blendOver = [&](float sr, float sg, float sb, float sa255) {
-                float sa = sa255 / 255.0f;
-                float oa = sa + a * (1.0f - sa);
-                if (oa > 1e-5f) {
-                    r = (sr * sa + r * a * (1.0f - sa)) / oa;
-                    gc = (sg * sa + gc * a * (1.0f - sa)) / oa;
-                    b = (sb * sa + b * a * (1.0f - sa)) / oa;
-                }
-                a = oa;
-            };
-            if (shA > 0.5f)  blendOver(8.0f, 12.0f, 20.0f, shA);
-            if (outA > 0.5f) blendOver(10.0f, 14.0f, 24.0f, outA);
-            if (fillA > 0.5f) blendOver(255.0f, 255.0f, 255.0f, fillA);
-            if (a > 0.002f) {
-                outRgba[di + 0] = (uint8_t)std::min(255.0f, std::max(0.0f, r));
-                outRgba[di + 1] = (uint8_t)std::min(255.0f, std::max(0.0f, gc));
-                outRgba[di + 2] = (uint8_t)std::min(255.0f, std::max(0.0f, b));
-                outRgba[di + 3] = (uint8_t)std::min(255.0f, std::max(0.0f, a * 255.0f));
-            }
-        }
     }
 
     outGlyph.w = gw;
@@ -1828,9 +2467,21 @@ bool RasterizeSingleGlyph(const std::string& ttfPath, const std::string& systemF
 void FreeTexture(Texture& tex) {
     if (tex.id) {
         FlushBatchInternal();
-        if (g_boundTexId == tex.id) g_boundTexId = 0;
-        GLuint id = tex.id;
-        glDeleteTextures(1, &id);
+        if (tex.id < g_textures.size() && g_textures[tex.id].alive) {
+            if (g_boundTexId == tex.id) {
+                g_boundTexId = UINT32_MAX;
+                if (g_ctx) {
+                    ID3D11ShaderResourceView* nullSrv = nullptr;
+                    g_ctx->PSSetShaderResources(0, 1, &nullSrv);
+                }
+            }
+            g_textures[tex.id].srv.Reset();
+            g_textures[tex.id].tex.Reset();
+            g_textures[tex.id].width = 0;
+            g_textures[tex.id].height = 0;
+            g_textures[tex.id].alive = false;
+            g_freeTexIds.push_back(tex.id);
+        }
         tex.id = 0;
     }
     tex.width = tex.height = 0;
@@ -1887,40 +2538,229 @@ void DrawTexturedQuad(uint32_t texId, float x, float y, float w, float h,
     }
 }
 
-void SetScissor(bool enable, int x, int y, int w, int h) {
-    FlushBatchInternal();
-    if (enable) {
-        glEnable(GL_SCISSOR_TEST);
-        glScissor(x, g_winH - (y + h), w, h);
-    } else {
-        glDisable(GL_SCISSOR_TEST);
-    }
-}
-
 void SetOrthoProjection(float vw, float vh) {
+    if (g_orthoValid && std::fabs(vw - g_orthoW) < 1e-4f && std::fabs(vh - g_orthoH) < 1e-4f) {
+        SetAdditiveBlending(false);
+        return;
+    }
     FlushBatchInternal();
     g_virtW = vw;
     g_virtH = vh;
-    glMatrixMode(GL_PROJECTION);
-    glLoadIdentity();
-    glOrtho(0.0, (double)vw, (double)vh, 0.0, -1.0, 1.0);
-    glMatrixMode(GL_MODELVIEW);
-    glLoadIdentity();
-    g_boundTexId = 0;
-    g_tex2dEnabled = false;
+    g_orthoW = vw;
+    g_orthoH = vh;
+    g_orthoValid = true;
+    ApplyOrthoCB(vw, vh);
+    if (g_additiveBlend) {
+        g_additiveBlend = false;
+        if (g_ctx) {
+            g_ctx->OMSetBlendState(g_blendAlpha.Get(), nullptr, 0xFFFFFFFF);
+            ApplyOrthoCB(vw, vh);
+        }
+    }
+}
+
+void SetPostFxParams(const PostFxParams& params) {
+    g_postFx = params;
+}
+
+const PostFxParams& GetPostFxParams() {
+    return g_postFx;
+}
+
+const char* GetRendererBackendName() {
+    return g_backendName;
+}
+
+bool IsShaderPipelineReady() {
+    return g_shadersReady && (g_sceneRTV != nullptr);
+}
+
+void BeginScenePass(float r, float g, float b) {
+    if (!g_postFx.masterEnabled || !g_shadersReady || !g_ctx) return;
+    if (!EnsureSceneAndBloomTargets(g_vpW, g_vpH)) return;
+    FlushBatchInternal();
+    ID3D11ShaderResourceView* nullSrvs[3] = { nullptr, nullptr, nullptr };
+    g_ctx->PSSetShaderResources(0, 3, nullSrvs);
+    ID3D11RenderTargetView* rtv = g_sceneRTV.Get();
+    g_ctx->OMSetRenderTargets(1, &rtv, nullptr);
+    const float clearCol[4] = { r, g, b, 1.0f };
+    g_ctx->ClearRenderTargetView(rtv, clearCol);
+    D3D11_VIEWPORT vp{ 0.0f, 0.0f, (float)g_rtVpW, (float)g_rtVpH, 0.0f, 1.0f };
+    g_ctx->RSSetViewports(1, &vp);
+    g_inScenePass = true;
+    g_boundTexId = UINT32_MAX;
+    ApplyOrthoCB(g_virtW, g_virtH);
+}
+
+void EndScenePass() {
+    if (!g_inScenePass || !g_ctx || !g_backBufferRTV || !g_shadersReady) {
+        g_inScenePass = false;
+        return;
+    }
+    FlushBatchInternal();
+    g_inScenePass = false;
+
+    // Setup fullscreen triangle pass state
+    ID3D11ShaderResourceView* nullSrvs[3] = { nullptr, nullptr, nullptr };
+    g_ctx->PSSetShaderResources(0, 3, nullSrvs);
+    g_ctx->IASetInputLayout(nullptr);
+    g_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    g_ctx->VSSetShader(g_vsFullscreen.Get(), nullptr, 0);
+    g_ctx->RSSetState(g_rasterState.Get());
+    g_ctx->OMSetDepthStencilState(g_depthState.Get(), 0);
+    g_ctx->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+    ID3D11SamplerState* linSamp = g_samplerLinear.Get();
+    g_ctx->PSSetSamplers(0, 1, &linSamp);
+
+    const float bloomStr = std::max(0.0f, std::min(1.5f, g_postFx.bloomStrength));
+    const int hw = std::max(1, g_rtVpW / 2), hh = std::max(1, g_rtVpH / 2);
+    const int qw = std::max(1, g_rtVpW / 4), qh = std::max(1, g_rtVpH / 4);
+
+    if (bloomStr > 0.001f) {
+        // Half-res extract + separable H/V blur (threshold > 1.0 isolates true HDR additive emissives)
+        RunBlurPass(g_sceneSRV.Get(), g_bloomHalfRTV[0].Get(), hw, hh,
+                    1.0f / (float)g_rtVpW, 1.0f / (float)g_rtVpH,
+                    g_psBloomExtract.Get(), 1.02f, 0.12f);
+        RunBlurPass(g_bloomHalfSRV[0].Get(), g_bloomHalfRTV[1].Get(), hw, hh,
+                    1.0f / (float)hw, 0.0f, g_psBloomBlur.Get());
+        RunBlurPass(g_bloomHalfSRV[1].Get(), g_bloomHalfRTV[0].Get(), hw, hh,
+                    0.0f, 1.0f / (float)hh, g_psBloomBlur.Get());
+
+        // Quarter-res downsample + wider separable H/V blur
+        RunBlurPass(g_bloomHalfSRV[0].Get(), g_bloomQuarterRTV[0].Get(), qw, qh,
+                    1.0f / (float)hw, 0.0f, g_psBloomBlur.Get());
+        RunBlurPass(g_bloomQuarterSRV[0].Get(), g_bloomQuarterRTV[1].Get(), qw, qh,
+                    1.0f / (float)qw, 0.0f, g_psBloomBlur.Get());
+        RunBlurPass(g_bloomQuarterSRV[1].Get(), g_bloomQuarterRTV[0].Get(), qw, qh,
+                    0.0f, 1.0f / (float)qh, g_psBloomBlur.Get());
+    }
+
+    // Resolve retro filter mode: 0=OFF (HD), 1=AUTO, 2=CRT, 3=MINIBOY, 4=NOIR, 5=LCD
+    int retroMode = 0;
+    switch (g_postFx.retroFilter) {
+        case 0: retroMode = 0; break;
+        case 1: // AUTO
+            if (g_postFx.activeThemeIdx == 4) retroMode = 2;      // B2 MiniBoy -> GameBoy DMG
+            else if (g_postFx.activeThemeIdx == 5) retroMode = 1; // B3 8-Bit   -> CRT
+            else if (g_postFx.activeThemeIdx == 6) retroMode = 3; // B4 Noir    -> Monochrome film
+            else if (g_postFx.activeThemeIdx == 7) retroMode = 4; // B5 ZX      -> Pocket LCD
+            else retroMode = 0;
+            break;
+        case 2: retroMode = 1; break;
+        case 3: retroMode = 2; break;
+        case 4: retroMode = 3; break;
+        case 5: retroMode = 4; break;
+        default: retroMode = 0; break;
+    }
+    int darkMode = 0;
+    switch (g_postFx.darkLightMode) {
+        case 0: darkMode = (g_postFx.activeThemeIdx == 8) ? 2 : 0; break; // AUTO Bonus 6 Dark
+        case 1: darkMode = 0; break;
+        case 2: darkMode = 1; break;
+        case 3: darkMode = 2; break;
+        default: darkMode = 0; break;
+    }
+
+    // Composite back to game viewport on BackBuffer
+    g_ctx->PSSetShaderResources(0, 3, nullSrvs);
+    ID3D11RenderTargetView* bbRtv = g_backBufferRTV.Get();
+    g_ctx->OMSetRenderTargets(1, &bbRtv, nullptr);
+    D3D11_VIEWPORT vp{ (float)g_vpX, (float)g_vpY, (float)g_vpW, (float)g_vpH, 0.0f, 1.0f };
+    g_ctx->RSSetViewports(1, &vp);
+
+    D3D11_MAPPED_SUBRESOURCE ms{};
+    if (SUCCEEDED(g_ctx->Map(g_cbPost.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
+        CbPost* cb = (CbPost*)ms.pData;
+        cb->timeSec = g_postFx.timeSec;
+        cb->aspect = (g_vpH > 0) ? ((float)g_vpW / (float)g_vpH) : 1.5f;
+        cb->bloomStrength = bloomStr;
+        cb->distStrength = std::max(0.0f, std::min(1.5f, g_postFx.distortionStrength));
+        cb->slowMo = std::max(0.0f, std::min(1.0f, g_postFx.slowMoAmount));
+        cb->shockProg = std::max(0.0f, std::min(1.0f, g_postFx.shockwaveProgress));
+        cb->shockStr = std::max(0.0f, std::min(1.0f, g_postFx.shockwaveStrength));
+        cb->vignette = std::max(0.0f, std::min(1.0f, g_postFx.vignetteStrength));
+        cb->shockU = g_postFx.shockwaveU;
+        cb->shockV = g_postFx.shockwaveV;
+        cb->retroMode = (float)retroMode;
+        cb->darkMode = (float)darkMode;
+        cb->shockR = g_postFx.shockwaveTintR;
+        cb->shockG = g_postFx.shockwaveTintG;
+        cb->shockB = g_postFx.shockwaveTintB;
+        int lc = std::max(0, std::min(16, g_postFx.lightCount));
+        cb->lightCountF = (float)lc;
+        cb->vpW = (float)g_vpW;
+        cb->vpH = (float)g_vpH;
+        cb->invVpW = (g_vpW > 0) ? (1.0f / (float)g_vpW) : 1.0f;
+        cb->invVpH = (g_vpH > 0) ? (1.0f / (float)g_vpH) : 1.0f;
+        for (int i = 0; i < 16; ++i) {
+            cb->lights[i] = (i < lc) ? g_postFx.lights[i] : ShaderLight2D{};
+        }
+        g_ctx->Unmap(g_cbPost.Get(), 0);
+    }
+
+    ID3D11Buffer* postCb = g_cbPost.Get();
+    g_ctx->PSSetShader(g_psPostComposite.Get(), nullptr, 0);
+    g_ctx->PSSetConstantBuffers(0, 1, &postCb);
+    ID3D11ShaderResourceView* srvs[3] = {
+        g_sceneSRV.Get(),
+        g_bloomHalfSRV[0].Get(),
+        g_bloomQuarterSRV[0].Get()
+    };
+    g_ctx->PSSetShaderResources(0, 3, srvs);
+    g_ctx->Draw(3, 0);
+
+    // Unbind SRVs and restore 2D SpriteBatch pipeline for sharp HUD / Menus
+    g_ctx->PSSetShaderResources(0, 3, nullSrvs);
     g_additiveBlend = false;
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDisable(GL_TEXTURE_2D);
+    g_orthoValid = false;
+    BindSpritePipeline();
+    ApplyOrthoCB(g_virtW, g_virtH);
 }
 
 bool SaveFramebufferBMP(const std::string& path) {
+    if (g_inScenePass) EndScenePass();
     FlushBatchInternal();
-    int w = g_winW;
-    int h = g_winH;
+    if (!g_swapChain || !g_device || !g_ctx) return false;
+
+    ComPtr<ID3D11Texture2D> bb;
+    if (FAILED(g_swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), &bb))) return false;
+    D3D11_TEXTURE2D_DESC desc{};
+    bb->GetDesc(&desc);
+    int w = (int)desc.Width;
+    int h = (int)desc.Height;
+    if (w <= 0 || h <= 0) return false;
+
+    if (!g_stagingTex || g_stagingW != w || g_stagingH != h) {
+        g_stagingTex.Reset();
+        D3D11_TEXTURE2D_DESC sd = desc;
+        sd.Usage = D3D11_USAGE_STAGING;
+        sd.BindFlags = 0;
+        sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        sd.MiscFlags = 0;
+        sd.SampleDesc.Count = 1;
+        if (FAILED(g_device->CreateTexture2D(&sd, nullptr, &g_stagingTex))) return false;
+        g_stagingW = w;
+        g_stagingH = h;
+    }
+
+    g_ctx->CopyResource(g_stagingTex.Get(), bb.Get());
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (FAILED(g_ctx->Map(g_stagingTex.Get(), 0, D3D11_MAP_READ, 0, &mapped))) return false;
+
     int rowStride = ((w * 3 + 3) & ~3);
-    std::vector<uint8_t> pixels((size_t)rowStride * (size_t)h);
-    glPixelStorei(GL_PACK_ALIGNMENT, 4);
-    glReadPixels(0, 0, w, h, 0x80E0 /*GL_BGR_EXT*/, GL_UNSIGNED_BYTE, pixels.data());
+    std::vector<uint8_t> pixels((size_t)rowStride * (size_t)h, 0);
+    const uint8_t* srcBase = (const uint8_t*)mapped.pData;
+    for (int y = 0; y < h; ++y) {
+        const uint8_t* srcRow = srcBase + (size_t)y * mapped.RowPitch;
+        // BMP rows are stored bottom-up
+        uint8_t* dstRow = pixels.data() + (size_t)(h - 1 - y) * rowStride;
+        for (int x = 0; x < w; ++x) {
+            dstRow[x * 3 + 0] = srcRow[x * 4 + 2]; // B
+            dstRow[x * 3 + 1] = srcRow[x * 4 + 1]; // G
+            dstRow[x * 3 + 2] = srcRow[x * 4 + 0]; // R
+        }
+    }
+    g_ctx->Unmap(g_stagingTex.Get(), 0);
 
     FILE* f = std::fopen(path.c_str(), "wb");
     if (!f) return false;
@@ -1945,21 +2785,8 @@ bool SaveFramebufferBMP(const std::string& path) {
     return true;
 }
 
-static void ResetInputsAroundModalDialog() {
-    std::memset(g_keysDown, 0, sizeof(g_keysDown));
-    std::memset(g_keysPrev, 0, sizeof(g_keysPrev));
-    std::memset(g_keysPressed, 0, sizeof(g_keysPressed));
-    g_typedText.clear();
-    std::memset(g_mouseDown, 0, sizeof(g_mouseDown));
-    std::memset(g_mousePrev, 0, sizeof(g_mousePrev));
-    std::memset(g_mousePressed, 0, sizeof(g_mousePressed));
-    g_mouseWheelDelta = 0.0f;
-    g_gpNeedResync = true;
-    SetCursorVisible(true);
-}
-
 bool OpenFileDialog(const char* title, const char* filter, std::string& outPath) {
-    ResetInputsAroundModalDialog();
+    ResetInputState(g_hwnd, false, true);
     char fileBuf[MAX_PATH * 2]{};
     OPENFILENAMEA ofn{};
     ofn.lStructSize = sizeof(ofn);
@@ -1970,7 +2797,7 @@ bool OpenFileDialog(const char* title, const char* filter, std::string& outPath)
     ofn.lpstrTitle = title ? title : "Open Level";
     ofn.Flags = OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST;
     BOOL ok = GetOpenFileNameA(&ofn);
-    ResetInputsAroundModalDialog();
+    ResetInputState(g_hwnd, false, true);
     QueryPerformanceCounter(&g_lastTime);
     if (!ok) return false;
     outPath = fileBuf;
@@ -1979,7 +2806,7 @@ bool OpenFileDialog(const char* title, const char* filter, std::string& outPath)
 
 bool SaveFileDialog(const char* title, const char* filter, const char* defaultExt,
                     const char* defaultName, std::string& outPath) {
-    ResetInputsAroundModalDialog();
+    ResetInputState(g_hwnd, false, true);
     char fileBuf[MAX_PATH * 2]{};
     if (defaultName && defaultName[0]) {
         std::snprintf(fileBuf, sizeof(fileBuf), "%s", defaultName);
@@ -1994,7 +2821,7 @@ bool SaveFileDialog(const char* title, const char* filter, const char* defaultEx
     ofn.lpstrTitle = title ? title : "Save Level";
     ofn.Flags = OFN_NOCHANGEDIR | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
     BOOL ok = GetSaveFileNameA(&ofn);
-    ResetInputsAroundModalDialog();
+    ResetInputState(g_hwnd, false, true);
     QueryPerformanceCounter(&g_lastTime);
     if (!ok) return false;
     outPath = fileBuf;
