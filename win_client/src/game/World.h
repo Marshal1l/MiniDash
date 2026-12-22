@@ -4,6 +4,8 @@
 #include "engine/HgeFont.h"
 #include "engine/AudioSystem.h"
 #include "game/GameRect.h"
+#include "game/InkEdition.h"
+#include "game/InkEngineRenderer.h"
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -24,7 +26,7 @@ struct WorldTuning {
     int   bgOverride = -1;        // -1=AUTO, 0..68 = ThemeCatalog bg index
     int   themeOverride = -1;     // -1=AUTO, 0..9  = ThemeCatalog theme index
     int   bgmOverride = -1;       // -1=AUTO, 0..8  = ThemeCatalog bgm index
-    int   weatherOverride = -1;   // -1=AUTO, 0=LEAVES, 1=DUST, 2=STARS, 3=OFF, 4=STORM, 5=HEAT
+    int   weatherOverride = -1;   // -1=AUTO, 0=LEAVES, 1=DUST, 2=STARS, 3=OFF, 4=STORM, 5=HEAT, 6=INK POETIC
 
     void ResetDefaults() { *this = WorldTuning{}; }
     bool HasGameplayModifiers() const {
@@ -84,7 +86,7 @@ struct WeatherParticle {
     std::string sprite;
     bool isBird = false;
     bool flipX = false;
-    uint8_t kind = 0; // 0=sprite, 1=rainStreak, 2=rainSplash, 3=heatEmber
+    uint8_t kind = 0; // 0=sprite, 1=rainStreak, 2=rainSplash, 3=heatEmber, 4=sakuraPetal, 5=bambooLeaf, 6=inkDrizzle
     float len = 16.0f;
     Color4 color{ 1.0f, 1.0f, 1.0f, 1.0f };
 };
@@ -100,6 +102,7 @@ struct Projectile {
     float life = 3.0f;
     bool isRocket = false;
     bool isBonusRocket = false;
+    bool reflected = false;
     std::string sprite;
 };
 
@@ -136,6 +139,17 @@ struct DeathMarker {
     int deathKind = 1;
 };
 
+struct InkMark {
+    float x = 0.0f, y = 0.0f;
+    float vx = 0.0f, vy = 0.0f;
+    float w = 8.0f, h = 8.0f;
+    float angleDeg = 0.0f;
+    float life = 0.0f, maxLife = 1.0f;
+    float growT = 0.15f;
+    uint8_t kind = 0; // 0=landBlot, 1=wallStreak, 2=dashBrush, 3=deathBloom, 4=cinnabarDrop
+    Color4 color{ 0.09f, 0.09f, 0.08f, 0.88f };
+};
+
 class World {
 public:
     bool Init(const std::string& assetsRoot);
@@ -144,7 +158,9 @@ public:
     bool LoadLevelFromData(const LevelFileData& data, int worldThemeLevelIndex, bool isCustomLevel = false);
     void RestartLevel();
 
-    void Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bool jumpHeld, bool specialPressed = false);
+    void Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bool jumpHeld,
+                bool specialPressed = false, bool attackPressed = false,
+                float attackAngleRad = 0.0f, bool attackHasAngle = false);
     void Draw(bool debugOverlay);
 
     // Character & Powerup controls (0=MiniDash, 1=Demon, 2=Jario, 3=Slicker, 4=Superstar, 5=Stickman, 6=Zombie, 7=PossibleGuy)
@@ -188,8 +204,10 @@ public:
     bool GetFirstSecretInfo(int& outIdx, std::string& outSprite, float& outX, float& outY) const;
     int CountPortalsByType(int typeId) const;
     int CountByMech(MechType m) const;
+    int CountByKind(RectKind k) const;
     int CountValidPortalPairs() const;
     int CountSolidByType(int typeId) const;
+    bool GetFirstRectCenterByType(int typeId, float& outX, float& outY) const;
     bool HasExitDoor() const;
     void GetBonus3ToggleStats(int& outTotal420, int& outAnim420, int& outSolid420, int& outSolid421) const;
     bool GetFirstRectColorByType(int typeId, Color4& outCol) const;
@@ -213,6 +231,7 @@ public:
     void DebugSetHeroSize(int sizeState) { SetHeroSize(sizeState); }
     void DebugTriggerBalloonBounce();
     void DebugTeleportHero(float cx, float cy);
+    void DebugSnapCameraToHero();
     void DebugTriggerHitstop(float sec) { m_hitstopTimer = sec; }
     void DebugKillHero() { KillHero("death1", 1); }
     bool GetFirstMovingRollerState(float& outX, float& outY, int& outDirX, int& outDirY, float& outBaseX, float& outBaseY) const;
@@ -236,6 +255,13 @@ public:
     int CountActiveBreakBricks() const;
     uint8_t GetLastGhostFlags() const { return m_currentRunGhost.empty() ? 0 : m_currentRunGhost.back().flags; }
     size_t GetProjectileCount() const { return m_projectiles.size(); }
+    size_t CountReflectedProjectiles() const;
+    bool GetFirstProjectilePos(float& outX, float& outY) const {
+        if (m_projectiles.empty()) return false;
+        outX = m_projectiles[0].x;
+        outY = m_projectiles[0].y;
+        return true;
+    }
     size_t GetLaserCount() const { return m_lasers.size(); }
     void ClearLevelComplete() { m_levelComplete = false; m_completeTimer = 0.0f; }
 
@@ -265,6 +291,32 @@ public:
     bool ImportCustomFontFile(const std::string& srcPath, std::string& outPresetId);
     void SetHitstopEnabled(bool enabled) { m_hitstopEnabled = enabled; }
     void SetShaderVfxConfig(bool enabled, float bloom, int retroFilter, int darkLight, float distortion, float audioReactive = 0.80f);
+    void SetInkEngineStage(bool enabled);
+    bool IsInkEngineStage() const { return m_ink.active; }
+    void SetInkStageMood(int mood);
+    int GetInkMood() const { return m_ink.mood; }
+    int GetInkDashCharges() const { return m_ink.dashCharges; }
+    bool IsInkDashing() const { return m_ink.dashTimer > 0.0f; }
+    bool IsInkSlashing() const { return m_ink.slashTimer > 0.0f; }
+    float GetInkSlashAngle() const { return m_ink.slashAngle; }
+    float GetInkSlashCooldown() const { return m_ink.slashCooldown; }
+    int CountActiveInkEnemies() const;
+    int CountInkEnemiesByType(int tid) const;
+    bool IsInkBossActive() const { return m_ink.boss.active; }
+    int GetInkBossHp() const { return m_ink.boss.hp; }
+    int GetInkBossMaxHp() const { return m_ink.boss.maxHp; }
+    float GetInkBossX() const { return m_ink.boss.x; }
+    float GetInkBossY() const { return m_ink.boss.y; }
+    int GetInkBossState() const { return (int)m_ink.boss.state; }
+    int CountActiveInkShockwaves() const;
+    float GetInkKillFlashTimer() const { return m_ink.boss.killFlashTimer; }
+    float GetInkCombatIntensity() const { return m_ink.combatIntensity; }
+    void DebugSetInkBossHp(int hp);
+    void DebugForceInkBossAttack(int attackIdx);
+    bool IsInkWashMode() const { return m_ink.active || (m_vfxEnabled && m_vfxRetro == 8); }
+    size_t GetInkMergedEdgeCount() const { return m_inkRenderer.GetMergedEdgeCount(); }
+    bool GetFirstRectCenterByKind(RectKind k, float& outX, float& outY) const;
+    size_t GetInkMarkCount() const { return m_inkMarks.size(); }
     void DebugSetAudioReactiveLevels(float bass, float mid, float high);
     void DebugClearAudioReactiveLevels();
     int GetLastFrameLightCount() const { return m_lastLightCount; }
@@ -272,6 +324,10 @@ public:
     float GetAudioBassLevel() const { return m_audioBassSmooth; }
     void DebugTriggerShockwave(float strength = 1.0f);
     void DebugTriggerLightning();
+    float GetCamX() const { return m_camX; }
+    float GetCamY() const { return m_camY; }
+    float GetCameraCenterY() const { return m_camY + (WinPlatform::GetBaseVirtualHeight() / GetEffectiveZoom()) * 0.5f; }
+    float GetShakeTimer() const { return m_shakeTimer; }
     float GetLightningFlash() const { return m_lightningFlash; }
     int GetEffectiveWeatherMode() const;
     size_t GetWeatherParticleCount() const { return m_weather.size(); }
@@ -291,7 +347,11 @@ public:
     int GetMaxAirJumps() const { return (m_tuning.airJumps >= 99) ? 99 : std::max(0, m_tuning.airJumps); }
     void SetCameraZoom(float zoom, bool instant = false);
     float GetCameraZoom() const { return m_cameraZoom; }
-    float GetEffectiveZoom() const { return std::max(0.40f, std::min(1.26f, m_displayZoom)); }
+    float GetEffectiveZoom() const {
+        float inkWide = m_ink.active ? 0.86f : 1.0f;
+        float dashZoom = m_ink.active ? (1.0f - m_ink.zoomPulse) : 1.0f;
+        return std::max(0.38f, std::min(1.26f, m_displayZoom * inkWide * dashZoom));
+    }
     bool IsHeroInUfo() const { return m_hero.inUfoRectIdx >= 0; }
     bool IsHeroHiddenInUfo() const;
     float GetActiveUfoDrift() const;
@@ -313,10 +373,17 @@ private:
     void DepenetrateHeroFromSolids(bool avoidHazards);
     void ApplyCharacterStats();
     void PerformCharacterSpecial();
-    void StepFixed(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bool jumpHeld, bool specialPressed);
+    void StepFixed(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bool jumpHeld,
+                   bool specialPressed, bool attackPressed, float attackAngleRad, bool attackHasAngle);
     void UpdateMechanics(float dt);
     void UpdateProjectiles(float dt);
-    void UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bool jumpHeld, bool specialPressed);
+    void UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bool jumpHeld,
+                           bool specialPressed, bool attackPressed, float attackAngleRad, bool attackHasAngle);
+    void UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, bool attackHasAngle);
+    void InitInkBossFromRects();
+    void UpdateInkBoss(float dt);
+    bool DamageInkBoss(float hitX, float hitY, bool fromParry);
+    void UpdateInkCombatIntensity(float dt);
     void ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jumpHeld);
     void UpdateHeroAnimation(float dt);
     void UpdateWeather(float dt);
@@ -333,6 +400,13 @@ private:
     void TriggerLightning();
     void TriggerSquash(float sx, float sy);
     void SpawnHeroAfterimage(const Color4& tint, bool additive = true);
+    void SpawnInkJumpSplash(float x, float y, float dirX);
+    void SpawnInkLandBlot(float x, float y, bool isGiant);
+    void SpawnInkWallStreak(float x, float y, int wallNormal);
+    void SpawnInkDashBrush(float x, float y, float vx, float vy);
+    void SpawnInkDeathBloom(float x, float y);
+    void UpdateHeroScarf(float dt);
+    void DrawHeroScarf(float drawCamX, float drawCamY);
     std::string ResolveHeroSpriteName(int charId, int animId, int animFrame, bool onSurface, bool onWall,
                                       bool inBubble, bool mushJoy, float jarioFloat, float vy, int flyVar) const;
     void RecordGhostSample();
@@ -484,6 +558,15 @@ private:
     float m_afterimageTimer = 0.0f;
     std::vector<Afterimage> m_afterimages;
     std::vector<DeathMarker> m_deathMarkers;
+    std::vector<InkMark> m_inkMarks;
+    float m_inkWallTimer = 0.0f;
+    float m_inkRunTimer = 0.0f;
+    InkGameplayState m_ink;
+    float m_prevEffectiveZoom = 0.70f;
+    InkEngineRenderer m_inkRenderer;
+    float m_scarfX[7]{};
+    float m_scarfY[7]{};
+    bool m_scarfInit = false;
 
     // Definitive Edition: Practice Mode Checkpoints (includes mechanic/switch/brick/track snapshot)
     struct RectCpState {

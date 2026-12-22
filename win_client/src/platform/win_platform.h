@@ -77,6 +77,10 @@ struct PostFxParams {
     float audioMid = 0.0f;            // 0..1 mid-frequency energy
     float audioHigh = 0.0f;           // 0..1 high-frequency energy
     float audioReactiveStr = 0.0f;    // 0..1.5 user reactive strength
+    float scrollX = 0.0f;             // world camera X for parallax shader backgrounds (e.g. Ink-Wash Shan-Shui)
+    float scrollY = 0.0f;             // world camera Y for camera-locked shader brushwork
+    int   inkMood = 0;                // 0=Dawn Celadon, 1=Dusk Vermilion, 2=Storm Night
+    float inkDashFlash = 0.0f;        // 0..1 brief horizontal dash contrast pulse
 
     int   lightCount = 0;             // 0..16
     ShaderLight2D lights[16]{};
@@ -145,13 +149,21 @@ namespace WinPlatform {
     void DrawGradientQuad(float x, float y, float w, float h, const Color4& topCol, const Color4& botCol);
     void DrawGradientQuadH(float x, float y, float w, float h, const Color4& leftCol, const Color4& rightCol);
     void DrawRotatedQuad(float cx, float cy, float w, float h, float angleDeg, const Color4& col);
+    void DrawTriangle(float x0, float y0, const Color4& c0,
+                      float x1, float y1, const Color4& c1,
+                      float x2, float y2, const Color4& c2);
+    void DrawTriangle(float x0, float y0, float x1, float y1, float x2, float y2, const Color4& col);
+    void DrawPolyQuad(float x0, float y0, const Color4& c0,
+                      float x1, float y1, const Color4& c1,
+                      float x2, float y2, const Color4& c2,
+                      float x3, float y3, const Color4& c3);
     void DrawTexturedQuad(uint32_t texId, float x, float y, float w, float h,
                           float u0, float v0, float u1, float v1,
                           const Color4& col = {1,1,1,1}, float angleDeg = 0.0f);
     void SetOrthoProjection(float vw, float vh);
     void SetPostFxParams(const PostFxParams& params);
     const PostFxParams& GetPostFxParams();
-    void BeginScenePass(float r = 0.08f, float g = 0.09f, float b = 0.12f);
+    void BeginScenePass(float r = 0.08f, float g = 0.09f, float b = 0.12f, float a = 1.0f);
     void EndScenePass();
     const char* GetRendererBackendName();
     bool IsShaderPipelineReady();

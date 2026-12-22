@@ -385,12 +385,13 @@ namespace {
         float vpW, vpH, invVpW, invVpH;
         float lightningFlash, stormOvercast, globalHeatHaze, heatZoneCountF;
         float audioBass, audioMid, audioHigh, audioReactiveStr;
+        float scrollX, scrollY, padScroll1, padScroll2;
         ShaderLight2D lights[16];
         ShaderHeatZone heatZones[8];
     };
     static_assert(sizeof(CbOrtho) % 16 == 0, "CbOrtho must be 16-byte aligned");
     static_assert(sizeof(CbBlur) % 16 == 0, "CbBlur must be 16-byte aligned");
-    static_assert(sizeof(CbPost) == 752, "CbPost 16-byte alignment");
+    static_assert(sizeof(CbPost) == 768, "CbPost 16-byte alignment");
 
     constexpr int kMaxBatchQuads = 1024;
     constexpr int kRingMaxQuads = 8192;
@@ -493,6 +494,7 @@ cbuffer CbPost : register(b0) {
     float4 uP4; // x=vpW, y=vpH, z=invVpW, w=invVpH
     float4 uP5; // x=lightningFlash, y=stormOvercast, z=globalHeatHaze, w=heatZoneCount
     float4 uP6; // x=audioBass, y=audioMid, z=audioHigh, w=audioReactiveStr
+    float4 uP7; // x=scrollX, y=scrollY
     GpuLight uLights[16];
     float4 uHeatZones[8];
 };
@@ -501,6 +503,17 @@ float Hash21(float2 p) {
     p = frac(p * float2(123.34f, 456.21f));
     p += dot(p, p + 45.32f);
     return frac(p.x * p.y);
+}
+
+float ValueNoise2D(float2 p) {
+    float2 id = floor(p);
+    float2 f = frac(p);
+    f = f * f * (3.0f - 2.0f * f);
+    float a = Hash21(id);
+    float b = Hash21(id + float2(1.0f, 0.0f));
+    float c = Hash21(id + float2(0.0f, 1.0f));
+    float d = Hash21(id + float2(1.0f, 1.0f));
+    return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
 }
 
 float ComputeSobelEdge(float2 uv, float2 texel) {
@@ -643,7 +656,7 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
         float3 bQ = gBloomQ.Sample(gLinear, sampleUv).rgb;
         col += (bH * 0.48f + bQ * 0.65f) * effBloom;
     }
-    if (audioReact > 0.01f && (audioBass > 0.04f || audioMid > 0.04f)) {
+    if (retroMode != 7 && audioReact > 0.01f && (audioBass > 0.04f || audioMid > 0.04f)) {
         float edgeDist = length((uv - 0.5f) * float2(1.4f, 1.5f));
         float edgeAura = pow(saturate(edgeDist), 2.6f);
         float3 beatTint = lerp(float3(0.22f, 0.86f, 1.00f), float3(1.00f, 0.30f, 0.82f), 0.5f + 0.5f * sin(timeSec * 2.2f + audioHigh * 3.0f));
@@ -664,11 +677,16 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
     float3 over = max(col - 1.0f, 0.0f);
     col = min(col, 1.0f) + (over.gbr + over.brg) * 0.16f;
 
-    // 4. Slow-Mo time dilation cool tint
+    // 4. Slow-Mo time dilation cool tint (indigo ink-wash in Xuan Scroll mode)
     if (slowMo > 0.001f) {
         float lum = dot(col, float3(0.299f, 0.587f, 0.114f));
-        float3 cool = lerp(col, lum.xxx * float3(0.76f, 0.95f, 1.18f), 0.32f * slowMo);
-        col = lerp(col, cool + float3(0.02f, 0.08f, 0.14f) * slowMo, slowMo);
+        if (retroMode == 7) {
+            float3 indigoWash = lerp(col, lum.xxx * float3(0.74f, 0.82f, 0.92f), 0.48f * slowMo);
+            col = lerp(col, indigoWash, slowMo);
+        } else {
+            float3 cool = lerp(col, lum.xxx * float3(0.76f, 0.95f, 1.18f), 0.32f * slowMo);
+            col = lerp(col, cool + float3(0.02f, 0.08f, 0.14f) * slowMo, slowMo);
+        }
     }
 
     // 5. Dynamic 2D dark lighting (Bonus 6 Only One AUTO, or forced DIM / DEEP) + storm lightning flash
@@ -816,6 +834,232 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
 
         float3 inkCol = float3(0.18f, 0.14f, 0.12f);
         col = lerp(wash * fiber * halftone, inkCol, saturate(edge * 0.56f));
+    }
+)";
+    constexpr const char* kHlslPostSrcC = R"(
+    else if (retroMode == 7) {
+        // INK WASH (Xuan Rice Paper Scroll): Mood 0 Dawn Celadon / Mood 1 Dusk Vermilion / Mood 2 Storm Night / Mood 3 Blood-Moon Temple
+        float inkMood = uP7.z;
+        float dashFlash = saturate(uP7.w);
+        bool isDusk = (inkMood >= 0.5f && inkMood < 1.5f);
+        bool isNight = (inkMood >= 1.5f);
+        bool isBloodMoon = (inkMood >= 2.5f);
+
+        float fH = ValueNoise2D(uv * float2(18.0f, 160.0f));
+        float fD = ValueNoise2D((uv.xy + float2(uv.y * 0.35f, -uv.x * 0.25f)) * float2(60.0f, 18.0f));
+        float fTooth = ValueNoise2D(uv * float2(240.0f, 160.0f));
+        float paperFiber = 0.968f + (fH * 0.42f + fD * 0.28f + fTooth * 0.30f) * 0.064f;
+        float3 xuanPaper = isBloodMoon ? (float3(0.40f, 0.29f, 0.30f) * paperFiber)
+                         : (isNight ? (float3(0.32f, 0.39f, 0.46f) * paperFiber)
+                         : (isDusk ? (float3(0.97f, 0.88f, 0.72f) * paperFiber)
+                                   : (float3(0.960f, 0.942f, 0.888f) * paperFiber)));
+
+        // 1. Pixel-accurate procedural Shan-Shui background (3 parallax ranges + sun/moon + drifting mist)
+        float scrollX = uP7.x;
+        float3 bgCol;
+        float2 sunCenter;
+        if (isBloodMoon) {
+            bgCol = lerp(float3(0.050f, 0.022f, 0.044f), float3(0.145f, 0.048f, 0.064f), smoothstep(0.0f, 1.0f, uv.y));
+            sunCenter = float2(0.72f, 0.24f);
+            float sunR = length((uv - sunCenter) * float2(aspect, 1.0f));
+            bgCol = lerp(bgCol, float3(0.72f, 0.14f, 0.12f), exp(-sunR * 4.4f) * 0.42f);
+            bgCol = lerp(bgCol, float3(0.94f, 0.20f, 0.14f), smoothstep(0.118f, 0.088f, sunR) * 0.78f);
+            bgCol = lerp(bgCol, float3(1.00f, 0.62f, 0.40f), smoothstep(0.082f, 0.018f, sunR) * 0.48f);
+        } else if (isNight) {
+            bgCol = lerp(float3(0.035f, 0.055f, 0.105f), float3(0.095f, 0.125f, 0.185f), smoothstep(0.0f, 1.0f, uv.y));
+            if (lightningFlash > 0.001f) {
+                bgCol += float3(0.14f, 0.19f, 0.30f) * lightningFlash * (1.0f - uv.y * 0.65f);
+            }
+            sunCenter = float2(0.82f, 0.18f);
+            float sunR = length((uv - sunCenter) * float2(aspect, 1.0f));
+            bgCol = lerp(bgCol, float3(0.32f, 0.44f, 0.62f), exp(-sunR * 6.5f) * 0.28f);
+            bgCol = lerp(bgCol, float3(0.68f, 0.78f, 0.90f), smoothstep(0.068f, 0.044f, sunR) * 0.68f);
+            bgCol = lerp(bgCol, float3(0.90f, 0.95f, 1.0f), smoothstep(0.044f, 0.015f, sunR) * 0.38f);
+        } else if (isDusk) {
+            bgCol = lerp(float3(0.95f, 0.82f, 0.62f), float3(0.97f, 0.66f, 0.43f), smoothstep(0.0f, 0.65f, uv.y));
+            bgCol = lerp(bgCol, float3(0.86f, 0.56f, 0.44f), smoothstep(0.58f, 1.0f, uv.y) * 0.50f);
+            sunCenter = float2(0.76f, 0.34f);
+            float sunR = length((uv - sunCenter) * float2(aspect, 1.0f));
+            bgCol = lerp(bgCol, float3(0.99f, 0.62f, 0.32f), exp(-sunR * 3.8f) * 0.40f);
+            bgCol = lerp(bgCol, float3(0.96f, 0.38f, 0.22f), smoothstep(0.135f, 0.068f, sunR) * 0.44f);
+            bgCol = lerp(bgCol, float3(1.00f, 0.88f, 0.56f), smoothstep(0.088f, 0.015f, sunR) * 0.62f);
+        } else {
+            bgCol = lerp(float3(0.968f, 0.948f, 0.892f), float3(0.922f, 0.918f, 0.862f), smoothstep(0.0f, 1.0f, uv.y));
+            bgCol = lerp(bgCol, float3(0.84f, 0.90f, 0.87f), smoothstep(0.42f, 1.0f, uv.y) * 0.24f);
+            sunCenter = float2(0.80f, 0.20f);
+            float sunR = length((uv - sunCenter) * float2(aspect, 1.0f));
+            bgCol = lerp(bgCol, float3(0.93f, 0.48f, 0.38f), exp(-sunR * 5.8f) * 0.22f);
+            bgCol = lerp(bgCol, float3(0.95f, 0.52f, 0.38f), smoothstep(0.084f, 0.044f, sunR) * 0.36f);
+            bgCol = lerp(bgCol, float3(0.98f, 0.86f, 0.74f), smoothstep(0.056f, 0.012f, sunR) * 0.48f);
+        }
+
+        // High-altitude drifting layered ink-cloud ribbons (云岚) softly crossing upper sky & solar/lunar disc
+        float clN1 = ValueNoise2D(float2(uv.x * 2.8f - timeSec * 0.022f + scrollX * 0.00009f, uv.y * 12.0f + 1.3f));
+        float clN2 = ValueNoise2D(float2(uv.x * 5.4f - timeSec * 0.036f + scrollX * 0.00014f, uv.y * 18.0f + 5.9f));
+        float cloudBand = smoothstep(0.08f, 0.20f, uv.y) * smoothstep(0.46f, 0.26f, uv.y);
+        float cloudAmt = smoothstep(0.50f, 0.84f, clN1 * 0.65f + clN2 * 0.35f) * cloudBand * (isNight ? 0.18f : (isDusk ? 0.26f : 0.34f));
+        float3 cloudCol = isBloodMoon ? float3(0.38f, 0.16f, 0.18f)
+                        : (isNight ? float3(0.28f, 0.36f, 0.48f)
+                        : (isDusk ? float3(0.99f, 0.84f, 0.64f)
+                                  : float3(0.98f, 0.96f, 0.91f)));
+        bgCol = lerp(bgCol, cloudCol, cloudAmt);
+
+        // Craggy Guilin / Song Karst Mountain Ridges (ridgeline spires blended with harmonic swell)
+        float wx1 = uv.x * 4.4f + scrollX * 0.00010f + 0.4f;
+        float k1a = 1.0f - abs(sin(wx1 * 1.18f + 0.35f));
+        float k1b = 1.0f - abs(sin(wx1 * 2.41f - 0.80f));
+        float ridge1 = 0.52f - 0.16f * (0.48f * k1a * k1a + 0.28f * k1b * k1b + 0.24f * (0.5f + 0.5f * sin(wx1 * 1.05f + 1.1f)));
+        ridge1 -= (ValueNoise2D(float2(wx1 * 3.1f, 1.3f)) - 0.5f) * 0.032f;
+        float m1 = smoothstep(ridge1 - 0.004f, ridge1 + 0.004f, uv.y);
+        float m1Fade = exp(-max(0.0f, uv.y - ridge1) * 4.2f);
+        float m1Rim = smoothstep(0.010f, 0.0f, abs(uv.y - ridge1));
+        float3 r1Col = isBloodMoon ? lerp(float3(0.14f, 0.06f, 0.08f), float3(0.76f, 0.24f, 0.20f), m1Rim * 0.22f)
+                     : (isNight ? lerp(float3(0.11f, 0.16f, 0.23f), float3(0.46f, 0.60f, 0.82f), m1Rim * (0.04f + lightningFlash * 0.78f))
+                     : (isDusk ? lerp(float3(0.45f, 0.29f, 0.28f), float3(0.98f, 0.68f, 0.38f), m1Rim * 0.36f)
+                               : float3(0.66f, 0.79f, 0.76f)));
+        bgCol = lerp(bgCol, r1Col, m1 * (isNight ? 0.76f : (m1Fade * (isDusk ? 0.74f : 0.58f))));
+
+        float wx2 = uv.x * 5.2f + scrollX * 0.00024f + 2.7f;
+        float k2a = 1.0f - abs(sin(wx2 * 1.08f - 0.55f));
+        float k2b = 1.0f - abs(sin(wx2 * 2.27f + 1.10f));
+        float ridge2 = 0.65f - 0.145f * (0.46f * k2a * k2a + 0.30f * k2b * k2b + 0.24f * (0.5f + 0.5f * cos(wx2 * 1.62f + 0.6f)));
+        ridge2 -= (ValueNoise2D(float2(wx2 * 3.4f, 4.1f)) - 0.5f) * 0.028f;
+        float m2 = smoothstep(ridge2 - 0.004f, ridge2 + 0.004f, uv.y);
+        float m2Fade = exp(-max(0.0f, uv.y - ridge2) * 4.5f);
+        float m2Crest = smoothstep(0.010f, 0.0f, abs(uv.y - ridge2));
+        float3 r2Col = isBloodMoon ? lerp(float3(0.10f, 0.045f, 0.065f), float3(0.66f, 0.20f, 0.18f), m2Crest * 0.24f)
+                     : (isNight ? lerp(float3(0.070f, 0.105f, 0.160f), float3(0.44f, 0.58f, 0.84f), m2Crest * (0.05f + lightningFlash * 0.72f))
+                     : (isDusk ? lerp(float3(0.28f, 0.18f, 0.20f), float3(0.94f, 0.56f, 0.30f), m2Crest * 0.42f)
+                               : lerp(float3(0.48f, 0.63f, 0.60f), float3(0.25f, 0.36f, 0.34f), m2Crest * 0.28f)));
+        bgCol = lerp(bgCol, r2Col, m2 * (isNight ? 0.84f : (m2Fade * (isDusk ? 0.82f : 0.68f))));
+
+        float wx3 = uv.x * 6.0f + scrollX * 0.00046f + 5.1f;
+        float k3a = 1.0f - abs(sin(wx3 * 1.12f + 0.90f));
+        float k3b = 1.0f - abs(sin(wx3 * 2.53f - 0.45f));
+        float ridge3 = 0.79f - 0.115f * (0.44f * k3a * k3a + 0.32f * k3b * k3b + 0.24f * (0.5f + 0.5f * sin(wx3 * 1.95f + 0.4f)));
+        ridge3 -= (ValueNoise2D(float2(wx3 * 3.8f, 8.7f)) - 0.5f) * 0.024f;
+        float m3 = smoothstep(ridge3 - 0.003f, ridge3 + 0.003f, uv.y);
+        float m3Fade = exp(-max(0.0f, uv.y - ridge3) * 5.0f);
+        float m3Crest = smoothstep(0.008f, 0.0f, abs(uv.y - ridge3));
+        float3 r3Col = isBloodMoon ? lerp(float3(0.060f, 0.028f, 0.042f), float3(0.56f, 0.16f, 0.14f), m3Crest * 0.20f)
+                     : (isNight ? lerp(float3(0.036f, 0.060f, 0.100f), float3(0.38f, 0.52f, 0.76f), m3Crest * (0.04f + lightningFlash * 0.64f))
+                     : (isDusk ? lerp(float3(0.16f, 0.11f, 0.13f), float3(0.76f, 0.40f, 0.24f), m3Crest * 0.40f)
+                               : lerp(float3(0.34f, 0.45f, 0.43f), float3(0.14f, 0.19f, 0.18f), m3Crest * 0.44f)));
+        bgCol = lerp(bgCol, r3Col, m3 * (isNight ? 0.88f : (m3Fade * (isDusk ? 0.86f : 0.74f))));
+
+        float mistN1 = ValueNoise2D(float2(uv.x * 3.6f - timeSec * 0.045f + scrollX * 0.00018f, uv.y * 9.5f));
+        float mistN2 = ValueNoise2D(float2(uv.x * 6.8f - timeSec * 0.072f + scrollX * 0.00032f, uv.y * 14.0f + 3.7f));
+        float mistBand = smoothstep(0.38f, 0.58f, uv.y) * smoothstep(0.98f, 0.74f, uv.y);
+        float mistAmt = smoothstep(0.48f, 0.82f, mistN1 * 0.62f + mistN2 * 0.38f) * mistBand * (isNight ? 0.26f : 0.50f);
+        float3 mistCol = isBloodMoon ? float3(0.34f, 0.14f, 0.16f)
+                       : (isNight ? float3(0.24f, 0.32f, 0.42f)
+                       : (isDusk ? float3(0.98f, 0.76f, 0.58f)
+                                 : float3(0.968f, 0.948f, 0.892f)));
+        bgCol = lerp(bgCol, mistCol, mistAmt) * paperFiber;
+)";
+    constexpr const char* kHlslPostSrcD = R"(
+        // 2. Exact foreground coverage & un-premultiplied sprite color against Xuan clear key
+        float fgAlpha = saturate(gScene.Sample(gLinear, sampleUv).a);
+        float3 skyClear = float3(0.955f, 0.945f, 0.905f);
+        float3 rawFg = (fgAlpha > 0.02f) ? saturate((col - skyClear * (1.0f - fgAlpha)) / max(fgAlpha, 0.02f)) : col;
+
+        float redExcess = rawFg.r - max(rawFg.g, rawFg.b);
+        float goldExcess = (rawFg.r >= rawFg.g * 0.88f) ? (min(rawFg.r, rawFg.g) - rawFg.b) : 0.0f;
+        float cinnabarMask = smoothstep(0.14f, 0.38f, redExcess);
+        float goldMask = smoothstep(0.28f, 0.58f, goldExcess) * (1.0f - cinnabarMask * 0.65f);
+        float celadonExcess = saturate(((rawFg.g + rawFg.b) * 0.5f - rawFg.r) * 2.6f);
+        float inkLum = dot(rawFg, float3(0.299f, 0.587f, 0.114f));
+        float washT = pow(saturate((inkLum - 0.04f) / 0.88f), 0.68f);
+
+        // Camera-locked world-space Song ax-cut rock wash granulation & dry-brush feibai
+        float2 wUv = uv * float2(aspect, 1.0f) + float2(uP7.x, uP7.y) * 0.0022f;
+        float2 slantUv = float2(wUv.x + wUv.y * 0.42f, wUv.y * 1.9f);
+        float rockBroad = ValueNoise2D(wUv * float2(10.0f, 18.0f));
+        float rockAx    = ValueNoise2D(slantUv * float2(26.0f, 52.0f));
+        float rockFine  = ValueNoise2D(wUv * float2(72.0f, 20.0f));
+        float rockGrain = rockBroad * 0.42f + rockAx * 0.36f + rockFine * 0.22f;
+        float midDarkBand = smoothstep(0.10f, 0.28f, washT) * smoothstep(0.84f, 0.42f, washT);
+        washT = saturate(washT + (rockGrain - 0.5f) * 0.28f * midDarkBand * (1.0f - cinnabarMask));
+
+        // Charred-ink contours + wet halo bleed (computed on flat-sky foreground gScene -> zero sky noise)
+        float edgeTight = ComputeSobelEdge(sampleUv, uP4.zw * 1.10f);
+        float edgeBleed = ComputeSobelEdge(sampleUv, uP4.zw * 2.25f);
+        float brushPressure = 0.74f + 0.52f * ValueNoise2D(sampleUv * float2(30.0f, 22.0f));
+        float inkLine = smoothstep(0.26f, 0.70f, edgeTight * brushPressure);
+        float inkHalo = smoothstep(0.26f, 0.88f, edgeBleed) * 0.22f;
+
+        // Dry-brush flying white (feibai) anchored to stone cliffs in world space
+        float bristle = ValueNoise2D(wUv * float2(96.0f, 18.0f));
+        float bristle2 = ValueNoise2D(wUv * float2(30.0f, 88.0f));
+        float feibai = smoothstep(0.60f, 0.85f, bristle * 0.72f + bristle2 * 0.28f) * saturate(midDarkBand * 0.85f + inkLine * 0.45f) * (1.0f - cinnabarMask);
+
+        float3 pineSoot = isBloodMoon ? float3(0.06f, 0.035f, 0.045f)
+                        : (isNight ? float3(0.04f, 0.05f, 0.07f)
+                        : (isDusk ? float3(0.11f, 0.075f, 0.08f)
+                                  : float3(0.085f, 0.088f, 0.082f)));
+        float3 stoneMid = isBloodMoon ? (lerp(float3(0.22f, 0.14f, 0.17f), float3(0.34f, 0.18f, 0.20f), celadonExcess * 0.5f) * paperFiber)
+                        : (isNight ? (lerp(float3(0.16f, 0.21f, 0.26f), float3(0.22f, 0.30f, 0.36f), celadonExcess * 0.6f) * paperFiber)
+                        : (isDusk ? (lerp(float3(0.42f, 0.27f, 0.22f), float3(0.58f, 0.40f, 0.26f), celadonExcess * 0.5f) * paperFiber)
+                                  : (lerp(float3(0.38f, 0.41f, 0.39f), float3(0.50f, 0.64f, 0.60f), celadonExcess * 0.82f) * paperFiber)));
+        float3 stoneLite = isBloodMoon ? (float3(0.42f, 0.28f, 0.29f) * paperFiber)
+                         : (isNight ? (float3(0.34f, 0.42f, 0.48f) * paperFiber)
+                         : (isDusk ? (float3(0.84f, 0.68f, 0.48f) * paperFiber)
+                                   : (float3(0.84f, 0.85f, 0.80f) * paperFiber)));
+        float3 fgCol = lerp(pineSoot, stoneMid, smoothstep(0.06f, 0.34f, washT));
+        fgCol = lerp(fgCol, stoneLite, smoothstep(0.34f, 0.82f, washT));
+        fgCol = lerp(fgCol, xuanPaper, smoothstep(0.82f, 1.0f, washT));
+
+        fgCol = lerp(fgCol, xuanPaper * (isNight ? 1.15f : 1.02f), feibai * (isNight ? 0.28f : 0.62f));
+        fgCol = lerp(fgCol, isNight ? float3(0.02f, 0.03f, 0.05f) : float3(0.065f, 0.068f, 0.064f), saturate(inkLine * 0.82f + inkHalo * 0.20f));
+
+        // Vivid Cinnabar Vermilion & Antique Gold-Leaf highlights
+        float3 cinBase = float3(0.92f, 0.19f, 0.11f) * (isNight ? (0.82f + 0.52f * saturate(rawFg.r)) : (0.58f + 0.48f * saturate(rawFg.r))) * (isNight ? 1.0f : paperFiber);
+        cinBase = lerp(cinBase, float3(0.46f, 0.07f, 0.05f), inkLine * 0.48f);
+        fgCol = lerp(fgCol, cinBase, cinnabarMask);
+
+        float3 goldLeaf = float3(0.98f, 0.78f, 0.32f) * (isNight ? 1.12f : paperFiber);
+        fgCol = lerp(fgCol, goldLeaf, goldMask * (isNight ? 0.90f : 0.78f));
+
+        // Composite foreground onto shader Shan-Shui scroll + soft exterior silhouette ink bleed
+        float3 composed = lerp(bgCol, fgCol, fgAlpha);
+        float silHalo = (1.0f - fgAlpha) * smoothstep(0.24f, 0.82f, edgeBleed) * 0.22f;
+        composed = lerp(composed, (isNight ? float3(0.03f, 0.05f, 0.08f) : float3(0.14f, 0.15f, 0.14f)) * paperFiber, silHalo);
+
+        // Mood 2 (Storm Night): post-composite 16-light radial warm lantern pools + restrained lightning lift
+        if (isNight) {
+            float3 nightAmb = float3(0.42f, 0.48f, 0.62f);
+            if (lightningFlash > 0.001f) {
+                nightAmb = lerp(nightAmb, float3(0.76f, 0.84f, 1.02f), saturate(lightningFlash * 0.90f));
+            }
+            float3 lightAcc = float3(0.0f, 0.0f, 0.0f);
+            float3 hazeAcc = float3(0.0f, 0.0f, 0.0f);
+            [loop]
+            for (int li = 0; li < lightCount && li < 16; ++li) {
+                float2 lpos = uLights[li].posRadInt.xy;
+                float lrad = max(0.02f, uLights[li].posRadInt.z);
+                float lint = uLights[li].posRadInt.w;
+                float3 lcol = uLights[li].colPad.xyz;
+                float d = length((sampleUv - lpos) * float2(aspect, 1.0f));
+                if (d < lrad) {
+                    float t = saturate(1.0f - d / lrad);
+                    float att = t * t * (0.35f + 0.65f * t) * lint;
+                    lightAcc += lcol * att;
+                    hazeAcc += lcol * (t * t * t * lint * 0.14f);
+                }
+            }
+            composed = composed * min(nightAmb + lightAcc, float3(1.60f, 1.60f, 1.60f)) + hazeAcc;
+            if (lightningFlash > 0.001f) {
+                composed += float3(0.10f, 0.14f, 0.24f) * lightningFlash * (1.0f - uv.y * 0.55f);
+            }
+        }
+
+        // Organic Xuan scroll ink-bleed border vignette (subtle edge breath on dash, zero screen flicker)
+        float2 vcInk = uv * 2.0f - 1.0f;
+        float edgeR = max(abs(vcInk.x), abs(vcInk.y));
+        float borderNoise = ValueNoise2D(uv * float2(14.0f, 10.0f)) * 0.13f;
+        float scrollEdge = smoothstep(0.79f - dashFlash * 0.04f, 1.06f, edgeR + borderNoise);
+        float3 borderCol = isNight ? float3(0.02f, 0.03f, 0.05f) : (isDusk ? float3(0.24f, 0.12f, 0.10f) : float3(0.22f, 0.25f, 0.24f));
+        col = lerp(composed, borderCol * paperFiber, scrollEdge * (0.28f + dashFlash * 0.10f));
     }
 
     // 7. Vignette only during slow-mo, CRT, Noir, Synthwave, or Sketch (zero darkening in default HD / dark mode)
@@ -1048,7 +1292,7 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
         };
         if (FAILED(g_device->CreateInputLayout(ied, 3, vsSpBlob->GetBufferPointer(), vsSpBlob->GetBufferSize(), &g_spriteLayout))) return false;
 
-        std::string postSrc = std::string(kHlslPostSrcA) + kHlslPostSrcB;
+        std::string postSrc = std::string(kHlslPostSrcA) + kHlslPostSrcB + kHlslPostSrcC + kHlslPostSrcD;
         g_shadersReady =
             CompileHlsl(postSrc.c_str(), "VS_Fullscreen", "vs_4_0", vsFsBlob) &&
             CompileHlsl(postSrc.c_str(), "PS_BloomExtract", "ps_4_0", psExBlob) &&
@@ -1289,6 +1533,23 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
         v[1] = { x + w, y,     0.0f, 0.0f, c1.r, c1.g, c1.b, c1.a };
         v[2] = { x + w, y + h, 0.0f, 0.0f, c2.r, c2.g, c2.b, c2.a };
         v[3] = { x,     y + h, 0.0f, 0.0f, c3.r, c3.g, c3.b, c3.a };
+        g_batchQuadCount++;
+    }
+
+    void PushColoredQuadToBatch(float x0, float y0, const Color4& c0,
+                                float x1, float y1, const Color4& c1,
+                                float x2, float y2, const Color4& c2,
+                                float x3, float y3, const Color4& c3) {
+        if (g_batchQuadCount > 0 && (g_batchTextured || g_batchQuadCount >= kMaxBatchQuads)) {
+            FlushBatchInternal();
+        }
+        g_batchTextured = false;
+        g_batchTexId = 0;
+        BatchVertex* v = &g_batchVerts[g_batchQuadCount * 4];
+        v[0] = { x0, y0, 0.0f, 0.0f, c0.r, c0.g, c0.b, c0.a };
+        v[1] = { x1, y1, 0.0f, 0.0f, c1.r, c1.g, c1.b, c1.a };
+        v[2] = { x2, y2, 0.0f, 0.0f, c2.r, c2.g, c2.b, c2.a };
+        v[3] = { x3, y3, 0.0f, 0.0f, c3.r, c3.g, c3.b, c3.a };
         g_batchQuadCount++;
     }
 
@@ -2670,6 +2931,23 @@ void DrawRotatedQuad(float cx, float cy, float w, float h, float angleDeg, const
     PushQuadToBatch(false, 0, x0, y0, x1, y1, x2, y2, x3, y3, 0.0f, 0.0f, 0.0f, 0.0f, col);
 }
 
+void DrawPolyQuad(float x0, float y0, const Color4& c0,
+                  float x1, float y1, const Color4& c1,
+                  float x2, float y2, const Color4& c2,
+                  float x3, float y3, const Color4& c3) {
+    PushColoredQuadToBatch(x0, y0, c0, x1, y1, c1, x2, y2, c2, x3, y3, c3);
+}
+
+void DrawTriangle(float x0, float y0, const Color4& c0,
+                  float x1, float y1, const Color4& c1,
+                  float x2, float y2, const Color4& c2) {
+    PushColoredQuadToBatch(x0, y0, c0, x1, y1, c1, x2, y2, c2, x2, y2, c2);
+}
+
+void DrawTriangle(float x0, float y0, float x1, float y1, float x2, float y2, const Color4& col) {
+    PushColoredQuadToBatch(x0, y0, col, x1, y1, col, x2, y2, col, x2, y2, col);
+}
+
 void DrawTexturedQuad(uint32_t texId, float x, float y, float w, float h,
                       float u0, float v0, float u1, float v1,
                       const Color4& col, float angleDeg) {
@@ -2731,7 +3009,7 @@ bool IsShaderPipelineReady() {
     return g_shadersReady && (g_sceneRTV != nullptr);
 }
 
-void BeginScenePass(float r, float g, float b) {
+void BeginScenePass(float r, float g, float b, float a) {
     if (!g_postFx.masterEnabled || !g_shadersReady || !g_ctx) return;
     if (!EnsureSceneAndBloomTargets(g_vpW, g_vpH)) return;
     FlushBatchInternal();
@@ -2739,7 +3017,7 @@ void BeginScenePass(float r, float g, float b) {
     g_ctx->PSSetShaderResources(0, 3, nullSrvs);
     ID3D11RenderTargetView* rtv = g_sceneRTV.Get();
     g_ctx->OMSetRenderTargets(1, &rtv, nullptr);
-    const float clearCol[4] = { r, g, b, 1.0f };
+    const float clearCol[4] = { r, g, b, a };
     g_ctx->ClearRenderTargetView(rtv, clearCol);
     D3D11_VIEWPORT vp{ 0.0f, 0.0f, (float)g_rtVpW, (float)g_rtVpH, 0.0f, 1.0f };
     g_ctx->RSSetViewports(1, &vp);
@@ -2808,6 +3086,7 @@ void EndScenePass() {
         case 5: retroMode = 4; break;
         case 6: retroMode = 5; break; // SYNTHWAVE
         case 7: retroMode = 6; break; // SKETCH
+        case 8: retroMode = 7; break; // INK WASH (Xuan Paper)
         default: retroMode = 0; break;
     }
     int darkMode = 0;
@@ -2859,6 +3138,10 @@ void EndScenePass() {
         cb->audioMid = std::max(0.0f, std::min(1.0f, g_postFx.audioMid));
         cb->audioHigh = std::max(0.0f, std::min(1.0f, g_postFx.audioHigh));
         cb->audioReactiveStr = std::max(0.0f, std::min(1.5f, g_postFx.audioReactiveStr));
+        cb->scrollX = g_postFx.scrollX;
+        cb->scrollY = g_postFx.scrollY;
+        cb->padScroll1 = (float)g_postFx.inkMood;
+        cb->padScroll2 = std::max(0.0f, std::min(1.0f, g_postFx.inkDashFlash));
         for (int i = 0; i < 16; ++i) {
             cb->lights[i] = (i < lc) ? g_postFx.lights[i] : ShaderLight2D{};
         }

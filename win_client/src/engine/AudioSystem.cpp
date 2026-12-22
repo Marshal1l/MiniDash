@@ -46,6 +46,10 @@ namespace {
     std::mutex g_soundsMutex;
     std::vector<ActiveVoice> g_sfxVoices;
     ActiveVoice g_bgmVoice{};
+    ActiveVoice g_bgmOverlayVoice{};
+    std::string g_currentOverlayMusicId;
+    std::atomic<float> g_bgmOverlayGainTarget{ 0.0f };
+    float g_bgmOverlayGainCur = 0.0f;
     double g_bgmPosFrac = 0.0;
     float g_bgmPitchCur = 1.0f;
     std::atomic<float> g_bgmPitchTarget{ 1.0f };
@@ -191,6 +195,9 @@ namespace {
                 g_bgmTotalFramesAtomic.store((uint32_t)totalF, std::memory_order_relaxed);
                 if (!g_bgmPaused.load(std::memory_order_relaxed)) {
                     const int volQ8 = (int)(std::max(0.0f, std::min(1.0f, g_masterBgmVol.load())) * 256.0f);
+                    const float targetOv = std::max(0.0f, std::min(1.0f, g_bgmOverlayGainTarget.load(std::memory_order_relaxed)));
+                    const bool hasOv = (g_bgmOverlayVoice.samples && g_bgmOverlayVoice.totalFrames > 0);
+                    const size_t ovTotalF = hasOv ? g_bgmOverlayVoice.totalFrames : 1;
                     const float targetPitch = std::max(0.50f, std::min(1.50f, g_bgmPitchTarget.load()));
                     g_bgmPitchCur += (targetPitch - g_bgmPitchCur) * 0.18f;
                     if (std::fabs(g_bgmPitchCur - 1.0f) < 0.002f) {
@@ -199,8 +206,17 @@ namespace {
                         for (int i = 0; i < numFrames; ++i) {
                             size_t f = pos++;
                             if (pos >= totalF) pos = 0;
-                            acc[i * 2 + 0] += ((int32_t)g_bgmVoice.samples[f * 2 + 0] * volQ8) >> 8;
-                            acc[i * 2 + 1] += ((int32_t)g_bgmVoice.samples[f * 2 + 1] * volQ8) >> 8;
+                            g_bgmOverlayGainCur += (targetOv - g_bgmOverlayGainCur) * 0.0008f;
+                            int32_t sL = g_bgmVoice.samples[f * 2 + 0];
+                            int32_t sR = g_bgmVoice.samples[f * 2 + 1];
+                            if (hasOv && g_bgmOverlayGainCur > 0.0005f) {
+                                size_t ovF = f % ovTotalF;
+                                const int ovQ8 = (int)(g_bgmOverlayGainCur * 256.0f);
+                                sL += ((int32_t)g_bgmOverlayVoice.samples[ovF * 2 + 0] * ovQ8) >> 8;
+                                sR += ((int32_t)g_bgmOverlayVoice.samples[ovF * 2 + 1] * ovQ8) >> 8;
+                            }
+                            acc[i * 2 + 0] += (sL * volQ8) >> 8;
+                            acc[i * 2 + 1] += (sR * volQ8) >> 8;
                         }
                         g_bgmPosFrac = (double)pos;
                         g_bgmVoice.posFrames = pos;
@@ -210,10 +226,21 @@ namespace {
                             size_t f0 = (size_t)g_bgmPosFrac % totalF;
                             size_t f1 = (f0 + 1 < totalF) ? (f0 + 1) : 0;
                             float frac = (float)(g_bgmPosFrac - std::floor(g_bgmPosFrac));
+                            g_bgmOverlayGainCur += (targetOv - g_bgmOverlayGainCur) * 0.0008f;
                             float sL = (float)g_bgmVoice.samples[f0 * 2 + 0] * (1.0f - frac) +
                                        (float)g_bgmVoice.samples[f1 * 2 + 0] * frac;
                             float sR = (float)g_bgmVoice.samples[f0 * 2 + 1] * (1.0f - frac) +
                                        (float)g_bgmVoice.samples[f1 * 2 + 1] * frac;
+                            if (hasOv && g_bgmOverlayGainCur > 0.0005f) {
+                                size_t ov0 = f0 % ovTotalF;
+                                size_t ov1 = f1 % ovTotalF;
+                                float oL = (float)g_bgmOverlayVoice.samples[ov0 * 2 + 0] * (1.0f - frac) +
+                                           (float)g_bgmOverlayVoice.samples[ov1 * 2 + 0] * frac;
+                                float oR = (float)g_bgmOverlayVoice.samples[ov0 * 2 + 1] * (1.0f - frac) +
+                                           (float)g_bgmOverlayVoice.samples[ov1 * 2 + 1] * frac;
+                                sL += oL * g_bgmOverlayGainCur;
+                                sR += oR * g_bgmOverlayGainCur;
+                            }
                             acc[i * 2 + 0] += ((int32_t)sL * volQ8) >> 8;
                             acc[i * 2 + 1] += ((int32_t)sR * volQ8) >> 8;
                             g_bgmPosFrac += step;
@@ -409,6 +436,7 @@ bool AudioSystem::Init(const std::string& assetsRoot) {
     g_lastMixerFailMs.store(0);
     EnsureSpectrumTables();
     GenerateProceduralThunder();
+    GenerateProceduralInkAudio();
     return true;
 }
 
@@ -466,12 +494,642 @@ void AudioSystem::GenerateProceduralThunder() {
     m_sounds["__thunder_rumble"] = std::move(buf);
 }
 
+void AudioSystem::GenerateProceduralInkAudio() {
+    auto makeBuf = [](size_t frames) {
+        auto b = std::make_shared<SoundBuffer>();
+        b->sampleRate = kMixRate;
+        b->channels = kMixChannels;
+        b->bitsPerSample = 16;
+        b->pcm.resize(frames * kMixChannels * sizeof(int16_t));
+        return b;
+    };
+    auto nextNoise = [](uint32_t& st) {
+        st = st * 1664525u + 1013904223u;
+        return ((float)((st >> 8) & 0xFFFFu) / 32767.5f) - 1.0f;
+    };
+    auto clamp16 = [](float v) -> int16_t {
+        return (int16_t)std::max(-32767.0f, std::min(32767.0f, v));
+    };
+    auto store = [&](const char* id, std::shared_ptr<SoundBuffer> b) {
+        std::lock_guard<std::mutex> lk(g_soundsMutex);
+        m_sounds[id] = std::move(b);
+    };
+    constexpr float kTwoPi = 6.2831853f;
+    constexpr float kSr = (float)kMixRate;
+    constexpr float kPi = 3.14159265f;
+
+    // Helper: simple 1-pole bandpass via lowpass - lower lowpass
+    auto stepBp = [kTwoPi, kSr](float x, float fHz, float qWide, float& lpHi, float& lpLo) -> float {
+        float aHi = 1.0f - std::exp(-kTwoPi * std::min(16000.0f, fHz * qWide) / kSr);
+        float aLo = 1.0f - std::exp(-kTwoPi * std::max(40.0f, fHz / qWide) / kSr);
+        lpHi += aHi * (x - lpHi);
+        lpLo += aLo * (x - lpLo);
+        return lpHi - lpLo;
+    };
+
+    // 1. "ink_dash" (~0.24s): stereo sweeping brush-on-Xuan-paper & wind slice (2400 -> 850Hz)
+    {
+        const size_t n = (size_t)(kSr * 0.24f);
+        auto buf = makeBuf(n);
+        int16_t* dst = reinterpret_cast<int16_t*>(buf->pcm.data());
+        uint32_t rL = 0x13579BDFu, rR = 0x2468ACE1u;
+        float hiL = 0, loL = 0, hiR = 0, loR = 0, ph = 0;
+        for (size_t i = 0; i < n; ++i) {
+            float t = (float)i / kSr;
+            float u = (float)i / (float)n;
+            float freq = 2400.0f * std::pow(850.0f / 2400.0f, u);
+            float atk = std::min(1.0f, t / 0.010f);
+            float env = atk * std::exp(-t * 11.5f);
+            float nL = nextNoise(rL), nR = nextNoise(rR);
+            float bpL = stepBp(nL, freq, 1.55f, hiL, loL);
+            float bpR = stepBp(nR, freq * 1.04f, 1.55f, hiR, loR);
+            ph += kTwoPi * (320.0f - 180.0f * u) / kSr;
+            float body = std::sin(ph) * std::exp(-t * 24.0f) * 0.24f;
+            float sL = (bpL * 1.45f + body) * env;
+            float sR = (bpR * 1.45f + body) * env;
+            dst[i * 2 + 0] = clamp16(sL * 24000.0f);
+            dst[i * 2 + 1] = clamp16(sR * 24000.0f);
+        }
+        store("ink_dash", std::move(buf));
+    }
+
+    // 2. "ink_jump" (~0.16s): light upward brush/cloth flick (680 -> 1650Hz) + woody sine harmonic
+    {
+        const size_t n = (size_t)(kSr * 0.16f);
+        auto buf = makeBuf(n);
+        int16_t* dst = reinterpret_cast<int16_t*>(buf->pcm.data());
+        uint32_t rL = 0x71E2A943u, rR = 0x9C4B12F5u;
+        float hiL = 0, loL = 0, hiR = 0, loR = 0, ph = 0;
+        for (size_t i = 0; i < n; ++i) {
+            float t = (float)i / kSr;
+            float u = (float)i / (float)n;
+            float freq = 680.0f * std::pow(1650.0f / 680.0f, u);
+            float env = std::min(1.0f, t / 0.008f) * std::exp(-t * 19.0f);
+            float bpL = stepBp(nextNoise(rL), freq, 1.45f, hiL, loL);
+            float bpR = stepBp(nextNoise(rR), freq * 1.03f, 1.45f, hiR, loR);
+            ph += kTwoPi * (230.0f + 220.0f * u) / kSr;
+            float wood = std::sin(ph) * std::exp(-t * 28.0f) * 0.28f;
+            dst[i * 2 + 0] = clamp16((bpL * 1.05f + wood) * env * 22000.0f);
+            dst[i * 2 + 1] = clamp16((bpR * 1.05f + wood) * env * 22000.0f);
+        }
+        store("ink_jump", std::move(buf));
+    }
+
+    // 3. "ink_land" (~0.17s): muted stone impact (lowpass transient + damped sine 135 -> 55Hz)
+    {
+        const size_t n = (size_t)(kSr * 0.17f);
+        auto buf = makeBuf(n);
+        int16_t* dst = reinterpret_cast<int16_t*>(buf->pcm.data());
+        uint32_t rL = 0x45AB67CDu, rR = 0x89EF0123u;
+        float lpL = 0, lpR = 0, ph = 0;
+        for (size_t i = 0; i < n; ++i) {
+            float t = (float)i / kSr;
+            float u = (float)i / (float)n;
+            float a = 1.0f - std::exp(-kTwoPi * 360.0f / kSr);
+            lpL += a * (nextNoise(rL) - lpL);
+            lpR += a * (nextNoise(rR) - lpR);
+            ph += kTwoPi * (135.0f * std::pow(55.0f / 135.0f, u)) / kSr;
+            float thud = std::sin(ph) * std::exp(-t * 22.0f) * 0.65f;
+            float grit = std::exp(-t * 46.0f) * 1.2f;
+            dst[i * 2 + 0] = clamp16((thud + lpL * grit) * 26000.0f);
+            dst[i * 2 + 1] = clamp16((thud + lpR * grit) * 26000.0f);
+        }
+        store("ink_land", std::move(buf));
+    }
+
+    // 4. "ink_step" (~0.08s): soft dry stone-brush footstep tap
+    {
+        const size_t n = (size_t)(kSr * 0.08f);
+        auto buf = makeBuf(n);
+        int16_t* dst = reinterpret_cast<int16_t*>(buf->pcm.data());
+        uint32_t rL = 0xA1B2C3D4u, rR = 0xD4C3B2A1u;
+        float hiL = 0, loL = 0, hiR = 0, loR = 0, ph = 0;
+        for (size_t i = 0; i < n; ++i) {
+            float t = (float)i / kSr;
+            float env = std::min(1.0f, t / 0.004f) * std::exp(-t * 52.0f);
+            float bpL = stepBp(nextNoise(rL), 520.0f, 1.8f, hiL, loL);
+            float bpR = stepBp(nextNoise(rR), 550.0f, 1.8f, hiR, loR);
+            ph += kTwoPi * 165.0f / kSr;
+            float tap = std::sin(ph) * 0.30f;
+            dst[i * 2 + 0] = clamp16((bpL * 0.9f + tap) * env * 19000.0f);
+            dst[i * 2 + 1] = clamp16((bpR * 0.9f + tap) * env * 19000.0f);
+        }
+        store("ink_step", std::move(buf));
+    }
+
+    // 5. "ink_wall" (~0.11s): short dry charcoal scrape (1100Hz bandpass noise)
+    {
+        const size_t n = (size_t)(kSr * 0.11f);
+        auto buf = makeBuf(n);
+        int16_t* dst = reinterpret_cast<int16_t*>(buf->pcm.data());
+        uint32_t rL = 0x3377AA55u, rR = 0x55AA7733u;
+        float hiL = 0, loL = 0, hiR = 0, loR = 0;
+        for (size_t i = 0; i < n; ++i) {
+            float t = (float)i / kSr;
+            float env = std::min(1.0f, t / 0.006f) * std::exp(-t * 28.0f);
+            float bpL = stepBp(nextNoise(rL), 1100.0f, 1.5f, hiL, loL);
+            float bpR = stepBp(nextNoise(rR), 1140.0f, 1.5f, hiR, loR);
+            dst[i * 2 + 0] = clamp16(bpL * env * 21000.0f);
+            dst[i * 2 + 1] = clamp16(bpR * env * 21000.0f);
+        }
+        store("ink_wall", std::move(buf));
+    }
+
+    // 6. "ink_break" (~0.26s): hollow bamboo/wood crack (420Hz + 780Hz staggered + splinter noise)
+    {
+        const size_t n = (size_t)(kSr * 0.26f);
+        auto buf = makeBuf(n);
+        int16_t* dst = reinterpret_cast<int16_t*>(buf->pcm.data());
+        uint32_t rL = 0x62F193A5u, rR = 0x19E4C7B2u;
+        float hiL = 0, loL = 0, hiR = 0, loR = 0;
+        for (size_t i = 0; i < n; ++i) {
+            float t = (float)i / kSr;
+            float b1 = std::sin(kTwoPi * 420.0f * t) * std::exp(-t * 28.0f) * 0.55f;
+            float t2 = std::max(0.0f, t - 0.018f);
+            float b2 = (t >= 0.018f) ? (std::sin(kTwoPi * 780.0f * t2) * std::exp(-t2 * 36.0f) * 0.42f) : 0.0f;
+            float splEnv = std::exp(-t * 20.0f) + ((t >= 0.028f) ? 0.55f * std::exp(-(t - 0.028f) * 32.0f) : 0.0f);
+            float bpL = stepBp(nextNoise(rL), 1450.0f, 1.9f, hiL, loL);
+            float bpR = stepBp(nextNoise(rR), 1520.0f, 1.9f, hiR, loR);
+            dst[i * 2 + 0] = clamp16((b1 + b2 + bpL * splEnv * 0.95f) * 25000.0f);
+            dst[i * 2 + 1] = clamp16((b1 * 0.94f + b2 * 1.06f + bpR * splEnv * 0.95f) * 25000.0f);
+        }
+        store("ink_break", std::move(buf));
+    }
+
+    // 7. "ink_lantern" (~0.52s): resonant jade/bronze chime (659.25 + 1318.5 + 1975.5Hz) + soft flame puff
+    {
+        const size_t n = (size_t)(kSr * 0.52f);
+        auto buf = makeBuf(n);
+        int16_t* dst = reinterpret_cast<int16_t*>(buf->pcm.data());
+        uint32_t rL = 0xDEADBEEFu, rR = 0xCAFEBABEu;
+        float hiL = 0, loL = 0, hiR = 0, loR = 0;
+        for (size_t i = 0; i < n; ++i) {
+            float t = (float)i / kSr;
+            float atk = std::min(1.0f, t / 0.004f);
+            float c1L = std::sin(kTwoPi * 659.25f * t) * std::exp(-t * 5.2f) * 0.48f;
+            float c1R = std::sin(kTwoPi * 660.85f * t) * std::exp(-t * 5.2f) * 0.48f;
+            float c2L = std::sin(kTwoPi * 1318.50f * t) * std::exp(-t * 7.8f) * 0.25f;
+            float c2R = std::sin(kTwoPi * 1321.10f * t) * std::exp(-t * 7.8f) * 0.25f;
+            float c3  = std::sin(kTwoPi * 1975.50f * t) * std::exp(-t * 11.5f) * 0.12f;
+            float puff = std::exp(-t * 36.0f) * 0.35f;
+            float pL = stepBp(nextNoise(rL), 900.0f, 1.8f, hiL, loL) * puff;
+            float pR = stepBp(nextNoise(rR), 940.0f, 1.8f, hiR, loR) * puff;
+            dst[i * 2 + 0] = clamp16(((c1L + c2L + c3) * atk + pL) * 24000.0f);
+            dst[i * 2 + 1] = clamp16(((c1R + c2R + c3) * atk + pR) * 24000.0f);
+        }
+        store("ink_lantern", std::move(buf));
+    }
+
+    // 8. "ink_death" (~0.45s): liquid ink-on-water splash (cascading lowpass + droplet resonances)
+    {
+        const size_t n = (size_t)(kSr * 0.45f);
+        auto buf = makeBuf(n);
+        int16_t* dst = reinterpret_cast<int16_t*>(buf->pcm.data());
+        uint32_t rL = 0x51839247u, rR = 0x74293815u;
+        float lpL1 = 0, lpL2 = 0, lpR1 = 0, lpR2 = 0;
+        for (size_t i = 0; i < n; ++i) {
+            float t = (float)i / kSr;
+            float u = (float)i / (float)n;
+            float cut = 1400.0f * std::pow(240.0f / 1400.0f, u);
+            float a = 1.0f - std::exp(-kTwoPi * cut / kSr);
+            lpL1 += a * (nextNoise(rL) - lpL1);
+            lpL2 += a * (lpL1 - lpL2);
+            lpR1 += a * (nextNoise(rR) - lpR1);
+            lpR2 += a * (lpR1 - lpR2);
+            float env = std::min(1.0f, t / 0.015f) * std::exp(-t * 5.6f);
+            float d1 = std::sin(kTwoPi * (260.0f + 190.0f * u) * t) * std::exp(-t * 14.0f) * 0.18f;
+            float t2 = std::max(0.0f, t - 0.09f);
+            float d2 = (t >= 0.09f) ? (std::sin(kTwoPi * (380.0f + 220.0f * t2) * t2) * std::exp(-t2 * 22.0f) * 0.14f) : 0.0f;
+            dst[i * 2 + 0] = clamp16((lpL2 * env * 2.1f + d1 + d2) * 24000.0f);
+            dst[i * 2 + 1] = clamp16((lpR2 * env * 2.1f + d1 * 0.9f + d2 * 1.1f) * 24000.0f);
+        }
+        store("ink_death", std::move(buf));
+    }
+
+    // 9. "ink_seal" (~0.55s): ceremonial stone seal stamp impact (16ms paper slap + 92->44Hz sub wood thud)
+    {
+        const size_t n = (size_t)(kSr * 0.55f);
+        auto buf = makeBuf(n);
+        int16_t* dst = reinterpret_cast<int16_t*>(buf->pcm.data());
+        uint32_t rL = 0x88332211u, rR = 0x11223388u;
+        float hiL = 0, loL = 0, hiR = 0, loR = 0, ph = 0;
+        for (size_t i = 0; i < n; ++i) {
+            float t = (float)i / kSr;
+            float u = (float)i / (float)n;
+            float slapEnv = std::exp(-t * 120.0f) * (t < 0.03f ? 1.0f : 0.0f);
+            float bpL = stepBp(nextNoise(rL), 1250.0f, 1.9f, hiL, loL) * slapEnv * 1.15f;
+            float bpR = stepBp(nextNoise(rR), 1310.0f, 1.9f, hiR, loR) * slapEnv * 1.15f;
+            ph += kTwoPi * (92.0f * std::pow(44.0f / 92.0f, std::min(1.0f, u * 1.8f))) / kSr;
+            float thud = std::sin(ph) * std::exp(-t * 6.8f) * 0.78f;
+            float wood = std::sin(kTwoPi * 210.0f * t) * std::exp(-t * 22.0f) * 0.22f;
+            dst[i * 2 + 0] = clamp16((bpL + thud + wood) * 27000.0f);
+            dst[i * 2 + 1] = clamp16((bpR + thud + wood) * 27000.0f);
+        }
+        store("ink_seal", std::move(buf));
+    }
+
+    // 10. "ink_amb_wind" (~4.0s seamless loop): mountain wind + soft pentatonic harmonic drone
+    {
+        const size_t nLoop = (size_t)(kSr * 4.0f);
+        const size_t nXfade = (size_t)(kSr * 0.6f);
+        const size_t nGen = nLoop + nXfade;
+        std::vector<float> tmpL(nGen, 0.0f), tmpR(nGen, 0.0f);
+        uint32_t rL = 0x29471835u, rR = 0x73819462u;
+        float lpL1 = 0, lpL2 = 0, lpR1 = 0, lpR2 = 0;
+        for (size_t i = 0; i < nGen; ++i) {
+            float t = (float)i / kSr;
+            float lfo = 0.62f + 0.38f * std::sin(kTwoPi * t / 4.0f);
+            float cut = 260.0f + 190.0f * lfo;
+            float a = 1.0f - std::exp(-kTwoPi * cut / kSr);
+            lpL1 += a * (nextNoise(rL) - lpL1);
+            lpL2 += a * (lpL1 - lpL2);
+            lpR1 += a * (nextNoise(rR) - lpR1);
+            lpR2 += a * (lpR1 - lpR2);
+            float drone = (std::sin(kTwoPi * 146.83f * t) * 0.06f +
+                           std::sin(kTwoPi * 220.00f * t) * 0.045f +
+                           std::sin(kTwoPi * 293.66f * t) * 0.025f) * (0.65f + 0.35f * lfo);
+            tmpL[i] = lpL2 * 1.45f * (0.60f + 0.40f * lfo) + drone;
+            tmpR[i] = lpR2 * 1.45f * (0.60f + 0.40f * (1.0f - 0.35f * lfo)) + drone * 0.94f;
+        }
+        auto buf = makeBuf(nLoop);
+        int16_t* dst = reinterpret_cast<int16_t*>(buf->pcm.data());
+        for (size_t i = 0; i < nLoop; ++i) {
+            float sL = tmpL[i], sR = tmpR[i];
+            if (i < nXfade) {
+                float w = 0.5f - 0.5f * std::cos(kPi * ((float)i / (float)nXfade));
+                sL = sL * w + tmpL[nLoop + i] * (1.0f - w);
+                sR = sR * w + tmpR[nLoop + i] * (1.0f - w);
+            }
+            dst[i * 2 + 0] = clamp16(sL * 10800.0f);
+            dst[i * 2 + 1] = clamp16(sR * 10800.0f);
+        }
+        store("ink_amb_wind", std::move(buf));
+    }
+
+    // 11. "ink_amb_rain" (~4.0s seamless loop): gentle rain hiss (1.2k..4.5kHz) + low mountain wind (220Hz)
+    {
+        const size_t nLoop = (size_t)(kSr * 4.0f);
+        const size_t nXfade = (size_t)(kSr * 0.6f);
+        const size_t nGen = nLoop + nXfade;
+        std::vector<float> tmpL(nGen, 0.0f), tmpR(nGen, 0.0f);
+        uint32_t rL = 0x91827364u, rR = 0x46372819u;
+        float hiL = 0, loL = 0, hiR = 0, loR = 0, wL = 0, wR = 0;
+        const float aWind = 1.0f - std::exp(-kTwoPi * 220.0f / kSr);
+        for (size_t i = 0; i < nGen; ++i) {
+            float t = (float)i / kSr;
+            float nL = nextNoise(rL), nR = nextNoise(rR);
+            float rainL = stepBp(nL, 2350.0f, 1.92f, hiL, loL);
+            float rainR = stepBp(nR, 2450.0f, 1.92f, hiR, loR);
+            wL += aWind * (nL - wL);
+            wR += aWind * (nR - wR);
+            float gust = 0.78f + 0.22f * std::sin(kTwoPi * t / 4.0f);
+            tmpL[i] = (rainL * 0.56f + wL * 1.15f) * gust;
+            tmpR[i] = (rainR * 0.56f + wR * 1.15f) * gust;
+        }
+        auto buf = makeBuf(nLoop);
+        int16_t* dst = reinterpret_cast<int16_t*>(buf->pcm.data());
+        for (size_t i = 0; i < nLoop; ++i) {
+            float sL = tmpL[i], sR = tmpR[i];
+            if (i < nXfade) {
+                float w = 0.5f - 0.5f * std::cos(kPi * ((float)i / (float)nXfade));
+                sL = sL * w + tmpL[nLoop + i] * (1.0f - w);
+                sR = sR * w + tmpR[nLoop + i] * (1.0f - w);
+            }
+            dst[i * 2 + 0] = clamp16(sL * 11200.0f);
+            dst[i * 2 + 1] = clamp16(sR * 11200.0f);
+        }
+        store("ink_amb_rain", std::move(buf));
+    }
+
+    // 12. "ink_slash" (~0.18s): fast high-Q brush/blade air-slice + crisp metallic sheen
+    {
+        const size_t n = (size_t)(kSr * 0.18f);
+        auto buf = makeBuf(n);
+        int16_t* dst = reinterpret_cast<int16_t*>(buf->pcm.data());
+        uint32_t rL = 0x71F3A5C9u, rR = 0xC9A5F371u;
+        float hiL = 0, loL = 0, hiR = 0, loR = 0;
+        float phSheen = 0.0f, phWhoosh = 0.0f;
+        for (size_t i = 0; i < n; ++i) {
+            float t = (float)i / kSr;
+            float u = (float)i / (float)n;
+            float freq = 3400.0f + (1150.0f - 3400.0f) * u;
+            float env = std::min(1.0f, t / 0.006f) * std::exp(-t * 21.0f);
+            float bpL = stepBp(nextNoise(rL), freq, 1.65f, hiL, loL);
+            float bpR = stepBp(nextNoise(rR), freq * 1.03f, 1.65f, hiR, loR);
+            phSheen += kTwoPi * (1880.0f + (1420.0f - 1880.0f) * u) / kSr;
+            phWhoosh += kTwoPi * (380.0f + (210.0f - 380.0f) * u) / kSr;
+            float sheen = std::sin(phSheen) * std::exp(-t * 48.0f) * 0.22f;
+            float whoosh = std::sin(phWhoosh) * std::exp(-t * 24.0f) * 0.24f;
+            dst[i * 2 + 0] = clamp16((bpL * 1.15f * env + sheen + whoosh) * 24000.0f);
+            dst[i * 2 + 1] = clamp16((bpR * 1.15f * env + sheen * 0.96f + whoosh) * 24000.0f);
+        }
+        store("ink_slash", std::move(buf));
+    }
+
+    // 13. "ink_clash" (~0.24s): metallic blade-on-steel pogo clang (inharmonic partials + crisp transient)
+    {
+        const size_t n = (size_t)(kSr * 0.24f);
+        auto buf = makeBuf(n);
+        int16_t* dst = reinterpret_cast<int16_t*>(buf->pcm.data());
+        uint32_t rL = 0x5A3C9E17u, rR = 0x179E3C5Au;
+        float hiL = 0, loL = 0, hiR = 0, loR = 0;
+        for (size_t i = 0; i < n; ++i) {
+            float t = (float)i / kSr;
+            float clickEnv = std::exp(-t * 95.0f);
+            float clkL = stepBp(nextNoise(rL), 3200.0f, 1.8f, hiL, loL) * clickEnv * 0.95f;
+            float clkR = stepBp(nextNoise(rR), 3320.0f, 1.8f, hiR, loR) * clickEnv * 0.95f;
+            float p1L = std::sin(kTwoPi * 1480.0f * t) * std::exp(-t * 15.0f) * 0.44f;
+            float p1R = std::sin(kTwoPi * 1486.0f * t) * std::exp(-t * 15.0f) * 0.44f;
+            float p2L = std::sin(kTwoPi * 2310.0f * t) * std::exp(-t * 20.0f) * 0.28f;
+            float p2R = std::sin(kTwoPi * 2322.0f * t) * std::exp(-t * 20.0f) * 0.28f;
+            float p3L = std::sin(kTwoPi * 3690.0f * t) * std::exp(-t * 28.0f) * 0.16f;
+            float p3R = std::sin(kTwoPi * 3676.0f * t) * std::exp(-t * 28.0f) * 0.16f;
+            float atk = std::min(1.0f, t / 0.002f);
+            dst[i * 2 + 0] = clamp16((clkL + (p1L + p2L + p3L) * atk) * 25000.0f);
+            dst[i * 2 + 1] = clamp16((clkR + (p1R + p2R + p3R) * atk) * 25000.0f);
+        }
+        store("ink_clash", std::move(buf));
+    }
+
+    // 14. "ink_parry" (~0.34s): crisp metallic blade ring blooming into pentatonic Guqin harmonic overtones (D5, A5)
+    {
+        const size_t n = (size_t)(kSr * 0.34f);
+        auto buf = makeBuf(n);
+        int16_t* dst = reinterpret_cast<int16_t*>(buf->pcm.data());
+        uint32_t rL = 0x9F2C4B13u, rR = 0x31B4C2F9u;
+        float hiL = 0, loL = 0, hiR = 0, loR = 0;
+        for (size_t i = 0; i < n; ++i) {
+            float t = (float)i / kSr;
+            float atk = std::min(1.0f, t / 0.0018f);
+            float clkEnv = std::exp(-t * 110.0f);
+            float clkL = stepBp(nextNoise(rL), 3600.0f, 1.85f, hiL, loL) * clkEnv * 0.85f;
+            float clkR = stepBp(nextNoise(rR), 3740.0f, 1.85f, hiR, loR) * clkEnv * 0.85f;
+            float m1 = std::sin(kTwoPi * 1850.0f * t) * std::exp(-t * 28.0f) * 0.30f;
+            float m2 = std::sin(kTwoPi * 2940.0f * t) * std::exp(-t * 36.0f) * 0.22f;
+            float m3 = std::sin(kTwoPi * 4420.0f * t) * std::exp(-t * 46.0f) * 0.14f;
+            float hD5L = std::sin(kTwoPi * 587.33f * t) * std::exp(-t * 6.8f) * 0.36f;
+            float hD5R = std::sin(kTwoPi * 589.10f * t) * std::exp(-t * 6.8f) * 0.34f;
+            float hA5L = std::sin(kTwoPi * 880.00f * t) * std::exp(-t * 8.2f) * 0.24f;
+            float hA5R = std::sin(kTwoPi * 877.80f * t) * std::exp(-t * 8.2f) * 0.26f;
+            float hD6  = std::sin(kTwoPi * 1174.66f * t) * std::exp(-t * 12.5f) * 0.14f;
+            dst[i * 2 + 0] = clamp16((clkL + (m1 + m2 + m3 + hD5L + hA5L + hD6) * atk) * 26000.0f);
+            dst[i * 2 + 1] = clamp16((clkR + (m1 * 0.96f + m2 * 1.03f + m3 + hD5R + hA5R + hD6) * atk) * 26000.0f);
+        }
+        store("ink_parry", std::move(buf));
+    }
+
+    // 15. "ink_boss_wave" (~0.46s): deep Taiko slam (130 -> 48 Hz) + low-pass ink shockwave sweep
+    {
+        const size_t n = (size_t)(kSr * 0.46f);
+        auto buf = makeBuf(n);
+        int16_t* dst = reinterpret_cast<int16_t*>(buf->pcm.data());
+        uint32_t rL = 0x3A5E7C91u, rR = 0x19C7E5A3u;
+        float lpL = 0, lpR = 0, ph = 0.0f, phSub = 0.0f;
+        for (size_t i = 0; i < n; ++i) {
+            float t = (float)i / kSr;
+            float u = (float)i / (float)n;
+            float cut = 950.0f * std::pow(160.0f / 950.0f, u);
+            float a = 1.0f - std::exp(-kTwoPi * cut / kSr);
+            lpL += a * (nextNoise(rL) - lpL);
+            lpR += a * (nextNoise(rR) - lpR);
+            float windEnv = std::min(1.0f, t / 0.012f) * std::exp(-t * 6.2f);
+            ph += kTwoPi * (130.0f * std::pow(48.0f / 130.0f, std::min(1.0f, u * 1.6f))) / kSr;
+            phSub += kTwoPi * (65.0f * std::pow(36.0f / 65.0f, u)) / kSr;
+            float taiko = std::sin(ph) * std::exp(-t * 7.5f) * 0.72f +
+                          std::sin(phSub) * std::exp(-t * 5.2f) * 0.34f;
+            float crack = std::sin(kTwoPi * 260.0f * t) * std::exp(-t * 42.0f) * 0.25f;
+            dst[i * 2 + 0] = clamp16((taiko + crack + lpL * windEnv * 0.65f) * 26500.0f);
+            dst[i * 2 + 1] = clamp16((taiko + crack + lpR * windEnv * 0.65f) * 26500.0f);
+        }
+        store("ink_boss_wave", std::move(buf));
+    }
+
+    // Shared circular-wrapped Guqin pluck helper for seamless 8.0s pentatonic music loops
+    auto addGuqinNote = [&](std::vector<float>& bufL, std::vector<float>& bufR, size_t nLoop,
+                            float startSec, float freq, float durSec, float amp, float pan, bool harmonic) {
+        const size_t startF = (size_t)(startSec * kSr) % nLoop;
+        const size_t lenF = (size_t)(durSec * kSr);
+        const float gainL = amp * (0.72f - pan * 0.28f);
+        const float gainR = amp * (0.72f + pan * 0.28f);
+        for (size_t k = 0; k < lenF; ++k) {
+            float t = (float)k / kSr;
+            float atk = std::min(1.0f, t / (harmonic ? 0.004f : 0.006f));
+            float env = atk * std::exp(-t * (harmonic ? 1.55f : 1.95f));
+            float vib = (t > 0.18f) ? (0.0022f * std::sin(kTwoPi * 4.6f * t) * std::min(1.0f, (t - 0.18f) * 3.0f)) : 0.0f;
+            float f = freq * (1.0f + vib);
+            float sig = 0.0f;
+            if (harmonic) {
+                sig = std::sin(kTwoPi * f * t) * 0.78f +
+                      std::sin(kTwoPi * f * 2.0f * t) * 0.22f * std::exp(-t * 3.0f);
+            } else {
+                sig = std::sin(kTwoPi * f * t) * 0.62f +
+                      std::sin(kTwoPi * f * 2.0f * t) * 0.26f * std::exp(-t * 2.4f) +
+                      std::sin(kTwoPi * f * 3.0f * t) * 0.12f * std::exp(-t * 4.2f) +
+                      std::sin(kTwoPi * f * 4.0f * t) * 0.06f * std::exp(-t * 6.5f);
+            }
+            size_t idx = (startF + k) % nLoop;
+            bufL[idx] += sig * env * gainL;
+            bufR[idx] += sig * env * gainR;
+        }
+    };
+
+    auto addXiaoPhrase = [&](std::vector<float>& bufL, std::vector<float>& bufR, size_t nLoop,
+                             float startSec, float freq, float durSec, float amp, float pan, uint32_t& rng) {
+        const size_t startF = (size_t)(startSec * kSr) % nLoop;
+        const size_t lenF = (size_t)(durSec * kSr);
+        const float gainL = amp * (0.68f - pan * 0.26f);
+        const float gainR = amp * (0.68f + pan * 0.26f);
+        float hi = 0.0f, lo = 0.0f, ph = 0.0f;
+        for (size_t k = 0; k < lenF; ++k) {
+            float t = (float)k / kSr;
+            float u = (float)k / (float)lenF;
+            float env = std::sin(kPi * std::min(1.0f, u / 0.22f) * 0.5f) *
+                        std::sin(kPi * std::min(1.0f, (1.0f - u) / 0.30f) * 0.5f);
+            float vib = 0.0045f * std::sin(kTwoPi * 4.8f * t) * std::min(1.0f, t * 2.0f);
+            float glide = (t < 0.08f) ? (1.0f - 0.025f * (1.0f - t / 0.08f)) : 1.0f;
+            float f = freq * glide * (1.0f + vib);
+            ph += kTwoPi * f / kSr;
+            float breath = stepBp(nextNoise(rng), freq * 2.0f, 1.94f, hi, lo) * 0.22f;
+            float flute = std::sin(ph) * 0.68f + std::sin(ph * 2.0f) * 0.14f + breath;
+            size_t idx = (startF + k) % nLoop;
+            bufL[idx] += flute * env * gainL;
+            bufR[idx] += flute * env * gainR;
+        }
+    };
+
+    // 16. "ink_bgm_guqin" (exact 8.0s = 352800 frames seamless loop): mountain breeze + Xiao + D-pentatonic Guqin
+    {
+        const size_t nLoop = (size_t)(kSr * 8.0f);
+        std::vector<float> tmpL(nLoop, 0.0f), tmpR(nLoop, 0.0f);
+        uint32_t rL = 0x1E2D3C4Bu, rR = 0x4B3C2D1Eu, rXiao = 0x62738495u;
+        float lpL1 = 0, lpL2 = 0, lpR1 = 0, lpR2 = 0;
+        for (size_t i = 0; i < nLoop; ++i) {
+            float t = (float)i / kSr;
+            float lfo = 0.60f + 0.40f * std::sin(kTwoPi * t / 8.0f);
+            float a = 1.0f - std::exp(-kTwoPi * (240.0f + 160.0f * lfo) / kSr);
+            lpL1 += a * (nextNoise(rL) - lpL1); lpL2 += a * (lpL1 - lpL2);
+            lpR1 += a * (nextNoise(rR) - lpR1); lpR2 += a * (lpR1 - lpR2);
+            tmpL[i] += lpL2 * 0.48f * (0.65f + 0.35f * lfo);
+            tmpR[i] += lpR2 * 0.48f * (0.65f + 0.35f * (1.0f - 0.30f * lfo));
+        }
+        // D-major pentatonic (D4, E4, G4, A4, B4, D5, E5, A5)
+        addXiaoPhrase(tmpL, tmpR, nLoop, 0.25f, 293.66f, 2.60f, 0.14f, -0.22f, rXiao);
+        addXiaoPhrase(tmpL, tmpR, nLoop, 3.10f, 440.00f, 2.20f, 0.13f,  0.24f, rXiao);
+        addXiaoPhrase(tmpL, tmpR, nLoop, 5.55f, 329.63f, 2.25f, 0.12f, -0.15f, rXiao);
+        struct PluckNote { float t; float f; float d; float a; float p; bool h; };
+        static const PluckNote kGuqinSeq[] = {
+            { 0.00f, 293.66f, 2.8f, 0.28f, -0.35f, false }, // D4
+            { 0.75f, 440.00f, 2.5f, 0.20f,  0.30f, true  }, // A4 harmonic
+            { 1.50f, 329.63f, 2.4f, 0.22f, -0.15f, false }, // E4
+            { 2.15f, 392.00f, 2.6f, 0.24f,  0.20f, false }, // G4
+            { 3.00f, 587.33f, 3.0f, 0.21f, -0.25f, true  }, // D5 harmonic
+            { 3.65f, 493.88f, 2.2f, 0.20f,  0.35f, false }, // B4
+            { 4.30f, 440.00f, 2.8f, 0.26f, -0.10f, false }, // A4
+            { 5.00f, 659.25f, 2.6f, 0.18f,  0.28f, true  }, // E5 harmonic
+            { 5.85f, 392.00f, 2.4f, 0.23f, -0.32f, false }, // G4
+            { 6.50f, 880.00f, 2.4f, 0.15f,  0.18f, true  }, // A5 harmonic
+            { 7.10f, 329.63f, 2.2f, 0.21f, -0.18f, false }  // E4
+        };
+        for (const auto& nt : kGuqinSeq) {
+            addGuqinNote(tmpL, tmpR, nLoop, nt.t, nt.f, nt.d, nt.a, nt.p, nt.h);
+        }
+        auto buf = makeBuf(nLoop);
+        int16_t* dst = reinterpret_cast<int16_t*>(buf->pcm.data());
+        for (size_t i = 0; i < nLoop; ++i) {
+            dst[i * 2 + 0] = clamp16(tmpL[i] * 20000.0f);
+            dst[i * 2 + 1] = clamp16(tmpR[i] * 20000.0f);
+        }
+        store("ink_bgm_guqin", std::move(buf));
+    }
+
+    // 17. "ink_bgm_storm" (exact 8.0s = 352800 frames seamless loop): rain + low Xiao drone + deep Guqin plucks
+    {
+        const size_t nLoop = (size_t)(kSr * 8.0f);
+        std::vector<float> tmpL(nLoop, 0.0f), tmpR(nLoop, 0.0f);
+        uint32_t rL = 0x7A6B5C4Du, rR = 0x4D5C6B7Au, rXiao = 0x8F7E6D5Cu;
+        float hiL = 0, loL = 0, hiR = 0, loR = 0, wL = 0, wR = 0;
+        const float aWind = 1.0f - std::exp(-kTwoPi * 210.0f / kSr);
+        for (size_t i = 0; i < nLoop; ++i) {
+            float t = (float)i / kSr;
+            float nL = nextNoise(rL), nR = nextNoise(rR);
+            float rainL = stepBp(nL, 2250.0f, 1.92f, hiL, loL);
+            float rainR = stepBp(nR, 2380.0f, 1.92f, hiR, loR);
+            wL += aWind * (nL - wL); wR += aWind * (nR - wR);
+            float gust = 0.78f + 0.22f * std::sin(kTwoPi * t / 8.0f);
+            float drone = (std::sin(kTwoPi * 146.83f * t) * 0.055f +
+                           std::sin(kTwoPi * 220.00f * t) * 0.038f) * (0.72f + 0.28f * std::sin(kTwoPi * t / 4.0f));
+            tmpL[i] += (rainL * 0.26f + wL * 0.44f) * gust + drone;
+            tmpR[i] += (rainR * 0.26f + wR * 0.44f) * gust + drone * 0.94f;
+        }
+        addXiaoPhrase(tmpL, tmpR, nLoop, 0.40f, 220.00f, 3.10f, 0.14f, -0.25f, rXiao);
+        addXiaoPhrase(tmpL, tmpR, nLoop, 4.20f, 164.81f, 3.20f, 0.14f,  0.22f, rXiao);
+        struct BassNote { float t; float f; float d; float a; float p; bool h; };
+        static const BassNote kStormSeq[] = {
+            { 0.00f, 146.83f, 3.2f, 0.34f, -0.20f, false }, // D3
+            { 1.00f, 220.00f, 2.4f, 0.22f,  0.28f, false }, // A3
+            { 2.00f, 293.66f, 2.8f, 0.20f, -0.32f, true  }, // D4 harmonic
+            { 3.00f, 196.00f, 2.6f, 0.26f,  0.18f, false }, // G3
+            { 4.00f, 146.83f, 3.0f, 0.35f,  0.20f, false }, // D3
+            { 5.25f, 329.63f, 2.4f, 0.18f, -0.28f, true  }, // E4 harmonic
+            { 6.00f, 220.00f, 2.5f, 0.25f,  0.30f, false }, // A3
+            { 7.00f, 440.00f, 2.2f, 0.15f, -0.18f, true  }  // A4 harmonic
+        };
+        for (const auto& nt : kStormSeq) {
+            addGuqinNote(tmpL, tmpR, nLoop, nt.t, nt.f, nt.d, nt.a, nt.p, nt.h);
+        }
+        auto buf = makeBuf(nLoop);
+        int16_t* dst = reinterpret_cast<int16_t*>(buf->pcm.data());
+        for (size_t i = 0; i < nLoop; ++i) {
+            dst[i * 2 + 0] = clamp16(tmpL[i] * 20000.0f);
+            dst[i * 2 + 1] = clamp16(tmpR[i] * 20000.0f);
+        }
+        store("ink_bgm_storm", std::move(buf));
+    }
+
+    // 18. "ink_bgm_drums" (exact 8.0s = 352800 frames, 120 BPM = 16 beats phase-locked War Taiko + Bamboo Clapper!)
+    {
+        const size_t nLoop = (size_t)(kSr * 8.0f);
+        std::vector<float> tmpL(nLoop, 0.0f), tmpR(nLoop, 0.0f);
+        auto addTaiko = [&](float startSec, float accent) {
+            const size_t startF = (size_t)(startSec * kSr) % nLoop;
+            const size_t lenF = (size_t)(0.42f * kSr);
+            float ph = 0.0f;
+            uint32_t rng = 0x51A2B3C4u ^ (uint32_t)(startSec * 1000.0f);
+            float lp = 0.0f;
+            const float a = 1.0f - std::exp(-kTwoPi * 360.0f / kSr);
+            for (size_t k = 0; k < lenF; ++k) {
+                float t = (float)k / kSr;
+                float u = (float)k / (float)lenF;
+                ph += kTwoPi * (115.0f * std::pow(52.0f / 115.0f, std::min(1.0f, u * 1.9f))) / kSr;
+                lp += a * (nextNoise(rng) - lp);
+                float body = std::sin(ph) * std::exp(-t * 9.5f) * 0.72f;
+                float slap = lp * std::exp(-t * 58.0f) * 0.65f;
+                float sig = (body + slap) * accent;
+                size_t idx = (startF + k) % nLoop;
+                tmpL[idx] += sig;
+                tmpR[idx] += sig * 0.96f;
+            }
+        };
+        auto addClapper = [&](float startSec, float accent, float pan) {
+            const size_t startF = (size_t)(startSec * kSr) % nLoop;
+            const size_t lenF = (size_t)(0.09f * kSr);
+            const float gL = accent * (0.68f - pan * 0.30f);
+            const float gR = accent * (0.68f + pan * 0.30f);
+            for (size_t k = 0; k < lenF; ++k) {
+                float t = (float)k / kSr;
+                float env = std::min(1.0f, t / 0.0015f) * std::exp(-t * 52.0f);
+                float sig = (std::sin(kTwoPi * 980.0f * t) * 0.65f +
+                             std::sin(kTwoPi * 1480.0f * t) * 0.45f) * env;
+                size_t idx = (startF + k) % nLoop;
+                tmpL[idx] += sig * gL;
+                tmpR[idx] += sig * gR;
+            }
+        };
+
+        for (int bar = 0; bar < 4; ++bar) {
+            float base = (float)bar * 2.0f;
+            addTaiko(base + 0.00f, 0.78f); // beat 1
+            addTaiko(base + 0.75f, 0.44f); // syncopated and-of-2
+            addTaiko(base + 1.00f, 0.66f); // beat 3
+            addTaiko(base + 1.50f, 0.50f); // beat 4
+            if (bar == 1 || bar == 3) {
+                addTaiko(base + 1.75f, 0.58f); // driving bar-end fill
+                if (bar == 3) addTaiko(base + 1.875f, 0.46f);
+            }
+            // Crisp bamboo clapper (梆子) off-beats
+            addClapper(base + 0.50f, 0.24f, -0.35f);
+            addClapper(base + 1.25f, 0.20f,  0.35f);
+            addClapper(base + 1.50f, 0.26f, -0.20f);
+            // Low driving D3/A3 ostinato pluck underneath drums
+            addGuqinNote(tmpL, tmpR, nLoop, base + 0.00f, 146.83f, 0.55f, 0.20f, -0.15f, false);
+            addGuqinNote(tmpL, tmpR, nLoop, base + 0.50f, 146.83f, 0.45f, 0.14f,  0.15f, false);
+            addGuqinNote(tmpL, tmpR, nLoop, base + 1.00f, (bar & 1) ? 196.00f : 220.00f, 0.55f, 0.18f, -0.12f, false);
+            addGuqinNote(tmpL, tmpR, nLoop, base + 1.50f, 146.83f, 0.45f, 0.16f,  0.12f, false);
+        }
+        auto buf = makeBuf(nLoop);
+        int16_t* dst = reinterpret_cast<int16_t*>(buf->pcm.data());
+        for (size_t i = 0; i < nLoop; ++i) {
+            dst[i * 2 + 0] = clamp16(tmpL[i] * 21000.0f);
+            dst[i * 2 + 1] = clamp16(tmpR[i] * 21000.0f);
+        }
+        store("ink_bgm_drums", std::move(buf));
+    }
+}
+
 void AudioSystem::Shutdown() {
     g_preloadCancel.store(true);
     if (g_preloadThread.joinable()) {
         g_preloadThread.join();
     }
     StopMixer();
+    {
+        std::lock_guard<std::mutex> lk(g_mixMutex);
+        g_bgmVoice = ActiveVoice{};
+        g_bgmOverlayVoice = ActiveVoice{};
+        g_currentOverlayMusicId.clear();
+        g_bgmOverlayGainTarget.store(0.0f);
+        g_bgmOverlayGainCur = 0.0f;
+    }
     {
         std::lock_guard<std::mutex> lk(g_soundsMutex);
         m_sounds.clear();
@@ -686,6 +1344,10 @@ void AudioSystem::StartLoopingMusicBuffer(const std::shared_ptr<SoundBuffer>& bu
     g_bgmPosFrac = 0.0;
     g_bgmVoice.volume = m_musicVolume;
     g_bgmVoice.loop = true;
+    g_bgmOverlayVoice = ActiveVoice{};
+    g_currentOverlayMusicId.clear();
+    g_bgmOverlayGainTarget.store(0.0f);
+    g_bgmOverlayGainCur = 0.0f;
     g_bgmPaused.store(false);
     g_bgmPosFramesAtomic.store(0u, std::memory_order_relaxed);
     g_bgmTotalFramesAtomic.store((uint32_t)g_bgmVoice.totalFrames, std::memory_order_relaxed);
@@ -735,13 +1397,85 @@ void AudioSystem::PlayMusicForceRestart(const std::string& name) {
 }
 
 void AudioSystem::StopMusic() {
-    std::lock_guard<std::mutex> lk(g_mixMutex);
-    g_bgmPlaying.store(false);
-    g_bgmPaused.store(false);
-    g_bgmVoice = ActiveVoice{};
-    g_bgmPosFramesAtomic.store(0u, std::memory_order_relaxed);
-    g_bgmTotalFramesAtomic.store(0u, std::memory_order_relaxed);
-    if (g_sfxVoices.empty()) ClearSpectrum();
+    std::shared_ptr<SoundBuffer> oldBgm, oldOv;
+    {
+        std::lock_guard<std::mutex> lk(g_mixMutex);
+        oldBgm = std::move(g_bgmVoice.owner);
+        oldOv = std::move(g_bgmOverlayVoice.owner);
+        g_bgmPlaying.store(false);
+        g_bgmPaused.store(false);
+        g_bgmVoice = ActiveVoice{};
+        g_bgmOverlayVoice = ActiveVoice{};
+        g_currentOverlayMusicId.clear();
+        g_bgmOverlayGainTarget.store(0.0f);
+        g_bgmOverlayGainCur = 0.0f;
+        g_bgmPosFramesAtomic.store(0u, std::memory_order_relaxed);
+        g_bgmTotalFramesAtomic.store(0u, std::memory_order_relaxed);
+        if (g_sfxVoices.empty()) ClearSpectrum();
+    }
+}
+
+void AudioSystem::PlayMusicOverlay(const std::string& name, float initialGain) {
+    if (!m_musicEnabled || name.empty()) {
+        StopMusicOverlay();
+        return;
+    }
+    const float clamped = std::max(0.0f, std::min(1.0f, initialGain));
+    {
+        std::lock_guard<std::mutex> lk(g_mixMutex);
+        if (g_bgmOverlayVoice.samples && g_currentOverlayMusicId == name) {
+            g_bgmOverlayGainTarget.store(clamped, std::memory_order_relaxed);
+            return;
+        }
+    }
+    if (!LoadSound(name)) {
+        StopMusicOverlay();
+        return;
+    }
+    std::shared_ptr<SoundBuffer> buf;
+    {
+        std::lock_guard<std::mutex> lk(g_soundsMutex);
+        auto it = m_sounds.find(name);
+        if (it != m_sounds.end()) buf = it->second;
+    }
+    if (!buf || buf->pcm.empty()) {
+        StopMusicOverlay();
+        return;
+    }
+    std::shared_ptr<SoundBuffer> oldOv;
+    {
+        std::lock_guard<std::mutex> lk(g_mixMutex);
+        oldOv = std::move(g_bgmOverlayVoice.owner);
+        g_bgmOverlayVoice.owner = buf;
+        g_bgmOverlayVoice.samples = reinterpret_cast<const int16_t*>(buf->pcm.data());
+        g_bgmOverlayVoice.totalFrames = buf->pcm.size() / (sizeof(int16_t) * kMixChannels);
+        g_bgmOverlayVoice.posFrames = 0;
+        g_bgmOverlayVoice.volume = 1.0f;
+        g_bgmOverlayVoice.loop = true;
+        g_currentOverlayMusicId = name;
+        g_bgmOverlayGainTarget.store(clamped, std::memory_order_relaxed);
+        g_bgmOverlayGainCur = clamped;
+    }
+}
+
+void AudioSystem::StopMusicOverlay() {
+    std::shared_ptr<SoundBuffer> oldOv;
+    {
+        std::lock_guard<std::mutex> lk(g_mixMutex);
+        oldOv = std::move(g_bgmOverlayVoice.owner);
+        g_bgmOverlayVoice = ActiveVoice{};
+        g_currentOverlayMusicId.clear();
+        g_bgmOverlayGainTarget.store(0.0f, std::memory_order_relaxed);
+        g_bgmOverlayGainCur = 0.0f;
+    }
+}
+
+void AudioSystem::SetMusicOverlayGain(float gain) {
+    g_bgmOverlayGainTarget.store(std::max(0.0f, std::min(1.0f, gain)), std::memory_order_relaxed);
+}
+
+float AudioSystem::GetMusicOverlayGain() const {
+    return g_bgmOverlayGainTarget.load(std::memory_order_relaxed);
 }
 
 void AudioSystem::SetMusicPaused(bool paused) {

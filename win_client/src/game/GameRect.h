@@ -263,5 +263,5 @@ struct GameRect {
     void ResetMechanicState();
     void SetPosition(float nx1, float ny1);
     void SetRawPos1(float nx1, float ny1);
-    void Draw(SpriteAtlasManager& atlases, float camX, float camY, float globalTime, bool debugOverlay, float alpha = 1.0f) const;
+    void Draw(SpriteAtlasManager& atlases, float camX, float camY, float globalTime, bool debugOverlay, float alpha = 1.0f, bool inkWashMode = false) const;
 };

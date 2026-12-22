@@ -33,6 +33,10 @@ public:
     void PlayMusic(const std::string& name);
     void PlayMusicForceRestart(const std::string& name);
     void StopMusic();
+    void PlayMusicOverlay(const std::string& name, float initialGain = 0.0f);
+    void StopMusicOverlay();
+    void SetMusicOverlayGain(float gain);
+    float GetMusicOverlayGain() const;
     void SetMusicPaused(bool paused);
     bool IsMusicPaused() const;
     bool IsMusicPlaying() const;
@@ -61,6 +65,7 @@ private:
     bool DecodeOggVorbis(const std::string& path, SoundBuffer& out);
     bool DecodeWav(const std::string& path, SoundBuffer& out);
     void GenerateProceduralThunder();
+    void GenerateProceduralInkAudio();
     void PreloadCommonSfx();
     void StartLoopingMusicBuffer(const std::shared_ptr<SoundBuffer>& buf);
 

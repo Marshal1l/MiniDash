@@ -145,7 +145,7 @@ bool HgeFont::LoadTrueType(const std::string& ttfPath, const std::string& system
         }
         if (bg.h > b.glyphH) b.glyphH = bg.h;
     }
-    m_buckets[kSeedPxH] = std::move(b);
+    m_buckets[MakeBucketKey(m_effectMode, kSeedPxH)] = std::move(b);
     return true;
 }
 
@@ -178,7 +178,6 @@ void HgeFont::SetEffectMode(int mode) {
     int clamped = std::max(0, std::min(3, mode));
     if (clamped != m_effectMode) {
         m_effectMode = clamped;
-        ClearBuckets();
         if (m_cjkFallback) m_cjkFallback->SetEffectMode(clamped);
     }
 }
@@ -194,11 +193,15 @@ int HgeFont::QuantizeTargetPxH(int rawPxH) const {
 HgeFont::SizeBucket* HgeFont::FindNearestBucket(int targetPxH) const {
     if (m_buckets.empty()) return nullptr;
     int bestKey = -1;
+    int bestPx = -1;
     int bestDist = INT_MAX;
     for (const auto& kv : m_buckets) {
-        int dist = std::abs(kv.first - targetPxH);
-        if (dist < bestDist || (dist == bestDist && kv.first > bestKey)) {
+        if ((kv.first >> 12) != m_effectMode) continue;
+        int px = (kv.first & 0xFFF);
+        int dist = std::abs(px - targetPxH);
+        if (dist < bestDist || (dist == bestDist && px > bestPx)) {
             bestDist = dist;
+            bestPx = px;
             bestKey = kv.first;
         }
     }
@@ -211,7 +214,8 @@ HgeFont::SizeBucket* HgeFont::FindNearestBucket(int targetPxH) const {
 HgeFont::SizeBucket* HgeFont::GetOrBakeBucket(int targetPxH) const {
     if (!m_isTrueType) return nullptr;
     targetPxH = QuantizeTargetPxH(targetPxH);
-    auto it = m_buckets.find(targetPxH);
+    const int key = MakeBucketKey(m_effectMode, targetPxH);
+    auto it = m_buckets.find(key);
     if (it != m_buckets.end()) {
         it->second.lastUse = ++m_useCounter;
         return &it->second;
@@ -222,16 +226,17 @@ HgeFont::SizeBucket* HgeFont::GetOrBakeBucket(int targetPxH) const {
         m_lastBakeFrame = curFrame;
         m_bakesThisFrame = 0;
     }
-    if (!m_buckets.empty()) {
+    SizeBucket* nearestForMode = FindNearestBucket(targetPxH);
+    if (nearestForMode != nullptr) {
         if (WinPlatform::IsInSizeMove()) {
-            return FindNearestBucket(targetPxH);
+            return nearestForMode;
         }
         if (WinPlatform::IsFontBakeBudgetEnabled() && m_bakesThisFrame >= 2) {
-            return FindNearestBucket(targetPxH);
+            return nearestForMode;
         }
     }
 
-    if (m_buckets.size() >= 64) {
+    if (m_buckets.size() >= 96) {
         int evictKey = -1;
         uint64_t oldest = UINT64_MAX;
         for (const auto& kv : m_buckets) {
@@ -250,7 +255,7 @@ HgeFont::SizeBucket* HgeFont::GetOrBakeBucket(int targetPxH) const {
     int w = 0, h = 0;
     std::vector<FontBakedGlyph> baked;
     if (!WinPlatform::RasterizeTrueTypeAtlas(m_ttfPath, m_systemFamily, targetPxH, m_effectMode, m_pixelCrisp, rgba, w, h, baked)) {
-        return FindNearestBucket(targetPxH);
+        return nearestForMode;
     }
     m_bakesThisFrame++;
     SizeBucket b;
@@ -264,7 +269,7 @@ HgeFont::SizeBucket* HgeFont::GetOrBakeBucket(int targetPxH) const {
         }
         if (bg.h > b.glyphH) b.glyphH = bg.h;
     }
-    auto res = m_buckets.emplace(targetPxH, std::move(b));
+    auto res = m_buckets.emplace(key, std::move(b));
     return &res.first->second;
 }
 

@@ -51,6 +51,9 @@ private:
         int cjkRowH = 0;
     };
 
+    static int MakeBucketKey(int effectMode, int targetPxH) {
+        return (effectMode << 12) | (targetPxH & 0xFFF);
+    }
     int QuantizeTargetPxH(int rawPxH) const;
     SizeBucket* FindNearestBucket(int targetPxH) const;
     SizeBucket* GetOrBakeBucket(int targetPxH) const;

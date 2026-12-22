@@ -18,6 +18,9 @@ cl /nologo /MT /EHsc /O2 /GL /Gy /Gw /fp:precise /MP /std:c++17 /W4 /utf-8 /D_CR
   src\engine\AudioSystem.cpp ^
   src\engine\SaveSystem.cpp ^
   src\game\GameRect.cpp ^
+  src\game\InkEngineRenderer.cpp ^
+  src\game\InkStageBuilder.cpp ^
+  src\game\InkEdition.cpp ^
   src\game\World.cpp ^
   src\game\LevelEditor.cpp ^
   src\game\GameApp.cpp ^

@@ -1,6 +1,7 @@
 #pragma once
 #include "game/World.h"
 #include "game/LevelEditor.h"
+#include "game/InkEdition.h"
 #include "engine/SaveSystem.h"
 #include <string>
 #include <unordered_map>
@@ -8,7 +9,9 @@
 #include <vector>
 
 enum class AppScreen {
-    MainMenu = 0,
+    Launcher = 0,
+    MainMenu,
+    InkHub,
     WorldSelect,
     LevelSelect,
     CharacterShop,
@@ -40,6 +43,10 @@ public:
     bool Init(bool enableAudioOutput = true);
     bool LoadLevel(int lvl);
     void StartLevel(int lvl);
+    void StartInkEngineStage(int stageIdx = 0);
+    bool IsInkStageMode() const { return m_inkSession.IsActive(); }
+    int GetInkStageIndex() const { return m_inkSession.GetStageIndex(); }
+    AppScreen GetScreen() const { return m_screen; }
     void SetScreen(AppScreen s);
     void SelectWorld(int packIdx, bool hardcore = false);
     void StartWorldRush();
@@ -87,7 +94,9 @@ private:
     void ShowActionToast(const std::string& msg, const Color4& col = {0.42f, 0.96f, 1.0f, 1.0f});
     void DrawActionToast();
 
+    void UpdateLauncher();
     void UpdateMainMenu();
+    void UpdateInkHub();
     void UpdateWorldSelect();
     void UpdateLevelSelect();
     void UpdateCharacterShop();
@@ -97,7 +106,11 @@ private:
     void UpdatePaused();
     void UpdateLevelComplete();
 
+    void DrawLauncher();
     void DrawMainMenu();
+    void DrawInkHub();
+    void DrawSharedGlobalUtilityPills(float ox);
+    bool HandleSharedGlobalUtilityPills(float mx, float my, bool clicked);
     void DrawWorldSelect();
     void DrawLevelSelect();
     void DrawCharacterShop();
@@ -122,7 +135,7 @@ private:
 
     World m_world;
     SaveSystem m_save;
-    AppScreen m_screen = AppScreen::MainMenu;
+    AppScreen m_screen = AppScreen::Launcher;
     AppScreen m_shopReturnScreen = AppScreen::MainMenu;
     bool m_debugOverlay = false;
     bool m_quit = false;
@@ -132,6 +145,7 @@ private:
     int m_selectedPack = 1;
     bool m_hardcoreMode = false;
     int m_selectedSlot = 0;
+    int m_launcherCursor = 0;
     int m_menuCursor = 0;
     int m_shopCursor = 0;
     int m_secretCursor = 0;
@@ -147,7 +161,7 @@ private:
     bool m_miniJukeboxOpen = false;
     int m_inGameBgmTrackIdx = -1; // -1 = AUTO (follow level original BGM), 0..9 = custom track
     float m_miniJukeboxPeakHold[16]{};
-    AppScreen m_jukeboxReturnScreen = AppScreen::MainMenu;
+    AppScreen m_jukeboxReturnScreen = AppScreen::Launcher;
     int m_pauseCursor = 0;
     int m_endCursor = 0;
 
@@ -161,6 +175,7 @@ private:
     float m_lastPrevBestTime = 0.0f;
     int m_prevLevelDeaths = 0;
     float m_endAnimTimer = 0.0f;
+    bool m_sealImpactPlayed = false;
     float m_uiAnimTimer = 0.0f;
 
     // Definitive Edition: World Rush Speedrun Gauntlet & Action Toast
@@ -178,6 +193,7 @@ private:
     int m_maxEarnableStars = 528;
     LevelEditor m_editor;
     bool m_editorPlaytest = false;
+    InkEditionSession m_inkSession;
     bool m_fontModalOpen = false;
     int m_fontCursor = 0;
     bool m_tuningModalOpen = false;

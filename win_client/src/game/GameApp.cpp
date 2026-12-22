@@ -177,40 +177,55 @@ namespace {
     }
 
     void DrawHudShadowText(const HgeFont& font, float x, float y,
-                           std::string_view text, float scale, const Color4& col) {
-        Color4 sh1{ 0.01f, 0.02f, 0.05f, 0.76f * col.a };
-        Color4 sh2{ 0.01f, 0.02f, 0.05f, 0.36f * col.a };
-        font.Render(x + 0.75f, y + 0.85f, text, scale, sh1);
-        font.Render(x - 0.45f, y + 0.45f, text, scale, sh2);
+                           std::string_view text, float scale, const Color4& col,
+                           bool lightInkPaper = false) {
+        if (lightInkPaper) {
+            const float maxCh = std::max(col.r, std::max(col.g, col.b));
+            const float minCh = std::min(col.r, std::min(col.g, col.b));
+            const float sat = (maxCh > 1e-4f) ? (maxCh - minCh) / maxCh : 0.0f;
+            const bool isRed    = (sat > 0.25f && col.r > col.g * 1.30f && col.r > col.b * 1.30f);
+            const bool isGreen  = (sat > 0.22f && col.g > col.r * 1.22f && col.g > col.b * 1.15f);
+            const bool isYellow = (sat > 0.25f && col.r > 0.68f && col.g > 0.58f && col.b < 0.62f);
+            Color4 inkCol{ 0.10f, 0.11f, 0.10f, col.a };
+            if (isYellow || isRed) inkCol = { 0.74f, 0.14f, 0.10f, col.a };
+            else if (isGreen)      inkCol = { 0.12f, 0.36f, 0.28f, col.a };
+            font.Render(x, y, text, scale, inkCol);
+            return;
+        }
+        if (font.GetEffectMode() != 0) {
+            font.Render(x, y, text, scale, col);
+            return;
+        }
+        font.Render(x + 0.5f, y + 0.5f, text, scale, { 0.01f, 0.02f, 0.05f, 0.72f * col.a });
         font.Render(x, y, text, scale, col);
     }
 
     float DrawHudTextLeft(const HgeFont& font, float x, float y, float h,
                           std::string_view text, float baseScale, const Color4& col,
-                          float maxW = 240.0f) {
+                          float maxW = 240.0f, bool lightInkPaper = false) {
         float tw = 0.0f;
         float sc = FitFontScale(font, text, baseScale, std::max(8.0f, maxW), std::max(4.0f, h), &tw);
         float th = font.GetLineHeight(sc);
-        DrawHudShadowText(font, x, y + (h - th) * 0.5f, text, sc, col);
+        DrawHudShadowText(font, x, y + (h - th) * 0.5f, text, sc, col, lightInkPaper);
         return tw;
     }
 
     void DrawHudTextCentered(const HgeFont& font, float x, float y, float w, float h,
                              std::string_view text, float baseScale, const Color4& col,
-                             float padX = 4.0f) {
+                             float padX = 4.0f, bool lightInkPaper = false) {
         float tw = 0.0f;
         float sc = FitFontScale(font, text, baseScale, std::max(4.0f, w - padX), std::max(4.0f, h), &tw);
         float th = font.GetLineHeight(sc);
-        DrawHudShadowText(font, x + (w - tw) * 0.5f, y + (h - th) * 0.5f, text, sc, col);
+        DrawHudShadowText(font, x + (w - tw) * 0.5f, y + (h - th) * 0.5f, text, sc, col, lightInkPaper);
     }
 
     float DrawHudTextRight(const HgeFont& font, float rightX, float y, float h,
                            std::string_view text, float baseScale, const Color4& col,
-                           float maxW = 240.0f) {
+                           float maxW = 240.0f, bool lightInkPaper = false) {
         float tw = 0.0f;
         float sc = FitFontScale(font, text, baseScale, std::max(8.0f, maxW), std::max(4.0f, h), &tw);
         float th = font.GetLineHeight(sc);
-        DrawHudShadowText(font, rightX - tw, y + (h - th) * 0.5f, text, sc, col);
+        DrawHudShadowText(font, rightX - tw, y + (h - th) * 0.5f, text, sc, col, lightInkPaper);
         return tw;
     }
 
@@ -316,9 +331,21 @@ namespace {
         }
     }
 
+    void DrawInkSunDisc(float cx, float cy, float radius, const Color4& coreCol, const Color4& edgeCol) {
+        constexpr int kSegs = 24;
+        constexpr float kStep = 2.0f * 3.14159265f / (float)kSegs;
+        for (int i = 0; i < kSegs; ++i) {
+            float a0 = (float)i * kStep;
+            float a1 = (float)(i + 1) * kStep;
+            WinPlatform::DrawTriangle(cx, cy, coreCol,
+                                      cx + std::cos(a0) * radius, cy + std::sin(a0) * radius, edgeCol,
+                                      cx + std::cos(a1) * radius, cy + std::sin(a1) * radius, edgeCol);
+        }
+    }
+
     void GetMainMenuCardRect(int idx, float ox, float& x, float& y, float& w, float& h) {
         if (idx == 0) {
-            x = ox + 104.0f; y = 104.0f; w = 272.0f; h = 50.0f;
+            x = ox + 94.0f; y = 104.0f; w = 294.0f; h = 50.0f;
         } else if (idx >= 1 && idx <= 3) {
             int c = idx - 1;
             x = ox + 12.0f + (float)c * 155.0f; y = 162.0f; w = 146.0f; h = 50.0f;
@@ -610,12 +637,14 @@ bool GameApp::Init(bool enableAudioOutput) {
         m_menuBirdTex = *t;
     }
 
+    m_inkSession.Init(WinPlatform::GetSavesDir() + "/ink_save.cfg");
+
     if (!m_world.LoadLevel(1)) {
         m_world.LoadLevel(0);
     }
     m_prevLevelDeaths = 0;
     SyncCurrentWorldFromLevel(m_world.GetCurrentLevel());
-    SetScreen(AppScreen::MainMenu);
+    SetScreen(AppScreen::Launcher);
     return true;
 }
 
@@ -691,6 +720,7 @@ void GameApp::SetScreen(AppScreen s) {
         !(s == AppScreen::Jukebox && m_jukeboxReturnScreen == AppScreen::Playing)) {
         AbortWorldRush();
         m_editorPlaytest = false;
+        m_inkSession.Exit(m_world);
     }
     if (s == AppScreen::LevelSelect) {
         RefreshGhostCache();
@@ -720,12 +750,18 @@ void GameApp::SetScreen(AppScreen s) {
     if (s == AppScreen::LevelComplete) {
         m_endCursor = 0;
         m_endAnimTimer = 0.0f;
+        m_sealImpactPlayed = false;
         if (prev != AppScreen::LevelComplete) {
             m_world.GetAudio().PlaySoundEffect("teeth_panel1");
             if (!m_rushFinished && !m_lastWasPracticeRun && m_lastEarnedStars >= 4) {
                 m_world.GetAudio().PlaySoundEffect("achievment_unlock");
             }
         }
+    }
+    const bool lightFontSurface = UiTheme::IsLightSkin() || s == AppScreen::InkHub || m_inkSession.IsLightHudSurface(m_world);
+    const int wantFontFx = lightFontSurface ? 0 : m_save.fontEffect;
+    if (m_world.GetFont().GetEffectMode() != wantFontFx) {
+        m_world.ApplyFontConfig(m_save.fontPreset, m_save.fontScale, wantFontFx);
     }
     SyncMusicForCurrentState();
 }
@@ -755,27 +791,45 @@ void GameApp::SyncMusicForCurrentState() {
     if (m_screen == AppScreen::Jukebox) {
         return; // Jukebox owns BGM/SFX playback directly
     }
-    if (m_screen == AppScreen::MainMenu || m_screen == AppScreen::WorldSelect ||
+    if (m_screen == AppScreen::Launcher || m_screen == AppScreen::MainMenu || m_screen == AppScreen::InkHub ||
+        m_screen == AppScreen::WorldSelect ||
         m_screen == AppScreen::LevelSelect || m_screen == AppScreen::CharacterShop ||
         m_screen == AppScreen::SecretsGallery || m_screen == AppScreen::MissionsList ||
         m_screen == AppScreen::LevelEditor) {
         if (tun.bgmOverride >= 0) {
             m_world.GetAudio().PlayMusic(ThemeCatalog::GetBgmTrack(tun.bgmOverride));
+            m_world.GetAudio().StopMusicOverlay();
+        } else if (m_screen == AppScreen::InkHub) {
+            m_world.GetAudio().PlayMusic("ink_bgm_guqin");
+            m_world.GetAudio().StopMusicOverlay();
         } else {
             m_world.GetAudio().PlayMusic("minidash_theme");
+            m_world.GetAudio().StopMusicOverlay();
         }
     } else if (m_screen == AppScreen::Playing || m_screen == AppScreen::Paused || m_screen == AppScreen::LevelComplete) {
         const auto& jbBgms = AudioSystem::GetJukeboxBgmCatalog();
         if (m_inGameBgmTrackIdx >= 0 && m_inGameBgmTrackIdx < (int)jbBgms.size()) {
             m_world.GetAudio().PlayMusic(jbBgms[(size_t)m_inGameBgmTrackIdx].id);
+            m_world.GetAudio().StopMusicOverlay();
         } else if (tun.bgmOverride >= 0) {
             m_world.GetAudio().PlayMusic(ThemeCatalog::GetBgmTrack(tun.bgmOverride));
+            m_world.GetAudio().StopMusicOverlay();
         } else if (tun.themeOverride >= 0) {
             m_world.GetAudio().PlayMusic(ThemeCatalog::GetThemeBgmTrack(tun.themeOverride));
+            m_world.GetAudio().StopMusicOverlay();
+        } else if (m_inkSession.IsActive()) {
+            m_world.GetAudio().PlayMusic(m_inkSession.ResolveBgmTrack(m_world));
+            if (m_screen == AppScreen::Playing) {
+                m_world.GetAudio().PlayMusicOverlay("ink_bgm_drums", m_world.GetInkCombatIntensity() * 0.88f);
+            } else {
+                m_world.GetAudio().SetMusicOverlayGain(0.0f);
+            }
         } else if (m_editorPlaytest) {
             m_world.GetAudio().PlayMusic(ThemeCatalog::GetThemeBgmTrack(m_editor.GetThemeIndex()));
+            m_world.GetAudio().StopMusicOverlay();
         } else if (m_selectedPack >= 0 && m_selectedPack < (int)m_packs.size()) {
             m_world.GetAudio().PlayMusic(m_packs[m_selectedPack].bgmTrack);
+            m_world.GetAudio().StopMusicOverlay();
         }
     }
 }
@@ -810,9 +864,21 @@ bool GameApp::LoadLevel(int lvl) {
 
 void GameApp::StartLevel(int lvl) {
     m_editorPlaytest = false;
+    m_inkSession.Exit(m_world);
     m_rushActive = false;
     m_rushFinished = false;
     if (LoadLevel(lvl)) {
+        SetScreen(AppScreen::Playing);
+    }
+}
+
+void GameApp::StartInkEngineStage(int stageIdx) {
+    m_editorPlaytest = false;
+    m_rushActive = false;
+    m_rushFinished = false;
+    if (m_inkSession.EnterStage(stageIdx, m_world, m_audioPlaybackAllowed,
+                                m_save.fxJuiceEnabled, m_audioPlaybackAllowed)) {
+        m_prevLevelDeaths = 0;
         SetScreen(AppScreen::Playing);
     }
 }
@@ -848,9 +914,18 @@ void GameApp::ToggleLanguage() {
 }
 
 void GameApp::SetUiSkin(int skinIdx) {
+    const int prevSkin = m_save.uiSkin;
     m_save.uiSkin = std::max(0, std::min(UiTheme::kSkinCount - 1, skinIdx));
     UiTheme::SetSkin(m_save.uiSkin);
-    const int effFontFx = UiTheme::IsLightSkin() ? 0 : m_save.fontEffect;
+    if (m_save.uiSkin == UiTheme::InkWash) {
+        m_save.vfxEnabled = true;
+        m_save.vfxRetroFilter = 8;
+        SyncShaderVfxFromSave();
+    } else if (prevSkin == UiTheme::InkWash && m_save.vfxRetroFilter == 8) {
+        m_save.vfxRetroFilter = 0;
+        SyncShaderVfxFromSave();
+    }
+    const int effFontFx = (UiTheme::IsLightSkin() || m_screen == AppScreen::InkHub || m_inkSession.IsLightHudSurface(m_world)) ? 0 : m_save.fontEffect;
     m_world.ApplyFontConfig(m_save.fontPreset, m_save.fontScale, effFontFx);
     if (m_audioPlaybackAllowed) m_save.Save();
 }
@@ -903,6 +978,7 @@ void GameApp::StartWorldRush() {
     const auto& lvls = ActiveLevelList();
     if (lvls.empty()) return;
     m_editorPlaytest = false;
+    m_inkSession.Exit(m_world);
     m_rushActive = true;
     m_rushFinished = false;
     m_rushWasNewBest = false;
@@ -926,6 +1002,7 @@ void GameApp::AbortWorldRush() {
 }
 
 bool GameApp::QuickSwitchHero() {
+    if (m_inkSession.IsActive()) return false;
     if (m_rushActive) {
         ShowActionToast(Loc::L("HERO LOCKED DURING WORLD RUSH", "连战模式中无法切换角色"), {1.0f, 0.58f, 0.34f, 1.0f});
         return false;
@@ -1071,6 +1148,144 @@ void GameApp::CycleCuratedLevel(int dir) {
     StartLevel(allLevels[(size_t)nextIdx]);
 }
 
+void GameApp::DrawSharedGlobalUtilityPills(float ox) {
+    const HgeFont& font = m_world.GetFont();
+    auto& atl = m_world.GetAtlases();
+    // Jukebox Pill (ox+292, 4, 66, 18) with live mini 3-bar equalizer icon
+    {
+        DrawArcadeButton(ox + 292.0f, 4.0f, 66.0f, 18.0f,
+                         {0.34f, 0.22f, 0.64f, 0.96f}, {0.18f, 0.11f, 0.40f, 0.96f},
+                         {0.58f, 0.88f, 1.0f, 0.94f}, false);
+        float eq0 = 4.0f + 5.0f * (0.5f + 0.5f * std::sin(m_uiAnimTimer * 7.5f));
+        float eq1 = 4.0f + 7.0f * (0.5f + 0.5f * std::sin(m_uiAnimTimer * 9.3f + 1.1f));
+        float eq2 = 4.0f + 5.0f * (0.5f + 0.5f * std::sin(m_uiAnimTimer * 6.4f + 2.3f));
+        const Color4 eqCol0 = UiTheme::IsLightSkin() ? Color4{0.68f, 0.28f, 0.18f, 0.96f} : Color4{0.42f, 0.98f, 1.0f, 0.96f};
+        const Color4 eqCol1 = UiTheme::IsLightSkin() ? Color4{0.74f, 0.50f, 0.16f, 0.96f} : Color4{1.0f, 0.86f, 0.36f, 0.96f};
+        const Color4 eqCol2 = UiTheme::IsLightSkin() ? Color4{0.24f, 0.48f, 0.44f, 0.96f} : Color4{0.98f, 0.46f, 0.96f, 0.96f};
+        WinPlatform::DrawQuad(ox + 297.0f, 17.5f - eq0, 2.2f, eq0, eqCol0);
+        WinPlatform::DrawQuad(ox + 300.5f, 17.5f - eq1, 2.2f, eq1, eqCol1);
+        WinPlatform::DrawQuad(ox + 304.0f, 17.5f - eq2, 2.2f, eq2, eqCol2);
+        DrawTextLeftInBox(font, ox + 308.0f, 4.0f, 48.0f, 18.0f, Loc::L("MUSIC J", "音乐室 J"), 0.21f, {0.94f, 0.98f, 1.0f, 1.0f}, 1.0f, 1.0f, 1.5f);
+    }
+
+    // Language Switch Pill (ox+362, 4, 44, 18)
+    {
+        bool zh = Loc::IsZh();
+        DrawArcadeButton(ox + 362.0f, 4.0f, 44.0f, 18.0f,
+                         zh ? Color4{0.18f, 0.56f, 0.34f, 0.96f} : Color4{0.20f, 0.42f, 0.68f, 0.96f},
+                         zh ? Color4{0.10f, 0.34f, 0.20f, 0.96f} : Color4{0.11f, 0.25f, 0.46f, 0.96f},
+                         zh ? Color4{1.0f, 0.86f, 0.30f, 0.94f}  : Color4{0.46f, 0.84f, 1.0f, 0.92f}, false);
+        const char* langLbl = zh ? "中/EN" : "EN/中";
+        DrawTextCenteredInBox(font, ox + 362.0f, 4.0f, 44.0f, 18.0f, langLbl, 0.22f,
+                              zh ? Color4{1.0f, 0.96f, 0.54f, 1.0f} : Color4{0.88f, 0.97f, 1.0f, 1.0f}, 2.0f, 1.5f);
+    }
+
+    // Right Font/Skin Customizer Pill (ox+410, 4, 62, 18)
+    DrawArcadeButton(ox + 410.0f, 4.0f, 62.0f, 18.0f,
+                     {0.20f, 0.38f, 0.62f, 0.96f}, {0.12f, 0.24f, 0.44f, 0.96f},
+                     {0.48f, 0.84f, 1.0f, 0.90f}, false);
+    atl.DrawSprite("2x_menu_button_1_options", ox + 413.0f, 6.5f, 12.0f, 12.0f);
+    DrawTextLeftInBox(font, ox + 426.0f, 4.0f, 44.0f, 18.0f, Loc::L("UI F8", "外观 F8"), 0.21f, {1.0f, 0.96f, 0.56f, 1.0f}, 1.0f, 1.0f, 1.5f);
+}
+
+bool GameApp::HandleSharedGlobalUtilityPills(float mx, float my, bool clicked) {
+    if (!clicked) return false;
+    if (PointInRect(mx, my, 292.0f, 4.0f, 66.0f, 18.0f)) {
+        m_world.GetAudio().PlaySoundEffect("mouseup");
+        m_jukeboxReturnScreen = m_screen;
+        SetScreen(AppScreen::Jukebox);
+        return true;
+    }
+    if (PointInRect(mx, my, 362.0f, 4.0f, 44.0f, 18.0f)) {
+        ToggleLanguage();
+        return true;
+    }
+    if (PointInRect(mx, my, 410.0f, 4.0f, 62.0f, 18.0f)) {
+        m_world.GetAudio().PlaySoundEffect("mouseup");
+        OpenFontModal();
+        return true;
+    }
+    return false;
+}
+
+void GameApp::UpdateLauncher() {
+    const auto& gp = WinPlatform::GetGamepad();
+    float mx = 0.0f, my = 0.0f;
+    bool clicked = false;
+    bool allowHover = PollMenuMouse(mx, my, clicked);
+    float wheel = WinPlatform::GetMouseWheelDelta();
+
+    if (HandleSharedGlobalUtilityPills(mx, my, clicked)) return;
+    if (clicked && PointInRect(mx, my, 108.0f, 4.0f, 68.0f, 18.0f)) {
+        m_world.GetAudio().PlaySoundEffect("mouseup");
+        m_quit = true;
+        return;
+    }
+    if (PointInRect(mx, my, 16.0f, 92.0f, 216.0f, 192.0f)) {
+        if (allowHover) m_launcherCursor = 0;
+        if (clicked) {
+            m_world.GetAudio().PlaySoundEffect("mouseup");
+            SetScreen(AppScreen::MainMenu);
+            return;
+        }
+    }
+    if (PointInRect(mx, my, 248.0f, 92.0f, 216.0f, 192.0f)) {
+        if (allowHover) m_launcherCursor = 1;
+        if (clicked) {
+            m_world.GetAudio().PlaySoundEffect("mouseup");
+            SetScreen(AppScreen::InkHub);
+            return;
+        }
+    }
+
+    if (WinPlatform::WasKeyPressed(VK_LEFT) || WinPlatform::WasKeyPressed('A') ||
+        WinPlatform::WasKeyPressed(VK_RIGHT) || WinPlatform::WasKeyPressed('D') ||
+        WinPlatform::WasKeyPressed(VK_TAB) || gp.leftPressed || gp.rightPressed ||
+        std::fabs(wheel) > 0.1f) {
+        m_launcherCursor = 1 - m_launcherCursor;
+        m_world.GetAudio().PlaySoundEffect("mouseover");
+    } else if (WinPlatform::WasKeyPressed(VK_RETURN) || WinPlatform::WasKeyPressed(VK_SPACE) || gp.jumpPressed) {
+        m_world.GetAudio().PlaySoundEffect("mouseup");
+        SetScreen(m_launcherCursor == 0 ? AppScreen::MainMenu : AppScreen::InkHub);
+    } else if (WinPlatform::WasKeyPressed('1')) {
+        m_launcherCursor = 0;
+        m_world.GetAudio().PlaySoundEffect("mouseup");
+        SetScreen(AppScreen::MainMenu);
+    } else if (WinPlatform::WasKeyPressed('2') || WinPlatform::WasKeyPressed('I')) {
+        m_launcherCursor = 1;
+        m_world.GetAudio().PlaySoundEffect("mouseup");
+        SetScreen(AppScreen::InkHub);
+    } else if (WinPlatform::WasKeyPressed('J')) {
+        m_world.GetAudio().PlaySoundEffect("mouseup");
+        m_jukeboxReturnScreen = AppScreen::Launcher;
+        SetScreen(AppScreen::Jukebox);
+    } else if (WinPlatform::WasKeyPressed(VK_ESCAPE) || gp.backPressed) {
+        m_quit = true;
+    }
+}
+
+void GameApp::UpdateInkHub() {
+    const auto& gp = WinPlatform::GetGamepad();
+    float mx = 0.0f, my = 0.0f;
+    bool clicked = false;
+    bool allowHover = PollMenuMouse(mx, my, clicked);
+    float wheel = WinPlatform::GetMouseWheelDelta();
+
+    if (HandleSharedGlobalUtilityPills(mx, my, clicked)) return;
+    int stageToStart = 0;
+    const InkHubAction act = m_inkSession.UpdateHub(mx, my, clicked, allowHover, wheel, gp, m_world.GetAudio(), stageToStart);
+    if (act == InkHubAction::StartStage) {
+        StartInkEngineStage(stageToStart);
+    } else if (act == InkHubAction::GoLauncher) {
+        SetScreen(AppScreen::Launcher);
+    } else if (act == InkHubAction::OpenTuning) {
+        OpenTuningModal();
+    } else if (act == InkHubAction::OpenJukebox) {
+        m_jukeboxReturnScreen = AppScreen::InkHub;
+        SetScreen(AppScreen::Jukebox);
+    }
+}
+
 void GameApp::UpdateMainMenu() {
     constexpr int kNumItems = 7;
     const auto& gp = WinPlatform::GetGamepad();
@@ -1095,7 +1310,7 @@ void GameApp::UpdateMainMenu() {
         } else if (idx == 5) {
             StartLevel(20);
         } else if (idx == 6) {
-            m_quit = true;
+            SetScreen(AppScreen::Launcher);
         }
     };
 
@@ -1111,25 +1326,11 @@ void GameApp::UpdateMainMenu() {
         }
     }
     if (clicked && (PointInRect(mx, my, 8.0f, 4.0f, 96.0f, 18.0f) ||
-                    PointInRect(mx, my, 12.0f, 104.0f, 84.0f, 50.0f))) {
+                    PointInRect(mx, my, 12.0f, 104.0f, 76.0f, 50.0f))) {
         triggerMenu(1);
         return;
     }
-    if (clicked && PointInRect(mx, my, 292.0f, 4.0f, 66.0f, 18.0f)) {
-        m_world.GetAudio().PlaySoundEffect("mouseup");
-        m_jukeboxReturnScreen = AppScreen::MainMenu;
-        SetScreen(AppScreen::Jukebox);
-        return;
-    }
-    if (clicked && PointInRect(mx, my, 362.0f, 4.0f, 44.0f, 18.0f)) {
-        ToggleLanguage();
-        return;
-    }
-    if (clicked && PointInRect(mx, my, 410.0f, 4.0f, 62.0f, 18.0f)) {
-        m_world.GetAudio().PlaySoundEffect("mouseup");
-        OpenFontModal();
-        return;
-    }
+    if (HandleSharedGlobalUtilityPills(mx, my, clicked)) return;
 
     if (wheel < -0.1f) {
         m_menuCursor = (m_menuCursor + 1) % kNumItems;
@@ -1138,12 +1339,12 @@ void GameApp::UpdateMainMenu() {
         m_menuCursor = (m_menuCursor + kNumItems - 1) % kNumItems;
         m_world.GetAudio().PlaySoundEffect("mouseover");
     } else if (WinPlatform::WasKeyPressed(VK_DOWN) || WinPlatform::WasKeyPressed('S') || gp.downPressed) {
-        if (m_menuCursor == 0) m_menuCursor = 1;
+        if (m_menuCursor == 0) m_menuCursor = 2;
         else if (m_menuCursor <= 3) m_menuCursor += 3;
         else m_menuCursor = 0;
         m_world.GetAudio().PlaySoundEffect("mouseover");
     } else if (WinPlatform::WasKeyPressed(VK_UP) || WinPlatform::WasKeyPressed('W') || gp.upPressed) {
-        if (m_menuCursor == 0) m_menuCursor = 4;
+        if (m_menuCursor == 0) m_menuCursor = 5;
         else if (m_menuCursor <= 3) m_menuCursor = 0;
         else m_menuCursor -= 3;
         m_world.GetAudio().PlaySoundEffect("mouseover");
@@ -1175,9 +1376,11 @@ void GameApp::UpdateMainMenu() {
         triggerMenu(1);
     } else if (WinPlatform::WasKeyPressed('J')) {
         m_world.GetAudio().PlaySoundEffect("mouseup");
+        m_jukeboxReturnScreen = AppScreen::MainMenu;
         SetScreen(AppScreen::Jukebox);
-    } else if (WinPlatform::WasKeyPressed(VK_ESCAPE)) {
-        m_quit = true;
+    } else if (WinPlatform::WasKeyPressed(VK_ESCAPE) || gp.backPressed) {
+        m_world.GetAudio().PlaySoundEffect("mouseup");
+        SetScreen(AppScreen::Launcher);
     }
 }
 
@@ -1650,7 +1853,7 @@ void GameApp::UpdatePaused() {
             }
         } else if (idx == 2) {
             // Exact NDK helpDialog (0x39fbe): Skip Level for 3 Mushrooms! (Disabled during World Rush, Playtest, or last level)
-            bool canSkip = !m_rushActive && !m_editorPlaytest && m_world.HasExitDoor() && !m_world.IsMiniGame() &&
+            bool canSkip = !m_rushActive && !m_editorPlaytest && !m_inkSession.IsActive() && m_world.HasExitDoor() && !m_world.IsMiniGame() &&
                            (m_selectedSlot + 1 < (int)ActiveLevelList().size());
             if (canSkip && m_save.totalMushrooms >= 3) {
                 m_save.totalMushrooms -= 3;
@@ -1662,7 +1865,9 @@ void GameApp::UpdatePaused() {
                 m_world.GetAudio().PlaySoundEffect("mouseover");
             }
         } else if (idx == 3) {
-            if (m_rushActive) {
+            if (m_inkSession.IsActive()) {
+                m_world.GetAudio().PlaySoundEffect("mouseover");
+            } else if (m_rushActive) {
                 m_world.GetAudio().PlaySoundEffect("mouseover");
                 ShowActionToast(Loc::L("HERO LOCKED DURING WORLD RUSH", "连战模式中无法切换角色"), {1.0f, 0.58f, 0.34f, 1.0f});
             } else {
@@ -1674,6 +1879,8 @@ void GameApp::UpdatePaused() {
             m_world.GetAudio().PlaySoundEffect("mouseup");
             if (m_editorPlaytest) {
                 SetScreen(AppScreen::LevelEditor);
+            } else if (m_inkSession.IsActive()) {
+                SetScreen(AppScreen::InkHub);
             } else {
                 AbortWorldRush();
                 int prevSlot = m_selectedSlot;
@@ -1732,8 +1939,9 @@ void GameApp::UpdatePaused() {
             m_save.Save();
         } else if (idx == 14) {
             m_world.GetAudio().PlaySoundEffect("mouseup");
+            bool toLauncher = m_inkSession.IsActive();
             AbortWorldRush();
-            SetScreen(AppScreen::MainMenu);
+            SetScreen(toLauncher ? AppScreen::Launcher : AppScreen::MainMenu);
         }
     };
 
@@ -1845,6 +2053,16 @@ void GameApp::UpdateLevelComplete() {
                 SetScreen(AppScreen::LevelEditor);
                 return;
             }
+            if (m_inkSession.IsActive()) {
+                if (m_inkSession.HasNextStage()) {
+                    StartInkEngineStage(m_inkSession.GetStageIndex() + 1);
+                } else {
+                    m_world.RestartLevel();
+                    m_prevLevelDeaths = m_world.GetDeaths();
+                    SetScreen(AppScreen::Playing);
+                }
+                return;
+            }
             if (m_world.IsMiniGame()) {
                 m_world.ClearLevelComplete();
                 SetScreen(AppScreen::MainMenu);
@@ -1866,7 +2084,9 @@ void GameApp::UpdateLevelComplete() {
             SetScreen(AppScreen::Playing);
         } else if (idx == 2) {
             m_world.ClearLevelComplete();
-            if (m_world.IsMiniGame() || m_editorPlaytest) {
+            if (m_inkSession.IsActive()) {
+                SetScreen(AppScreen::InkHub);
+            } else if (m_world.IsMiniGame() || m_editorPlaytest) {
                 SetScreen(AppScreen::MainMenu);
             } else {
                 int prevSlot = m_selectedSlot;
@@ -1999,8 +2219,16 @@ void GameApp::Update(float dt) {
         return;
     }
 
+    if (m_screen == AppScreen::Launcher) {
+        UpdateLauncher();
+        return;
+    }
     if (m_screen == AppScreen::MainMenu) {
         UpdateMainMenu();
+        return;
+    }
+    if (m_screen == AppScreen::InkHub) {
+        UpdateInkHub();
         return;
     }
     if (m_screen == AppScreen::WorldSelect) {
@@ -2068,6 +2296,10 @@ void GameApp::Update(float dt) {
     }
     if (m_screen == AppScreen::LevelComplete) {
         m_endAnimTimer += dt;
+        if (m_world.IsInkWashMode() && !m_sealImpactPlayed && m_endAnimTimer >= 0.24f) {
+            m_sealImpactPlayed = true;
+            m_world.GetAudio().PlaySoundEffect("ink_seal", 0.92f);
+        }
         UpdateLevelComplete();
         return;
     }
@@ -2081,7 +2313,7 @@ void GameApp::Update(float dt) {
     // Auto-hide idle mouse cursor during active gameplay, restore immediately on movement or click
     if (m_audioPlaybackAllowed) {
         bool mouseMoved = (std::fabs(mx - m_lastMouseX) > 0.5f || std::fabs(my - m_lastMouseY) > 0.5f);
-        if (mouseMoved || WinPlatform::IsMouseDown(0) || WinPlatform::IsMouseDown(1)) {
+        if (m_inkSession.IsActive() || mouseMoved || WinPlatform::IsMouseDown(0) || WinPlatform::IsMouseDown(1)) {
             m_lastMouseX = mx;
             m_lastMouseY = my;
             m_mouseIdleTimer = 0.0f;
@@ -2146,7 +2378,7 @@ void GameApp::Update(float dt) {
             m_actionToastTimer = 1.2f;
         }
     }
-    if (WinPlatform::WasKeyPressed('J')) {
+    if (!m_inkSession.IsActive() && WinPlatform::WasKeyPressed('J')) {
         SetMiniJukeboxOpen(!m_miniJukeboxOpen);
         m_world.GetAudio().PlaySoundEffect("mouseup");
     }
@@ -2162,6 +2394,8 @@ void GameApp::Update(float dt) {
         if (PointInRect(mx, my, mapBtnX, 0.0f, 30.0f, 20.0f)) {
             if (m_editorPlaytest) {
                 SetScreen(AppScreen::LevelEditor);
+            } else if (m_inkSession.IsActive()) {
+                SetScreen(AppScreen::InkHub);
             } else {
                 int prevSlot = m_selectedSlot;
                 SelectWorld(m_selectedPack, m_hardcoreMode);
@@ -2253,6 +2487,10 @@ void GameApp::Update(float dt) {
             SetScreen(AppScreen::LevelEditor);
             return;
         }
+        if (m_inkSession.IsActive()) {
+            SetScreen(AppScreen::InkHub);
+            return;
+        }
         int prevSlot = m_selectedSlot;
         SelectWorld(m_selectedPack, m_hardcoreMode);
         m_selectedSlot = prevSlot;
@@ -2263,8 +2501,8 @@ void GameApp::Update(float dt) {
         m_world.RestartLevel();
         m_prevLevelDeaths = m_world.GetDeaths();
     }
-    // Definitive Edition: [Q] Quick-Switch Unlocked Hero, [K] Place Practice Checkpoint, [L] Clear Checkpoint
-    if (WinPlatform::WasKeyPressed('Q')) {
+    // Definitive Edition: [Q] Quick-Switch Unlocked Hero (Classic only), [K] Practice Checkpoint, [L] Clear
+    if (!m_inkSession.IsActive() && WinPlatform::WasKeyPressed('Q')) {
         QuickSwitchHero();
     }
     if (WinPlatform::WasKeyPressed('K')) {
@@ -2278,24 +2516,26 @@ void GameApp::Update(float dt) {
         m_world.ClearCheckpoint();
         ShowActionToast(Loc::L("CHECKPOINT CLEARED  [R: RANKED RUN]", "检查点已清除  [R: 正式挑战]"), {0.88f, 0.94f, 1.0f, 1.0f});
     }
-    // Powerups: [E] / Gamepad LB = Shield, [F] / Gamepad RB = Slow Motion
-    const bool infPu = m_world.GetTuning().infPowerups;
-    if ((WinPlatform::WasKeyPressed('E') || gp.shieldPressed) && (infPu || m_save.shieldCount > 0) && !m_world.HasActiveShield()) {
-        if (m_world.ActivateShield() && !infPu) {
-            m_save.shieldCount--;
-            m_save.Save();
+    // Classic shop powerups: [E] / Gamepad LB = Shield, [F] / Gamepad RB = Slow Motion (disabled in Ink Edition)
+    if (!m_inkSession.IsActive()) {
+        const bool infPu = m_world.GetTuning().infPowerups;
+        if ((WinPlatform::WasKeyPressed('E') || gp.shieldPressed) && (infPu || m_save.shieldCount > 0) && !m_world.HasActiveShield()) {
+            if (m_world.ActivateShield() && !infPu) {
+                m_save.shieldCount--;
+                m_save.Save();
+            }
         }
-    }
-    if ((WinPlatform::WasKeyPressed('F') || gp.slowMoPressed) && (infPu || m_save.slowMoCount > 0) && !m_world.IsTimeSlowActive()) {
-        if (m_rushActive) {
-            ShowActionToast(Loc::L("SLOW-MO DISABLED IN WORLD RUSH", "连战模式禁用时间慢放"), {1.0f, 0.58f, 0.34f, 1.0f});
-        } else if (m_world.ActivateTimeSlow() && !infPu) {
-            m_save.slowMoCount--;
-            m_save.Save();
+        if ((WinPlatform::WasKeyPressed('F') || gp.slowMoPressed) && (infPu || m_save.slowMoCount > 0) && !m_world.IsTimeSlowActive()) {
+            if (m_rushActive) {
+                ShowActionToast(Loc::L("SLOW-MO DISABLED IN WORLD RUSH", "连战模式禁用时间慢放"), {1.0f, 0.58f, 0.34f, 1.0f});
+            } else if (m_world.ActivateTimeSlow() && !infPu) {
+                m_save.slowMoCount--;
+                m_save.Save();
+            }
         }
     }
 
-    if (!m_editorPlaytest && !m_rushActive) {
+    if (!m_editorPlaytest && !m_rushActive && !m_inkSession.IsActive()) {
         if (WinPlatform::WasKeyPressed(VK_OEM_6) || WinPlatform::WasKeyPressed(VK_NEXT)) {
             CycleCuratedLevel(1);
             return;
@@ -2341,12 +2581,24 @@ void GameApp::Update(float dt) {
                     WinPlatform::IsKeyDown('Z') ||
                     gp.jumpDown ||
                     miniClickHold;
-    bool specialPressed = WinPlatform::WasKeyPressed('X') ||
-                          WinPlatform::WasKeyPressed(VK_SHIFT) ||
-                          WinPlatform::WasKeyPressed('C') ||
-                          gp.specialPressed;
+    bool specialPressed = false;
+    bool attackPressed = false;
+    float attackAngleRad = 0.0f;
+    bool attackHasAngle = false;
+    if (m_inkSession.IsActive()) {
+        m_inkSession.PollPlayingInput(m_world, mx, my, mouseInHudBtn, left, right, gp,
+                                      specialPressed, attackPressed, attackAngleRad, attackHasAngle);
+    } else {
+        specialPressed = WinPlatform::WasKeyPressed('X') ||
+                         WinPlatform::WasKeyPressed(VK_SHIFT) ||
+                         WinPlatform::WasKeyPressed('C') ||
+                         gp.specialPressed;
+    }
 
-    m_world.Update(dt, left, right, jumpPressed, jumpHeld, specialPressed);
+    m_world.Update(dt, left, right, jumpPressed, jumpHeld, specialPressed, attackPressed, attackAngleRad, attackHasAngle);
+    if (m_inkSession.IsActive() && m_inGameBgmTrackIdx < 0 && m_world.GetTuning().bgmOverride < 0 && m_world.GetTuning().themeOverride < 0) {
+        m_world.GetAudio().SetMusicOverlayGain(m_world.GetInkCombatIntensity() * 0.88f);
+    }
     if (m_rushActive && !m_rushFinished && !m_world.IsLevelComplete()) {
         m_rushTotalTime += dt;
     }
@@ -2363,7 +2615,7 @@ void GameApp::Update(float dt) {
     int dElec  = m_world.PopElectricDeathsDelta();
     bool shieldUsed = m_world.PopShieldConsumedFlag();
     int foundSecret = m_world.PopNewlyFoundSecret();
-    if (!m_editorPlaytest && !m_world.UsedTuningModifiers()) {
+    if (!m_editorPlaytest && !m_inkSession.IsActive() && !m_world.UsedTuningModifiers()) {
         if (deltaD > 0) {
             m_save.totalDeaths += deltaD;
             if (m_rushActive) m_rushTotalDeaths += deltaD;
@@ -2402,7 +2654,7 @@ void GameApp::Update(float dt) {
         m_lastWasNewBest = !isUnranked &&
                            (!prevRec || !prevRec->completed || prevRec->bestTime <= 0.01f || m_lastClearTime < prevRec->bestTime);
 
-        if (!isUnranked && !m_editorPlaytest) {
+        if (!isUnranked && !m_editorPlaytest && !m_inkSession.IsActive()) {
             bool wasWorldAlreadyComplete = !m_world.IsMiniGame();
             if (wasWorldAlreadyComplete) {
                 for (int lv : ActiveLevelList()) {
@@ -2437,6 +2689,12 @@ void GameApp::Update(float dt) {
                 }
             }
             m_lastWasWorldComplete = (!wasWorldAlreadyComplete && isNowWorldComplete);
+        } else if (m_inkSession.IsActive()) {
+            m_inkSession.RecordClear(m_lastClearTime, m_lastEarnedStars, m_world.GetDeaths(),
+                                     m_lastMushrooms, m_world.GetTotalCollectibles(),
+                                     isUnranked, m_audioPlaybackAllowed,
+                                     m_lastPrevBestTime, m_lastWasNewBest);
+            m_lastWasWorldComplete = false;
         } else {
             m_lastWasWorldComplete = false;
         }
@@ -2471,6 +2729,247 @@ void GameApp::Update(float dt) {
     }
 }
 
+void GameApp::DrawLauncher() {
+    m_world.Draw(false);
+    const float baseW = WinPlatform::GetBaseVirtualWidth();
+    const float baseH = WinPlatform::GetBaseVirtualHeight();
+    const float ox = (baseW - 480.0f) * 0.5f;
+    const float pulse = 0.5f + 0.5f * std::sin(m_uiAnimTimer * 5.0f);
+    const HgeFont& font = m_world.GetFont();
+    auto& atl = m_world.GetAtlases();
+
+    WinPlatform::SetOrthoProjection(baseW, baseH);
+
+    // Split atmospheric backdrop: Classic arcade slate on left, warm Xuan paper mist on right
+    const float halfW = baseW * 0.5f;
+    WinPlatform::DrawGradientQuad(0.0f, 0.0f, halfW, baseH,
+                                  {0.03f, 0.07f, 0.16f, 0.78f}, {0.02f, 0.05f, 0.11f, 0.84f});
+    WinPlatform::DrawGradientQuad(halfW, 0.0f, baseW - halfW, baseH,
+                                  {0.96f, 0.94f, 0.88f, 0.82f}, {0.91f, 0.89f, 0.82f, 0.88f});
+    WinPlatform::DrawGradientQuadH(halfW - 24.0f, 0.0f, 24.0f, baseH,
+                                   {0.05f, 0.09f, 0.16f, 0.0f}, {0.20f, 0.22f, 0.21f, 0.34f});
+    WinPlatform::DrawGradientQuadH(halfW, 0.0f, 24.0f, baseH,
+                                   {0.20f, 0.22f, 0.21f, 0.24f}, {0.96f, 0.94f, 0.88f, 0.0f});
+    WinPlatform::DrawQuad(halfW - 0.6f, 26.0f, 1.2f, baseH - 50.0f, {0.82f, 0.72f, 0.42f, 0.38f});
+
+    // Shared global top bar (y=0..26)
+    DrawTopBar(baseW, 26.0f);
+    DrawArcadePanel(ox + 8.0f, 4.0f, 96.0f, 18.0f,
+                    {0.10f, 0.24f, 0.38f, 0.94f}, {0.06f, 0.14f, 0.26f, 0.96f},
+                    {0.34f, 0.78f, 0.96f, 0.86f}, 1.5f);
+    DrawTextCenteredInBox(font, ox + 8.0f, 4.0f, 96.0f, 18.0f,
+                          Loc::L("MINIDASH", "迷你冲刺"), 0.235f, {0.92f, 0.97f, 1.0f, 1.0f}, 3.0f, 1.5f);
+
+    DrawArcadeButton(ox + 108.0f, 4.0f, 68.0f, 18.0f,
+                     {0.42f, 0.14f, 0.17f, 0.94f}, {0.24f, 0.08f, 0.10f, 0.96f},
+                     {0.84f, 0.38f, 0.42f, 0.88f}, false);
+    DrawTextCenteredInBox(font, ox + 108.0f, 4.0f, 68.0f, 18.0f,
+                          Loc::L("QUIT ESC", "退出 ESC"), 0.215f, {1.0f, 0.90f, 0.90f, 1.0f}, 2.0f, 1.5f);
+    DrawSharedGlobalUtilityPills(ox);
+
+    // Centered breathing logo above the two parallel portals
+    float logoBob = 1.4f * std::sin(m_uiAnimTimer * 2.1f);
+    float logoScale = 0.35f * (1.0f + 0.012f * std::sin(m_uiAnimTimer * 2.1f));
+    WinPlatform::SetAdditiveBlending(true);
+    atl.DrawSpriteCentered("2x_fxend_beams", ox + 240.0f, 56.0f, 0.30f, 0.30f,
+                           m_uiAnimTimer * 8.0f, {1.0f, 0.88f, 0.35f, 0.22f});
+    WinPlatform::SetAdditiveBlending(false);
+    atl.DrawSpriteCentered("2x_logo_minidash", ox + 240.0f, 56.0f + logoBob, logoScale, logoScale);
+
+    const int curChar = std::max(0, std::min(7, m_save.selectedCharacter));
+    const int totalStars = m_save.GetTotalStars();
+    const int totalGold = m_save.GetGoldCount();
+    const int inkCleared = m_inkSession.GetClearedCount();
+    const int inkTotal = std::max(1, m_inkSession.GetStageCount());
+
+    // LEFT CARD: CLASSIC MINIDASH (ox+16, 92, 216, 192)
+    {
+        const float cx = ox + 16.0f, cy = 92.0f, cw = 216.0f, ch = 192.0f;
+        const bool sel = (m_launcherCursor == 0);
+        const float lift = sel ? 1.5f : 0.0f;
+        DrawArcadeButton(cx, cy, cw, ch,
+                         sel ? Color4{0.12f, 0.34f, 0.56f, 0.98f} : Color4{0.08f, 0.19f, 0.32f, 0.95f},
+                         sel ? Color4{0.06f, 0.18f, 0.32f, 0.98f} : Color4{0.04f, 0.11f, 0.20f, 0.96f},
+                         sel ? Color4{1.0f, 0.86f, 0.24f, 1.0f}   : Color4{0.34f, 0.72f, 0.94f, 0.86f},
+                         sel, pulse);
+        // Classic preview pane
+        const float px = cx + 8.0f, py = cy - lift + 8.0f, pw = 200.0f, ph = 82.0f;
+        WinPlatform::DrawQuad(px - 1.0f, py - 1.0f, pw + 2.0f, ph + 2.0f, {0.16f, 0.42f, 0.66f, 0.90f});
+        WinPlatform::DrawGradientQuad(px, py, pw, ph - 18.0f, {0.26f, 0.62f, 0.90f, 1.0f}, {0.62f, 0.86f, 0.98f, 1.0f});
+        WinPlatform::DrawGradientQuad(px, py + ph - 18.0f, pw, 18.0f, {0.30f, 0.72f, 0.32f, 1.0f}, {0.16f, 0.46f, 0.20f, 1.0f});
+        WinPlatform::DrawQuad(px, py + ph - 20.0f, pw, 3.0f, {0.50f, 0.90f, 0.42f, 1.0f});
+        WinPlatform::DrawTriangle(px, py + ph - 18.0f, px + 56.0f, py + ph - 46.0f, px + 114.0f, py + ph - 18.0f, {0.22f, 0.56f, 0.38f, 0.58f});
+        WinPlatform::DrawTriangle(px + 92.0f, py + ph - 18.0f, px + 152.0f, py + ph - 52.0f, px + pw, py + ph - 18.0f, {0.18f, 0.48f, 0.34f, 0.62f});
+        float hBob = 1.6f * std::sin(m_uiAnimTimer * 3.1f);
+        float bBob = 1.8f * std::sin(m_uiAnimTimer * 2.7f + 1.2f);
+        WinPlatform::DrawQuad(px + 22.0f, py + 24.0f + hBob, 36.0f, 38.0f, {0.10f, 0.24f, 0.40f, 0.94f});
+        WinPlatform::DrawQuad(px + 23.0f, py + 25.0f + hBob, 34.0f, 36.0f, {0.98f, 0.99f, 1.0f, 0.96f});
+        atl.DrawSprite(kShopChars[curChar].openSprite, px + 24.0f, py + 26.0f + hBob, 32.0f, 34.0f);
+        atl.DrawSpriteCentered("2x_menu_button_play_pas", px + 102.0f, py + 40.0f, 0.40f, 0.40f);
+        if (m_menuBirdTex.id) {
+            WinPlatform::DrawTexturedQuad(m_menuBirdTex.id, px + 144.0f, py + 20.0f + bBob, 34.0f, 35.0f,
+                                          0.0f, 0.0f, 1.0f, 1.0f, {1.0f, 1.0f, 1.0f, 1.0f});
+        }
+        atl.DrawSprite("2x_fxend_goldpad", px + 174.0f, py + 7.0f, 18.0f, 13.0f);
+
+        DrawTextCenteredInBox(font, cx + 10.0f, cy - lift + 96.0f, 196.0f, 22.0f,
+                              Loc::L("CLASSIC", "经典原版"), 0.36f,
+                              sel ? Color4{1.0f, 0.96f, 0.52f, 1.0f} : Color4{0.94f, 0.98f, 1.0f, 1.0f}, 2.0f, 1.5f);
+        DrawTextCenteredInBox(font, cx + 10.0f, cy - lift + 118.0f, 196.0f, 14.0f,
+                              Loc::L("180 LVL · SHOP · EDITOR", "180 关 · 商店 · 编辑器"), 0.21f,
+                              {0.78f, 0.92f, 1.0f, 0.96f}, 2.0f, 1.0f);
+        char cSub[64];
+        std::snprintf(cSub, sizeof(cSub), Loc::L("%d/%d*  ·  %d GOLD", "%d/%d*  ·  %d 金牌"),
+                      totalStars, m_maxEarnableStars, totalGold);
+        DrawTextCenteredInBox(font, cx + 10.0f, cy - lift + 134.0f, 196.0f, 13.0f, cSub, 0.205f,
+                              {1.0f, 0.92f, 0.44f, 1.0f}, 2.0f, 1.0f);
+        float starPct = (m_maxEarnableStars > 0) ? ((float)totalStars / (float)m_maxEarnableStars) : 0.0f;
+        DrawProgressBar(cx + 22.0f, cy - lift + 149.0f, 172.0f, 6.5f, starPct,
+                        {0.46f, 1.0f, 0.54f, 1.0f}, {0.16f, 0.72f, 0.34f, 1.0f});
+        DrawArcadePanel(cx + 18.0f, cy - lift + 161.0f, 180.0f, 22.0f,
+                        sel ? Color4{0.20f, 0.62f, 0.30f, 0.98f} : Color4{0.12f, 0.36f, 0.24f, 0.94f},
+                        sel ? Color4{0.10f, 0.38f, 0.18f, 0.98f} : Color4{0.06f, 0.22f, 0.14f, 0.96f},
+                        sel ? Color4{1.0f, 0.88f, 0.26f, 0.98f}  : Color4{0.40f, 0.86f, 0.54f, 0.88f}, 1.0f);
+        DrawTextCenteredInBox(font, cx + 18.0f, cy - lift + 161.0f, 180.0f, 22.0f,
+                              Loc::L("ENTER CLASSIC  [1]", "进入原版  [1 / 回车]"), 0.23f,
+                              {0.96f, 1.0f, 0.94f, 1.0f}, 2.0f, 1.5f);
+    }
+
+    // RIGHT CARD: INK EDITION (ox+248, 92, 216, 192) — Direct font.Render so dark ink never inverts!
+    {
+        const float cx = ox + 248.0f, cy = 92.0f, cw = 216.0f, ch = 192.0f;
+        const bool sel = (m_launcherCursor == 1);
+        const float lift = sel ? 1.5f : 0.0f;
+        WinPlatform::DrawQuad(cx + 2.5f, cy + 3.0f, cw, ch, {0.0f, 0.0f, 0.0f, 0.28f});
+        if (sel) {
+            WinPlatform::DrawQuad(cx - 2.5f, cy - lift - 2.5f, cw + 5.0f, ch + 5.0f, {0.96f, 0.72f, 0.22f, 0.42f + 0.22f * pulse});
+        }
+        WinPlatform::DrawQuad(cx, cy - lift, cw, ch, sel ? Color4{0.82f, 0.16f, 0.11f, 0.98f} : Color4{0.18f, 0.20f, 0.19f, 0.94f});
+        WinPlatform::DrawGradientQuad(cx + 2.0f, cy - lift + 2.0f, cw - 4.0f, ch - 4.0f,
+                                      sel ? Color4{0.99f, 0.97f, 0.91f, 0.99f} : Color4{0.96f, 0.94f, 0.88f, 0.99f},
+                                      sel ? Color4{0.93f, 0.90f, 0.82f, 0.99f} : Color4{0.90f, 0.88f, 0.80f, 0.99f});
+
+        // Procedural Song ink-wash preview pane
+        const float px = cx + 8.0f, py = cy - lift + 8.0f, pw = 200.0f, ph = 82.0f;
+        WinPlatform::DrawQuad(px - 1.0f, py - 1.0f, pw + 2.0f, ph + 2.0f, {0.14f, 0.16f, 0.15f, 0.88f});
+        WinPlatform::DrawGradientQuad(px, py, pw, ph, {0.97f, 0.95f, 0.89f, 1.0f}, {0.88f, 0.87f, 0.82f, 1.0f});
+        DrawInkSunDisc(px + 158.0f, py + 24.0f, 15.0f, {0.92f, 0.34f, 0.22f, 0.72f}, {0.92f, 0.34f, 0.22f, 0.0f});
+        WinPlatform::DrawTriangle(px, py + ph, px + 58.0f, py + 32.0f, px + 128.0f, py + ph, {0.46f, 0.58f, 0.56f, 0.34f});
+        WinPlatform::DrawTriangle(px + 68.0f, py + ph, px + 132.0f, py + 26.0f, px + pw, py + ph, {0.32f, 0.46f, 0.44f, 0.38f});
+        WinPlatform::DrawTriangle(px + 116.0f, py + ph, px + 174.0f, py + 44.0f, px + pw, py + ph, {0.20f, 0.34f, 0.32f, 0.34f});
+        WinPlatform::DrawQuad(px + 28.0f, py + 58.0f, 144.0f, 24.0f, {0.67f, 0.73f, 0.70f, 1.0f});
+        WinPlatform::DrawGradientQuad(px + 28.0f, py + 59.0f, 144.0f, 11.0f, {0.18f, 0.48f, 0.40f, 0.50f}, {0.18f, 0.48f, 0.40f, 0.0f});
+        WinPlatform::DrawQuad(px + 27.0f, py + 57.0f, 146.0f, 2.2f, {0.08f, 0.09f, 0.09f, 0.94f});
+        WinPlatform::DrawQuad(px + 27.0f, py + 57.0f, 2.2f, 25.0f, {0.08f, 0.09f, 0.09f, 0.94f});
+        WinPlatform::DrawQuad(px + 171.0f, py + 57.0f, 2.2f, 25.0f, {0.08f, 0.09f, 0.09f, 0.94f});
+        WinPlatform::DrawQuad(px + 126.0f, py + 31.0f, 26.0f, 26.0f, {0.96f, 0.92f, 0.84f, 0.88f});
+        WinPlatform::DrawRotatedQuad(px + 139.0f, py + 44.0f, 14.0f, 14.0f, m_uiAnimTimer * 40.0f, {0.94f, 0.76f, 0.30f, 0.82f});
+        WinPlatform::DrawQuad(px + 125.0f, py + 30.0f, 4.5f, 27.0f, {0.86f, 0.16f, 0.11f, 0.98f});
+        WinPlatform::DrawQuad(px + 148.5f, py + 30.0f, 4.5f, 27.0f, {0.86f, 0.16f, 0.11f, 0.98f});
+        WinPlatform::DrawQuad(px + 121.0f, py + 29.0f, 36.0f, 4.0f, {0.86f, 0.16f, 0.11f, 0.98f});
+        WinPlatform::DrawQuad(px + 119.0f, py + 26.0f, 40.0f, 3.0f, {0.10f, 0.10f, 0.10f, 0.96f});
+        float hBob = 1.0f * std::sin(m_uiAnimTimer * 2.8f);
+        float wx = px + 68.0f, wy = py + 47.0f + hBob;
+        WinPlatform::DrawPolyQuad(wx - 15.0f, wy - 1.5f + hBob, {0.92f, 0.18f, 0.12f, 0.30f},
+                                  wx - 2.0f, wy - 2.5f, {0.94f, 0.16f, 0.11f, 0.96f},
+                                  wx - 2.0f, wy + 1.0f, {0.94f, 0.16f, 0.11f, 0.96f},
+                                  wx - 15.0f, wy + 1.0f + hBob, {0.92f, 0.18f, 0.12f, 0.0f});
+        WinPlatform::DrawPolyQuad(wx - 3.5f, wy - 2.5f, {0.07f, 0.08f, 0.08f, 1.0f},
+                                  wx + 3.5f, wy - 2.5f, {0.07f, 0.08f, 0.08f, 1.0f},
+                                  wx + 5.8f, wy + 9.5f, {0.07f, 0.08f, 0.08f, 1.0f},
+                                  wx - 5.8f, wy + 9.5f, {0.07f, 0.08f, 0.08f, 1.0f});
+        WinPlatform::DrawTriangle(wx - 10.5f, wy - 4.0f, wx + 10.5f, wy - 4.0f, wx, wy - 11.0f, {0.08f, 0.09f, 0.09f, 1.0f});
+        WinPlatform::DrawTriangle(wx, wy - 12.6f, wx - 1.8f, wy - 10.6f, wx + 1.8f, wy - 10.6f, {0.92f, 0.16f, 0.11f, 1.0f});
+        WinPlatform::DrawQuad(px + 6.0f, py + 6.0f, 19.0f, 19.0f, {0.82f, 0.16f, 0.11f, 0.95f});
+        WinPlatform::DrawQuad(px + 7.5f, py + 7.5f, 16.0f, 16.0f, {0.96f, 0.93f, 0.86f, 0.92f});
+        WinPlatform::DrawQuad(px + 8.8f, py + 8.8f, 13.4f, 13.4f, {0.80f, 0.14f, 0.10f, 0.98f});
+        const char* sg = Loc::L("INK", "墨");
+        float sgSc = FitFontScale(font, sg, Loc::IsZh() ? 0.24f : 0.16f, 12.0f, 12.0f);
+        font.Render(px + 15.5f - font.GetStringWidth(sg, sgSc) * 0.5f,
+                    py + 15.5f - font.GetLineHeight(sgSc) * 0.5f, sg, sgSc, {0.99f, 0.96f, 0.88f, 1.0f});
+
+        // Refined deep pine-soot lacquer inkstone lower panel for crisp contrast against dark skins
+        WinPlatform::DrawGradientQuad(cx + 2.0f, cy - lift + 92.0f, cw - 4.0f, ch - 94.0f,
+                                      {0.10f, 0.14f, 0.13f, 0.99f}, {0.06f, 0.09f, 0.08f, 0.99f});
+        WinPlatform::DrawQuad(cx + 2.0f, cy - lift + 92.0f, cw - 4.0f, 1.5f, {0.88f, 0.70f, 0.30f, 0.72f});
+
+        const char* iTitle = Loc::L("INK EDITION", "水墨新版");
+        float itSc = FitFontScale(font, iTitle, 0.35f, 190.0f, 22.0f);
+        font.Render(cx + (cw - font.GetStringWidth(iTitle, itSc)) * 0.5f, cy - lift + 97.0f, iTitle, itSc,
+                    sel ? Color4{1.0f, 0.90f, 0.56f, 1.0f} : Color4{0.99f, 0.96f, 0.89f, 1.0f});
+
+        const char* iSub = Loc::L("STANDALONE INK ENGINE", "独立水墨引擎 · 专属关卡");
+        float isSc = FitFontScale(font, iSub, 0.205f, 196.0f, 14.0f);
+        font.Render(cx + (cw - font.GetStringWidth(iSub, isSc)) * 0.5f, cy - lift + 119.5f, iSub, isSc,
+                    {0.66f, 0.92f, 0.84f, 1.0f});
+
+        char iProg[64];
+        std::snprintf(iProg, sizeof(iProg), Loc::L("STAGES: %d/%d CLEAR", "关卡进度: %d/%d 通关"), inkCleared, inkTotal);
+        float ipSc = FitFontScale(font, iProg, 0.205f, 196.0f, 13.0f);
+        font.Render(cx + (cw - font.GetStringWidth(iProg, ipSc)) * 0.5f, cy - lift + 135.0f, iProg, ipSc,
+                    {1.0f, 0.78f, 0.44f, 1.0f});
+
+        WinPlatform::DrawQuad(cx + 22.0f, cy - lift + 149.0f, 172.0f, 6.5f, {0.96f, 0.94f, 0.88f, 0.16f});
+        float iPct = (float)inkCleared / (float)inkTotal;
+        if (iPct > 0.001f) {
+            WinPlatform::DrawGradientQuadH(cx + 22.0f, cy - lift + 149.0f, 172.0f * iPct, 6.5f,
+                                           {0.86f, 0.20f, 0.14f, 0.96f}, {0.94f, 0.62f, 0.24f, 0.96f});
+        }
+        Color4 btnBrd = sel ? Color4{0.96f, 0.78f, 0.34f, 0.98f} : Color4{0.42f, 0.54f, 0.50f, 0.88f};
+        Color4 btnBg  = sel ? Color4{0.82f, 0.16f, 0.11f, 0.98f} : Color4{0.18f, 0.28f, 0.26f, 0.96f};
+        WinPlatform::DrawQuad(cx + 17.0f, cy - lift + 160.0f, 182.0f, 24.0f, btnBrd);
+        WinPlatform::DrawQuad(cx + 18.0f, cy - lift + 161.0f, 180.0f, 22.0f, btnBg);
+        const char* cta = Loc::L("ENTER INK  [2]", "进入新版  [2 / 回车]");
+        float ctaSc = FitFontScale(font, cta, 0.23f, 170.0f, 19.0f);
+        font.Render(cx + 18.0f + (180.0f - font.GetStringWidth(cta, ctaSc)) * 0.5f,
+                    cy - lift + 161.0f + (22.0f - font.GetLineHeight(ctaSc)) * 0.5f,
+                    cta, ctaSc, {0.99f, 0.96f, 0.89f, 1.0f});
+    }
+
+    // Shared global bottom hint bar
+    DrawBottomBar(baseW, 296.0f, 24.0f);
+    {
+        const char* hint = Loc::L("LEFT/RIGHT: SELECT  -  ENTER: OPEN  -  J: MUSIC  -  F5: TUNE  -  F8: UI/FONT  -  F9: ZH/EN  -  ESC: QUIT",
+                                  "左右键: 选择  -  回车: 进入  -  J: 音乐室  -  F5: 调试  -  F8: 皮肤/字体  -  F9: 中/英  -  ESC: 退出");
+        DrawTextCenteredInBox(font, ox, 296.0f, 480.0f, 24.0f, hint, 0.22f, {0.84f, 0.92f, 1.0f, 1.0f}, 10.0f, 2.0f);
+    }
+}
+
+void GameApp::DrawInkHub() {
+    const float baseW = WinPlatform::GetBaseVirtualWidth();
+    const float baseH = WinPlatform::GetBaseVirtualHeight();
+    const float ox = (baseW - 480.0f) * 0.5f;
+    const HgeFont& font = m_world.GetFont();
+
+    WinPlatform::SetOrthoProjection(baseW, baseH);
+
+    // 1. Ink Edition backdrop, stage list, preview card, and action buttons
+    m_inkSession.DrawHubContent(font, m_uiAnimTimer, baseW, baseH);
+
+    // 2. Shared global top bar (y=0..26)
+    DrawTopBar(baseW, 26.0f);
+    DrawArcadeButton(ox + 8.0f, 4.0f, 80.0f, 18.0f,
+                     {0.24f, 0.34f, 0.52f, 0.96f}, {0.14f, 0.20f, 0.34f, 0.96f},
+                     {0.46f, 0.64f, 0.88f, 0.88f}, false);
+    DrawTextCenteredInBox(font, ox + 8.0f, 4.0f, 80.0f, 18.0f,
+                          Loc::L("< LAUNCHER", "< 返回入口"), 0.215f, {1.0f, 1.0f, 1.0f, 1.0f}, 3.0f, 1.5f);
+
+    DrawArcadePanel(ox + 92.0f, 4.0f, 88.0f, 18.0f,
+                    {0.52f, 0.14f, 0.10f, 0.96f}, {0.34f, 0.08f, 0.06f, 0.96f},
+                    {0.92f, 0.72f, 0.30f, 0.90f}, 1.5f);
+    DrawTextCenteredInBox(font, ox + 92.0f, 4.0f, 88.0f, 18.0f,
+                          Loc::L("INK EDITION", "水墨新版"), 0.22f, {0.99f, 0.95f, 0.86f, 1.0f}, 2.0f, 1.5f);
+    DrawSharedGlobalUtilityPills(ox);
+
+    // 3. Shared global bottom bar
+    DrawBottomBar(baseW, 296.0f, 24.0f);
+    {
+        const char* hint = Loc::L("UP/DOWN: STAGE  -  ENTER: PLAY  -  J: MUSIC  -  F5: TUNE  -  F8: UI/FONT  -  F9: ZH/EN  -  ESC: LAUNCHER",
+                                  "上下键: 选关  -  回车: 开始  -  J: 音乐室  -  F5: 调试  -  F8: 皮肤/字体  -  F9: 中/英  -  ESC: 返回入口");
+        DrawTextCenteredInBox(font, ox, 296.0f, 480.0f, 24.0f, hint, 0.22f, {0.84f, 0.92f, 1.0f, 1.0f}, 10.0f, 2.0f);
+    }
+}
+
 void GameApp::DrawMainMenu() {
     m_world.Draw(false);
     const float baseW = WinPlatform::GetBaseVirtualWidth();
@@ -2482,31 +2981,42 @@ void GameApp::DrawMainMenu() {
 
     WinPlatform::SetOrthoProjection(baseW, baseH);
 
-    // 1. 3-band atmospheric cinematic vignette so the live colorful world shines behind the menu
-    WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, 110.0f,
-                                  {0.03f, 0.06f, 0.15f, 0.62f}, {0.03f, 0.06f, 0.14f, 0.24f});
-    WinPlatform::DrawGradientQuad(0.0f, 110.0f, baseW, 130.0f,
-                                  {0.03f, 0.06f, 0.14f, 0.24f}, {0.04f, 0.07f, 0.16f, 0.34f});
-    WinPlatform::DrawGradientQuad(0.0f, 240.0f, baseW, baseH - 240.0f,
-                                  {0.04f, 0.07f, 0.16f, 0.34f}, {0.02f, 0.04f, 0.10f, 0.76f});
+    // 1. 3-band atmospheric cinematic vignette (airy Xuan mist in Ink-Wash mode)
+    const bool inkMenu = (UiTheme::GetSkin() == UiTheme::InkWash);
+    if (inkMenu) {
+        WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, 110.0f,
+                                      {0.96f, 0.94f, 0.88f, 0.44f}, {0.96f, 0.94f, 0.88f, 0.08f});
+        WinPlatform::DrawGradientQuad(0.0f, 110.0f, baseW, 130.0f,
+                                      {0.96f, 0.94f, 0.88f, 0.08f}, {0.94f, 0.92f, 0.86f, 0.16f});
+        WinPlatform::DrawGradientQuad(0.0f, 240.0f, baseW, baseH - 240.0f,
+                                      {0.94f, 0.92f, 0.86f, 0.16f}, {0.92f, 0.90f, 0.84f, 0.56f});
+    } else {
+        WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, 110.0f,
+                                      {0.03f, 0.06f, 0.15f, 0.62f}, {0.03f, 0.06f, 0.14f, 0.24f});
+        WinPlatform::DrawGradientQuad(0.0f, 110.0f, baseW, 130.0f,
+                                      {0.03f, 0.06f, 0.14f, 0.24f}, {0.04f, 0.07f, 0.16f, 0.34f});
+        WinPlatform::DrawGradientQuad(0.0f, 240.0f, baseW, baseH - 240.0f,
+                                      {0.04f, 0.07f, 0.16f, 0.34f}, {0.02f, 0.04f, 0.10f, 0.76f});
 
-    // Subtle floating golden/sky ambient motes
-    WinPlatform::SetAdditiveBlending(true);
-    for (int i = 0; i < 10; ++i) {
-        float phase = (float)i * 1.37f;
-        float mxPos = std::fmod((float)i * 57.3f + m_uiAnimTimer * (6.0f + (float)(i % 3) * 3.0f) + 12.0f * std::sin(m_uiAnimTimer * 0.9f + phase), baseW);
-        float myPos = baseH - std::fmod((float)i * 39.7f + m_uiAnimTimer * (9.0f + (float)(i % 4) * 2.5f), baseH - 20.0f) - 10.0f;
-        float mAlpha = 0.22f + 0.16f * std::sin(m_uiAnimTimer * 2.6f + phase);
-        Color4 mCol = (i % 2 == 0) ? Color4{1.0f, 0.90f, 0.38f, mAlpha} : Color4{0.48f, 0.90f, 1.0f, mAlpha * 0.85f};
-        atl.DrawSpriteCentered("2x_fxend_fxstar", mxPos, myPos, 0.075f + (i % 3) * 0.02f, 0.075f + (i % 3) * 0.02f,
-                               m_uiAnimTimer * (22.0f + i * 3.0f), mCol);
+        // Subtle floating golden/sky ambient motes
+        WinPlatform::SetAdditiveBlending(true);
+        for (int i = 0; i < 10; ++i) {
+            float phase = (float)i * 1.37f;
+            float mxPos = std::fmod((float)i * 57.3f + m_uiAnimTimer * (6.0f + (float)(i % 3) * 3.0f) + 12.0f * std::sin(m_uiAnimTimer * 0.9f + phase), baseW);
+            float myPos = baseH - std::fmod((float)i * 39.7f + m_uiAnimTimer * (9.0f + (float)(i % 4) * 2.5f), baseH - 20.0f) - 10.0f;
+            float mAlpha = 0.22f + 0.16f * std::sin(m_uiAnimTimer * 2.6f + phase);
+            Color4 mCol = (i % 2 == 0) ? Color4{1.0f, 0.90f, 0.38f, mAlpha} : Color4{0.48f, 0.90f, 1.0f, mAlpha * 0.85f};
+            atl.DrawSpriteCentered("2x_fxend_fxstar", mxPos, myPos, 0.075f + (i % 3) * 0.02f, 0.075f + (i % 3) * 0.02f,
+                                   m_uiAnimTimer * (22.0f + i * 3.0f), mCol);
+        }
+        WinPlatform::SetAdditiveBlending(false);
     }
-    WinPlatform::SetAdditiveBlending(false);
 
     // Original curved golden arcade hill anchored across bottom behind footer
     if (m_menuPodTex.id) {
         WinPlatform::DrawTexturedQuad(m_menuPodTex.id, 0.0f, 266.0f, baseW, 54.0f,
-                                      0.0f, 0.0f, 1.0f, 1.0f, {1.0f, 0.96f, 0.85f, 0.90f});
+                                      0.0f, 0.0f, 1.0f, 1.0f,
+                                      inkMenu ? Color4{0.76f, 0.83f, 0.79f, 0.38f} : Color4{1.0f, 0.96f, 0.85f, 0.90f});
     }
 
     // 2. Slim floating top pill bar (y = 0..26)
@@ -2549,41 +3059,7 @@ void GameApp::DrawMainMenu() {
         DrawTextLeftInBox(font, ox + 247.0f, 4.0f, 38.0f, 18.0f, secBuf, 0.22f, {0.68f, 0.96f, 1.0f, 1.0f}, 1.0f, 1.0f, 1.5f);
     }
 
-    // Jukebox Pill (ox+292, 4, 66, 18) with live mini 3-bar equalizer icon
-    {
-        DrawArcadeButton(ox + 292.0f, 4.0f, 66.0f, 18.0f,
-                         {0.34f, 0.22f, 0.64f, 0.96f}, {0.18f, 0.11f, 0.40f, 0.96f},
-                         {0.58f, 0.88f, 1.0f, 0.94f}, false);
-        float eq0 = 4.0f + 5.0f * (0.5f + 0.5f * std::sin(m_uiAnimTimer * 7.5f));
-        float eq1 = 4.0f + 7.0f * (0.5f + 0.5f * std::sin(m_uiAnimTimer * 9.3f + 1.1f));
-        float eq2 = 4.0f + 5.0f * (0.5f + 0.5f * std::sin(m_uiAnimTimer * 6.4f + 2.3f));
-        const Color4 eqCol0 = UiTheme::IsLightSkin() ? Color4{0.68f, 0.28f, 0.18f, 0.96f} : Color4{0.42f, 0.98f, 1.0f, 0.96f};
-        const Color4 eqCol1 = UiTheme::IsLightSkin() ? Color4{0.74f, 0.50f, 0.16f, 0.96f} : Color4{1.0f, 0.86f, 0.36f, 0.96f};
-        const Color4 eqCol2 = UiTheme::IsLightSkin() ? Color4{0.24f, 0.48f, 0.44f, 0.96f} : Color4{0.98f, 0.46f, 0.96f, 0.96f};
-        WinPlatform::DrawQuad(ox + 297.0f, 17.5f - eq0, 2.2f, eq0, eqCol0);
-        WinPlatform::DrawQuad(ox + 300.5f, 17.5f - eq1, 2.2f, eq1, eqCol1);
-        WinPlatform::DrawQuad(ox + 304.0f, 17.5f - eq2, 2.2f, eq2, eqCol2);
-        DrawTextLeftInBox(font, ox + 308.0f, 4.0f, 48.0f, 18.0f, Loc::L("MUSIC J", "音乐室 J"), 0.21f, {0.94f, 0.98f, 1.0f, 1.0f}, 1.0f, 1.0f, 1.5f);
-    }
-
-    // Language Switch Pill (ox+362, 4, 44, 18)
-    {
-        bool zh = Loc::IsZh();
-        DrawArcadeButton(ox + 362.0f, 4.0f, 44.0f, 18.0f,
-                         zh ? Color4{0.18f, 0.56f, 0.34f, 0.96f} : Color4{0.20f, 0.42f, 0.68f, 0.96f},
-                         zh ? Color4{0.10f, 0.34f, 0.20f, 0.96f} : Color4{0.11f, 0.25f, 0.46f, 0.96f},
-                         zh ? Color4{1.0f, 0.86f, 0.30f, 0.94f}  : Color4{0.46f, 0.84f, 1.0f, 0.92f}, false);
-        const char* langLbl = zh ? "中/EN" : "EN/中";
-        DrawTextCenteredInBox(font, ox + 362.0f, 4.0f, 44.0f, 18.0f, langLbl, 0.22f,
-                              zh ? Color4{1.0f, 0.96f, 0.54f, 1.0f} : Color4{0.88f, 0.97f, 1.0f, 1.0f}, 2.0f, 1.5f);
-    }
-
-    // Right Font Customizer Pill (ox+410, 4, 62, 18)
-    DrawArcadeButton(ox + 410.0f, 4.0f, 62.0f, 18.0f,
-                     {0.20f, 0.38f, 0.62f, 0.96f}, {0.12f, 0.24f, 0.44f, 0.96f},
-                     {0.48f, 0.84f, 1.0f, 0.90f}, false);
-    atl.DrawSprite("2x_menu_button_1_options", ox + 413.0f, 6.5f, 12.0f, 12.0f);
-    DrawTextLeftInBox(font, ox + 426.0f, 4.0f, 44.0f, 18.0f, Loc::L("UI F8", "外观 F8"), 0.21f, {1.0f, 0.96f, 0.56f, 1.0f}, 1.0f, 1.0f, 1.5f);
+    DrawSharedGlobalUtilityPills(ox);
 
     // 3. Breathing Hero Logo + Rotating Golden Sunbeams (y = 26..104)
     float logoBob = 1.6f * std::sin(m_uiAnimTimer * 2.2f);
@@ -2594,17 +3070,17 @@ void GameApp::DrawMainMenu() {
     WinPlatform::SetAdditiveBlending(false);
     atl.DrawSpriteCentered("2x_logo_minidash", ox + 240.0f, 64.0f + logoBob, logoScale, logoScale);
 
-    // 4. Top Feature Row (y = 104..154): Hero Pedestal + Primary PLAY Card + Bird/Gold Pedestal
+    // 4. Top Feature Row (y = 104..154): Hero Pedestal + Full-Width PLAY Card + Gold Pedestal
     float heroBob = 1.2f * std::sin(m_uiAnimTimer * 3.0f);
-    DrawArcadePanel(ox + 12.0f, 104.0f, 84.0f, 50.0f,
+    DrawArcadePanel(ox + 12.0f, 104.0f, 76.0f, 50.0f,
                     {0.10f, 0.22f, 0.34f, 0.92f}, {0.06f, 0.12f, 0.22f, 0.95f},
                     {0.34f, 0.78f, 0.94f, 0.84f}, 2.5f);
-    atl.DrawSprite(kShopChars[curChar].openSprite, ox + 17.0f, 111.0f + heroBob, 33.0f, 35.0f);
-    DrawTextCenteredInBox(font, ox + 52.0f, 108.0f, 38.0f, 17.0f, Loc::L("HERO", "角色"), 0.235f, {0.72f, 0.94f, 1.0f, 1.0f}, 2.0f, 1.5f);
-    DrawArcadePanel(ox + 54.0f, 129.0f, 32.0f, 15.0f,
+    atl.DrawSprite(kShopChars[curChar].openSprite, ox + 16.0f, 113.0f + heroBob, 30.0f, 32.0f);
+    DrawTextCenteredInBox(font, ox + 48.0f, 108.0f, 36.0f, 17.0f, Loc::L("HERO", "角色"), 0.23f, {0.72f, 0.94f, 1.0f, 1.0f}, 2.0f, 1.5f);
+    DrawArcadePanel(ox + 50.0f, 129.0f, 32.0f, 15.0f,
                     {0.18f, 0.44f, 0.62f, 0.96f}, {0.10f, 0.28f, 0.44f, 0.96f},
                     {0.46f, 0.90f, 1.0f, 0.90f}, 1.0f);
-    DrawTextCenteredInBox(font, ox + 54.0f, 129.0f, 32.0f, 15.0f, "[C]", 0.235f, {1.0f, 0.98f, 0.68f, 1.0f}, 2.0f, 1.5f);
+    DrawTextCenteredInBox(font, ox + 50.0f, 129.0f, 32.0f, 15.0f, "[C]", 0.23f, {1.0f, 0.98f, 0.68f, 1.0f}, 2.0f, 1.5f);
 
     // Center Primary CTA (idx 0): PLAY WORLDS
     {
@@ -2618,38 +3094,38 @@ void GameApp::DrawMainMenu() {
         DrawArcadeButton(bx, by, bw, bh, tBg, bBg, brd, sel, pulse);
 
         float playPulse = sel ? (1.0f + 0.04f * std::sin(m_uiAnimTimer * 5.2f)) : 1.0f;
-        float pw = 68.0f * playPulse, ph = 40.0f * playPulse;
+        float pw = 52.0f * playPulse, ph = 30.0f * playPulse;
         atl.DrawSprite(sel ? "2x_menu_button_play_pas" : "2x_menu_button_play_act",
-                       bx + 42.0f - pw * 0.5f, by - lift + 25.0f - ph * 0.5f, pw, ph);
+                       bx + 32.0f - pw * 0.5f, by - lift + 25.0f - ph * 0.5f, pw, ph);
 
-        float tx = bx + 84.0f;
+        float tx = bx + 66.0f;
         const char* playTitle = Loc::L("PLAY WORLDS", "开始冒险");
-        DrawTextLeftInBox(font, tx, by - lift + 4.0f, 180.0f, 19.0f, playTitle, 0.35f,
+        DrawTextLeftInBox(font, tx, by - lift + 4.0f, 220.0f, 19.0f, playTitle, 0.34f,
                           sel ? Color4{1.0f, 0.97f, 0.52f, 1.0f} : Color4{0.94f, 1.0f, 0.95f, 1.0f}, 0.0f, 2.0f, 1.5f);
         char sub0[64];
-        std::snprintf(sub0, sizeof(sub0), Loc::L("180 LEVELS  -  %d/%d*", "180 个关卡  -  %d/%d*"), totalStars, m_maxEarnableStars);
-        DrawTextLeftInBox(font, tx, by - lift + 22.5f, 180.0f, 12.5f, sub0, 0.235f, {0.82f, 0.96f, 0.86f, 1.0f}, 0.0f, 2.0f, 1.0f);
+        std::snprintf(sub0, sizeof(sub0), Loc::L("180 LVL - %d/%d*", "180 关 - %d/%d*"), totalStars, m_maxEarnableStars);
+        DrawTextLeftInBox(font, tx, by - lift + 22.5f, 220.0f, 12.5f, sub0, 0.23f, {0.82f, 0.96f, 0.86f, 1.0f}, 0.0f, 2.0f, 1.0f);
         float starPct = (m_maxEarnableStars > 0) ? ((float)totalStars / (float)m_maxEarnableStars) : 0.0f;
-        DrawProgressBar(tx, by - lift + 37.0f, 174.0f, 7.0f, starPct,
+        DrawProgressBar(tx, by - lift + 37.0f, 212.0f, 7.0f, starPct,
                         {0.46f, 1.0f, 0.54f, 1.0f}, {0.16f, 0.72f, 0.34f, 1.0f});
     }
 
-    // Right Mascot & Gold Pedestal (ox+384, 104, 84, 50)
+    // Right Mascot & Gold Pedestal (ox+394, 104, 74, 50)
     float birdBob = 1.4f * std::sin(m_uiAnimTimer * 2.8f + 1.1f);
-    DrawArcadePanel(ox + 384.0f, 104.0f, 84.0f, 50.0f,
+    DrawArcadePanel(ox + 394.0f, 104.0f, 74.0f, 50.0f,
                     {0.24f, 0.19f, 0.09f, 0.92f}, {0.12f, 0.10f, 0.06f, 0.95f},
                     {0.92f, 0.74f, 0.24f, 0.86f}, 2.5f);
     if (m_menuBirdTex.id) {
-        WinPlatform::DrawTexturedQuad(m_menuBirdTex.id, ox + 387.0f, 111.0f + birdBob, 35.0f, 36.0f,
+        WinPlatform::DrawTexturedQuad(m_menuBirdTex.id, ox + 396.0f, 113.0f + birdBob, 30.0f, 31.0f,
                                       0.0f, 0.0f, 1.0f, 1.0f, {1.0f, 1.0f, 1.0f, 1.0f});
     }
-    atl.DrawSprite("2x_fxend_goldpad", ox + 425.0f, 113.0f, 18.0f, 13.0f);
+    atl.DrawSprite("2x_fxend_goldpad", ox + 428.0f, 113.0f, 16.0f, 12.0f);
     {
         char gBuf[16], pctBuf[16];
         std::snprintf(gBuf, sizeof(gBuf), "%d", totalGold);
         std::snprintf(pctBuf, sizeof(pctBuf), "%d%%", starPctInt);
-        DrawTextLeftInBox(font, ox + 444.0f, 108.0f, 22.0f, 20.0f, gBuf, 0.25f, {1.0f, 0.92f, 0.32f, 1.0f}, 1.0f, 1.0f, 1.5f);
-        DrawTextCenteredInBox(font, ox + 422.0f, 128.0f, 44.0f, 19.0f, pctBuf, 0.25f, {1.0f, 0.97f, 0.78f, 1.0f}, 2.0f, 1.5f);
+        DrawTextLeftInBox(font, ox + 445.0f, 108.0f, 20.0f, 20.0f, gBuf, 0.235f, {1.0f, 0.92f, 0.32f, 1.0f}, 1.0f, 1.0f, 1.5f);
+        DrawTextCenteredInBox(font, ox + 426.0f, 128.0f, 40.0f, 19.0f, pctBuf, 0.235f, {1.0f, 0.97f, 0.78f, 1.0f}, 2.0f, 1.5f);
     }
 
     // 5. Middle & Bottom 2x3 Original-Icon Arcade Cards (idx = 1..6)
@@ -2689,7 +3165,7 @@ void GameApp::DrawMainMenu() {
           {0.08f, 0.22f, 0.28f, 0.92f}, {0.05f, 0.13f, 0.18f, 0.95f}, {0.28f, 0.82f, 0.88f, 0.80f},
           {0.14f, 0.42f, 0.52f, 0.98f}, {0.07f, 0.24f, 0.32f, 0.98f},
           -1.0f, {0,0,0,0}, {0,0,0,0} },
-        { "2x_options_button_x",         Loc::L("QUIT GAME", "退出游戏"),       Loc::L("[ESC] EXIT", "[ESC] 离开游戏"),       32.0f, 32.0f,
+        { "2x_options_button_x",         Loc::L("SWITCH MODE", "返回入口"),     Loc::L("[ESC] LAUNCHER", "[ESC] 切换版本"),   32.0f, 32.0f,
           {0.26f, 0.10f, 0.12f, 0.92f}, {0.14f, 0.05f, 0.07f, 0.95f}, {0.78f, 0.34f, 0.38f, 0.80f},
           {0.52f, 0.16f, 0.19f, 0.98f}, {0.30f, 0.09f, 0.11f, 0.98f},
           -1.0f, {0,0,0,0}, {0,0,0,0} }
@@ -2724,9 +3200,9 @@ void GameApp::DrawMainMenu() {
     // 6. Sleek bottom hint bar
     DrawBottomBar(baseW, 296.0f, 24.0f);
     {
-        const char* hint = Loc::L("ARROWS/PAD: NAV  -  J: MUSIC  -  E: EDITOR  -  F5: TUNE  -  F8: UI/FONT  -  F9: ZH/EN",
-                                  "方向键/手柄: 导航  -  J: 音乐室  -  E: 编辑器  -  F5: 调试  -  F8: 皮肤/字体  -  F9: 中/英");
-        DrawTextCenteredInBox(font, ox, 296.0f, 480.0f, 24.0f, hint, 0.235f, {0.84f, 0.92f, 1.0f, 1.0f}, 12.0f, 2.0f);
+        const char* hint = Loc::L("ARROWS/PAD: NAV  -  ESC: LAUNCHER  -  J: MUSIC  -  E: EDITOR  -  F5: TUNE  -  F8: UI/FONT  -  F9: ZH/EN",
+                                  "方向键/手柄: 导航  -  ESC: 切换版本  -  J: 音乐室  -  E: 编辑器  -  F5: 调试  -  F8: 皮肤/字体  -  F9: 中/英");
+        DrawTextCenteredInBox(font, ox, 296.0f, 480.0f, 24.0f, hint, 0.225f, {0.84f, 0.92f, 1.0f, 1.0f}, 12.0f, 2.0f);
     }
 }
 
@@ -3409,19 +3885,26 @@ void GameApp::DrawPausedOverlay() {
 
     const HgeFont& font = m_world.GetFont();
     auto& atl = m_world.GetAtlases();
-    const int curChar = std::max(0, std::min(7, m_save.selectedCharacter));
-    atl.DrawSprite(kShopChars[curChar].openSprite, px + 8.0f, py + 3.0f, 14.0f, 15.0f);
+    const bool inkPaused = m_inkSession.IsActive();
+    if (inkPaused) {
+        InkEditionSession::DrawMiniWandererBadge(px + 8.0f, py + 3.5f);
+    } else {
+        const int curChar = std::max(0, std::min(7, m_save.selectedCharacter));
+        atl.DrawSprite(kShopChars[curChar].openSprite, px + 8.0f, py + 3.0f, 14.0f, 15.0f);
+    }
 
     const char* pTitle = m_rushActive ? Loc::L("RUSH PAUSED", "连战暂停") : Loc::L("PAUSED", "已暂停");
     DrawTextCenteredInBox(font, px, py, pw, 21.0f, pTitle, 0.29f, {1.0f, 0.92f, 0.36f, 1.0f}, 48.0f, 2.0f);
 
-    atl.DrawSpriteCentered("2x_gui_mushroom", px + pw - 36.0f, py + 10.5f, 0.24f, 0.24f);
-    char pmBuf[16];
-    std::snprintf(pmBuf, sizeof(pmBuf), "%d", m_save.totalMushrooms);
-    DrawTextLeftInBox(font, px + pw - 27.0f, py, 24.0f, 21.0f, pmBuf, 0.235f, {1.0f, 0.92f, 0.44f, 1.0f}, 1.0f, 2.0f, 2.0f);
+    if (!inkPaused) {
+        atl.DrawSpriteCentered("2x_gui_mushroom", px + pw - 36.0f, py + 10.5f, 0.24f, 0.24f);
+        char pmBuf[16];
+        std::snprintf(pmBuf, sizeof(pmBuf), "%d", m_save.totalMushrooms);
+        DrawTextLeftInBox(font, px + pw - 27.0f, py, 24.0f, 21.0f, pmBuf, 0.235f, {1.0f, 0.92f, 0.44f, 1.0f}, 1.0f, 2.0f, 2.0f);
+    }
 
     char skipLbl[48], sfxLbl[48], bgmLbl[48], zoomLbl[48];
-    bool canSkip = !m_rushActive && !m_editorPlaytest && m_world.HasExitDoor() && !m_world.IsMiniGame() &&
+    bool canSkip = !m_rushActive && !m_editorPlaytest && !inkPaused && m_world.HasExitDoor() && !m_world.IsMiniGame() &&
                    (m_selectedSlot + 1 < (int)ActiveLevelList().size());
     if (!canSkip) {
         std::snprintf(skipLbl, sizeof(skipLbl), "%s", Loc::L("SKIP LEVEL  (N/A)", "跳过本关  (不可用)"));
@@ -3438,8 +3921,9 @@ void GameApp::DrawPausedOverlay() {
         Loc::L("RESUME  [ESC]", "继续游戏  [ESC]"),
         m_rushActive ? Loc::L("RESTART FULL RUSH", "重开本轮连战") : Loc::L("RESTART LEVEL  [R]", "重新开始  [R]"),
         skipLbl,
-        m_rushActive ? Loc::L("HERO LOCKED IN RUSH", "连战中锁定角色") : Loc::L("CHARACTERS & SHOP  [Q:SWAP]", "角色与商店  [Q:切换]"),
-        m_rushActive ? Loc::L("ABORT RUSH -> MAP  [M]", "放弃连战 -> 选关  [M]") : (m_editorPlaytest ? Loc::L("BACK TO EDITOR  [F5]", "返回编辑器  [F5]") : Loc::L("LEVEL / WORLD MAP  [M]", "关卡 / 世界地图  [M]")),
+        inkPaused ? Loc::L("INK WANDERER  (FIXED)", "水墨剑客  (固定角色)")
+                  : (m_rushActive ? Loc::L("HERO LOCKED IN RUSH", "连战中锁定角色") : Loc::L("CHARACTERS & SHOP  [Q:SWAP]", "角色与商店  [Q:切换]")),
+        m_rushActive ? Loc::L("ABORT RUSH -> MAP  [M]", "放弃连战 -> 选关  [M]") : (m_editorPlaytest ? Loc::L("BACK TO EDITOR  [F5]", "返回编辑器  [F5]") : (inkPaused ? Loc::L("INK STAGES  [M]", "水墨选关  [M]") : Loc::L("LEVEL / WORLD MAP  [M]", "关卡 / 世界地图  [M]"))),
         sfxLbl,
         bgmLbl,
         zoomLbl,
@@ -3449,7 +3933,7 @@ void GameApp::DrawPausedOverlay() {
         Loc::L("FULLSCREEN  [F11]", "全屏显示  [F11]"),
         Loc::L("WIDESCREEN 16:9  [F10]", "16:9 宽屏  [F10]"),
         Loc::L("SHOW FPS", "显示帧率"),
-        Loc::L("MAIN MENU", "返回主菜单")
+        inkPaused ? Loc::L("LAUNCHER", "返回版本入口") : Loc::L("MAIN MENU", "返回主菜单")
     };
 
     auto drawTogglePill = [&](float ry, const char* txt, bool active) {
@@ -3517,6 +4001,201 @@ void GameApp::DrawLevelCompleteOverlay() {
     WinPlatform::DrawQuad(0.0f, 0.0f, baseW, baseH, {0.02f, 0.04f, 0.08f, 0.72f});
 
     const bool isGoldClear = (!m_rushFinished && !m_lastWasPracticeRun && !m_lastWasModdedRun && m_lastEarnedStars >= 4);
+
+    if (m_world.IsInkWashMode()) {
+        // Xuan Calligraphy Scroll + Slamming Cinnabar / Gold Seal Stamp celebration
+        WinPlatform::DrawQuad(0.0f, 0.0f, baseW, baseH, {0.10f, 0.11f, 0.10f, 0.52f});
+        float shakeX = 0.0f, shakeY = 0.0f;
+        if (m_endAnimTimer >= 0.24f && m_endAnimTimer < 0.44f) {
+            float decay = 1.0f - (m_endAnimTimer - 0.24f) / 0.20f;
+            float mag = 4.2f * decay * decay;
+            shakeX = std::sin(m_endAnimTimer * 180.0f) * mag;
+            shakeY = std::cos(m_endAnimTimer * 220.0f) * mag * 0.8f;
+        }
+        const float px = ox + 76.0f + shakeX;
+        const float py = 36.0f + shakeY;
+        const float pw = 328.0f, ph = 224.0f;
+        const HgeFont& font = m_world.GetFont();
+
+        // Scroll drop shadow + antique Xuan paper sheet
+        WinPlatform::DrawQuad(px + 4.0f, py + 5.0f, pw, ph, {0.06f, 0.06f, 0.05f, 0.36f});
+        WinPlatform::DrawGradientQuad(px, py, pw, ph, {0.96f, 0.94f, 0.88f, 0.99f}, {0.92f, 0.89f, 0.81f, 0.99f});
+        // Delicate pine-soot ink double border
+        WinPlatform::DrawQuad(px + 5.0f, py + 5.0f, pw - 10.0f, 1.0f, {0.20f, 0.20f, 0.18f, 0.65f});
+        WinPlatform::DrawQuad(px + 5.0f, py + ph - 6.0f, pw - 10.0f, 1.0f, {0.20f, 0.20f, 0.18f, 0.65f});
+        WinPlatform::DrawQuad(px + 5.0f, py + 5.0f, 1.0f, ph - 10.0f, {0.20f, 0.20f, 0.18f, 0.65f});
+        WinPlatform::DrawQuad(px + pw - 6.0f, py + 5.0f, 1.0f, ph - 10.0f, {0.20f, 0.20f, 0.18f, 0.65f});
+        WinPlatform::DrawQuad(px + 8.0f, py + 8.0f, pw - 16.0f, 0.7f, {0.76f, 0.17f, 0.13f, 0.38f});
+        WinPlatform::DrawQuad(px + 8.0f, py + ph - 8.7f, pw - 16.0f, 0.7f, {0.76f, 0.17f, 0.13f, 0.38f});
+        // Top & bottom walnut wooden scroll roller rods + celadon-jade end finials
+        for (int ri = 0; ri < 2; ++ri) {
+            float ry = (ri == 0) ? (py - 6.0f) : (py + ph - 2.0f);
+            WinPlatform::DrawQuad(px - 10.0f, ry + 1.0f, pw + 20.0f, 8.0f, {0.06f, 0.05f, 0.04f, 0.26f});
+            WinPlatform::DrawGradientQuad(px - 10.0f, ry, pw + 20.0f, 8.0f,
+                                          {0.44f, 0.30f, 0.20f, 1.0f}, {0.24f, 0.15f, 0.09f, 1.0f});
+            WinPlatform::DrawGradientQuad(px - 16.0f, ry - 0.5f, 7.0f, 9.0f,
+                                          {0.58f, 0.72f, 0.68f, 1.0f}, {0.32f, 0.46f, 0.42f, 1.0f});
+            WinPlatform::DrawGradientQuad(px + pw + 9.0f, ry - 0.5f, 7.0f, 9.0f,
+                                          {0.58f, 0.72f, 0.68f, 1.0f}, {0.32f, 0.46f, 0.42f, 1.0f});
+        }
+
+        const bool isGoldSeal = (isGoldClear || m_rushFinished || m_world.IsMiniGame());
+        const bool isUnranked = (m_editorPlaytest || m_lastWasPracticeRun || m_lastWasModdedRun);
+        const bool isInkBossClear = m_inkSession.IsActive() && (m_world.GetTotalCollectibles() == 0);
+        const char* title = m_rushFinished ? Loc::L("WORLD RUSH COMPLETE!", "世界连战通关!")
+                                           : (m_editorPlaytest ? Loc::L("CUSTOM LEVEL CLEARED!", "自制关卡通关!")
+                                           : (m_world.IsMiniGame() ? Loc::L("MINI-GAME VICTORY!", "小游戏胜利!")
+                                           : (m_lastWasPracticeRun ? Loc::L("PRACTICE CLEAR!", "练习模式通关!")
+                                           : (m_lastWasModdedRun ? Loc::L("SANDBOX CLEAR!", "沙盒模式通关!")
+                                           : (isInkBossClear ? Loc::L("BOSS SLAIN!", "斩杀墨铠剑魔!")
+                                           : (isGoldClear ? Loc::L("PERFECT CLEAR!", "完美通关!")
+                                                          : Loc::L("LEVEL COMPLETE!", "关卡通关!")))))));
+        Color4 inkTitle = isGoldSeal ? Color4{0.72f, 0.15f, 0.11f, 1.0f} : Color4{0.12f, 0.12f, 0.11f, 1.0f};
+        float tSc = FitFontScale(font, title, 0.38f, 200.0f);
+        font.Render(px + 22.0f, py + 22.0f, title, tSc, inkTitle);
+        WinPlatform::DrawQuad(px + 22.0f, py + 50.0f, 178.0f, 1.2f, {0.76f, 0.17f, 0.13f, 0.62f});
+
+        // Subtle left-aligned stats block
+        char s1[96], s2[96], s3[96];
+        if (m_rushFinished) {
+            int mins = (int)(m_rushTotalTime / 60.0f);
+            float secs = m_rushTotalTime - (float)mins * 60.0f;
+            std::snprintf(s1, sizeof(s1), Loc::L("TIME   %02d:%05.2f", "用时   %02d:%05.2f"), mins, secs);
+            std::snprintf(s2, sizeof(s2), Loc::L("LEVELS %d   DEATHS %d", "关卡   %d   死亡 %d"), (int)ActiveLevelList().size(), m_rushTotalDeaths);
+            std::snprintf(s3, sizeof(s3), "%s", m_rushWasNewBest ? Loc::L("NEW RUSH RECORD!", "新连战纪录!") : Loc::L("WORLD RUSH CLEARED!", "世界连战通关!"));
+        } else if (m_world.IsMiniGame()) {
+            std::snprintf(s1, sizeof(s1), Loc::L("TIME   %.2fs", "用时   %.2fs"), m_lastClearTime);
+            std::snprintf(s2, sizeof(s2), Loc::L("DEATHS %d", "死亡   %d"), m_world.GetDeaths());
+            std::snprintf(s3, sizeof(s3), "%s", Loc::L("POSSIBLE GUY UNLOCKED", "已解锁: 可能小子"));
+        } else if (m_inkSession.IsActive()) {
+            const int deaths = m_world.GetDeaths();
+            const InkStageRecord* irec = m_inkSession.GetRecord(m_inkSession.GetStageIndex());
+            std::snprintf(s1, sizeof(s1), Loc::L("TIME   %.2fs", "用时   %.2fs"), m_lastClearTime);
+            if (isInkBossClear) {
+                std::snprintf(s2, sizeof(s2), "%s  %d%s",
+                              Loc::L("DEATHS", "死亡"), deaths,
+                              (deaths == 0) ? Loc::L("  ·  NO-HIT!", "  ·  无伤斩魔!") : "");
+            } else {
+                std::snprintf(s2, sizeof(s2), Loc::L("PEARLS %d/%d   D %d", "朱砂珠 %d/%d   死亡 %d"),
+                              m_lastMushrooms, m_world.GetTotalCollectibles(), deaths);
+            }
+            if (isUnranked) {
+                std::snprintf(s3, sizeof(s3), "%s", Loc::L("UNRANKED", "不计成绩"));
+            } else {
+                std::snprintf(s3, sizeof(s3), Loc::L("BEST   %.2fs  (GOLD<=%.1f)", "最佳   %.2fs  (金<=%.1f)"),
+                              (irec && irec->cleared) ? irec->bestTime : m_lastClearTime, m_world.GetStarTimeGold());
+            }
+        } else {
+            std::snprintf(s1, sizeof(s1), Loc::L("TIME   %.2fs", "用时   %.2fs"), m_lastClearTime);
+            std::snprintf(s2, sizeof(s2), Loc::L("MUSH   %d/%d   D %d", "蘑菇   %d/%d   死亡 %d"),
+                          m_lastMushrooms, m_world.GetTotalCollectibles(), m_world.GetDeaths());
+            if (isUnranked) {
+                std::snprintf(s3, sizeof(s3), "%s",
+                              m_editorPlaytest ? Loc::L("[F5] RETURN EDITOR", "[F5] 返回编辑器")
+                                               : Loc::L("UNRANKED", "不计成绩"));
+            } else {
+                const LevelRecord* rec = m_save.GetRecord(m_world.GetCurrentLevel());
+                std::snprintf(s3, sizeof(s3), Loc::L("BEST   %.2fs  (GOLD<=%.1f)", "最佳   %.2fs  (金<=%.1f)"),
+                              (rec && rec->completed) ? rec->bestTime : m_lastClearTime, m_world.GetStarTimeGold());
+            }
+        }
+        font.Render(px + 22.0f, py + 62.0f, s1, 0.27f, {0.12f, 0.12f, 0.11f, 1.0f});
+        font.Render(px + 22.0f, py + 86.0f, s2, 0.245f, {0.26f, 0.26f, 0.24f, 1.0f});
+        font.Render(px + 22.0f, py + 110.0f, s3, 0.23f, {0.18f, 0.36f, 0.31f, 1.0f});
+
+        if ((m_rushFinished && m_rushWasNewBest) || (!m_rushFinished && m_lastWasNewBest)) {
+            WinPlatform::DrawRotatedQuad(px + 66.0f, py + 144.0f, 68.0f, 18.0f, 0.0f, {0.80f, 0.15f, 0.11f, 0.94f});
+            WinPlatform::DrawRotatedQuad(px + 66.0f, py + 144.0f, 64.0f, 14.0f, 0.0f, {0.96f, 0.93f, 0.87f, 0.92f});
+            WinPlatform::DrawRotatedQuad(px + 66.0f, py + 144.0f, 61.0f, 11.0f, 0.0f, {0.80f, 0.15f, 0.11f, 0.94f});
+            const char* nr = Loc::L("NEW RECORD!", "新纪录!");
+            float nrSc = FitFontScale(font, nr, 0.20f, 56.0f, 11.0f);
+            float nrW = font.GetStringWidth(nr, nrSc);
+            float nrH = font.GetLineHeight(nrSc);
+            font.Render(px + 66.0f - nrW * 0.5f, py + 144.0f - nrH * 0.5f, nr, nrSc, {0.98f, 0.96f, 0.90f, 1.0f});
+        }
+
+        // Animated Slamming Square Cinnabar / Gold Seal (篆刻朱红金印)
+        const float sealCx = px + 260.0f;
+        const float sealCy = py + 86.0f;
+        if (m_endAnimTimer >= 0.06f) {
+            float st = std::min(1.0f, (m_endAnimTimer - 0.06f) / 0.18f);
+            float ease = st * st * st; // crisp accelerating stamp slam
+            float sealScale = 2.5f - 1.5f * ease;
+            float sealAlpha = std::min(1.0f, st * 2.2f);
+            const float tilt = 0.0f;
+
+            // 18 radial vermilion ink-paste splatter flecks once landed
+            if (m_endAnimTimer >= 0.24f) {
+                float splatT = std::min(1.0f, (m_endAnimTimer - 0.24f) / 0.18f);
+                for (int k = 0; k < 18; ++k) {
+                    float a = (float)k * (6.2831853f / 18.0f) + std::sin((float)k * 3.1f) * 0.18f;
+                    float dist = (31.0f + (float)((k * 7) % 15)) * (0.6f + 0.4f * splatT);
+                    float fx = sealCx + std::cos(a) * dist;
+                    float fy = sealCy + std::sin(a) * dist;
+                    float sz = 1.6f + (float)((k * 5) % 4) * 0.7f;
+                    WinPlatform::DrawRotatedQuad(fx, fy, sz, sz * 0.8f, a * 57.3f,
+                                                 {0.82f, 0.15f, 0.10f, 0.78f * std::min(1.0f, 0.5f + 0.5f * splatT)});
+                }
+            }
+
+            // Carved seal body layers
+            const float sSz = 60.0f * sealScale;
+            WinPlatform::DrawRotatedQuad(sealCx, sealCy, sSz, sSz, tilt, {0.80f, 0.14f, 0.10f, 0.96f * sealAlpha});
+            if (isGoldSeal) {
+                WinPlatform::DrawRotatedQuad(sealCx, sealCy, sSz - 4.5f * sealScale, sSz - 4.5f * sealScale, tilt, {0.98f, 0.84f, 0.36f, 0.95f * sealAlpha});
+            } else {
+                WinPlatform::DrawRotatedQuad(sealCx, sealCy, sSz - 4.5f * sealScale, sSz - 4.5f * sealScale, tilt, {0.95f, 0.92f, 0.85f, 0.94f * sealAlpha});
+            }
+            WinPlatform::DrawRotatedQuad(sealCx, sealCy, sSz - 8.5f * sealScale, sSz - 8.5f * sealScale, tilt, {0.78f, 0.13f, 0.09f, 0.97f * sealAlpha});
+            // Subtle organic hand-chiseled notches along frame edge
+            WinPlatform::DrawRotatedQuad(sealCx - sSz * 0.44f, sealCy - sSz * 0.18f, 3.0f * sealScale, 2.0f * sealScale, tilt, {0.95f, 0.92f, 0.86f, 0.55f * sealAlpha});
+            WinPlatform::DrawRotatedQuad(sealCx + sSz * 0.42f, sealCy + sSz * 0.24f, 2.6f * sealScale, 2.4f * sealScale, tilt, {0.95f, 0.92f, 0.86f, 0.55f * sealAlpha});
+
+            // Square stamp label (plain rank only)
+            const char* ln1 = isGoldSeal ? Loc::L("GOLD", "金牌")
+                            : (m_editorPlaytest ? Loc::L("CUSTOM", "试玩")
+                            : (m_lastWasPracticeRun ? Loc::L("PRACTICE", "练习")
+                            : (m_lastWasModdedRun ? Loc::L("SANDBOX", "沙盒")
+                            : (m_lastEarnedStars == 3 ? Loc::L("3 STARS", "3 星")
+                            : (m_lastEarnedStars == 2 ? Loc::L("2 STARS", "2 星")
+                                                     : Loc::L("1 STAR", "1 星"))))));
+            const char* ln2 = Loc::L("CLEAR", "通关");
+            Color4 glyphCol = isGoldSeal ? Color4{1.0f, 0.90f, 0.46f, sealAlpha}
+                                         : Color4{0.97f, 0.95f, 0.89f, sealAlpha};
+            const float maxSealW = sSz - 12.0f * sealScale;
+            float gSc1 = FitFontScale(font, ln1, 0.28f * sealScale, maxSealW);
+            float gSc2 = FitFontScale(font, ln2, 0.28f * sealScale, maxSealW);
+            float w1 = font.GetStringWidth(ln1, gSc1);
+            float w2 = font.GetStringWidth(ln2, gSc2);
+            float lh1 = font.GetLineHeight(gSc1);
+            float lh2 = font.GetLineHeight(gSc2);
+            float totalH = lh1 + lh2 * 0.96f;
+            font.Render(sealCx - w1 * 0.5f, sealCy - totalH * 0.5f, ln1, gSc1, glyphCol);
+            font.Render(sealCx - w2 * 0.5f, sealCy - totalH * 0.5f + lh1, ln2, gSc2, glyphCol);
+        }
+
+        // Action buttons at EXACT hit-rects matching UpdateLevelComplete()
+        const char* btnLabels[3] = {
+            m_rushFinished ? Loc::L("RUSH AGAIN", "再次连战") : (m_editorPlaytest ? Loc::L("EDITOR [F5]", "编辑器 [F5]") : (m_inkSession.IsActive() ? (m_inkSession.HasNextStage() ? Loc::L("NEXT [ENTER]", "下一关 [回车]") : Loc::L("REPLAY [ENTER]", "重玩 [回车]")) : (m_world.IsMiniGame() ? Loc::L("MENU [ENTER]", "主菜单 [回车]") : Loc::L("NEXT [ENTER]", "下一关 [回车]")))),
+            m_rushFinished ? Loc::L("RETRY [R]", "重玩 [R]") : Loc::L("REPLAY [R]", "重玩 [R]"),
+            m_inkSession.IsActive() ? Loc::L("STAGES [M]", "选关 [M]") : ((m_world.IsMiniGame() || m_editorPlaytest) ? Loc::L("MENU [M]", "主菜单 [M]") : Loc::L("MAP [M]", "选关 [M]"))
+        };
+        float xs[3] = { ox + 92.0f + shakeX, ox + 194.0f + shakeX, ox + 296.0f + shakeX };
+        float byBtn = 210.0f + shakeY;
+        for (int i = 0; i < 3; ++i) {
+            bool sel = (i == m_endCursor);
+            Color4 bBg = sel ? Color4{0.80f, 0.16f, 0.12f, 0.96f} : Color4{0.94f, 0.91f, 0.85f, 0.96f};
+            Color4 bBrd = sel ? Color4{0.58f, 0.10f, 0.07f, 0.98f} : Color4{0.34f, 0.34f, 0.32f, 0.90f};
+            Color4 bFg = sel ? Color4{0.99f, 0.96f, 0.88f, 1.0f} : Color4{0.14f, 0.14f, 0.13f, 1.0f};
+            WinPlatform::DrawQuad(xs[i] - 1.0f, byBtn - 1.0f, 94.0f, 28.0f, bBrd);
+            WinPlatform::DrawQuad(xs[i], byBtn, 92.0f, 26.0f, bBg);
+            float lSc = FitFontScale(font, btnLabels[i], 0.255f, 84.0f, 22.0f);
+            float lw = font.GetStringWidth(btnLabels[i], lSc);
+            float lht = font.GetLineHeight(lSc);
+            font.Render(xs[i] + (92.0f - lw) * 0.5f, byBtn + (26.0f - lht) * 0.5f, btnLabels[i], lSc, bFg);
+        }
+        return;
+    }
     const Color4 frameCol = (m_rushFinished || isGoldClear)
         ? Color4{1.0f, 0.84f, 0.18f, 0.98f}
         : (m_lastWasPracticeRun ? Color4{0.35f, 0.92f, 1.0f, 0.96f}
@@ -3741,7 +4420,7 @@ void GameApp::UpdateFontModal() {
     }
 
     auto applyAndSave = [&]() {
-        const int effFontFx = UiTheme::IsLightSkin() ? 0 : m_save.fontEffect;
+        const int effFontFx = (UiTheme::IsLightSkin() || m_screen == AppScreen::InkHub || m_inkSession.IsLightHudSurface(m_world)) ? 0 : m_save.fontEffect;
         m_world.ApplyFontConfig(m_save.fontPreset, m_save.fontScale, effFontFx);
         m_save.Save();
     };
@@ -3898,7 +4577,7 @@ void GameApp::DrawFontModal() {
     int effIdx = std::max(0, std::min(3, m_save.fontEffect));
     char effValBuf[48];
     if (UiTheme::IsLightSkin() && effIdx > 0) {
-        std::snprintf(effValBuf, sizeof(effValBuf), "%s", Loc::L("PAPER INK", "纯墨 (牛皮纸)"));
+        std::snprintf(effValBuf, sizeof(effValBuf), "%s", Loc::L("INK", "纯墨"));
     } else {
         std::snprintf(effValBuf, sizeof(effValBuf), "%s", Loc::IsZh() ? effNamesZh[effIdx] : effNamesEn[effIdx]);
     }
@@ -4095,13 +4774,13 @@ void GameApp::UpdateTuningModal() {
                 applyTuning(t);
                 SyncMusicForCurrentState();
             } else if (row == 3) {
-                t.weatherOverride = stepOpt(t.weatherOverride, 6, dir);
+                t.weatherOverride = stepOpt(t.weatherOverride, 7, dir);
                 applyTuning(t);
             }
         } else {
             if (row == 0)      m_save.vfxEnabled = !m_save.vfxEnabled;
             else if (row == 1) m_save.vfxBloom = stepFloatArr(m_save.vfxBloom, kBloomVals, (int)(sizeof(kBloomVals) / sizeof(kBloomVals[0])), dir);
-            else if (row == 2) m_save.vfxRetroFilter = (m_save.vfxRetroFilter + dir + 8) % 8;
+            else if (row == 2) m_save.vfxRetroFilter = (m_save.vfxRetroFilter + dir + 9) % 9;
             else if (row == 3) m_save.vfxDarkLight = (m_save.vfxDarkLight + dir + 4) % 4;
             else if (row == 4) m_save.vfxDistortion = stepFloatArr(m_save.vfxDistortion, kDistVals, (int)(sizeof(kDistVals) / sizeof(kDistVals[0])), dir);
             else if (row == 5) m_save.vfxAudioReactive = stepFloatArr(m_save.vfxAudioReactive, kReactVals, (int)(sizeof(kReactVals) / sizeof(kReactVals[0])), dir);
@@ -4525,10 +5204,10 @@ void GameApp::DrawTuningModal() {
         }
 
         labels[3] = Loc::L("WEATHER FX", "环境天气");
-        const char* wEn[6] = { "LEAVES", "DUST", "STARS", "OFF", "STORM", "LAVA HEAT" };
-        const char* wZh[6] = { "落叶飞鸟", "工业浮尘", "粘土星雨", "关闭", "雷暴夜雨", "熔岩热浪" };
+        const char* wEn[7] = { "LEAVES", "DUST", "STARS", "OFF", "STORM", "LAVA HEAT", "SAKURA & RAIN" };
+        const char* wZh[7] = { "落叶飞鸟", "工业浮尘", "粘土星雨", "关闭", "雷暴夜雨", "熔岩热浪", "落樱竹雨" };
         if (t.weatherOverride >= 0) {
-            int wi = std::max(0, std::min(5, t.weatherOverride));
+            int wi = std::max(0, std::min(6, t.weatherOverride));
             std::snprintf(vals[3], sizeof(vals[3]), "%s", Loc::IsZh() ? wZh[wi] : wEn[wi]);
             modified[3] = true;
         } else {
@@ -4546,9 +5225,9 @@ void GameApp::DrawTuningModal() {
         modified[1] = (std::fabs(m_save.vfxBloom - 0.55f) > 0.01f);
 
         labels[2] = Loc::L("RETRO FILTER", "屏幕风格滤镜");
-        const char* rEn[8] = { "OFF (HD)", "AUTO", "CRT", "MINIBOY", "NOIR", "LCD", "SYNTHWAVE", "SKETCH" };
-        const char* rZh[8] = { "关闭 (高清)", "跟随世界", "街机扫描线", "掌机绿屏", "黑白胶片", "像素点阵", "赛博霓虹", "手绘漫画" };
-        int ri = std::max(0, std::min(7, m_save.vfxRetroFilter));
+        const char* rEn[9] = { "OFF (HD)", "AUTO", "CRT", "MINIBOY", "NOIR", "LCD", "SYNTHWAVE", "SKETCH", "INK WASH" };
+        const char* rZh[9] = { "关闭 (高清)", "跟随世界", "街机扫描线", "掌机绿屏", "黑白胶片", "像素点阵", "赛博霓虹", "手绘漫画", "宣纸水墨" };
+        int ri = std::max(0, std::min(8, m_save.vfxRetroFilter));
         std::snprintf(vals[2], sizeof(vals[2]), "%s", Loc::IsZh() ? rZh[ri] : rEn[ri]);
         modified[2] = (m_save.vfxRetroFilter != 0);
 
@@ -4940,8 +5619,12 @@ void GameApp::DrawJukebox() {
     DrawArcadeButton(ox + 8.0f, 4.0f, 58.0f, 18.0f,
                      {0.24f, 0.34f, 0.52f, 0.96f}, {0.14f, 0.20f, 0.34f, 0.96f},
                      {0.46f, 0.64f, 0.88f, 0.88f}, false);
+    const char* jbBackLbl = (m_jukeboxReturnScreen == AppScreen::Playing)  ? Loc::L("< GAME", "< 游戏")
+                          : (m_jukeboxReturnScreen == AppScreen::Launcher) ? Loc::L("< HOME", "< 入口")
+                          : (m_jukeboxReturnScreen == AppScreen::InkHub)   ? Loc::L("< INK",  "< 水墨")
+                                                                           : Loc::L("< MENU", "< 菜单");
     DrawTextCenteredInBox(font, ox + 8.0f, 4.0f, 58.0f, 18.0f,
-                          (m_jukeboxReturnScreen == AppScreen::Playing) ? Loc::L("< GAME", "< 游戏") : Loc::L("< MENU", "< 菜单"),
+                          jbBackLbl,
                           0.23f, {1, 1, 1, 1}, 4.0f, 1.5f);
     DrawTextLeftInBox(font, ox + 72.0f, 0.0f, 150.0f, 26.0f,
                       Loc::L("JUKEBOX / SOUND TEST", "原声点唱机 / 音效室"), 0.27f, {1.0f, 0.92f, 0.38f, 1.0f}, 2.0f, 2.0f, 2.0f);
@@ -5243,8 +5926,20 @@ void GameApp::Draw() {
         }
     };
 
+    if (m_screen == AppScreen::Launcher) {
+        DrawLauncher();
+        DrawMissionToast();
+        drawFade();
+        return;
+    }
     if (m_screen == AppScreen::MainMenu) {
         DrawMainMenu();
+        DrawMissionToast();
+        drawFade();
+        return;
+    }
+    if (m_screen == AppScreen::InkHub) {
+        DrawInkHub();
         DrawMissionToast();
         drawFade();
         return;
@@ -5293,6 +5988,9 @@ void GameApp::Draw() {
 
     m_world.Draw(m_debugOverlay);
 
+    const bool inkStageActive = m_inkSession.IsActive();
+    const bool inkHud = inkStageActive ? m_inkSession.IsLightHudSurface(m_world) : m_world.IsInkWashMode();
+
     const float baseW = WinPlatform::GetBaseVirtualWidth();
     const HgeFont& font = m_world.GetFont();
     auto& atl = m_world.GetAtlases();
@@ -5300,12 +5998,20 @@ void GameApp::Draw() {
     WinPlatform::GetMousePos(hMx, hMy);
     const bool allowHudHover = (m_screen == AppScreen::Playing);
 
-    if (!m_world.IsMiniGame()) {
-        // Whisper-soft borderless edge scrims so floating typography reads cleanly over bright sky or dark night
-        WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, 24.0f,
-                                      {0.02f, 0.04f, 0.08f, 0.36f}, {0.02f, 0.04f, 0.08f, 0.0f});
-        WinPlatform::DrawGradientQuad(0.0f, 297.0f, baseW, 23.0f,
-                                      {0.02f, 0.04f, 0.08f, 0.0f}, {0.02f, 0.04f, 0.08f, 0.38f});
+    if (inkStageActive) {
+        m_inkSession.DrawPlayingHud(m_world, font, baseW);
+    } else if (!m_world.IsMiniGame()) {
+        if (inkHud) {
+            WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, 34.0f,
+                                          {0.96f, 0.94f, 0.88f, 0.92f}, {0.96f, 0.94f, 0.88f, 0.0f});
+            WinPlatform::DrawGradientQuad(0.0f, 286.0f, baseW, 34.0f,
+                                          {0.96f, 0.94f, 0.88f, 0.0f}, {0.96f, 0.94f, 0.88f, 0.90f});
+        } else {
+            WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, 24.0f,
+                                          {0.02f, 0.04f, 0.08f, 0.36f}, {0.02f, 0.04f, 0.08f, 0.0f});
+            WinPlatform::DrawGradientQuad(0.0f, 297.0f, baseW, 23.0f,
+                                          {0.02f, 0.04f, 0.08f, 0.0f}, {0.02f, 0.04f, 0.08f, 0.38f});
+        }
 
         std::string lbl;
         if (m_editorPlaytest) {
@@ -5315,28 +6021,29 @@ void GameApp::Draw() {
         } else {
             lbl = FormatCurrentLevelLabel();
         }
-        auto drawHudSep = [](float x) {
-            WinPlatform::DrawQuad(x, 6.8f, 0.8f, 7.2f, {1.0f, 1.0f, 1.0f, 0.28f});
+        auto drawHudSep = [inkHud](float x) {
+            WinPlatform::DrawQuad(x, 6.8f, 0.8f, 7.2f,
+                                  inkHud ? Color4{0.20f, 0.20f, 0.18f, 0.36f} : Color4{1.0f, 1.0f, 1.0f, 0.28f});
         };
         float cx = 7.0f;
         if (m_rushActive) {
             char rHdr[48];
             std::snprintf(rHdr, sizeof(rHdr), "RUSH %d/%d", m_rushLevelIdx + 1, (int)ActiveLevelList().size());
-            cx += DrawHudTextLeft(font, cx, 3.0f, 14.0f, rHdr, 0.195f, {1.0f, 0.88f, 0.32f, 0.96f}, 86.0f) + 6.0f;
+            cx += DrawHudTextLeft(font, cx, 3.0f, 14.0f, rHdr, 0.195f, {1.0f, 0.88f, 0.32f, 0.96f}, 86.0f, inkHud) + 6.0f;
             drawHudSep(cx); cx += 6.0f;
             int mins = (int)(m_rushTotalTime / 60.0f);
             float secs = m_rushTotalTime - (float)mins * 60.0f;
             char rtBuf[32];
             std::snprintf(rtBuf, sizeof(rtBuf), "%02d:%05.2f", mins, secs);
-            cx += DrawHudTextLeft(font, cx, 3.0f, 14.0f, rtBuf, 0.195f, {0.48f, 1.0f, 0.64f, 0.95f}, 68.0f) + 6.0f;
+            cx += DrawHudTextLeft(font, cx, 3.0f, 14.0f, rtBuf, 0.195f, {0.48f, 1.0f, 0.64f, 0.95f}, 68.0f, inkHud) + 6.0f;
             drawHudSep(cx); cx += 6.0f;
             char rdBuf[24];
             std::snprintf(rdBuf, sizeof(rdBuf), "D %d", m_rushTotalDeaths);
-            cx += DrawHudTextLeft(font, cx, 3.0f, 14.0f, rdBuf, 0.19f, {1.0f, 0.86f, 0.86f, 0.90f}, 36.0f) + 6.0f;
+            cx += DrawHudTextLeft(font, cx, 3.0f, 14.0f, rdBuf, 0.19f, {1.0f, 0.86f, 0.86f, 0.90f}, 36.0f, inkHud) + 6.0f;
             drawHudSep(cx); cx += 6.0f;
-            DrawHudTextLeft(font, cx, 3.0f, 14.0f, lbl, 0.185f, {0.86f, 0.94f, 1.0f, 0.88f}, 80.0f);
+            DrawHudTextLeft(font, cx, 3.0f, 14.0f, lbl, 0.185f, {0.86f, 0.94f, 1.0f, 0.88f}, 80.0f, inkHud);
         } else {
-            cx += DrawHudTextLeft(font, cx, 3.0f, 14.0f, lbl, 0.195f, {0.95f, 0.97f, 1.0f, 0.92f}, 96.0f) + 6.0f;
+            cx += DrawHudTextLeft(font, cx, 3.0f, 14.0f, lbl, 0.195f, {0.95f, 0.97f, 1.0f, 0.92f}, 96.0f, inkHud) + 6.0f;
             drawHudSep(cx); cx += 6.0f;
 
             // Live pace medal/star icon + time
@@ -5361,12 +6068,12 @@ void GameApp::Draw() {
             } else {
                 std::snprintf(tBuf, sizeof(tBuf), "%.1fs", t);
             }
-            cx += DrawHudTextLeft(font, cx, 3.0f, 14.0f, tBuf, 0.195f, tCol, 72.0f) + 7.0f;
+            cx += DrawHudTextLeft(font, cx, 3.0f, 14.0f, tBuf, 0.195f, tCol, 72.0f, inkHud) + 7.0f;
             drawHudSep(cx); cx += 6.0f;
 
             char dBuf[24];
             std::snprintf(dBuf, sizeof(dBuf), "D %d", m_world.GetDeaths());
-            cx += DrawHudTextLeft(font, cx, 3.0f, 14.0f, dBuf, 0.19f, {1.0f, 0.86f, 0.86f, 0.88f}, 36.0f) + 7.0f;
+            cx += DrawHudTextLeft(font, cx, 3.0f, 14.0f, dBuf, 0.19f, {1.0f, 0.86f, 0.86f, 0.88f}, 36.0f, inkHud) + 7.0f;
 
             if (m_world.HasExitDoor()) {
                 drawHudSep(cx); cx += 6.0f;
@@ -5374,10 +6081,10 @@ void GameApp::Draw() {
                 cx += 12.0f;
                 char mBuf[24];
                 std::snprintf(mBuf, sizeof(mBuf), "%d/%d", m_world.GetCollected(), m_world.GetTotalCollectibles());
-                DrawHudTextLeft(font, cx, 3.0f, 14.0f, mBuf, 0.195f, {1.0f, 0.94f, 0.46f, 0.96f}, 42.0f);
+                DrawHudTextLeft(font, cx, 3.0f, 14.0f, mBuf, 0.195f, {1.0f, 0.94f, 0.46f, 0.96f}, 42.0f, inkHud);
             } else {
                 drawHudSep(cx); cx += 6.0f;
-                DrawHudTextLeft(font, cx, 3.0f, 14.0f, Loc::L("SANDBOX", "沙盒"), 0.185f, {0.68f, 0.92f, 1.0f, 0.90f}, 54.0f);
+                DrawHudTextLeft(font, cx, 3.0f, 14.0f, Loc::L("SANDBOX", "沙盒"), 0.185f, {0.68f, 0.92f, 1.0f, 0.90f}, 54.0f, inkHud);
             }
         }
 
@@ -5405,8 +6112,8 @@ void GameApp::Draw() {
         char shNum[16];
         std::snprintf(shNum, sizeof(shNum), "%d", m_save.shieldCount);
         bx += DrawHudTextLeft(font, bx, 302.5f, 14.0f, shNum, 0.19f,
-                              shOn ? Color4{0.42f, 1.0f, 1.0f, 1.0f} : Color4{0.96f, 0.97f, 1.0f, shAlpha}, 24.0f) + 2.0f;
-        bx += DrawHudTextLeft(font, bx, 304.2f, 12.0f, "E", 0.145f, {0.80f, 0.88f, 0.96f, shAlpha * 0.62f}, 12.0f) + 8.0f;
+                              shOn ? Color4{0.42f, 1.0f, 1.0f, 1.0f} : Color4{0.96f, 0.97f, 1.0f, shAlpha}, 24.0f, inkHud) + 2.0f;
+        bx += DrawHudTextLeft(font, bx, 304.2f, 12.0f, "E", 0.145f, {0.80f, 0.88f, 0.96f, shAlpha * 0.62f}, 12.0f, inkHud) + 8.0f;
 
         // Slow-Mo stopwatch icon + count / remaining time
         const bool slOn = m_world.IsTimeSlowActive();
@@ -5419,9 +6126,9 @@ void GameApp::Draw() {
         else if (slOn)    std::snprintf(slNum, sizeof(slNum), "%.1fs", m_world.GetTimeSlowRemaining());
         else              std::snprintf(slNum, sizeof(slNum), "%d", m_save.slowMoCount);
         bx += DrawHudTextLeft(font, bx, 302.5f, 14.0f, slNum, 0.19f,
-                              slOn ? Color4{0.50f, 0.92f, 1.0f, 1.0f} : Color4{0.96f, 0.97f, 1.0f, slAlpha}, 34.0f) + 2.0f;
+                              slOn ? Color4{0.50f, 0.92f, 1.0f, 1.0f} : Color4{0.96f, 0.97f, 1.0f, slAlpha}, 34.0f, inkHud) + 2.0f;
         if (!m_rushActive) {
-            bx += DrawHudTextLeft(font, bx, 304.2f, 12.0f, "F", 0.145f, {0.80f, 0.88f, 0.96f, slAlpha * 0.62f}, 12.0f) + 8.0f;
+            bx += DrawHudTextLeft(font, bx, 304.2f, 12.0f, "F", 0.145f, {0.80f, 0.88f, 0.96f, slAlpha * 0.62f}, 12.0f, inkHud) + 8.0f;
         }
 
         // Magnet icon (only when active)
@@ -5431,7 +6138,7 @@ void GameApp::Draw() {
 
         // Bottom-right quiet borderless context whisper (underline only for active modes)
         char rPill[48];
-        Color4 rPillCol{ 0.92f, 0.95f, 1.0f, 0.56f };
+        Color4 rPillCol = inkHud ? Color4{ 0.92f, 0.95f, 1.0f, 0.88f } : Color4{ 0.92f, 0.95f, 1.0f, 0.56f };
         float rSc = 0.17f;
         bool rHighlight = false;
         if (m_world.GetTuning().HasGameplayModifiers()) {
@@ -5463,7 +6170,7 @@ void GameApp::Draw() {
         } else {
             std::snprintf(rPill, sizeof(rPill), "%s", Loc::L("Q · K · F5", "Q 换人 · K 存档 · F5 调试"));
         }
-        float rw = DrawHudTextRight(font, baseW - 7.0f, 303.0f, 13.0f, rPill, rSc, rPillCol, 160.0f);
+        float rw = DrawHudTextRight(font, baseW - 7.0f, 303.0f, 13.0f, rPill, rSc, rPillCol, 160.0f, inkHud);
         if (rHighlight) {
             WinPlatform::DrawQuad(baseW - 7.0f - rw, 315.4f, rw, 1.2f,
                                   {rPillCol.r, rPillCol.g, rPillCol.b, 0.72f});
@@ -5474,7 +6181,7 @@ void GameApp::Draw() {
     const float musicBtnX = baseW - 88.0f;
     const float pauseBtnX = baseW - 58.0f;
     const float mapBtnX   = baseW - 34.0f;
-    const char* mapLbl    = m_editorPlaytest ? Loc::L("EDIT", "编辑") : Loc::L("MAP", "地图");
+    const char* mapLbl    = m_editorPlaytest ? Loc::L("EDIT", "编辑") : (inkStageActive ? Loc::L("STAGES", "选关") : Loc::L("MAP", "地图"));
     const bool mActive    = (m_miniJukeboxOpen || m_inGameBgmTrackIdx >= 0);
     const bool hovMusic   = allowHudHover && PointInRect(hMx, hMy, musicBtnX, 0.0f, 26.0f, 20.0f);
     const bool hovPause   = allowHudHover && PointInRect(hMx, hMy, pauseBtnX, 0.0f, 22.0f, 20.0f);
@@ -5486,39 +6193,63 @@ void GameApp::Draw() {
         float eq0 = musPlaying ? (3.0f + 4.0f * (0.5f + 0.5f * std::sin(m_uiAnimTimer * 7.2f))) : 3.2f;
         float eq1 = musPlaying ? (3.5f + 5.0f * (0.5f + 0.5f * std::sin(m_uiAnimTimer * 9.0f + 1.1f))) : 5.5f;
         float eq2 = musPlaying ? (3.0f + 3.8f * (0.5f + 0.5f * std::sin(m_uiAnimTimer * 6.3f + 2.3f))) : 4.0f;
-        Color4 eqCol = mActive ? Color4{1.0f, 0.90f, 0.36f, 0.96f} : Color4{0.92f, 0.96f, 1.0f, 0.84f};
-        WinPlatform::DrawQuad(musicBtnX + 4.7f, 14.5f - eq0, 1.8f, eq0, {0.01f, 0.02f, 0.05f, 0.55f});
-        WinPlatform::DrawQuad(musicBtnX + 4.0f, 13.8f - eq0, 1.8f, eq0, eqCol);
-        WinPlatform::DrawQuad(musicBtnX + 7.9f, 14.5f - eq1, 1.8f, eq1, {0.01f, 0.02f, 0.05f, 0.55f});
-        WinPlatform::DrawQuad(musicBtnX + 7.2f, 13.8f - eq1, 1.8f, eq1, eqCol);
-        WinPlatform::DrawQuad(musicBtnX + 11.1f, 14.5f - eq2, 1.8f, eq2, {0.01f, 0.02f, 0.05f, 0.55f});
-        WinPlatform::DrawQuad(musicBtnX + 10.4f, 13.8f - eq2, 1.8f, eq2, eqCol);
-        DrawHudTextLeft(font, musicBtnX + 14.5f, 3.0f, 15.0f, "J", 0.175f, eqCol, 10.0f);
+        Color4 eqCol = inkHud ? (mActive ? Color4{0.76f, 0.16f, 0.12f, 0.96f} : Color4{0.14f, 0.14f, 0.13f, 0.88f})
+                              : (mActive ? Color4{1.0f, 0.90f, 0.36f, 0.96f} : Color4{0.92f, 0.96f, 1.0f, 0.84f});
+        Color4 eqSh  = inkHud ? Color4{0.96f, 0.94f, 0.88f, 0.52f} : Color4{0.01f, 0.02f, 0.05f, 0.55f};
+        const float eqOx = inkStageActive ? 4.5f : 0.0f;
+        WinPlatform::DrawQuad(musicBtnX + 4.7f + eqOx, 14.5f - eq0, 1.8f, eq0, eqSh);
+        WinPlatform::DrawQuad(musicBtnX + 4.0f + eqOx, 13.8f - eq0, 1.8f, eq0, eqCol);
+        WinPlatform::DrawQuad(musicBtnX + 7.9f + eqOx, 14.5f - eq1, 1.8f, eq1, eqSh);
+        WinPlatform::DrawQuad(musicBtnX + 7.2f + eqOx, 13.8f - eq1, 1.8f, eq1, eqCol);
+        WinPlatform::DrawQuad(musicBtnX + 11.1f + eqOx, 14.5f - eq2, 1.8f, eq2, eqSh);
+        WinPlatform::DrawQuad(musicBtnX + 10.4f + eqOx, 13.8f - eq2, 1.8f, eq2, eqCol);
+        if (!inkStageActive) {
+            DrawHudTextLeft(font, musicBtnX + 14.5f, 3.0f, 15.0f, "J", 0.175f, eqCol, 10.0f, inkHud);
+        }
     }
 
     DrawHudGhostBtn(pauseBtnX, 3.0f, 22.0f, 15.0f, hovPause, false, {0.72f, 0.90f, 1.0f, 1.0f});
     {
-        Color4 pCol{0.94f, 0.97f, 1.0f, hovPause ? 1.0f : 0.86f};
-        WinPlatform::DrawQuad(pauseBtnX + 8.3f, 7.0f, 2.2f, 8.5f, {0.01f, 0.02f, 0.05f, 0.62f});
-        WinPlatform::DrawQuad(pauseBtnX + 12.9f, 7.0f, 2.2f, 8.5f, {0.01f, 0.02f, 0.05f, 0.62f});
+        Color4 pCol = inkHud ? Color4{0.14f, 0.14f, 0.13f, hovPause ? 1.0f : 0.88f}
+                             : Color4{0.94f, 0.97f, 1.0f, hovPause ? 1.0f : 0.86f};
+        Color4 pSh  = inkHud ? Color4{0.96f, 0.94f, 0.88f, 0.56f}
+                             : Color4{0.01f, 0.02f, 0.05f, 0.62f};
+        WinPlatform::DrawQuad(pauseBtnX + 8.3f, 7.0f, 2.2f, 8.5f, pSh);
+        WinPlatform::DrawQuad(pauseBtnX + 12.9f, 7.0f, 2.2f, 8.5f, pSh);
         WinPlatform::DrawQuad(pauseBtnX + 7.6f, 6.2f, 2.2f, 8.5f, pCol);
         WinPlatform::DrawQuad(pauseBtnX + 12.2f, 6.2f, 2.2f, 8.5f, pCol);
     }
 
     DrawHudGhostBtn(mapBtnX, 3.0f, 30.0f, 15.0f, hovMap, false, {1.0f, 0.90f, 0.36f, 1.0f});
     DrawHudTextCentered(font, mapBtnX, 3.0f, 30.0f, 15.0f, mapLbl, 0.185f,
-                        hovMap ? Color4{1.0f, 0.94f, 0.44f, 1.0f} : Color4{0.95f, 0.96f, 1.0f, 0.88f}, 2.0f);
+                        hovMap ? Color4{1.0f, 0.94f, 0.44f, 1.0f} : Color4{0.95f, 0.96f, 1.0f, 0.88f}, 2.0f, inkHud);
 
-    // Optional real-time Telemetry & FPS / frame-time readout (borderless floating typography!)
+    // Optional real-time Telemetry & FPS / frame-time readout (crisp single-pass with soft backing!)
     if (m_world.GetTuning().showTelemetry && !m_world.IsMiniGame()) {
         DrawTelemetryHud();
     }
     if (m_save.showFps || m_debugOverlay) {
         char fpsBuf[64];
-        std::snprintf(fpsBuf, sizeof(fpsBuf), "%.0f FPS %.1fMS %dHZ",
+        std::snprintf(fpsBuf, sizeof(fpsBuf), "%.0f FPS  %.1fMS  %dHZ",
                       WinPlatform::GetFps(), WinPlatform::GetFrameTimeMs(),
                       WinPlatform::GetDisplayRefreshRate());
-        DrawHudTextRight(font, baseW - 7.0f, 19.5f, 11.0f, fpsBuf, 0.165f, {0.62f, 1.0f, 0.72f, 0.80f}, 160.0f);
+        const float fpsScale = 0.20f;
+        const float fpsTw = font.GetStringWidth(fpsBuf, fpsScale);
+        const float fpsTh = font.GetLineHeight(fpsScale);
+        const float padX = 4.0f, padY = 1.5f;
+        const float bx = baseW - 7.0f - fpsTw - padX * 2.0f;
+        const float by = 19.5f;
+        const float bw = fpsTw + padX * 2.0f;
+        const float bh = fpsTh + padY * 2.0f;
+        if (inkHud) {
+            WinPlatform::DrawQuad(bx, by, bw, bh, {0.96f, 0.94f, 0.88f, 0.80f});
+            WinPlatform::DrawQuad(bx, by + bh - 0.8f, bw, 0.8f, {0.20f, 0.22f, 0.20f, 0.24f});
+            font.Render(bx + padX, by + padY, fpsBuf, fpsScale, {0.10f, 0.34f, 0.26f, 0.98f});
+        } else {
+            WinPlatform::DrawQuad(bx, by, bw, bh, {0.03f, 0.05f, 0.09f, 0.62f});
+            WinPlatform::DrawQuad(bx, by + bh - 0.8f, bw, 0.8f, {0.42f, 0.92f, 0.62f, 0.32f});
+            font.Render(bx + padX, by + padY, fpsBuf, fpsScale, {0.58f, 1.0f, 0.72f, 0.98f});
+        }
     }
 
     if (m_screen == AppScreen::Paused) {

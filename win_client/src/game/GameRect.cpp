@@ -323,7 +323,7 @@ void GameRect::InitFromRaw(const RawGameRectData& raw, int worldId, SpriteAtlasM
     vy = 0.0f;
     collected = false;
     active = true;
-    visible = (typeId != 199);
+    visible = (typeId != 199 && typeId != 904);
     crumbleTimer = -1.0f;
 
     SetupSpriteAndKind(worldId, atlases);
@@ -383,6 +383,7 @@ void GameRect::InitFromRaw(const RawGameRectData& raw, int worldId, SpriteAtlasM
         case 606: isCircularHazard = true; hazardRadius = 22.0f; break; // r^2=484  w3_ladybird
         case 633: isCircularHazard = true; hazardRadius = 20.0f; break; // r^2=400  w3_circular_40x40
         case 634: isCircularHazard = true; hazardRadius = 32.0f; break; // r^2=1024 w3_circular_70x70
+        case 902: isCircularHazard = true; hazardRadius = 13.0f; break; // Ink Talisman Spirit
         default:
             if (ContainsCI(spriteName, "circular_") && !ContainsCI(spriteName, "circular_block")) {
                 isCircularHazard = true;
@@ -435,7 +436,7 @@ void GameRect::ResetMechanicState() {
     flipX = origFlipX;
     collected = false;
     active = true;
-    visible = (typeId != 199);
+    visible = (typeId != 199 && typeId != 904);
     crumbleTimer = -1.0f;
     rawX1 = spawnRawX1; rawY1 = spawnRawY1;
     rawX2 = spawnRawX2; rawY2 = spawnRawY2;
@@ -530,6 +531,8 @@ void GameRect::ResetMechanicState() {
         mechOn = (typeId == 413);
     } else if (mech == MechType::Flamer || mech == MechType::Bolter) {
         mechOn = true;
+    } else if (typeId == 902) {
+        mechTimer = 1.15f;
     } else if (mech == MechType::PendulumAxe) {
         if (isFreeSize) {
             pendulumPivotX = rawX1;
@@ -576,6 +579,39 @@ void GameRect::SetupSpriteAndKind(int worldId, SpriteAtlasManager& atlases) {
         kind = RectKind::Decor;
         isSolid = false;
         origSolid = false;
+        return;
+    }
+    if (typeId == 901) {
+        // Standalone Ink Edition: Patrolling Ink Oni Warrior (巡山墨鬼)
+        mech = MechType::Monster;
+        kind = RectKind::Hazard;
+        isSolid = false;
+        origSolid = false;
+        return;
+    }
+    if (typeId == 902) {
+        // Standalone Ink Edition: Hovering Cinnabar Talisman Spirit (朱砂符妖)
+        mech = MechType::Monster;
+        kind = RectKind::Hazard;
+        isSolid = false;
+        origSolid = false;
+        return;
+    }
+    if (typeId == 903) {
+        // Standalone Ink Edition: Bamboo Wind-Spring Pad (弹风竹台)
+        mech = MechType::None;
+        kind = RectKind::BouncePad;
+        isSolid = false;
+        origSolid = false;
+        return;
+    }
+    if (typeId == 904) {
+        // Standalone Ink Edition: Blood-Moon Temple Boss Spawn Anchor (hidden; drives World::m_ink.boss)
+        mech = MechType::None;
+        kind = RectKind::Decor;
+        isSolid = false;
+        origSolid = false;
+        visible = false;
         return;
     }
 
@@ -811,11 +847,48 @@ void GameRect::UpdateCoordinates() {
     y2 += (float)(py / 2);
 }
 
-void GameRect::Draw(SpriteAtlasManager& atlases, float camX, float camY, float globalTime, bool debugOverlay, float alpha) const {
+void GameRect::Draw(SpriteAtlasManager& atlases, float camX, float camY, float globalTime, bool debugOverlay, float alpha, bool inkWashMode) const {
     if (!visible || collected) return;
     // Exact NDK Display::SetBlending: colorA == 0 rects (e.g., Bonus 6 off-cliff tid=488, lvl 122 tid=677) are invisible!
     const bool invisibleByAlpha = (rectColor.a <= 0.002f);
     if (invisibleByAlpha && !debugOverlay) return;
+
+    Color4 effRectColor = rectColor;
+    if (inkWashMode) {
+        Color4 inkTint{ 0.68f, 0.74f, 0.70f, 1.0f };
+        const bool isHazardMech = (mech == MechType::Monster || mech == MechType::ChasingEnemy ||
+                                   mech == MechType::CrusherRoller || mech == MechType::Chainsaw ||
+                                   mech == MechType::PendulumAxe || mech == MechType::Spikeball ||
+                                   mech == MechType::Trap || mech == MechType::Flamer ||
+                                   mech == MechType::Bolter || mech == MechType::LavaPillar ||
+                                   mech == MechType::Gun || mech == MechType::RocketLauncher ||
+                                   mech == MechType::Laser);
+        const bool isFriendlyMech = (kind == RectKind::Portal || mech == MechType::ShrinkPortal ||
+                                     mech == MechType::GrowPortal || kind == RectKind::BouncePad ||
+                                     mech == MechType::Balloon || mech == MechType::Bubble ||
+                                     mech == MechType::HeroCannon || mech == MechType::Ufo ||
+                                     mech == MechType::SwitchButton);
+        if (kind == RectKind::Hazard || isHazardMech) {
+            inkTint = { 1.0f, 0.17f, 0.11f, 1.0f };
+        } else if (kind == RectKind::ExitDoor) {
+            inkTint = { 1.0f, 0.22f, 0.14f, 1.0f };
+        } else if (kind == RectKind::Collectible || kind == RectKind::SecretItem) {
+            inkTint = { 1.0f, 0.28f, 0.14f, 1.0f };
+        } else if (mech == MechType::ShrinkPortal || typeId == 652) {
+            inkTint = { 0.96f, 0.28f, 0.22f, 1.0f };
+        } else if (isFriendlyMech) {
+            inkTint = { 0.42f, 0.78f, 0.72f, 1.0f };
+        } else if (kind == RectKind::MovingPlatform) {
+            inkTint = { 0.56f, 0.76f, 0.72f, 1.0f };
+        } else if (kind == RectKind::CrumbleBlock || mech == MechType::BreakBrick) {
+            inkTint = { 0.84f, 0.76f, 0.66f, 1.0f };
+        } else if (isSolid) {
+            inkTint = { 0.74f, 0.80f, 0.76f, 1.0f };
+        } else if (kind == RectKind::Decor) {
+            inkTint = { 0.82f, 0.86f, 0.84f, 0.40f };
+        }
+        effRectColor = MulColor(rectColor, inkTint);
+    }
 
     // Smooth sub-step visual interpolation for high-refresh displays (120/144/165/240Hz)
     if (alpha < 0.999f && (!isFreeSize || mech == MechType::Ufo) && mech != MechType::PendulumAxe) {
@@ -956,7 +1029,7 @@ void GameRect::Draw(SpriteAtlasManager& atlases, float camX, float camY, float g
         }
         float startY = (param2 > 100.0f) ? sy : (sy + h);
         float fillH = (param2 > 100.0f) ? (h + extraH) : extraH;
-        Color4 finalDeepTint = MulColor(deepTint, rectColor);
+        Color4 finalDeepTint = MulColor(deepTint, effRectColor);
         const float tileH = 40.0f;
         for (float dy = 0.0f; dy < fillH; dy += tileH) {
             float segH = std::min(tileH, fillH - dy);
@@ -967,37 +1040,135 @@ void GameRect::Draw(SpriteAtlasManager& atlases, float camX, float camY, float g
         }
     }
 
+    // Semantic Cinnabar/Gold aura behind ExitDoor, circular hazards, spikes, traps & collectibles in Ink-Wash mode
+    if (inkWashMode && !invisibleByAlpha) {
+        if (kind == RectKind::ExitDoor) {
+            float pulse = 0.42f + 0.08f * std::sin(globalTime * 4.2f + (float)uid);
+            WinPlatform::DrawRotatedQuad(centerX - camX, centerY - camY, w * 1.18f, h * 1.12f, 0.0f, {0.88f, 0.20f, 0.14f, 0.18f * effRectColor.a});
+            WinPlatform::DrawRotatedQuad(centerX - camX, centerY - camY, 38.0f * (0.9f + pulse * 0.2f), 38.0f * (0.9f + pulse * 0.2f), 45.0f, {0.92f, 0.68f, 0.26f, 0.20f * effRectColor.a});
+        } else if (isCircularHazard || kind == RectKind::Hazard || mech == MechType::Trap) {
+            float ar = std::max(w, h) * 0.62f;
+            WinPlatform::DrawRotatedQuad(centerX - camX, centerY - camY, ar * 1.25f, ar * 1.25f, 45.0f, {0.86f, 0.16f, 0.11f, 0.14f * effRectColor.a});
+        }
+    }
+
     // Exact CustomDrawPre (0x54dd4..0x550ac): dual counter-rotating additive mushroom/secret glow halos (0 deg & 45 deg)!
     if (kind == RectKind::Collectible && spriteName == "2x_mushroom") {
         float pulse = 0.48f + 0.06f * std::sin(globalTime * 5.0f + (float)uid);
-        WinPlatform::SetAdditiveBlending(true);
+        const Color4 halo1 = inkWashMode ? Color4{0.96f, 0.32f, 0.18f, 0.46f * effRectColor.a} : Color4{1.0f, 0.96f, 0.80f, 0.52f * rectColor.a};
+        const Color4 halo2 = inkWashMode ? Color4{0.96f, 0.76f, 0.30f, 0.38f * effRectColor.a} : Color4{1.0f, 0.92f, 0.65f, 0.38f * rectColor.a};
+        if (!inkWashMode) WinPlatform::SetAdditiveBlending(true);
         atlases.DrawSpriteCentered("2x_mushroom_fx", centerX - camX, centerY - camY,
-                                   pulse, pulse, globalTime * 45.0f, {1.0f, 0.96f, 0.80f, 0.52f * rectColor.a});
+                                   pulse, pulse, globalTime * 45.0f, halo1);
         atlases.DrawSpriteCentered("2x_mushroom_fx", centerX - camX, centerY - camY,
-                                   pulse * 0.88f, pulse * 0.88f, 45.0f - globalTime * 35.0f, {1.0f, 0.92f, 0.65f, 0.38f * rectColor.a});
-        WinPlatform::SetAdditiveBlending(false);
+                                   pulse * 0.88f, pulse * 0.88f, 45.0f - globalTime * 35.0f, halo2);
+        if (!inkWashMode) WinPlatform::SetAdditiveBlending(false);
     } else if (kind == RectKind::SecretItem) {
         float pulse = 0.54f + 0.10f * std::sin(globalTime * 6.0f + (float)uid);
         float bob = std::sin(globalTime * 4.0f + (float)uid) * 3.0f;
-        WinPlatform::SetAdditiveBlending(true);
+        const Color4 halo1 = inkWashMode ? Color4{0.96f, 0.28f, 0.16f, 0.52f * effRectColor.a} : Color4{1.0f, 0.90f, 0.35f, 0.62f * rectColor.a};
+        const Color4 halo2 = inkWashMode ? Color4{0.96f, 0.76f, 0.30f, 0.42f * effRectColor.a} : Color4{1.0f, 0.96f, 0.55f, 0.45f * rectColor.a};
+        if (!inkWashMode) WinPlatform::SetAdditiveBlending(true);
         atlases.DrawSpriteCentered("2x_mushroom_fx", centerX - camX, centerY - camY + bob,
-                                   pulse, pulse, globalTime * 65.0f, {1.0f, 0.90f, 0.35f, 0.62f * rectColor.a});
+                                   pulse, pulse, globalTime * 65.0f, halo1);
         atlases.DrawSpriteCentered("2x_mushroom_fx", centerX - camX, centerY - camY + bob,
-                                   pulse * 0.86f, pulse * 0.86f, 45.0f - globalTime * 48.0f, {1.0f, 0.96f, 0.55f, 0.45f * rectColor.a});
-        WinPlatform::SetAdditiveBlending(false);
+                                   pulse * 0.86f, pulse * 0.86f, 45.0f - globalTime * 48.0f, halo2);
+        if (!inkWashMode) WinPlatform::SetAdditiveBlending(false);
         if (!drawName.empty() &&
-            atlases.DrawSpriteCentered(drawName, centerX - camX, centerY - camY + bob, 0.5f, 0.5f, 0.0f, rectColor)) {
+            atlases.DrawSpriteCentered(drawName, centerX - camX, centerY - camY + bob, 0.5f, 0.5f, 0.0f, effRectColor)) {
             return;
         }
     }
 
+    const bool inkWashSolidStone = inkWashMode && isSolid && !isFreeSize &&
+        kind != RectKind::Hazard &&
+        (kind == RectKind::Solid || kind == RectKind::MovingPlatform || kind == RectKind::CrumbleBlock) &&
+        (mech == MechType::None || mech == MechType::IceBlock || mech == MechType::Conveyor);
+
     bool drewSprite = false;
-    if (skinFitToBox && !skinSpriteOverride.empty()) {
-        Color4 tint = rectColor;
+    if (inkWashSolidStone) {
+        const float a = effRectColor.a;
+        Color4 topCol{ 0.74f, 0.80f, 0.77f, a };
+        Color4 botCol{ 0.44f, 0.50f, 0.48f, a };
+        if (mech == MechType::IceBlock) {
+            topCol = { 0.82f, 0.92f, 0.92f, a };
+            botCol = { 0.58f, 0.78f, 0.80f, a };
+        } else if (mech == MechType::Conveyor) {
+            topCol = { 0.48f, 0.56f, 0.55f, a };
+            botCol = { 0.30f, 0.37f, 0.37f, a };
+        } else if (kind == RectKind::MovingPlatform) {
+            topCol = { 0.54f, 0.74f, 0.69f, a };
+            botCol = { 0.32f, 0.50f, 0.47f, a };
+        } else if (kind == RectKind::CrumbleBlock) {
+            topCol = { 0.80f, 0.73f, 0.62f, a };
+            botCol = { 0.56f, 0.49f, 0.40f, a };
+        }
+        WinPlatform::DrawGradientQuad(sx, sy, w, h, topCol, botCol);
+
+        // Layered mineral rock strata washes inside large cliffs
+        if (w >= 24.0f && h >= 22.0f) {
+            const float h1 = std::max(4.0f, h * 0.22f);
+            const float h2 = std::max(5.0f, h * 0.26f);
+            const float sy1 = sy + h * (0.20f + 0.08f * (float)(uid % 3));
+            const float sy2 = sy + h * (0.56f + 0.06f * (float)((uid + 1) % 3));
+            const float ox1 = (float)(uid % 7);
+            const float ox2 = (float)((uid * 3) % 9);
+            WinPlatform::DrawQuad(sx + ox1, sy1, std::max(4.0f, w - ox1 * 1.4f), std::min(h1, sy + h - sy1),
+                                  { 0.86f, 0.89f, 0.85f, 0.14f * a });
+            WinPlatform::DrawQuad(sx + ox2 * 0.6f, sy2, std::max(4.0f, w - ox2), std::min(h2, sy + h - sy2),
+                                  { 0.20f, 0.24f, 0.23f, 0.14f * a });
+        }
+
+        // Animated scrolling ink chevrons along conveyor belts
+        if (mech == MechType::Conveyor) {
+            const float dir = (flipX || param1 < -0.1f) ? -1.0f : 1.0f;
+            const float spacing = 18.0f;
+            float offset = std::fmod(dir * 38.0f * globalTime, spacing);
+            if (offset < 0.0f) offset += spacing;
+            const float cy = sy + h * 0.5f;
+            const float strokeLen = std::min(6.0f, std::max(3.0f, h * 0.34f));
+            for (float dx = offset; dx < w - 3.0f; dx += spacing) {
+                if (dx < 3.0f) continue;
+                float cx = sx + dx;
+                WinPlatform::DrawRotatedQuad(cx, cy - strokeLen * 0.30f, strokeLen, 1.3f, dir * 45.0f, { 0.10f, 0.12f, 0.12f, 0.78f * a });
+                WinPlatform::DrawRotatedQuad(cx, cy + strokeLen * 0.30f, strokeLen, 1.3f, -dir * 45.0f, { 0.10f, 0.12f, 0.12f, 0.78f * a });
+            }
+        }
+
+        // Subtle diagonal dark ink crack lines across crumbling sandstone blocks
+        if (kind == RectKind::CrumbleBlock) {
+            float clen = std::min(w, h) * 0.58f;
+            WinPlatform::DrawRotatedQuad(sx + w * 0.34f, sy + h * 0.44f, clen, 1.2f, 38.0f, { 0.18f, 0.14f, 0.11f, 0.72f * a });
+            WinPlatform::DrawRotatedQuad(sx + w * 0.66f, sy + h * 0.58f, clen * 0.85f, 1.1f, -34.0f, { 0.18f, 0.14f, 0.11f, 0.66f * a });
+        }
+
+        // Delicate celadon-moss crest band along top of normal solid stone blocks
+        if (kind == RectKind::Solid && mech == MechType::None) {
+            WinPlatform::DrawQuad(sx + 1.0f, sy + 1.4f, std::max(1.0f, w - 2.0f), std::min(3.0f, h * 0.16f),
+                                  { 0.46f, 0.63f, 0.57f, 0.62f * a });
+        }
+
+        // Crisp pine-soot ink top rim with dry-brush feibai gaps + thin perimeter lines
+        WinPlatform::DrawQuad(sx, sy, w, 1.6f, { 0.10f, 0.11f, 0.10f, 0.82f * a });
+        if (w >= 36.0f) {
+            float speckStart = 6.0f + (float)(uid % 9);
+            for (float dx = speckStart; dx + 8.0f < w; dx += 26.0f) {
+                float sl = 5.0f + (float)((uid + (int)dx) % 6);
+                WinPlatform::DrawQuad(sx + dx, sy + 0.15f, std::min(sl, w - dx - 2.0f), 1.0f,
+                                      { 0.95f, 0.93f, 0.87f, 0.48f * a });
+            }
+        }
+        const Color4 perim{ 0.14f, 0.16f, 0.15f, 0.62f * a };
+        WinPlatform::DrawQuad(sx, sy + h - 1.1f, w, 1.1f, perim);
+        WinPlatform::DrawQuad(sx, sy, 1.1f, h, perim);
+        WinPlatform::DrawQuad(sx + w - 1.1f, sy, 1.1f, h, perim);
+        drewSprite = true;
+    } else if (skinFitToBox && !skinSpriteOverride.empty()) {
+        Color4 tint = effRectColor;
         float shakeX = 0.0f;
         if (mech == MechType::BreakBrick && brickBreaking) {
             shakeX = std::sin(globalTime * 90.0f) * 2.0f;
-            tint = MulColor(rectColor, {1.0f, 0.80f, 0.72f, 1.0f});
+            tint = MulColor(effRectColor, {1.0f, 0.80f, 0.72f, 1.0f});
         }
         if (additiveBlend) WinPlatform::SetAdditiveBlending(true);
         if (skinIsSaw) {
@@ -1045,7 +1216,7 @@ void GameRect::Draw(SpriteAtlasManager& atlases, float camX, float camY, float g
             float angDeg = isFreeSize ? ((curAng + (rotated90 ? kPiHalf : 0.0f)) * kRadToDeg)
                                       : ((curAng - kPiHalf) * kRadToDeg);
             float s = 0.5f * scale;
-            drewSprite = atlases.DrawSpriteCentered(drawName, midX - camX, midY - camY, s, flipY ? -s : s, angDeg, rectColor);
+            drewSprite = atlases.DrawSpriteCentered(drawName, midX - camX, midY - camY, s, flipY ? -s : s, angDeg, effRectColor);
         } else if (mech == MechType::Ufo) {
             // Exact tid=179 UFO: upright (never rotated 180 deg by editor rawX2 < rawX1), tilts slightly in flight
             float s = 0.5f * scale;
@@ -1055,7 +1226,7 @@ void GameRect::Draw(SpriteAtlasManager& atlases, float camX, float camY, float g
                 if (std::fabs(d) < 1.5f) ang = renderPrevAimAngle + d * alpha;
             }
             float angDeg = (ufoState == 1) ? (ang * kRadToDeg) : 0.0f;
-            Color4 ufoTint = rectColor;
+            Color4 ufoTint = effRectColor;
             if (ufoState == 2) {
                 ufoTint.a *= std::max(0.0f, 1.0f - ufoAnimFrame / 20.0f);
             }
@@ -1078,7 +1249,7 @@ void GameRect::Draw(SpriteAtlasManager& atlases, float camX, float camY, float g
             float scY = flipY ? -s : s;
             float drawX = drawAtEndPoint ? (ix2 - camX) : ((ix1 + ix2) * 0.5f - camX);
             float drawY = drawAtEndPoint ? (iy2 - camY) : ((iy1 + iy2) * 0.5f - camY);
-            drewSprite = atlases.DrawSpriteCentered(drawName, drawX, drawY, scX, scY, angDeg, rectColor);
+            drewSprite = atlases.DrawSpriteCentered(drawName, drawX, drawY, scX, scY, angDeg, effRectColor);
         } else {
             float angDeg = (rotated90 ? -90.0f : 0.0f) + extraSpin;
             if (typeId == 181) angDeg += 90.0f; // 2x_w2_sekira_10x100_1 is packed 198x21 horizontal for 10x100 vertical rect!
@@ -1114,20 +1285,20 @@ void GameRect::Draw(SpriteAtlasManager& atlases, float camX, float camY, float g
                     scY = s;
                 }
             }
-            Color4 tint = rectColor;
+            Color4 tint = effRectColor;
             float drawY = centerY - camY;
             bool triedBreakDraw = false;
             if (mech == MechType::SwitchButton && buttonPressed) {
                 drawY += 5.0f;
-                tint = MulColor(rectColor, {0.65f, 1.0f, 0.65f, 1.0f});
+                tint = MulColor(effRectColor, {0.65f, 1.0f, 0.65f, 1.0f});
             } else if (mech == MechType::ToggleBlock && !mechOn) {
-                tint = MulColor(rectColor, {1.0f, 1.0f, 1.0f, 0.55f});
+                tint = MulColor(effRectColor, {1.0f, 1.0f, 1.0f, 0.55f});
             } else if (mech == MechType::Water) {
-                tint = MulColor(rectColor, {1.0f, 1.0f, 1.0f, 0.78f});
+                tint = MulColor(effRectColor, {1.0f, 1.0f, 1.0f, 0.78f});
             } else if (mech == MechType::BreakBrick && brickBreaking) {
                 float shake = std::sin(globalTime * 90.0f) * 2.0f;
                 drewSprite = atlases.DrawSpriteCentered(drawName, centerX - camX + shake, drawY,
-                                                        scX, scY, angDeg, MulColor(rectColor, {1.0f, 0.80f, 0.72f, 1.0f}));
+                                                        scX, scY, angDeg, MulColor(effRectColor, {1.0f, 0.80f, 0.72f, 1.0f}));
                 triedBreakDraw = true;
             }
             if (!triedBreakDraw) {
@@ -1137,11 +1308,24 @@ void GameRect::Draw(SpriteAtlasManager& atlases, float camX, float camY, float g
                     int bi = PosMod((int)(uid * 4.5 + (double)globalTime * 8.0), 4) + 1;
                     char blik[48];
                     std::snprintf(blik, sizeof(blik), "2x_w2_baloon_30x50_stay_blik_%02d", bi);
-                    atlases.DrawSpriteCentered(blik, centerX - camX, drawY, scX, scY, angDeg, {1.0f, 1.0f, 1.0f, 0.85f * rectColor.a});
+                    atlases.DrawSpriteCentered(blik, centerX - camX, drawY, scX, scY, angDeg, {1.0f, 1.0f, 1.0f, 0.85f * effRectColor.a});
                 }
             }
         }
         if (additiveBlend) WinPlatform::SetAdditiveBlending(false);
+    }
+
+    // Calligraphic dry-brush top ink crest & flying-white highlights on non-stone solid blocks in Ink-Wash mode
+    if (inkWashMode && !inkWashSolidStone && drewSprite && isSolid && !isFreeSize && kind != RectKind::Hazard &&
+        mech != MechType::BreakBrick && w >= 18.0f && h >= 10.0f && !invisibleByAlpha) {
+        WinPlatform::DrawQuad(sx, sy - 0.5f, w, 1.3f, {0.08f, 0.08f, 0.07f, 0.55f * effRectColor.a});
+        if (w >= 36.0f) {
+            float speckStart = 6.0f + (float)(uid % 9);
+            for (float dx = speckStart; dx + 8.0f < w; dx += 26.0f) {
+                float sl = 5.0f + (float)((uid + (int)dx) % 6);
+                WinPlatform::DrawQuad(sx + dx, sy + 0.1f, std::min(sl, w - dx - 2.0f), 1.0f, {0.95f, 0.93f, 0.87f, 0.42f * effRectColor.a});
+            }
+        }
     }
 
     if (!drewSprite && (isSolid || kind == RectKind::Hazard || kind == RectKind::ExitDoor ||

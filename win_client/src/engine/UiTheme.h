@@ -4,14 +4,15 @@
 #include <cmath>
 
 namespace UiTheme {
-    constexpr int kSkinCount = 5;
+    constexpr int kSkinCount = 6;
 
     enum SkinId : int {
         Arcade  = 0,
         Paper   = 1,
         Factory = 2,
         Cyber   = 3,
-        MiniBoy = 4
+        MiniBoy = 4,
+        InkWash = 5
     };
 
     inline int& SkinState() {
@@ -27,14 +28,14 @@ namespace UiTheme {
         SkinState() = idx;
     }
 
-    inline bool IsLightSkin() { return SkinState() == Paper; }
+    inline bool IsLightSkin() { return SkinState() == Paper || SkinState() == InkWash; }
 
     inline const char* GetSkinName(int idx, bool zh) {
         static constexpr const char* kEn[kSkinCount] = {
-            "ARCADE BLUE", "KRAFT PAPER", "HAZARD STEEL", "CYBER NEON", "MINIBOY LCD"
+            "ARCADE BLUE", "KRAFT PAPER", "HAZARD STEEL", "CYBER NEON", "MINIBOY LCD", "INK WASH"
         };
         static constexpr const char* kZh[kSkinCount] = {
-            "街机蓝金", "手绘牛皮纸", "工业警示", "赛博紫霓虹", "掌机绿像素"
+            "街机蓝金", "手绘牛皮纸", "工业警示", "赛博紫霓虹", "掌机绿像素", "宣纸水墨"
         };
         int i = std::max(0, std::min(kSkinCount - 1, idx));
         return zh ? kZh[i] : kEn[i];
@@ -49,6 +50,7 @@ namespace UiTheme {
 
     inline float GetGlossScale() {
         const int s = SkinState();
+        if (s == InkWash) return 0.14f;
         if (s == Paper || s == MiniBoy) return 0.20f;
         if (s == Factory) return 0.55f;
         return 1.0f;
@@ -56,6 +58,7 @@ namespace UiTheme {
 
     inline Color4 MapFrameOutline(float alpha) {
         switch (SkinState()) {
+            case InkWash: return { 0.14f, 0.14f, 0.13f, std::max(alpha, 0.92f) };
             case Paper:   return { 0.28f, 0.20f, 0.13f, std::max(alpha, 0.90f) };
             case Factory: return { 0.05f, 0.05f, 0.05f, alpha };
             case Cyber:   return { 0.08f, 0.02f, 0.16f, alpha };
@@ -78,6 +81,20 @@ namespace UiTheme {
         const bool isBrightBlue = (sat > 0.28f && c.b > c.r * 1.35f && lum > 0.26f);
 
         Color4 out = c;
+        if (s == InkWash) {
+            float t = Clamp01(lum / 0.34f);
+            if (isRed) {
+                out = Lerp({0.93f, 0.82f, 0.79f, 1.0f}, {0.97f, 0.89f, 0.86f, 1.0f}, t); // faint cinnabar blush
+            } else if (isGreen) {
+                out = Lerp({0.82f, 0.88f, 0.85f, 1.0f}, {0.89f, 0.93f, 0.90f, 1.0f}, t); // celadon-jade mist
+            } else if (isAmber || isBrightBlue) {
+                out = Lerp({0.94f, 0.89f, 0.77f, 1.0f}, {0.98f, 0.94f, 0.85f, 1.0f}, t); // warm ivory-gold
+            } else {
+                out = Lerp({0.91f, 0.89f, 0.84f, 1.0f}, {0.97f, 0.96f, 0.92f, 1.0f}, t); // luminous ivory Xuan paper
+            }
+            out.a = (c.a > 0.45f) ? std::max(c.a, 0.93f) : c.a;
+            return out;
+        }
         if (s == Paper) {
             // Cohesive vintage sketchbook / cotton-kraft parchment & subtle earthy watercolor washes
             float t = Clamp01(lum / 0.34f);
@@ -126,6 +143,9 @@ namespace UiTheme {
     }
 
     inline Color4 MapRecessWell(const Color4& c) {
+        if (SkinState() == InkWash) {
+            return { 0.85f, 0.84f, 0.79f, std::max(c.a, 0.88f) };
+        }
         if (SkinState() == Paper) {
             return { 0.77f, 0.69f, 0.56f, std::max(c.a, 0.84f) };
         }
@@ -145,6 +165,11 @@ namespace UiTheme {
         const bool isRed   = (!isAmber && sat > 0.28f && c.r > c.g * 1.30f && c.r > c.b * 1.30f);
         const bool isGreen = (sat > 0.25f && c.g > c.r * 1.20f && c.g > c.b * 1.05f);
 
+        if (s == InkWash) {
+            if (isGreen) return isTop ? Color4{0.30f, 0.50f, 0.44f, c.a} : Color4{0.20f, 0.37f, 0.32f, c.a};
+            if (isAmber || isRed) return isTop ? Color4{0.80f, 0.22f, 0.16f, c.a} : Color4{0.62f, 0.15f, 0.11f, c.a};
+            return              isTop ? Color4{0.28f, 0.38f, 0.42f, c.a} : Color4{0.18f, 0.27f, 0.31f, c.a};
+        }
         if (s == Paper) {
             if (isGreen) return isTop ? Color4{0.44f, 0.59f, 0.36f, c.a} : Color4{0.31f, 0.45f, 0.25f, c.a};
             if (isAmber) return isTop ? Color4{0.78f, 0.53f, 0.24f, c.a} : Color4{0.61f, 0.36f, 0.15f, c.a};
@@ -177,6 +202,13 @@ namespace UiTheme {
         const bool isGold  = (sat > 0.28f && c.r > 0.72f && c.g > 0.56f && c.b < 0.45f);
 
         Color4 out = c;
+        if (s == InkWash) {
+            if (selected || isGold) out = { 0.76f, 0.17f, 0.13f, c.a };      // cinnabar seal vermilion
+            else if (isRed)         out = { 0.70f, 0.20f, 0.16f, c.a };
+            else if (isGreen)       out = { 0.24f, 0.44f, 0.38f, c.a };      // celadon-ink
+            else                    out = { 0.42f, 0.42f, 0.40f, std::max(c.a, 0.86f) }; // stone-ink
+            return out;
+        }
         if (s == Paper) {
             if (selected || isGold) out = { 0.68f, 0.27f, 0.17f, c.a };      // antique wax-seal terracotta
             else if (isRed)         out = { 0.62f, 0.26f, 0.20f, c.a };
@@ -219,6 +251,14 @@ namespace UiTheme {
         const bool isYellow = (sat > 0.25f && c.r > 0.68f && c.g > 0.58f && c.b < 0.62f);
         const bool isCyan   = (sat > 0.28f && lum > 0.70f && c.b > c.r * 1.22f && c.g > c.r * 1.12f);
 
+        if (s == InkWash) {
+            if (isYellow)      return { 0.72f, 0.15f, 0.11f, c.a }; // cinnabar seal red
+            if (isRed)         return { 0.68f, 0.14f, 0.11f, c.a }; // deep cinnabar
+            if (isGreen)       return { 0.15f, 0.37f, 0.31f, c.a }; // celadon jade
+            if (isCyan)        return { 0.18f, 0.29f, 0.36f, c.a }; // slate indigo-ink
+            if (lum < 0.72f)   return { 0.42f, 0.42f, 0.40f, c.a }; // ash-ink
+            return                    { 0.11f, 0.11f, 0.10f, c.a }; // deep pine-soot ink
+        }
         if (s == Paper) {
             // Harmonious editorial fountain-pen ink hierarchy (low saturation, warm organic harmony)
             if (isYellow)      return { 0.48f, 0.19f, 0.11f, c.a }; // deep antique oxblood-chestnut
@@ -250,6 +290,12 @@ namespace UiTheme {
 
     inline void GetTopBarStyle(Color4& topBg, Color4& botBg, Color4& edgeLine, Color4& midLine) {
         switch (SkinState()) {
+            case InkWash:
+                topBg    = { 0.95f, 0.93f, 0.88f, 0.97f };
+                botBg    = { 0.90f, 0.88f, 0.82f, 0.95f };
+                edgeLine = { 0.38f, 0.38f, 0.36f, 0.34f };
+                midLine  = { 0.76f, 0.17f, 0.13f, 0.82f };
+                break;
             case Paper:
                 topBg    = { 0.91f, 0.84f, 0.72f, 0.97f };
                 botBg    = { 0.84f, 0.76f, 0.62f, 0.95f };
@@ -285,6 +331,12 @@ namespace UiTheme {
 
     inline void GetBottomBarStyle(Color4& topBg, Color4& botBg, Color4& edgeLine, Color4& midLine) {
         switch (SkinState()) {
+            case InkWash:
+                topBg    = { 0.93f, 0.91f, 0.86f, 0.95f };
+                botBg    = { 0.88f, 0.86f, 0.80f, 0.97f };
+                edgeLine = { 0.38f, 0.38f, 0.36f, 0.34f };
+                midLine  = { 0.76f, 0.17f, 0.13f, 0.82f };
+                break;
             case Paper:
                 topBg    = { 0.86f, 0.78f, 0.64f, 0.95f };
                 botBg    = { 0.80f, 0.70f, 0.55f, 0.97f };
