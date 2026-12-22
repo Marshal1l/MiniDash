@@ -1,5 +1,6 @@
 #include "platform/win_platform.h"
 #include "engine/Loc.h"
+#include "engine/UiTheme.h"
 #include "engine/TypeMap.h"
 #include "engine/ThemeCatalog.h"
 #include "game/GameApp.h"
@@ -21,6 +22,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
     bool zhMode = (lpCmdLine && std::strstr(lpCmdLine, "--zh") != nullptr);
     bool enMode = (lpCmdLine && std::strstr(lpCmdLine, "--en") != nullptr);
     char fontOverride[64]{};
+    int skinOverride = -1;
     int shotLevel = -1;
     char shotPath[260]{};
     char screenName[64]{};
@@ -37,6 +39,10 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
         const char* pf = std::strstr(lpCmdLine, "--font ");
         if (pf) {
             std::sscanf(pf, "--font %63s", fontOverride);
+        }
+        const char* psk = std::strstr(lpCmdLine, "--skin ");
+        if (psk) {
+            std::sscanf(psk, "--skin %d", &skinOverride);
         }
     }
 
@@ -67,9 +73,13 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
     } else if (enMode) {
         Loc::SetLang(GameLang::English);
     }
+    if (skinOverride >= 0) {
+        app.SetUiSkin(skinOverride);
+    }
     if (fontOverride[0]) {
         app.GetSave().fontPreset = fontOverride;
-        app.GetWorld().ApplyFontConfig(app.GetSave().fontPreset, app.GetSave().fontScale, app.GetSave().fontEffect);
+        const int effFontFx = UiTheme::IsLightSkin() ? 0 : app.GetSave().fontEffect;
+        app.GetWorld().ApplyFontConfig(app.GetSave().fontPreset, app.GetSave().fontScale, effFontFx);
     }
 
     if (testP0P1) {
@@ -1288,6 +1298,9 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
         bool tDefOk = false, tJmpOk = false, tSpdOk = false, tGravOk = false;
         bool tGodOk = false, tCdOk = false, tMiniOk = false, tGiantOk = false, tGrowPortalOk = false, tRstOk = false;
         {
+            const int prevA9Char = app.GetSave().selectedCharacter;
+            app.GetSave().selectedCharacter = 0;
+            w.SetCharacter(0);
             w.ResetTuning();
             tDefOk = (w.GetTuning().CountModified() == 0) && !w.GetTuning().HasGameplayModifiers();
 
@@ -1367,6 +1380,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
             WorldTuning tCd;
             tCd.noCooldown = true;
             w.SetTuning(tCd);
+            app.GetSave().selectedCharacter = 1;
             w.SetCharacter(1);
             app.StartLevel(1);
             for (int i = 0; i < 15; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
@@ -1383,6 +1397,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
             WorldTuning tGiant;
             tGiant.sizeOverride = 3;
             w.SetTuning(tGiant);
+            app.GetSave().selectedCharacter = 0;
             w.SetCharacter(0);
             app.StartLevel(3);
             for (int i = 0; i < 30; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
@@ -1406,6 +1421,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
                      !w.IsHeroMini() && !w.IsHeroGiant();
 
             // Level 112 3-stage portal stepping: 652 (Mini) -> 653 (Normal, no dbl-trigger) -> away+653 (Giant) -> away+652 (Normal)
+            app.GetSave().selectedCharacter = 0;
             w.SetCharacter(0);
             app.StartLevel(112);
             for (int i = 0; i < 10; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
@@ -1426,7 +1442,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
             for (int i = 0; i < 5; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
             bool step4Norm = !w.IsHeroMini() && !w.IsHeroGiant();
             tGrowPortalOk = step1Mini && step2Norm && step3Giant && step4Norm;
-            w.SetCharacter(app.GetSave().selectedCharacter);
+            app.GetSave().selectedCharacter = prevA9Char;
+            w.SetCharacter(prevA9Char);
         }
         bool audit9Ok = tDefOk && tJmpOk && tSpdOk && tGravOk && tGodOk && tCdOk && tMiniOk && tGiantOk && tGrowPortalOk && tRstOk;
         if (!audit9Ok) allOk = false;
@@ -1814,10 +1831,245 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
                            afterDx == refDx && afterDy == refDy;
             rollerRespawnOk = hasRoller9 && cpPlaced9 && cpRespawnAlive && det14Ok && (rollerMaxOob < 3.0f);
         }
-        if (!audit12Ok || !ufoBoardOk || !zoomCfgOk || !rollerRespawnOk) allOk = false;
+
+        // a14: Editor Parent-Child linking, Visual Props (layer/isPassable/RGBA), Canvas Zoom & Play-From-Cursor, Jukebox, Extreme Weather
+        bool edParentOk = false, edVisOk = false, edZoomCurOk = false, jukeboxOk = false, weatherFxOk = false;
+        {
+            LevelEditor& ed = app.GetEditor();
+            ed.Init(w.GetAtlases(), WinPlatform::FindAssetsRoot());
+            ed.ClearCanvas(w.GetAtlases());
+            // Place moving platform (0) and spike (1)
+            ed.PlacePaletteItemPublic(0, 3, 5000.0f, 5000.0f, w.GetAtlases());
+            ed.PlacePaletteItemPublic(1, 0, 5000.0f, 4960.0f, w.GetAtlases());
+            bool linked = ed.LinkParent(1, 0, w.GetAtlases());
+            bool cycleBlocked = !ed.LinkParent(0, 1, w.GetAtlases()) && !ed.LinkParent(0, 0, w.GetAtlases());
+            int pUid = ed.GetLevelData().rects[0].uid;
+            int cUid = ed.GetLevelData().rects[1].uid;
+            // World parent-child tracking verification
+            LevelFileData trackLvl = ed.GetLevelData();
+            trackLvl.rects[0].moveVelX = 120.0f;
+            trackLvl.rects[0].moveDurationX = 2.0f;
+            trackLvl.rects[0].moveDirX = 1;
+            bool worldLoaded = w.LoadLevelFromData(trackLvl, 1, true);
+            float p0x = 0, p0y = 0, c0x = 0, c0y = 0, p1x = 0, p1y = 0, c1x = 0, c1y = 0;
+            bool got0 = worldLoaded && w.GetRectCenterByUid(pUid, p0x, p0y) && w.GetRectCenterByUid(cUid, c0x, c0y);
+            for (int i = 0; i < 30; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            bool got1 = got0 && w.GetRectCenterByUid(pUid, p1x, p1y) && w.GetRectCenterByUid(cUid, c1x, c1y);
+            bool worldFollowOk = got1 && std::fabs(p1x - p0x) > 10.0f &&
+                                 std::fabs((p1x - p0x) - (c1x - c0x)) < 0.5f &&
+                                 std::fabs((p1y - p0y) - (c1y - c0y)) < 0.5f;
+            // Clone linked pair -> cloned child points to cloned parent
+            ed.SelectBoxWorld(4900.0f, 4900.0f, 5100.0f, 5100.0f, false);
+            ed.CloneSelected(w.GetAtlases());
+            bool cloneLinkOk = (ed.GetLevelData().rects.size() == 4 &&
+                                ed.GetLevelData().rects[3].parentUid == ed.GetLevelData().rects[2].uid &&
+                                ed.GetLevelData().rects[2].uid != pUid);
+            // Delete original parent -> original child unlinked cleanly
+            ed.SelectIndexForTest(0);
+            ed.DeleteSelected(w.GetAtlases());
+            int survChildIdx = ed.FindRawIndexByUid(cUid);
+            bool delUnlinkOk = (survChildIdx >= 0 && ed.GetLevelData().rects[(size_t)survChildIdx].parentUid == 0);
+            // 3-node binding chain (Grandparent -> Parent -> Child) + SelectFamily + ToggleSelectionPublic
+            ed.ClearCanvas(w.GetAtlases());
+            ed.PlacePaletteItemPublic(0, 3, 5000.0f, 5000.0f, w.GetAtlases()); // 0: GP
+            ed.PlacePaletteItemPublic(0, 2, 5040.0f, 4970.0f, w.GetAtlases()); // 1: P
+            ed.PlacePaletteItemPublic(1, 0, 5040.0f, 4940.0f, w.GetAtlases()); // 2: C
+            bool linkA = ed.LinkParent(1, 0, w.GetAtlases());
+            bool linkB = ed.LinkParent(2, 1, w.GetAtlases());
+            ed.SelectIndexForTest(1);
+            int ancCnt = 0, descCnt = 0;
+            ed.GetRelatedBindingCountsForTest(ancCnt, descCnt);
+            int directCh = ed.CountDirectChildren(1);
+            ed.SelectFamily(1);
+            bool familyOk = (linkA && linkB && ancCnt == 1 && descCnt == 1 && directCh == 1 && ed.GetSelectedCount() == 3);
+            ed.ClearSelection();
+            ed.ToggleSelectionPublic(0);
+            ed.ToggleSelectionPublic(1);
+            ed.ToggleSelectionPublic(2);
+            ed.ToggleSelectionPublic(1);
+            bool toggleSelOk = (ed.GetSelectedCount() == 2);
+            ed.ClearSelection();
+            edParentOk = linked && cycleBlocked && worldFollowOk && cloneLinkOk && delUnlinkOk && familyOk && toggleSelOk;
+
+            // Visual properties (layer, isPassable, RGBA) round-trip
+            ed.SelectIndexForTest(0);
+            bool setVis = ed.SetSelectedVisualPropsForTest(14, true, 60, 245, 255, 120, w.GetAtlases());
+            bool prevVisOk = false;
+            for (const auto& pr : ed.GetPreviewRects()) {
+                if (pr.uid == ed.GetLevelData().rects[0].uid) {
+                    prevVisOk = (pr.layer == 14 && !pr.isSolid &&
+                                 std::fabs(pr.rectColor.r - 60.0f / 255.0f) < 0.01f &&
+                                 std::fabs(pr.rectColor.g - 245.0f / 255.0f) < 0.01f &&
+                                 std::fabs(pr.rectColor.b - 255.0f / 255.0f) < 0.01f &&
+                                 std::fabs(pr.rectColor.a - 120.0f / 255.0f) < 0.01f);
+                    break;
+                }
+            }
+            const std::string tmpVisPath = "test_a14_tmp.mdlvl";
+            bool savedVis = ed.SaveToFile(tmpVisPath);
+            LevelEditor edReload;
+            edReload.Init(w.GetAtlases(), WinPlatform::FindAssetsRoot());
+            bool loadedVis = savedVis && edReload.LoadFromFile(tmpVisPath, w.GetAtlases());
+            std::remove(tmpVisPath.c_str());
+            bool rtVisOk = loadedVis && !edReload.GetLevelData().rects.empty() &&
+                           edReload.GetLevelData().rects[0].layer == 14 &&
+                           edReload.GetLevelData().rects[0].isPassable == 1 &&
+                           edReload.GetLevelData().rects[0].colorR == 60 &&
+                           edReload.GetLevelData().rects[0].colorG == 245 &&
+                           edReload.GetLevelData().rects[0].colorB == 255 &&
+                           edReload.GetLevelData().rects[0].colorA == 120;
+            edVisOk = setVis && prevVisOk && rtVisOk;
+
+            // Canvas Zoom anchor preservation + Play-From-Cursor non-destructive override
+            ed.InitStarterLevel(w.GetAtlases());
+            ed.SetZoom(0.70f);
+            float origSpX = (float)LevelEditor::ReadFooterInt(ed.GetLevelData().footer, 56);
+            float origSpY = (float)LevelEditor::ReadFooterInt(ed.GetLevelData().footer, 60);
+            float z0 = ed.GetZoom();
+            float bw = WinPlatform::GetBaseVirtualWidth();
+            float bh = WinPlatform::GetBaseVirtualHeight();
+            float sx = 240.0f, sy = 160.0f;
+            float vw0 = bw / z0, vh0 = bh / z0;
+            ed.ZoomAtScreenPos(1.5f, sx, sy);
+            float z1 = ed.GetZoom();
+            ed.ZoomAtScreenPos(10.0f, sx, sy);
+            bool clampHiOk = std::fabs(ed.GetZoom() - 1.75f) < 0.001f;
+            ed.ZoomAtScreenPos(0.01f, sx, sy);
+            bool clampLoOk = std::fabs(ed.GetZoom() - 0.28f) < 0.001f;
+            ed.SetZoom(0.70f);
+            ed.SetPlaytestSpawnOverrideForTest(5240.0f, 4920.0f);
+            float ovX = 0.0f, ovY = 0.0f;
+            bool gotOv = ed.ConsumePlaytestSpawnOverride(ovX, ovY);
+            bool ovCleared = !ed.ConsumePlaytestSpawnOverride(ovX, ovY);
+            bool savedSpawnIntact = (std::fabs((float)LevelEditor::ReadFooterInt(ed.GetLevelData().footer, 56) - origSpX) < 0.1f &&
+                                     std::fabs((float)LevelEditor::ReadFooterInt(ed.GetLevelData().footer, 60) - origSpY) < 0.1f);
+            edZoomCurOk = (z1 > z0 + 0.2f) && clampHiOk && clampLoOk && gotOv && ovCleared &&
+                          std::fabs(ovX - 5240.0f) < 0.1f && std::fabs(ovY - 4920.0f) < 0.1f && savedSpawnIntact && vw0 > 1.0f && vh0 > 1.0f;
+
+            // Jukebox & procedural thunder
+            size_t thunderBytes = w.GetAudio().TestDecodeOggBytes("__thunder_rumble");
+            float spec[16]{};
+            w.GetAudio().GetSpectrumBands(spec);
+            app.SetScreen(AppScreen::Jukebox);
+            WinPlatform::BeginFrame(0.04f, 0.06f, 0.14f);
+            app.Update(1.0f / 60.0f);
+            app.Draw();
+            WinPlatform::EndFrame();
+            app.SetScreen(AppScreen::MainMenu);
+            jukeboxOk = (thunderBytes > 100000 &&
+                         AudioSystem::GetJukeboxBgmCatalog().size() == 10 &&
+                         AudioSystem::GetJukeboxSfxCatalog().size() >= 90);
+
+            // Extreme Weather: Thunderstorm & Lava Heat Haze
+            app.StartLevel(201);
+            WorldTuning wt;
+            wt.weatherOverride = 4;
+            w.SetTuning(wt);
+            for (int i = 0; i < 40; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            size_t stormCount = w.GetWeatherParticleCount();
+            w.DebugTriggerLightning();
+            float flashPeak = w.GetLightningFlash();
+            wt.weatherOverride = 5;
+            w.SetTuning(wt);
+            for (int i = 0; i < 40; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            size_t heatCount = w.GetWeatherParticleCount();
+            w.ResetTuning();
+            weatherFxOk = (stormCount > 5 && flashPeak > 0.5f && heatCount > 0);
+        }
+        bool audit14Ok = edParentOk && edVisOk && edZoomCurOk && jukeboxOk && weatherFxOk;
+
+        // a15: Audio-Reactive World, In-Game Mini Jukebox, Synthwave/Sketch Filters, 16-Light Props & 5 UI Skins
+        bool a15SaveOk = false;
+        {
+            const std::string tmpS = "test_a15_save.cfg";
+            SaveSystem a15s1;
+            a15s1.Load(tmpS);
+            a15s1.vfxRetroFilter = 6;
+            a15s1.vfxAudioReactive = 1.20f;
+            a15s1.uiSkin = 3;
+            a15s1.Save();
+            SaveSystem a15s2;
+            bool ok1 = a15s2.Load(tmpS) && a15s2.vfxRetroFilter == 6 &&
+                       std::fabs(a15s2.vfxAudioReactive - 1.20f) < 0.01f && a15s2.uiSkin == 3;
+            a15s2.vfxRetroFilter = 7;
+            a15s2.uiSkin = 1;
+            a15s2.Save();
+            SaveSystem a15s3;
+            bool ok2 = a15s3.Load(tmpS) && a15s3.vfxRetroFilter == 7 && a15s3.uiSkin == 1;
+            std::remove(tmpS.c_str());
+            a15SaveOk = ok1 && ok2;
+        }
+        bool a15LightsOk = false;
+        {
+            LevelFileData ltLvl{};
+            ltLvl.valid = true;
+            ltLvl.footerSize = sizeof(ltLvl.footer);
+            LevelEditor::WriteFooterInt(ltLvl.footer, 36, 10);
+            LevelEditor::WriteFooterInt(ltLvl.footer, 40, 120);
+            LevelEditor::WriteFooterInt(ltLvl.footer, 44, 120);
+            LevelEditor::WriteFooterInt(ltLvl.footer, 48, 160);
+            LevelEditor::WriteFooterInt(ltLvl.footer, 52, 255);
+            LevelEditor::WriteFooterInt(ltLvl.footer, 56, 5000);
+            LevelEditor::WriteFooterInt(ltLvl.footer, 60, 4980);
+            auto mk = [](int uid, int tid, float x1, float y1, float x2, float y2, int pass) {
+                RawGameRectData r{};
+                r.magic = 2096; r.uid = uid; r.typeId = tid;
+                r.x1 = x1; r.y1 = y1; r.x2 = x2; r.y2 = y2;
+                r.isPassable = pass; r.scale = 1.0f;
+                r.moveDirX = 1; r.moveDirY = 1;
+                r.colorR = r.colorG = r.colorB = r.colorA = 255;
+                return r;
+            };
+            ltLvl.rects.push_back(mk(1, 7, 4860.0f, 5020.0f, 5280.0f, 5060.0f, 0));
+            ltLvl.rects.push_back(mk(2, 70, 4920.0f, 4950.0f, 4940.0f, 4970.0f, 1));
+            ltLvl.rects.push_back(mk(3, 74, 5080.0f, 4920.0f, 5120.0f, 4960.0f, 1));
+            ltLvl.rects.push_back(mk(4, 258, 5160.0f, 4890.0f, 5200.0f, 4950.0f, 1));
+            ltLvl.rects.push_back(mk(5, 652, 4960.0f, 4960.0f, 4988.0f, 5020.0f, 1));
+            ltLvl.rects.push_back(mk(6, 653, 5200.0f, 4960.0f, 5228.0f, 5020.0f, 1));
+            w.LoadLevelFromData(ltLvl, 1, true);
+            w.ActivateShield();
+            w.SetShaderVfxConfig(true, 0.70f, 0, 3, 1.0f, 1.0f);
+            w.DebugSetAudioReactiveLevels(0.90f, 0.60f, 0.40f);
+            app.SetScreen(AppScreen::Playing);
+            for (int i = 0; i < 6; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            WinPlatform::BeginFrame(0.05f, 0.05f, 0.08f);
+            app.Draw();
+            WinPlatform::EndFrame();
+            a15LightsOk = (w.GetLightPropCount() >= 3) &&
+                          (w.GetLastFrameLightCount() >= 6) &&
+                          (WinPlatform::GetPostFxParams().audioBass > 0.50f);
+            w.DebugClearAudioReactiveLevels();
+            w.SetShaderVfxConfig(true, 0.55f, 0, 0, 1.0f, 0.80f);
+        }
+        bool a15MiniJbOk = false;
+        {
+            bool defAuto = (app.GetInGameBgmTrack() == -1);
+            app.SetMiniJukeboxOpen(true);
+            bool openOk = app.IsMiniJukeboxOpen();
+            app.SetInGameBgmTrack(5);
+            bool ovOk = (app.GetInGameBgmTrack() == 5);
+            app.SetInGameBgmTrack(-1);
+            bool restOk = (app.GetInGameBgmTrack() == -1);
+            app.SetMiniJukeboxOpen(false);
+            a15MiniJbOk = defAuto && openOk && ovOk && restOk && !app.IsMiniJukeboxOpen();
+        }
+        bool a15SkinsOk = true;
+        {
+            int prevSkin = UiTheme::GetSkin();
+            for (int s = 0; s < UiTheme::kSkinCount; ++s) {
+                UiTheme::SetSkin(s);
+                const char* en = UiTheme::GetSkinName(s, false);
+                const char* zh = UiTheme::GetSkinName(s, true);
+                if (!en || !en[0] || !zh || !zh[0]) a15SkinsOk = false;
+                if (UiTheme::IsLightSkin() != (s == 1)) a15SkinsOk = false;
+            }
+            UiTheme::SetSkin(prevSkin);
+        }
+        bool audit15Ok = a15SaveOk && a15LightsOk && a15MiniJbOk && a15SkinsOk;
+        if (!audit12Ok || !ufoBoardOk || !zoomCfgOk || !rollerRespawnOk || !audit14Ok || !audit15Ok) allOk = false;
 
         if (rf) {
-            std::fprintf(rf, "ogg=%d/%d saveOk=%d gunMaxProj=%zu laserMax=%zu starT3=%.2f starT2=%.2f p68=%d b3=(%d/%d/%d->%d,421=%d) sec1=(%d,%s,ok=%d) hz240JumpH=%.1f(ok=%d) monHz=%d sekira0=%d p105Pairs=%d mini112=(%d,%d) a2=(c=%d,s=%d,i=%d,ch=%d) a3=(sd53=%d,f53=%d,f101=%d,s68=%d,ok=%d) charPhys=(j1=%.1f,tap=%.1f,j2=%.1f,mini=%.0fx%.0f/%.1f,vx4=%.1f,bal=%.1f,wjIn=%.1f,wjOutVx=%.1f,ceilCoyJ=%d,ok=%d) ext=(demon=%.1f,jario=%.1f/%.1f,slick=%.1f,star=%.1f,stick=%.1f,zCeil=%d,pg=%.0fx%.0f/%.1f,sh=%d,slow=%.2f,mg=%.0fx%.0f/%.1f/%.1f/j=%d/s=%d/rv=%d,bgTint=%d,ok=%d) p3=(c191=%.2f/%.2f,c68=%.2f/%.2f,h201=%d,sort=%d,socd=%d,wide=%d,ok=%d) a4=(hc=%d/%d,c121=%d/%.1f/fin=%d,puLk=%d,slkClg=%d,fMul=%d,svSan=%d,ok=%d) a5=(gh=%d,cp=%d,qs=%d,rush=%d,sv=%d,rad=%d,fx=%d/%zu/%zu,ok=%d) a6=(meta=%d,lGold=%d,ed=%d,edLib=%d,paths=%d,font=%d,edB=%d,cpM=%d,ghC=%d,rshR=%d,maxS=%d,ok=%d) a7=(ptC=%d,fSelf=%d,edUT=%d,edScr=%d,edTmpl=%d,edBg=%d,hsJ=%d,ok=%d) a8=(cnt=%zu,ms=%llu,thr=%d,keep=%d,bgt=%zu/%d,ok=%d) a9=(def=%d,jmp=%d,spd=%d,grav=%d,god=%d,cd=%d,mini=%d,giant=%d,gp=%d,rst=%d,ok=%d) a10=(loc=%d,sv=%d,ttW=%.1f,clsW=%.1f,wkW=%.1f,wkNat=%d,ok=%d) a11=(spr=%d,edS=%d,bgN=%d,ctrl=%d,bgm=%d,pal=%d,ok=%d) a12=(d3d=%d,tex=%d,sv=%d,bmp=%d,ok=%d) a13=(ufo=%d,zoom=%d,roller=%d,oob=%.2f) allOk=%d\n",
+            std::fprintf(rf, "ogg=%d/%d saveOk=%d gunMaxProj=%zu laserMax=%zu starT3=%.2f starT2=%.2f p68=%d b3=(%d/%d/%d->%d,421=%d) sec1=(%d,%s,ok=%d) hz240JumpH=%.1f(ok=%d) monHz=%d sekira0=%d p105Pairs=%d mini112=(%d,%d) a2=(c=%d,s=%d,i=%d,ch=%d) a3=(sd53=%d,f53=%d,f101=%d,s68=%d,ok=%d) charPhys=(j1=%.1f,tap=%.1f,j2=%.1f,mini=%.0fx%.0f/%.1f,vx4=%.1f,bal=%.1f,wjIn=%.1f,wjOutVx=%.1f,ceilCoyJ=%d,ok=%d) ext=(demon=%.1f,jario=%.1f/%.1f,slick=%.1f,star=%.1f,stick=%.1f,zCeil=%d,pg=%.0fx%.0f/%.1f,sh=%d,slow=%.2f,mg=%.0fx%.0f/%.1f/%.1f/j=%d/s=%d/rv=%d,bgTint=%d,ok=%d) p3=(c191=%.2f/%.2f,c68=%.2f/%.2f,h201=%d,sort=%d,socd=%d,wide=%d,ok=%d) a4=(hc=%d/%d,c121=%d/%.1f/fin=%d,puLk=%d,slkClg=%d,fMul=%d,svSan=%d,ok=%d) a5=(gh=%d,cp=%d,qs=%d,rush=%d,sv=%d,rad=%d,fx=%d/%zu/%zu,ok=%d) a6=(meta=%d,lGold=%d,ed=%d,edLib=%d,paths=%d,font=%d,edB=%d,cpM=%d,ghC=%d,rshR=%d,maxS=%d,ok=%d) a7=(ptC=%d,fSelf=%d,edUT=%d,edScr=%d,edTmpl=%d,edBg=%d,hsJ=%d,ok=%d) a8=(cnt=%zu,ms=%llu,thr=%d,keep=%d,bgt=%zu/%d,ok=%d) a9=(def=%d,jmp=%d,spd=%d,grav=%d,god=%d,cd=%d,mini=%d,giant=%d,gp=%d,rst=%d,ok=%d) a10=(loc=%d,sv=%d,ttW=%.1f,clsW=%.1f,wkW=%.1f,wkNat=%d,ok=%d) a11=(spr=%d,edS=%d,bgN=%d,ctrl=%d,bgm=%d,pal=%d,ok=%d) a12=(d3d=%d,tex=%d,sv=%d,bmp=%d,ok=%d) a13=(ufo=%d,zoom=%d,roller=%d,oob=%.2f) a14=(par=%d,vis=%d,zm=%d,jb=%d,wx=%d,ok=%d) a15=(sv=%d,lt=%d,mjb=%d,sk=%d,ok=%d) allOk=%d\n",
                          oggOk, oggTotal, saveOk ? 1 : 0, maxProj, maxLasers,
                          w.GetStarTime3(), w.GetStarTime2(), portals68,
                          t420, anim420, solid420Start, solid420Later, solid421,
@@ -1849,6 +2101,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
                          spr10Ok ? 1 : 0, edSkin10Ok ? 1 : 0, edBgNameOk ? 1 : 0, ctrlVisOk ? 1 : 0, playtestBgmOk ? 1 : 0, edPaletteOk ? 1 : 0, audit11Ok ? 1 : 0,
                          d3dReadyOk ? 1 : 0, texSubOk ? 1 : 0, vfxSaveOk ? 1 : 0, vfxBmpOk ? 1 : 0, audit12Ok ? 1 : 0,
                          ufoBoardOk ? 1 : 0, zoomCfgOk ? 1 : 0, rollerRespawnOk ? 1 : 0, rollerMaxOob,
+                         edParentOk ? 1 : 0, edVisOk ? 1 : 0, edZoomCurOk ? 1 : 0, jukeboxOk ? 1 : 0, weatherFxOk ? 1 : 0, audit14Ok ? 1 : 0,
+                         a15SaveOk ? 1 : 0, a15LightsOk ? 1 : 0, a15MiniJbOk ? 1 : 0, a15SkinsOk ? 1 : 0, audit15Ok ? 1 : 0,
                          allOk ? 1 : 0);
             std::fclose(rf);
         }
@@ -2277,6 +2531,114 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
             app.GetWorld().SetShaderVfxConfig(true, 0.85f, 0, 0, 1.0f);
             for (int i = 0; i < 20; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
             app.SetTuningModalOpen(true, 4);
+        } else if (std::strcmp(screenName, "editor_visual_link") == 0) {
+            app.SetScreen(AppScreen::LevelEditor);
+            LevelEditor& ed = app.GetEditor();
+            ed.InitStarterLevel(app.GetWorld().GetAtlases());
+            ed.PlacePaletteItemPublic(0, 3, 5020.0f, 4980.0f, app.GetWorld().GetAtlases());
+            int gpIdx = (int)ed.GetLevelData().rects.size() - 1;
+            ed.PlacePaletteItemPublic(0, 2, 5075.0f, 4940.0f, app.GetWorld().GetAtlases());
+            int pIdx = (int)ed.GetLevelData().rects.size() - 1;
+            ed.PlacePaletteItemPublic(1, 0, 5075.0f, 4908.0f, app.GetWorld().GetAtlases());
+            int cIdx = (int)ed.GetLevelData().rects.size() - 1;
+            ed.LinkParent(pIdx, gpIdx, app.GetWorld().GetAtlases());
+            ed.LinkParent(cIdx, pIdx, app.GetWorld().GetAtlases());
+            ed.PlacePaletteItemPublic(0, 3, 4960.0f, 4930.0f, app.GetWorld().GetAtlases());
+            int nIdx = (int)ed.GetLevelData().rects.size() - 1;
+            ed.SelectIndexForTest(nIdx);
+            ed.SetSelectedVisualPropsForTest(14, true, 60, 245, 255, 180, app.GetWorld().GetAtlases());
+            ed.SelectIndexForTest(pIdx);
+            ed.SetInspectorTab(1);
+            ed.SetZoom(0.70f * 1.25f);
+        } else if (std::strcmp(screenName, "jukebox") == 0) {
+            app.SetScreen(AppScreen::Jukebox);
+            for (int i = 0; i < 12; ++i) app.Update(1.0f / 60.0f);
+        } else if (std::strcmp(screenName, "weather_storm") == 0) {
+            app.StartLevel(201);
+            WorldTuning wt;
+            wt.weatherOverride = 4;
+            app.GetWorld().SetTuning(wt);
+            for (int i = 0; i < 36; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugTriggerLightning();
+        } else if (std::strcmp(screenName, "weather_heat") == 0) {
+            app.StartLevel(1);
+            WorldTuning wt;
+            wt.weatherOverride = 5;
+            app.GetWorld().SetTuning(wt);
+            for (int i = 0; i < 45; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "vfx_synthwave") == 0) {
+            app.StartLevel(1);
+            app.GetWorld().ActivateShield();
+            app.GetWorld().SetShaderVfxConfig(true, 0.85f, 6, 1, 1.0f, 1.15f);
+            app.GetWorld().DebugSetAudioReactiveLevels(0.85f, 0.55f, 0.45f);
+            for (int i = 0; i < 24; ++i) app.GetWorld().Update(1.0f / 60.0f, false, true, false, false);
+        } else if (std::strcmp(screenName, "vfx_sketch") == 0) {
+            app.StartLevel(1);
+            app.GetWorld().SetShaderVfxConfig(true, 0.0f, 7, 1, 1.0f, 0.0f);
+            for (int i = 0; i < 24; ++i) app.GetWorld().Update(1.0f / 60.0f, false, true, false, false);
+        } else if (std::strcmp(screenName, "lights_full") == 0) {
+            LevelFileData ltLvl{};
+            ltLvl.valid = true;
+            ltLvl.footerSize = sizeof(ltLvl.footer);
+            LevelEditor::WriteFooterInt(ltLvl.footer, 36, 10);
+            LevelEditor::WriteFooterInt(ltLvl.footer, 40, 120);
+            LevelEditor::WriteFooterInt(ltLvl.footer, 44, 130);
+            LevelEditor::WriteFooterInt(ltLvl.footer, 48, 170);
+            LevelEditor::WriteFooterInt(ltLvl.footer, 52, 255);
+            LevelEditor::WriteFooterInt(ltLvl.footer, 56, 5020);
+            LevelEditor::WriteFooterInt(ltLvl.footer, 60, 4980);
+            auto mk = [](int uid, int tid, float x1, float y1, float x2, float y2, int pass) {
+                RawGameRectData r{};
+                r.magic = 2096; r.uid = uid; r.typeId = tid;
+                r.x1 = x1; r.y1 = y1; r.x2 = x2; r.y2 = y2;
+                r.isPassable = pass; r.scale = 1.0f;
+                r.moveDirX = 1; r.moveDirY = 1;
+                r.colorR = r.colorG = r.colorB = r.colorA = 255;
+                return r;
+            };
+            ltLvl.rects.push_back(mk(1, 7, 4760.0f, 5020.0f, 5360.0f, 5070.0f, 0));
+            ltLvl.rects.push_back(mk(2, 70, 4880.0f, 4930.0f, 4900.0f, 4950.0f, 1));
+            ltLvl.rects.push_back(mk(3, 74, 5080.0f, 4880.0f, 5120.0f, 4920.0f, 1));
+            ltLvl.rects.push_back(mk(4, 258, 5220.0f, 4850.0f, 5260.0f, 4910.0f, 1));
+            ltLvl.rects.push_back(mk(5, 652, 4940.0f, 4960.0f, 4968.0f, 5020.0f, 1));
+            ltLvl.rects.push_back(mk(6, 653, 5240.0f, 4960.0f, 5268.0f, 5020.0f, 1));
+            ltLvl.rects.push_back(mk(7, 58, 5300.0f, 4970.0f, 5340.0f, 5020.0f, 1));
+            app.GetWorld().LoadLevelFromData(ltLvl, 1, true);
+            app.GetWorld().ActivateShield();
+            app.GetWorld().ActivateTimeSlow();
+            app.GetWorld().SetShaderVfxConfig(true, 0.90f, 0, 3, 1.0f, 1.0f);
+            app.GetWorld().DebugSetAudioReactiveLevels(0.75f, 0.55f, 0.45f);
+            app.SetScreen(AppScreen::Playing);
+            for (int i = 0; i < 20; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "ingame_jukebox") == 0) {
+            app.StartLevel(1);
+            app.GetWorld().DebugSetAudioReactiveLevels(0.72f, 0.50f, 0.40f);
+            app.SetInGameBgmTrack(3);
+            app.SetMiniJukeboxOpen(true);
+            for (int i = 0; i < 18; ++i) app.Update(1.0f / 60.0f);
+        } else if (std::strcmp(screenName, "ui_skin_paper") == 0) {
+            app.SetUiSkin(1);
+            app.SetScreen(AppScreen::MainMenu);
+            app.SetFontModalOpen(true);
+            for (int i = 0; i < 10; ++i) app.Update(1.0f / 60.0f);
+        } else if (std::strcmp(screenName, "ui_skin_paper_menu") == 0) {
+            app.SetUiSkin(1);
+            app.SetScreen(AppScreen::MainMenu);
+            for (int i = 0; i < 10; ++i) app.Update(1.0f / 60.0f);
+        } else if (std::strcmp(screenName, "ui_skin_factory") == 0) {
+            app.SetUiSkin(2);
+            app.StartLevel(1);
+            app.SetTuningModalOpen(true, 4);
+            for (int i = 0; i < 10; ++i) app.Update(1.0f / 60.0f);
+        } else if (std::strcmp(screenName, "ui_skin_cyber") == 0) {
+            app.SetUiSkin(3);
+            app.SetScreen(AppScreen::MainMenu);
+            for (int i = 0; i < 10; ++i) app.Update(1.0f / 60.0f);
+        } else if (std::strcmp(screenName, "ui_skin_miniboy") == 0) {
+            app.SetUiSkin(4);
+            app.SetScreen(AppScreen::LevelEditor);
+            app.GetEditor().InitStarterLevel(app.GetWorld().GetAtlases());
+            for (int i = 0; i < 10; ++i) app.Update(1.0f / 60.0f);
         }
         WinPlatform::PollEvents();
         WinPlatform::BeginFrame(0.08f, 0.09f, 0.12f);

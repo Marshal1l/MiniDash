@@ -49,10 +49,14 @@ struct ShaderLight2D {
     float pad = 0.0f;
 };
 
+struct ShaderHeatZone {
+    float u0 = 0.0f, v0 = 0.0f, u1 = 0.0f, v1 = 0.0f;
+};
+
 struct PostFxParams {
     bool  masterEnabled = true;
     float bloomStrength = 0.55f;      // 0.00 .. 1.50
-    int   retroFilter = 0;            // 0=OFF (HD), 1=AUTO, 2=CRT, 3=GAMEBOY, 4=NOIR, 5=LCD
+    int   retroFilter = 0;            // 0=OFF (HD), 1=AUTO, 2=CRT, 3=GAMEBOY, 4=NOIR, 5=LCD, 6=SYNTHWAVE, 7=SKETCH
     int   darkLightMode = 0;          // 0=AUTO (Bonus 6), 1=OFF, 2=DIM, 3=DEEP
     float distortionStrength = 1.0f;  // 0.00 .. 1.50
     float vignetteStrength = 0.0f;    // 0.00 .. 1.00
@@ -66,9 +70,18 @@ struct PostFxParams {
     float shockwaveU = 0.5f;
     float shockwaveV = 0.5f;
     float shockwaveTintR = 0.35f, shockwaveTintG = 0.90f, shockwaveTintB = 1.0f;
+    float lightningFlash = 0.0f;      // 0..1
+    float stormOvercast = 0.0f;       // 0..1
+    float globalHeatHaze = 0.0f;      // 0..1
+    float audioBass = 0.0f;           // 0..1 low-frequency energy
+    float audioMid = 0.0f;            // 0..1 mid-frequency energy
+    float audioHigh = 0.0f;           // 0..1 high-frequency energy
+    float audioReactiveStr = 0.0f;    // 0..1.5 user reactive strength
 
     int   lightCount = 0;             // 0..16
     ShaderLight2D lights[16]{};
+    int   heatZoneCount = 0;          // 0..8
+    ShaderHeatZone heatZones[8]{};
 };
 
 namespace WinPlatform {

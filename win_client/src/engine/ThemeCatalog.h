@@ -2,6 +2,7 @@
 #include "engine/TypeMap.h"
 #include "engine/Loc.h"
 #include "engine/SpriteAtlas.h"
+#include "engine/UiTheme.h"
 #include "platform/win_platform.h"
 #include <algorithm>
 #include <cstring>
@@ -318,10 +319,10 @@ namespace ThemeCatalog {
         int ti = ClampThemeIndex(themeIdx);
         const auto& ts = GetThemeTileset(ti);
 
-        WinPlatform::DrawQuad(x, y, w, h, { 0.28f, 0.42f, 0.64f, 0.78f });
+        WinPlatform::DrawQuad(x, y, w, h, UiTheme::MapBorder({ 0.28f, 0.42f, 0.64f, 0.78f }, false));
         float iw = std::max(4.0f, w - 2.0f);
         float ih = std::max(4.0f, h - 2.0f);
-        WinPlatform::DrawQuad(x + 1.0f, y + 1.0f, iw, ih, { 0.02f, 0.04f, 0.09f, 0.96f });
+        WinPlatform::DrawQuad(x + 1.0f, y + 1.0f, iw, ih, UiTheme::MapRecessWell({ 0.02f, 0.04f, 0.09f, 0.96f }));
 
         const float gap = 2.0f;
         const float cellW = (iw - gap * 6.0f) / 5.0f;

@@ -59,9 +59,11 @@ public:
     bool fxJuiceEnabled = true;
     bool  vfxEnabled = true;
     float vfxBloom = 0.55f;
-    int   vfxRetroFilter = 0; // 0=OFF (HD), 1=AUTO, 2=CRT, 3=GAMEBOY, 4=NOIR, 5=LCD
+    int   vfxRetroFilter = 0; // 0=OFF (HD), 1=AUTO, 2=CRT, 3=GAMEBOY, 4=NOIR, 5=LCD, 6=SYNTHWAVE, 7=SKETCH
     int   vfxDarkLight = 0;   // 0=AUTO, 1=OFF, 2=DIM, 3=DEEP
     float vfxDistortion = 1.0f;
+    float vfxAudioReactive = 0.80f; // 0.00 .. 1.50
+    int   uiSkin = 0;         // 0=ARCADE, 1=PAPER, 2=FACTORY, 3=CYBER, 4=MINIBOY
     std::string fontPreset = "nunito";
     float fontScale = 1.0f;
     int fontEffect = 1; // 0=OFF, 1=SHADOW, 2=THIN, 3=BOLD

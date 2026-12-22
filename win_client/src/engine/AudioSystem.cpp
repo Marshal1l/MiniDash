@@ -50,8 +50,84 @@ namespace {
     float g_bgmPitchCur = 1.0f;
     std::atomic<float> g_bgmPitchTarget{ 1.0f };
     std::atomic<bool> g_bgmPlaying{ false };
+    std::atomic<bool> g_bgmPaused{ false };
+    std::atomic<uint32_t> g_bgmPosFramesAtomic{ 0 };
+    std::atomic<uint32_t> g_bgmTotalFramesAtomic{ 0 };
     std::atomic<float> g_masterSfxVol{ 0.85f };
     std::atomic<float> g_masterBgmVol{ 0.50f };
+    std::atomic<float> g_outputPeak{ 0.0f };
+    std::atomic<float> g_spectrum[16]{};
+    float g_specSmooth[16]{};
+    bool g_specInit = false;
+    float g_specWindow[256]{};
+    float g_specCoeff[16]{};
+    float g_specTilt[16]{};
+
+    void EnsureSpectrumTables() {
+        if (g_specInit) return;
+        constexpr float kPi2 = 6.28318530718f;
+        constexpr float kSampleRateEff = (float)kMixRate * 0.5f; // 22050 Hz (stride 2)
+        constexpr float kCenterFreqs[16] = {
+            55.f, 80.f, 115.f, 165.f, 230.f, 320.f, 450.f, 630.f,
+            880.f, 1240.f, 1750.f, 2450.f, 3450.f, 4800.f, 6600.f, 8800.f
+        };
+        for (int n = 0; n < 256; ++n) {
+            g_specWindow[n] = 0.5f * (1.0f - std::cos(kPi2 * (float)n / 255.0f));
+        }
+        for (int b = 0; b < 16; ++b) {
+            float omega = kPi2 * kCenterFreqs[b] / kSampleRateEff;
+            g_specCoeff[b] = 2.0f * std::cos(omega);
+            g_specTilt[b] = 0.68f + 0.085f * (float)b;
+            g_spectrum[b].store(0.0f, std::memory_order_relaxed);
+            g_specSmooth[b] = 0.0f;
+        }
+        g_specInit = true;
+    }
+
+    void ClearSpectrum() {
+        for (int b = 0; b < 16; ++b) {
+            g_specSmooth[b] = 0.0f;
+            g_spectrum[b].store(0.0f, std::memory_order_relaxed);
+        }
+        g_outputPeak.store(0.0f, std::memory_order_relaxed);
+    }
+
+    void AnalyzeSpectrum(const int16_t* outStereo, int numFrames) {
+        EnsureSpectrumTables();
+        const int avail = std::min(numFrames / 2, 256);
+        if (avail < 32) return;
+        float mono[256]{};
+        float peak = 0.0f;
+        for (int n = 0; n < avail; ++n) {
+            float l = (float)outStereo[n * 4 + 0] * (1.0f / 32768.0f);
+            float r = (float)outStereo[n * 4 + 1] * (1.0f / 32768.0f);
+            float m = 0.5f * (l + r);
+            float a = std::fabs(m);
+            if (a > peak) peak = a;
+            mono[n] = m * g_specWindow[n];
+        }
+        const float invN = 1.0f / (float)avail;
+        for (int b = 0; b < 16; ++b) {
+            const float coeff = g_specCoeff[b];
+            float q0 = 0.0f, q1 = 0.0f, q2 = 0.0f;
+            for (int n = 0; n < avail; ++n) {
+                q0 = coeff * q1 - q2 + mono[n];
+                q2 = q1;
+                q1 = q0;
+            }
+            float power = q1 * q1 + q2 * q2 - q1 * q2 * coeff;
+            if (power < 0.0f) power = 0.0f;
+            float mag = std::sqrt(power) * invN * 4.4f * g_specTilt[b];
+            float norm = std::min(1.0f, std::sqrt(std::max(0.0f, mag)));
+            float prev = g_specSmooth[b];
+            float next = (norm > prev) ? (prev + (norm - prev) * 0.65f) : (prev * 0.82f);
+            g_specSmooth[b] = (next < 0.002f) ? 0.0f : next;
+            g_spectrum[b].store(g_specSmooth[b], std::memory_order_relaxed);
+        }
+        float pPrev = g_outputPeak.load(std::memory_order_relaxed);
+        float pNext = (peak > pPrev) ? peak : (pPrev * 0.86f);
+        g_outputPeak.store(pNext, std::memory_order_relaxed);
+    }
 
     HWAVEOUT g_hwo = nullptr;
     HANDLE g_waveEvent = nullptr;
@@ -111,40 +187,47 @@ namespace {
 
             // 1. Mix looping BGM with live master BGM volume & smooth Slow-Mo time-dilation pitch shifting!
             if (g_bgmPlaying.load() && g_bgmVoice.samples && g_bgmVoice.totalFrames > 0) {
-                const int volQ8 = (int)(std::max(0.0f, std::min(1.0f, g_masterBgmVol.load())) * 256.0f);
-                const float targetPitch = std::max(0.50f, std::min(1.50f, g_bgmPitchTarget.load()));
-                g_bgmPitchCur += (targetPitch - g_bgmPitchCur) * 0.18f;
                 const size_t totalF = g_bgmVoice.totalFrames;
-                if (std::fabs(g_bgmPitchCur - 1.0f) < 0.002f) {
-                    g_bgmPitchCur = 1.0f;
-                    size_t pos = (size_t)g_bgmPosFrac % totalF;
-                    for (int i = 0; i < numFrames; ++i) {
-                        size_t f = pos++;
-                        if (pos >= totalF) pos = 0;
-                        acc[i * 2 + 0] += ((int32_t)g_bgmVoice.samples[f * 2 + 0] * volQ8) >> 8;
-                        acc[i * 2 + 1] += ((int32_t)g_bgmVoice.samples[f * 2 + 1] * volQ8) >> 8;
-                    }
-                    g_bgmPosFrac = (double)pos;
-                    g_bgmVoice.posFrames = pos;
-                } else {
-                    const double step = (double)g_bgmPitchCur;
-                    for (int i = 0; i < numFrames; ++i) {
-                        size_t f0 = (size_t)g_bgmPosFrac % totalF;
-                        size_t f1 = (f0 + 1 < totalF) ? (f0 + 1) : 0;
-                        float frac = (float)(g_bgmPosFrac - std::floor(g_bgmPosFrac));
-                        float sL = (float)g_bgmVoice.samples[f0 * 2 + 0] * (1.0f - frac) +
-                                   (float)g_bgmVoice.samples[f1 * 2 + 0] * frac;
-                        float sR = (float)g_bgmVoice.samples[f0 * 2 + 1] * (1.0f - frac) +
-                                   (float)g_bgmVoice.samples[f1 * 2 + 1] * frac;
-                        acc[i * 2 + 0] += ((int32_t)sL * volQ8) >> 8;
-                        acc[i * 2 + 1] += ((int32_t)sR * volQ8) >> 8;
-                        g_bgmPosFrac += step;
-                        if (g_bgmPosFrac >= (double)totalF) {
-                            g_bgmPosFrac -= (double)totalF;
+                g_bgmTotalFramesAtomic.store((uint32_t)totalF, std::memory_order_relaxed);
+                if (!g_bgmPaused.load(std::memory_order_relaxed)) {
+                    const int volQ8 = (int)(std::max(0.0f, std::min(1.0f, g_masterBgmVol.load())) * 256.0f);
+                    const float targetPitch = std::max(0.50f, std::min(1.50f, g_bgmPitchTarget.load()));
+                    g_bgmPitchCur += (targetPitch - g_bgmPitchCur) * 0.18f;
+                    if (std::fabs(g_bgmPitchCur - 1.0f) < 0.002f) {
+                        g_bgmPitchCur = 1.0f;
+                        size_t pos = (size_t)g_bgmPosFrac % totalF;
+                        for (int i = 0; i < numFrames; ++i) {
+                            size_t f = pos++;
+                            if (pos >= totalF) pos = 0;
+                            acc[i * 2 + 0] += ((int32_t)g_bgmVoice.samples[f * 2 + 0] * volQ8) >> 8;
+                            acc[i * 2 + 1] += ((int32_t)g_bgmVoice.samples[f * 2 + 1] * volQ8) >> 8;
                         }
+                        g_bgmPosFrac = (double)pos;
+                        g_bgmVoice.posFrames = pos;
+                    } else {
+                        const double step = (double)g_bgmPitchCur;
+                        for (int i = 0; i < numFrames; ++i) {
+                            size_t f0 = (size_t)g_bgmPosFrac % totalF;
+                            size_t f1 = (f0 + 1 < totalF) ? (f0 + 1) : 0;
+                            float frac = (float)(g_bgmPosFrac - std::floor(g_bgmPosFrac));
+                            float sL = (float)g_bgmVoice.samples[f0 * 2 + 0] * (1.0f - frac) +
+                                       (float)g_bgmVoice.samples[f1 * 2 + 0] * frac;
+                            float sR = (float)g_bgmVoice.samples[f0 * 2 + 1] * (1.0f - frac) +
+                                       (float)g_bgmVoice.samples[f1 * 2 + 1] * frac;
+                            acc[i * 2 + 0] += ((int32_t)sL * volQ8) >> 8;
+                            acc[i * 2 + 1] += ((int32_t)sR * volQ8) >> 8;
+                            g_bgmPosFrac += step;
+                            if (g_bgmPosFrac >= (double)totalF) {
+                                g_bgmPosFrac -= (double)totalF;
+                            }
+                        }
+                        g_bgmVoice.posFrames = (size_t)g_bgmPosFrac % totalF;
                     }
-                    g_bgmVoice.posFrames = (size_t)g_bgmPosFrac % totalF;
                 }
+                g_bgmPosFramesAtomic.store((uint32_t)g_bgmVoice.posFrames, std::memory_order_relaxed);
+            } else {
+                g_bgmPosFramesAtomic.store(0u, std::memory_order_relaxed);
+                g_bgmTotalFramesAtomic.store(0u, std::memory_order_relaxed);
             }
 
             // 2. Mix active SFX voices with live master SFX volume
@@ -201,6 +284,7 @@ namespace {
             else if (s < -32768) s = -32768;
             outStereo[i] = (int16_t)s;
         }
+        AnalyzeSpectrum(outStereo, numFrames);
     }
 
     void MixerThreadProc() {
@@ -247,6 +331,10 @@ namespace {
         g_bgmPitchCur = 1.0f;
         g_bgmPitchTarget.store(1.0f);
         g_bgmPlaying.store(false);
+        g_bgmPaused.store(false);
+        g_bgmPosFramesAtomic.store(0u, std::memory_order_relaxed);
+        g_bgmTotalFramesAtomic.store(0u, std::memory_order_relaxed);
+        ClearSpectrum();
     }
 
     bool EnsureMixerStarted() {
@@ -319,7 +407,63 @@ bool AudioSystem::Init(const std::string& assetsRoot) {
     g_preloadedCommonSfx.store(false);
     g_preloadCancel.store(false);
     g_lastMixerFailMs.store(0);
+    EnsureSpectrumTables();
+    GenerateProceduralThunder();
     return true;
+}
+
+void AudioSystem::GenerateProceduralThunder() {
+    auto buf = std::make_shared<SoundBuffer>();
+    buf->sampleRate = kMixRate;
+    buf->channels = kMixChannels;
+    buf->bitsPerSample = 16;
+    constexpr size_t kFrames = 105840; // ~2.4s @ 44100 Hz
+    buf->pcm.resize(kFrames * kMixChannels * sizeof(int16_t));
+    int16_t* dst = reinterpret_cast<int16_t*>(buf->pcm.data());
+
+    uint32_t rngL = 0x5A3C91F7u;
+    uint32_t rngR = 0xC17B4D29u;
+    auto nextNoise = [](uint32_t& st) {
+        st = st * 1664525u + 1013904223u;
+        return ((float)((st >> 8) & 0xFFFFu) / 32767.5f) - 1.0f;
+    };
+
+    float lpL1 = 0.0f, lpL2 = 0.0f, lpR1 = 0.0f, lpR2 = 0.0f;
+    for (size_t i = 0; i < kFrames; ++i) {
+        float t = (float)i / (float)kMixRate;
+        float nL = nextNoise(rngL);
+        float nR = nextNoise(rngR);
+
+        // Initial sharp lightning crack (0..0.14s)
+        float crackEnv = std::exp(-t * 24.0f);
+        float crackL = nL * crackEnv * 0.72f;
+        float crackR = nR * crackEnv * 0.72f;
+
+        // Overlapping low-pass filtered rumble swells (0.04..2.4s)
+        float env1 = (t < 0.09f) ? (t / 0.09f) : std::exp(-(t - 0.09f) * 1.65f);
+        float env2 = (t < 0.55f) ? 0.0f : std::sin(std::min(1.0f, (t - 0.55f) / 1.85f) * 3.1415926f) * 0.65f;
+        float swell = env1 * 0.85f + env2 * 0.72f;
+        float wobble = 0.78f + 0.22f * std::sin(t * 9.5f) * std::cos(t * 4.3f);
+
+        lpL1 += 0.042f * (nL - lpL1);
+        lpL2 += 0.018f * (lpL1 - lpL2);
+        lpR1 += 0.040f * (nR - lpR1);
+        lpR2 += 0.017f * (lpR1 - lpR2);
+
+        float sL = crackL + lpL2 * swell * wobble * 3.8f;
+        float sR = crackR + lpR2 * swell * (0.78f + 0.22f * std::sin(t * 9.1f + 0.7f)) * 3.8f;
+        if (t > 2.0f) {
+            float fade = std::max(0.0f, (2.4f - t) / 0.4f);
+            sL *= fade; sR *= fade;
+        }
+        int32_t iL = (int32_t)std::max(-32767.0f, std::min(32767.0f, sL * 28000.0f));
+        int32_t iR = (int32_t)std::max(-32767.0f, std::min(32767.0f, sR * 28000.0f));
+        dst[i * 2 + 0] = (int16_t)iL;
+        dst[i * 2 + 1] = (int16_t)iR;
+    }
+
+    std::lock_guard<std::mutex> lk(g_soundsMutex);
+    m_sounds["__thunder_rumble"] = std::move(buf);
 }
 
 void AudioSystem::Shutdown() {
@@ -542,13 +686,36 @@ void AudioSystem::StartLoopingMusicBuffer(const std::shared_ptr<SoundBuffer>& bu
     g_bgmPosFrac = 0.0;
     g_bgmVoice.volume = m_musicVolume;
     g_bgmVoice.loop = true;
+    g_bgmPaused.store(false);
+    g_bgmPosFramesAtomic.store(0u, std::memory_order_relaxed);
+    g_bgmTotalFramesAtomic.store((uint32_t)g_bgmVoice.totalFrames, std::memory_order_relaxed);
     g_bgmPlaying.store(true);
 }
 
 void AudioSystem::PlayMusic(const std::string& name) {
     if (name == m_currentMusic && g_bgmPlaying.load()) {
+        g_bgmPaused.store(false);
         return;
     }
+    m_currentMusic = name;
+    if (!m_musicEnabled || name.empty()) {
+        StopMusic();
+        return;
+    }
+    if (!LoadSound(name)) {
+        StopMusic();
+        return;
+    }
+    std::shared_ptr<SoundBuffer> buf;
+    {
+        std::lock_guard<std::mutex> lk(g_soundsMutex);
+        auto it = m_sounds.find(name);
+        if (it != m_sounds.end()) buf = it->second;
+    }
+    StartLoopingMusicBuffer(buf);
+}
+
+void AudioSystem::PlayMusicForceRestart(const std::string& name) {
     m_currentMusic = name;
     if (!m_musicEnabled || name.empty()) {
         StopMusic();
@@ -570,7 +737,181 @@ void AudioSystem::PlayMusic(const std::string& name) {
 void AudioSystem::StopMusic() {
     std::lock_guard<std::mutex> lk(g_mixMutex);
     g_bgmPlaying.store(false);
+    g_bgmPaused.store(false);
     g_bgmVoice = ActiveVoice{};
+    g_bgmPosFramesAtomic.store(0u, std::memory_order_relaxed);
+    g_bgmTotalFramesAtomic.store(0u, std::memory_order_relaxed);
+    if (g_sfxVoices.empty()) ClearSpectrum();
+}
+
+void AudioSystem::SetMusicPaused(bool paused) {
+    g_bgmPaused.store(paused);
+}
+
+bool AudioSystem::IsMusicPaused() const {
+    return g_bgmPaused.load(std::memory_order_relaxed);
+}
+
+bool AudioSystem::IsMusicPlaying() const {
+    return g_bgmPlaying.load(std::memory_order_relaxed) && !g_bgmPaused.load(std::memory_order_relaxed);
+}
+
+bool AudioSystem::GetMusicPlaybackTime(float& outCurSec, float& outTotalSec) const {
+    uint32_t total = g_bgmTotalFramesAtomic.load(std::memory_order_relaxed);
+    if (!g_bgmPlaying.load(std::memory_order_relaxed) || total == 0) {
+        outCurSec = 0.0f;
+        outTotalSec = 0.0f;
+        return false;
+    }
+    uint32_t pos = g_bgmPosFramesAtomic.load(std::memory_order_relaxed);
+    outCurSec = (float)pos / (float)kMixRate;
+    outTotalSec = (float)total / (float)kMixRate;
+    return true;
+}
+
+void AudioSystem::StopAllSfx() {
+    std::lock_guard<std::mutex> lk(g_mixMutex);
+    g_sfxVoices.clear();
+    if (!g_bgmPlaying.load() || g_bgmPaused.load()) ClearSpectrum();
+}
+
+void AudioSystem::GetSpectrumBands(float outBands[16]) const {
+    if (!g_mixerRunning.load(std::memory_order_relaxed)) {
+        for (int b = 0; b < 16; ++b) outBands[b] = 0.0f;
+        return;
+    }
+    for (int b = 0; b < 16; ++b) {
+        outBands[b] = g_spectrum[b].load(std::memory_order_relaxed);
+    }
+}
+
+float AudioSystem::GetOutputPeak() const {
+    if (!g_mixerRunning.load(std::memory_order_relaxed)) return 0.0f;
+    return g_outputPeak.load(std::memory_order_relaxed);
+}
+
+const std::vector<AudioCatalogEntry>& AudioSystem::GetJukeboxBgmCatalog() {
+    static const std::vector<AudioCatalogEntry> kBgm = {
+        { "minidash_theme",       "Mini Dash Theme",     "主菜单主题曲",     0 },
+        { "world_select",         "World Select",        "世界地图旋律",     0 },
+        { "music_gameplay_01",    "World 1: Doodle",     "世界 1 · 涂鸦",    0 },
+        { "music_gameplay_02",    "World 2: Factory",    "世界 2 · 工业",    0 },
+        { "music_gameplay_3",     "World 3: Clay",       "世界 3 · 粘土",    0 },
+        { "music_bonusworld_01",  "Bonus 1: Retro",      "奖励 1 · 复古",    0 },
+        { "music_bonusworld_02",  "Bonus 2: MiniBoy",    "奖励 2 · 掌机",    0 },
+        { "music_bonusworld_03",  "Bonus 3: 8-Bit",      "奖励 3 · 像素",    0 },
+        { "music_bonusworld_04",  "Bonus 4: Noir",       "奖励 4 · 黑白",    0 },
+        { "music_bonusworld_05",  "Bonus 5/6: ZX Dark",  "奖励 5/6 · 暗夜",  0 }
+    };
+    return kBgm;
+}
+
+const std::vector<AudioCatalogEntry>& AudioSystem::GetJukeboxSfxCatalog() {
+    static const std::vector<AudioCatalogEntry> kSfx = {
+        // 0: HERO (46)
+        { "jump1", "Jump 1", "跳跃 1", 0 },
+        { "jump2", "Jump 2", "跳跃 2", 0 },
+        { "jump3", "Jump 3", "跳跃 3", 0 },
+        { "jump4", "Jump 4", "跳跃 4", 0 },
+        { "jump5", "Jump 5", "跳跃 5", 0 },
+        { "jump_voice1", "Jump Voice 1", "跳跃人声 1", 0 },
+        { "jump_voice2", "Jump Voice 2", "跳跃人声 2", 0 },
+        { "jump_voice3", "Jump Voice 3", "跳跃人声 3", 0 },
+        { "jump_voice4", "Jump Voice 4", "跳跃人声 4", 0 },
+        { "jump_voice5", "Jump Voice 5", "跳跃人声 5", 0 },
+        { "jump_voice6", "Jump Voice 6", "跳跃人声 6", 0 },
+        { "jump_voice7", "Jump Voice 7", "跳跃人声 7", 0 },
+        { "double_jump1", "Double Jump 1", "二段跳 1", 0 },
+        { "double_jump2", "Double Jump 2", "二段跳 2", 0 },
+        { "double_jump3", "Double Jump 3", "二段跳 3", 0 },
+        { "double_jump4", "Double Jump 4", "二段跳 4", 0 },
+        { "double_jump_voice1", "DJump Voice 1", "二段人声 1", 0 },
+        { "double_jump_voice2", "DJump Voice 2", "二段人声 2", 0 },
+        { "double_jump_voice3", "DJump Voice 3", "二段人声 3", 0 },
+        { "double_jump_voice4", "DJump Voice 4", "二段人声 4", 0 },
+        { "double_jump_voice5", "DJump Voice 5", "二段人声 5", 0 },
+        { "double_jump_voice6", "DJump Voice 6", "二段人声 6", 0 },
+        { "double_jump_voice7", "DJump Voice 7", "二段人声 7", 0 },
+        { "land1", "Land 1", "落地 1", 0 },
+        { "land2", "Land 2", "落地 2", 0 },
+        { "land3", "Land 3", "落地 3", 0 },
+        { "run_grass", "Run Grass", "草地脚步", 0 },
+        { "run_solid", "Run Solid", "石砖脚步", 0 },
+        { "stick_wall", "Stick Wall", "贴墙", 0 },
+        { "stick_wall1", "Stick Wall 1", "贴墙 1", 0 },
+        { "stick_wall2", "Stick Wall 2", "贴墙 2", 0 },
+        { "stick_wall3", "Stick Wall 3", "贴墙 3", 0 },
+        { "character_appearance", "Hero Spawn", "角色登场", 0 },
+        { "character_fall1", "Fall 1", "坠落 1", 0 },
+        { "character_fall2", "Fall 2", "坠落 2", 0 },
+        { "character_fall3", "Fall 3", "坠落 3", 0 },
+        { "character_fall4", "Fall 4", "坠落 4", 0 },
+        { "character_fall5", "Fall 5", "坠落 5", 0 },
+        { "death1", "Death 1", "死亡 1", 0 },
+        { "death2", "Death 2", "死亡 2", 0 },
+        { "death3", "Death 3", "死亡 3", 0 },
+        { "death_light1", "Light Death 1", "轻死亡 1", 0 },
+        { "death_light2", "Light Death 2", "轻死亡 2", 0 },
+        { "death_light3", "Light Death 3", "轻死亡 3", 0 },
+        { "death_fire", "Fire Death", "烈焰死亡", 0 },
+        { "death_electric", "Electric Death", "电击死亡", 0 },
+        // 1: MECH (18)
+        { "brick_cleave_v1", "Brick Smash 1", "碎砖 1", 1 },
+        { "brick_cleave_v2", "Brick Smash 2", "碎砖 2", 1 },
+        { "canon_bonus", "Cannon Enter", "进入大炮", 1 },
+        { "canon_fire", "Cannon Fire", "大炮发射", 1 },
+        { "explosion", "Explosion", "爆炸", 1 },
+        { "rocket_fire", "Rocket Fire", "火箭发射", 1 },
+        { "teleport_in", "Portal In", "传送进入", 1 },
+        { "teleport_out", "Portal Out", "传送离开", 1 },
+        { "trap", "Bear Trap", "捕兽夹", 1 },
+        { "teeth_monster", "Chomper", "咬齿怪", 1 },
+        { "teeth_monster1", "Chomper 1", "咬齿怪 1", 1 },
+        { "teeth_monster2", "Chomper 2", "咬齿怪 2", 1 },
+        { "teeth_panel", "Switch Gate", "机关门", 1 },
+        { "teeth_panel1", "Switch Gate 1", "机关门 1", 1 },
+        { "teeth_panel2", "Switch Gate 2", "机关门 2", 1 },
+        { "teeth_panel3", "Switch Gate 3", "机关门 3", 1 },
+        { "jump_into_flying_saucer", "UFO Board", "登上飞碟", 1 },
+        { "bonus_ufo", "UFO Cruise", "飞碟飞行", 1 },
+        // 2: ITEM (7)
+        { "take_mushroom", "Take Mushroom", "拾取蘑菇", 2 },
+        { "take_secret", "Take Secret", "拾取彩蛋", 2 },
+        { "baloon_pop", "Balloon Pop", "气球弹破", 2 },
+        { "bubble_pop", "Bubble Pop", "泡泡破裂", 2 },
+        { "shield_disappear", "Shield Break", "护盾破碎", 2 },
+        { "min", "Shrink Portal", "变小音效", 2 },
+        { "max", "Grow Portal", "变大音效", 2 },
+        // 3: ENV (17)
+        { "water_splash", "Water Splash", "水花溅起", 3 },
+        { "water_splash1", "Water Splash 1", "水花 1", 3 },
+        { "water_splash2", "Water Splash 2", "水花 2", 3 },
+        { "sand_splash1", "Sand Splash 1", "流沙 1", 3 },
+        { "sand_splash2", "Sand Splash 2", "流沙 2", 3 },
+        { "sand_splash3", "Sand Splash 3", "流沙 3", 3 },
+        { "bird1", "Bird Chirp 1", "鸟鸣 1", 3 },
+        { "bird2", "Bird Chirp 2", "鸟鸣 2", 3 },
+        { "bird3", "Bird Chirp 3", "鸟鸣 3", 3 },
+        { "bird5", "Bird Chirp 5", "鸟鸣 5", 3 },
+        { "bird7", "Bird Chirp 7", "鸟鸣 7", 3 },
+        { "bird9", "Bird Chirp 9", "鸟鸣 9", 3 },
+        { "bird10", "Bird Chirp 10", "鸟鸣 10", 3 },
+        { "bird1x", "Bird Flock 1", "惊鸟 1", 3 },
+        { "bird2x", "Bird Flock 2", "惊鸟 2", 3 },
+        { "bird3x", "Bird Flock 3", "惊鸟 3", 3 },
+        { "__thunder_rumble", "Thunder Rumble", "雷暴轰鸣", 3 },
+        // 4: UI (9)
+        { "mouseover", "UI Hover", "悬停音效", 4 },
+        { "mouseup", "UI Click", "点击音效", 4 },
+        { "panel_move", "Panel Move", "面板滑动", 4 },
+        { "buy", "Shop Buy", "商店购买", 4 },
+        { "achievment_unlock", "Mission Unlock", "成就解锁", 4 },
+        { "level_finished", "Level Clear", "关卡完成", 4 },
+        { "level_finished_idle_time", "Clear Idle", "结算待机", 4 },
+        { "world_complete", "World Clear", "世界通关", 4 },
+        { "world_complete_with_applause", "World Applause", "通关欢呼", 4 }
+    };
+    return kSfx;
 }
 
 void AudioSystem::SetMusicEnabled(bool enabled) {

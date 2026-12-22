@@ -383,11 +383,14 @@ namespace {
         float shockU, shockV, retroMode, darkMode;
         float shockR, shockG, shockB, lightCountF;
         float vpW, vpH, invVpW, invVpH;
+        float lightningFlash, stormOvercast, globalHeatHaze, heatZoneCountF;
+        float audioBass, audioMid, audioHigh, audioReactiveStr;
         ShaderLight2D lights[16];
+        ShaderHeatZone heatZones[8];
     };
     static_assert(sizeof(CbOrtho) % 16 == 0, "CbOrtho must be 16-byte aligned");
     static_assert(sizeof(CbBlur) % 16 == 0, "CbBlur must be 16-byte aligned");
-    static_assert(sizeof(CbPost) % 16 == 0, "CbPost must be 16-byte aligned");
+    static_assert(sizeof(CbPost) == 752, "CbPost 16-byte alignment");
 
     constexpr int kMaxBatchQuads = 1024;
     constexpr int kRingMaxQuads = 8192;
@@ -429,7 +432,7 @@ float4 PS_Sprite(PSIn i) : SV_TARGET {
 }
 )";
 
-    constexpr const char* kHlslPostSrc = R"(
+    constexpr const char* kHlslPostSrcA = R"(
 struct FSPosUV {
     float4 pos : SV_POSITION;
     float2 uv  : TEXCOORD0;
@@ -488,13 +491,33 @@ cbuffer CbPost : register(b0) {
     float4 uP2; // x=shockU, y=shockV, z=retroMode, w=darkMode
     float4 uP3; // x=shockR, y=shockG, z=shockB, w=lightCount
     float4 uP4; // x=vpW, y=vpH, z=invVpW, w=invVpH
+    float4 uP5; // x=lightningFlash, y=stormOvercast, z=globalHeatHaze, w=heatZoneCount
+    float4 uP6; // x=audioBass, y=audioMid, z=audioHigh, w=audioReactiveStr
     GpuLight uLights[16];
+    float4 uHeatZones[8];
 };
 
 float Hash21(float2 p) {
     p = frac(p * float2(123.34f, 456.21f));
     p += dot(p, p + 45.32f);
     return frac(p.x * p.y);
+}
+
+float ComputeSobelEdge(float2 uv, float2 texel) {
+    float3 cTL = gScene.Sample(gLinear, saturate(uv + float2(-texel.x, -texel.y))).rgb;
+    float3 cTC = gScene.Sample(gLinear, saturate(uv + float2( 0.0f,    -texel.y))).rgb;
+    float3 cTR = gScene.Sample(gLinear, saturate(uv + float2( texel.x, -texel.y))).rgb;
+    float3 cML = gScene.Sample(gLinear, saturate(uv + float2(-texel.x,  0.0f))).rgb;
+    float3 cMR = gScene.Sample(gLinear, saturate(uv + float2( texel.x,  0.0f))).rgb;
+    float3 cBL = gScene.Sample(gLinear, saturate(uv + float2(-texel.x,  texel.y))).rgb;
+    float3 cBC = gScene.Sample(gLinear, saturate(uv + float2( 0.0f,     texel.y))).rgb;
+    float3 cBR = gScene.Sample(gLinear, saturate(uv + float2( texel.x,  texel.y))).rgb;
+    float3 gx = (cTR + 2.0f * cMR + cBR) - (cTL + 2.0f * cML + cBL);
+    float3 gy = (cBL + 2.0f * cBC + cBR) - (cTL + 2.0f * cTC + cTR);
+    float lGrad = length(float2(dot(gx, float3(0.299f, 0.587f, 0.114f)),
+                                dot(gy, float3(0.299f, 0.587f, 0.114f))));
+    float cGrad = max(length(float2(gx.r, gy.r)), max(length(float2(gx.g, gy.g)), length(float2(gx.b, gy.b))));
+    return max(lGrad, cGrad * 0.72f);
 }
 
 float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
@@ -511,6 +534,14 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
     int darkMode = (int)(uP2.w + 0.5f);
     float3 shockTint = uP3.xyz;
     int lightCount = (int)(uP3.w + 0.5f);
+    float lightningFlash = saturate(uP5.x);
+    float stormOvercast = saturate(uP5.y);
+    float globalHeatHaze = saturate(uP5.z);
+    int heatZoneCount = (int)(uP5.w + 0.5f);
+    float audioBass = saturate(uP6.x);
+    float audioMid = saturate(uP6.y);
+    float audioHigh = saturate(uP6.z);
+    float audioReact = max(0.0f, uP6.w);
 
     float2 uv = i.uv;
     bool outsideCrt = false;
@@ -559,6 +590,26 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
         caOffset += warp * 0.0045f;
     }
 
+    // 2.2 Local fire/lava & global volcanic heat haze refraction
+    float heatMask = 0.0f;
+    [loop]
+    for (int hi = 0; hi < heatZoneCount && hi < 8; ++hi) {
+        float4 hz = uHeatZones[hi];
+        float mx = smoothstep(hz.x, hz.x + 0.025f, uv.x) * smoothstep(hz.z, hz.z - 0.025f, uv.x);
+        float my = smoothstep(hz.y, hz.y + 0.06f, uv.y) * smoothstep(hz.w, hz.w - 0.02f, uv.y);
+        float vRamp = saturate((uv.y - hz.y) / max(0.01f, hz.w - hz.y));
+        heatMask = max(heatMask, mx * my * (0.35f + 0.65f * vRamp));
+    }
+    if (globalHeatHaze > 0.001f) {
+        heatMask = max(heatMask, smoothstep(0.18f, 0.96f, uv.y) * globalHeatHaze * 0.72f);
+    }
+    if (heatMask > 0.001f && distStr > 0.001f) {
+        float hw1 = sin(uv.y * 56.0f + timeSec * 11.5f + uv.x * 13.0f);
+        float hw2 = sin(uv.y * 94.0f + timeSec * 16.5f - uv.x * 21.0f);
+        uvOffset += float2((hw1 * 0.65f + hw2 * 0.35f) * 0.0085f,
+                           cos(uv.y * 42.0f + timeSec * 8.5f + uv.x * 9.0f) * 0.0030f) * (heatMask * distStr);
+    }
+
     float2 sampleUv = saturate(uv + uvOffset);
     float3 col;
     if (caOffset > 0.0002f) {
@@ -585,14 +636,30 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
         col = clamp(sharp, mn, mx);
     }
 
-    // 3. Multi-scale HDR Bloom (only true >1.0 emissive additive glows) + lossless SDR highlight preservation
-    if (bloomStr > 0.001f) {
+    // 3. Multi-scale HDR Bloom (only true >1.0 emissive additive glows) + Audio-Reactive Beat Pulse
+    float effBloom = bloomStr * (1.0f + audioBass * 0.65f * audioReact);
+    if (effBloom > 0.001f) {
         float3 bH = gBloomH.Sample(gLinear, sampleUv).rgb;
         float3 bQ = gBloomQ.Sample(gLinear, sampleUv).rgb;
-        col += (bH * 0.48f + bQ * 0.65f) * bloomStr;
+        col += (bH * 0.48f + bQ * 0.65f) * effBloom;
+    }
+    if (audioReact > 0.01f && (audioBass > 0.04f || audioMid > 0.04f)) {
+        float edgeDist = length((uv - 0.5f) * float2(1.4f, 1.5f));
+        float edgeAura = pow(saturate(edgeDist), 2.6f);
+        float3 beatTint = lerp(float3(0.22f, 0.86f, 1.00f), float3(1.00f, 0.30f, 0.82f), 0.5f + 0.5f * sin(timeSec * 2.2f + audioHigh * 3.0f));
+        col += beatTint * (edgeAura * audioBass * audioReact * 0.16f);
+        float midLum = dot(col, float3(0.299f, 0.587f, 0.114f));
+        col = lerp(midLum.xxx, col, 1.0f + audioMid * audioReact * 0.06f);
     }
     if (ringGlow > 0.001f) {
         col += shockTint * ringGlow;
+    }
+    if (heatMask > 0.001f) {
+        float shimmer = 0.5f + 0.5f * sin(uv.y * 56.0f + timeSec * 11.5f);
+        col += float3(0.16f, 0.055f, 0.010f) * heatMask * (0.45f + 0.55f * shimmer);
+    }
+    if (stormOvercast > 0.001f) {
+        col = lerp(col, col * float3(0.76f, 0.84f, 0.96f), stormOvercast * 0.55f);
     }
     float3 over = max(col - 1.0f, 0.0f);
     col = min(col, 1.0f) + (over.gbr + over.brg) * 0.16f;
@@ -604,9 +671,12 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
         col = lerp(col, cool + float3(0.02f, 0.08f, 0.14f) * slowMo, slowMo);
     }
 
-    // 5. Dynamic 2D dark lighting (Bonus 6 Only One AUTO, or forced DIM / DEEP)
+    // 5. Dynamic 2D dark lighting (Bonus 6 Only One AUTO, or forced DIM / DEEP) + storm lightning flash
     if (darkMode > 0) {
         float3 amb = (darkMode == 2) ? float3(0.34f, 0.38f, 0.50f) : float3(0.58f, 0.62f, 0.72f);
+        if (lightningFlash > 0.001f) {
+            amb = lerp(amb, float3(1.22f, 1.28f, 1.42f), saturate(lightningFlash * 1.15f));
+        }
         float3 lightAcc = amb;
         float3 hazeAcc = float3(0.0f, 0.0f, 0.0f);
         [loop]
@@ -625,9 +695,16 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
             }
         }
         col = col * min(lightAcc, float3(1.45f, 1.45f, 1.45f)) + hazeAcc;
+        if (lightningFlash > 0.001f) {
+            col += float3(0.24f, 0.30f, 0.46f) * lightningFlash * (1.0f - uv.y * 0.55f);
+        }
+    } else if (lightningFlash > 0.001f) {
+        col += float3(0.45f, 0.52f, 0.70f) * (lightningFlash * 0.50f);
     }
 
     // 6. Retro / Handheld Screen Filters
+)";
+    constexpr const char* kHlslPostSrcB = R"(
     if (retroMode == 1) {
         // CRT: soft anti-moiré scanlines + subtle aperture grille
         float scan = 0.94f + 0.06f * cos(sampleUv.y * 320.0f * 6.2831853f);
@@ -668,12 +745,85 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
         float dy = abs(frac(sampleUv.y * 160.0f) - 0.5f) * 2.0f;
         float grid = 1.0f - 0.08f * max(smoothstep(0.76f, 1.0f, dx), smoothstep(0.76f, 1.0f, dy));
         col *= grid * 1.02f;
+    } else if (retroMode == 5) {
+        // SYNTHWAVE: deep midnight-violet grade + crisp cyan/magenta Sobel neon silhouettes + perspective horizon grid
+        float edgeGrad = ComputeSobelEdge(sampleUv, uP4.zw * 1.15f);
+        float edge = smoothstep(0.32f, 0.85f, edgeGrad);
+        float lum = dot(col, float3(0.299f, 0.587f, 0.114f));
+        float3 deepSky = lerp(float3(0.05f, 0.02f, 0.14f), float3(0.18f, 0.06f, 0.34f), smoothstep(0.0f, 0.62f, uv.y));
+        float3 baseGrade = lerp(deepSky, col * float3(0.30f, 0.22f, 0.56f), 0.72f);
+        float3 hiGrade = float3(0.68f, 0.42f, 0.96f) * smoothstep(0.55f, 1.00f, lum) * 0.28f;
+        float3 synthCol = baseGrade + hiGrade;
+
+        // Perspective neon floor grid in lower viewport (glows richly in sky/open areas)
+        if (uv.y > 0.50f) {
+            float gy = uv.y - 0.50f;
+            float depth = 1.0f / max(0.032f, gy);
+            float gx = (uv.x - 0.5f) * aspect * depth * 0.52f;
+            float gz = depth * 0.24f + timeSec * 1.15f;
+            float lx = abs(frac(gx) - 0.5f);
+            float lz = abs(frac(gz) - 0.5f);
+            float lineX = 1.0f - smoothstep(0.0f, 0.055f + gy * 0.06f, 0.5f - lx);
+            float lineZ = 1.0f - smoothstep(0.0f, 0.065f + gy * 0.06f, 0.5f - lz);
+            float openMask = smoothstep(0.95f, 0.35f, edge * 1.25f);
+            float gridFade = smoothstep(0.0f, 0.08f, gy) * (0.28f + 0.72f * openMask);
+            float3 gridCol = lerp(float3(0.08f, 0.94f, 1.05f), float3(1.05f, 0.14f, 0.80f), saturate(gy * 2.1f));
+            synthCol += gridCol * (max(lineX, lineZ) * gridFade * (0.48f + 0.26f * audioBass * max(0.35f, audioReact)));
+        }
+        float horGlow = exp(-abs(uv.y - 0.51f) * 44.0f);
+        synthCol += lerp(float3(1.00f, 0.18f, 0.72f), float3(0.10f, 0.95f, 1.08f), 0.5f) * (horGlow * (0.38f + 0.24f * audioBass * max(0.35f, audioReact)));
+
+        float beatBoost = 0.82f + audioBass * 0.48f * max(0.35f, audioReact);
+        float3 neonTint = lerp(float3(0.04f, 0.95f, 1.05f), float3(1.05f, 0.12f, 0.82f),
+                               saturate(uv.y * 0.92f + 0.12f * sin(uv.x * 5.0f + timeSec * 1.6f)));
+        synthCol += neonTint * (edge * 0.72f * beatBoost);
+
+        // Soft hue-preserving shoulder so dense outlines stay vivid cyan/magenta instead of blowing to white
+        float3 overS = max(synthCol - 0.80f, 0.0f);
+        synthCol = synthCol - overS * (overS / (0.65f + overS));
+
+        float scan = 0.95f + 0.05f * cos(sampleUv.y * 280.0f * 6.2831853f);
+        col = synthCol * scan;
+    } else if (retroMode == 6) {
+        // SKETCH: airy watercolor wash + subtle 8fps pencil boil contours + warm paper grain + light comic halftone
+        float boilT = floor(timeSec * 8.0f);
+        float2 boilCell = floor(uv * 28.0f);
+        float2 boilJitter = (float2(Hash21(boilCell + boilT * 13.7f), Hash21(boilCell + boilT * 7.3f + 41.2f)) - 0.5f) * 1.8f * uP4.zw;
+        float2 boilUv = saturate(sampleUv + boilJitter);
+        float edgeGrad = ComputeSobelEdge(boilUv, uP4.zw * 1.10f);
+        float edge = smoothstep(0.32f, 0.84f, edgeGrad);
+
+        float lum = dot(col, float3(0.299f, 0.587f, 0.114f));
+        float3 paperTone = float3(0.96f, 0.92f, 0.83f);
+        float3 wash = pow(max(col, 0.001f), 0.82f);
+        float washLum = dot(wash, float3(0.299f, 0.587f, 0.114f));
+        wash = lerp(washLum.xxx, wash, 0.76f);
+        wash = lerp(wash, paperTone, 0.16f + saturate(smoothstep(0.74f, 1.0f, lum) * 0.34f));
+
+        // Two-scale paper fiber tooth
+        float f1 = Hash21(floor(uv * uP4.xy * 0.45f));
+        float f2 = Hash21(floor(uv * uP4.xy * 1.30f) + 17.3f);
+        float fiber = 1.0f + ((f1 * 0.65f + f2 * 0.35f) - 0.5f) * 0.085f;
+
+        // 45-degree rotated comic halftone screen in shadows & midtones
+        float2 pxPos = uv * uP4.xy;
+        float2 rotP = float2(pxPos.x * 0.70710678f - pxPos.y * 0.70710678f,
+                             pxPos.x * 0.70710678f + pxPos.y * 0.70710678f) * 0.20f;
+        float2 cell = frac(rotP) - 0.5f;
+        float dotDist = length(cell);
+        float dotRad = saturate((0.60f - lum) * 0.62f);
+        float halftone = 1.0f - smoothstep(dotRad - 0.08f, dotRad + 0.08f, dotDist) * 0.18f * (dotRad > 0.05f ? 1.0f : 0.0f);
+
+        float3 inkCol = float3(0.18f, 0.14f, 0.12f);
+        col = lerp(wash * fiber * halftone, inkCol, saturate(edge * 0.56f));
     }
 
-    // 7. Vignette only during slow-mo, CRT, or Noir (zero darkening in default HD / dark mode)
+    // 7. Vignette only during slow-mo, CRT, Noir, Synthwave, or Sketch (zero darkening in default HD / dark mode)
     float vig = vigBase + slowMo * 0.22f;
     if (retroMode == 1) vig += 0.10f;
     else if (retroMode == 3) vig += 0.08f;
+    else if (retroMode == 5) vig += 0.08f;
+    else if (retroMode == 6) vig += 0.05f;
     if (vig > 0.001f) {
         float2 vc = uv * 2.0f - 1.0f;
         float vd = dot(vc, vc);
@@ -898,11 +1048,12 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
         };
         if (FAILED(g_device->CreateInputLayout(ied, 3, vsSpBlob->GetBufferPointer(), vsSpBlob->GetBufferSize(), &g_spriteLayout))) return false;
 
+        std::string postSrc = std::string(kHlslPostSrcA) + kHlslPostSrcB;
         g_shadersReady =
-            CompileHlsl(kHlslPostSrc, "VS_Fullscreen", "vs_4_0", vsFsBlob) &&
-            CompileHlsl(kHlslPostSrc, "PS_BloomExtract", "ps_4_0", psExBlob) &&
-            CompileHlsl(kHlslPostSrc, "PS_BloomBlur", "ps_4_0", psBlBlob) &&
-            CompileHlsl(kHlslPostSrc, "PS_PostComposite", "ps_4_0", psPostBlob) &&
+            CompileHlsl(postSrc.c_str(), "VS_Fullscreen", "vs_4_0", vsFsBlob) &&
+            CompileHlsl(postSrc.c_str(), "PS_BloomExtract", "ps_4_0", psExBlob) &&
+            CompileHlsl(postSrc.c_str(), "PS_BloomBlur", "ps_4_0", psBlBlob) &&
+            CompileHlsl(postSrc.c_str(), "PS_PostComposite", "ps_4_0", psPostBlob) &&
             SUCCEEDED(g_device->CreateVertexShader(vsFsBlob->GetBufferPointer(), vsFsBlob->GetBufferSize(), nullptr, &g_vsFullscreen)) &&
             SUCCEEDED(g_device->CreatePixelShader(psExBlob->GetBufferPointer(), psExBlob->GetBufferSize(), nullptr, &g_psBloomExtract)) &&
             SUCCEEDED(g_device->CreatePixelShader(psBlBlob->GetBufferPointer(), psBlBlob->GetBufferSize(), nullptr, &g_psBloomBlur)) &&
@@ -1174,6 +1325,11 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
                 RefreshDisplayHz(false);
             }
             return 0;
+        case WM_SYSCOMMAND:
+            if ((wParam & 0xFFF0) == SC_KEYMENU && lParam == 0) {
+                return 0; // Prevent bare Alt tap/release from activating window menu & pausing game loop
+            }
+            return DefWindowProcA(hwnd, msg, wParam, lParam);
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN:
             // Preserve Alt+F4 close & Alt+Space system menu!
@@ -2650,6 +2806,8 @@ void EndScenePass() {
         case 3: retroMode = 2; break;
         case 4: retroMode = 3; break;
         case 5: retroMode = 4; break;
+        case 6: retroMode = 5; break; // SYNTHWAVE
+        case 7: retroMode = 6; break; // SKETCH
         default: retroMode = 0; break;
     }
     int darkMode = 0;
@@ -2692,8 +2850,20 @@ void EndScenePass() {
         cb->vpH = (float)g_vpH;
         cb->invVpW = (g_vpW > 0) ? (1.0f / (float)g_vpW) : 1.0f;
         cb->invVpH = (g_vpH > 0) ? (1.0f / (float)g_vpH) : 1.0f;
+        cb->lightningFlash = std::max(0.0f, std::min(1.0f, g_postFx.lightningFlash));
+        cb->stormOvercast = std::max(0.0f, std::min(1.0f, g_postFx.stormOvercast));
+        cb->globalHeatHaze = std::max(0.0f, std::min(1.0f, g_postFx.globalHeatHaze));
+        int hc = std::max(0, std::min(8, g_postFx.heatZoneCount));
+        cb->heatZoneCountF = (float)hc;
+        cb->audioBass = std::max(0.0f, std::min(1.0f, g_postFx.audioBass));
+        cb->audioMid = std::max(0.0f, std::min(1.0f, g_postFx.audioMid));
+        cb->audioHigh = std::max(0.0f, std::min(1.0f, g_postFx.audioHigh));
+        cb->audioReactiveStr = std::max(0.0f, std::min(1.5f, g_postFx.audioReactiveStr));
         for (int i = 0; i < 16; ++i) {
             cb->lights[i] = (i < lc) ? g_postFx.lights[i] : ShaderLight2D{};
+        }
+        for (int i = 0; i < 8; ++i) {
+            cb->heatZones[i] = (i < hc) ? g_postFx.heatZones[i] : ShaderHeatZone{};
         }
         g_ctx->Unmap(g_cbPost.Get(), 0);
     }

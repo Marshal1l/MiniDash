@@ -1,5 +1,6 @@
 #include "game/LevelEditor.h"
 #include "engine/Loc.h"
+#include "engine/UiTheme.h"
 #include "engine/TypeMap.h"
 #include "engine/ThemeCatalog.h"
 #include "platform/win_platform.h"
@@ -16,9 +17,12 @@
 #include <cstdio>
 #include <cstring>
 #include <string_view>
+#include <unordered_set>
 
 namespace {
-    constexpr float kEditorZoom = 0.7f;
+    constexpr float kDefaultEditorZoom = 0.70f;
+    constexpr float kMinEditorZoom = 0.28f;
+    constexpr float kMaxEditorZoom = 1.75f;
     constexpr float kRadToDeg = 57.2957795f;
     constexpr float kDegToRad = 0.0174532925f;
     constexpr size_t kMaxUndo = 64;
@@ -34,7 +38,7 @@ namespace {
     constexpr float kTopBtnGap = 2.0f;
     constexpr float kInspW = 164.0f;
     constexpr float kInspH = 236.0f;
-    constexpr float kBatchInspH = 140.0f;
+    constexpr float kBatchInspH = 166.0f;
 
     using ThemeCatalog::GetThemeDisplayLabel;
     using ThemeCatalog::GetBgTabIndices;
@@ -221,6 +225,16 @@ namespace {
             std::string n = midCount(8, " TILES");
             if (!n.empty()) return "已绘制 " + n + " 个图块";
         }
+        if (msg == "LINKED TO PARENT") return "已绑定父物体";
+        if (msg == "UNLINKED PARENT") return "已解除父子绑定";
+        if (msg == "CYCLE DETECTED") return "无法绑定: 会形成循环依赖";
+        if (msg == "CANNOT LINK SELF") return "无法绑定物体自身";
+        if (msg == "PICK PARENT MODE") return "点选目标父物体 (右键/ESC取消)";
+        if (msg == "DECOR IS ALWAYS PASSABLE") return "纯装饰物体固定可穿透";
+        if (starts("ZOOM ")) return "画布缩放 " + msg.substr(5);
+        if (msg == "SELECTED 1 OBJECT") return "已选中 1 个物体";
+        if (msg == "SELECTION CLEARED") return "已取消选择";
+        if (msg == "SELECTED BINDING GROUP") return "已选中整组绑定物体";
         return msg;
     }
 
@@ -643,58 +657,68 @@ namespace {
     void DrawEdPanel(float x, float y, float w, float h,
                      const Color4& topBg, const Color4& botBg,
                      const Color4& borderCol, float shadowOff = 3.0f, bool strongGlow = false) {
+        const Color4 tBg = UiTheme::MapSurface(topBg);
+        const Color4 bBg = UiTheme::MapSurface(botBg);
+        const Color4 brd = UiTheme::MapBorder(borderCol, strongGlow);
+        const float gs = UiTheme::GetGlossScale();
         if (shadowOff > 0.01f) {
-            WinPlatform::DrawQuad(x + shadowOff, y + shadowOff, w, h, {0.0f, 0.0f, 0.0f, 0.42f});
+            WinPlatform::DrawQuad(x + shadowOff, y + shadowOff, w, h, {0.0f, 0.0f, 0.0f, UiTheme::IsLightSkin() ? 0.24f : 0.42f});
         }
         if (strongGlow) {
             WinPlatform::DrawQuad(x - 3.5f, y - 3.5f, w + 7.0f, h + 7.0f,
-                                  {borderCol.r, borderCol.g, borderCol.b, 0.22f});
+                                  {brd.r, brd.g, brd.b, 0.22f});
         }
-        WinPlatform::DrawQuad(x - 2.0f, y - 2.0f, w + 4.0f, h + 4.0f, {0.02f, 0.04f, 0.08f, 0.90f});
-        WinPlatform::DrawQuad(x - 1.0f, y - 1.0f, w + 2.0f, h + 2.0f, borderCol);
-        WinPlatform::DrawGradientQuad(x, y, w, h, topBg, botBg);
+        WinPlatform::DrawQuad(x - 2.0f, y - 2.0f, w + 4.0f, h + 4.0f, UiTheme::MapFrameOutline(0.90f));
+        WinPlatform::DrawQuad(x - 1.0f, y - 1.0f, w + 2.0f, h + 2.0f, brd);
+        WinPlatform::DrawGradientQuad(x, y, w, h, tBg, bBg);
         float glossH = std::max(2.0f, h * 0.34f);
-        WinPlatform::DrawGradientQuad(x, y, w, glossH, {1.0f, 1.0f, 1.0f, 0.11f}, {1.0f, 1.0f, 1.0f, 0.0f});
-        WinPlatform::DrawQuad(x, y, w, 1.0f, {1.0f, 1.0f, 1.0f, 0.24f});
-        WinPlatform::DrawQuad(x, y + h - 1.0f, w, 1.0f, {0.0f, 0.0f, 0.0f, 0.28f});
+        WinPlatform::DrawGradientQuad(x, y, w, glossH, {1.0f, 1.0f, 1.0f, 0.11f * gs}, {1.0f, 1.0f, 1.0f, 0.0f});
+        WinPlatform::DrawQuad(x, y, w, 1.0f, {1.0f, 1.0f, 1.0f, 0.24f * gs});
+        WinPlatform::DrawQuad(x, y + h - 1.0f, w, 1.0f, {0.0f, 0.0f, 0.0f, UiTheme::IsLightSkin() ? 0.18f : 0.28f});
     }
 
     void DrawEdButton(float x, float y, float w, float h,
                       const Color4& topBg, const Color4& botBg,
                       const Color4& borderCol, bool glow = false, float shadowOff = 1.5f) {
+        const Color4 tBg = UiTheme::MapSurface(topBg);
+        const Color4 bBg = UiTheme::MapSurface(botBg);
+        const Color4 brd = UiTheme::MapBorder(borderCol, glow);
+        const float gs = UiTheme::GetGlossScale();
         if (glow) {
             WinPlatform::DrawQuad(x - 1.5f, y - 1.5f, w + 3.0f, h + 3.0f,
-                                  {borderCol.r, borderCol.g, borderCol.b, 0.26f});
+                                  {brd.r, brd.g, brd.b, 0.26f});
         }
         if (shadowOff > 0.01f) {
-            WinPlatform::DrawQuad(x + shadowOff, y + shadowOff, w, h, {0.0f, 0.0f, 0.0f, 0.34f});
+            WinPlatform::DrawQuad(x + shadowOff, y + shadowOff, w, h, {0.0f, 0.0f, 0.0f, UiTheme::IsLightSkin() ? 0.20f : 0.34f});
         }
-        WinPlatform::DrawQuad(x - 1.0f, y - 1.0f, w + 2.0f, h + 2.0f, {0.02f, 0.04f, 0.08f, 0.92f});
-        WinPlatform::DrawQuad(x, y, w, h, borderCol);
+        WinPlatform::DrawQuad(x - 1.0f, y - 1.0f, w + 2.0f, h + 2.0f, UiTheme::MapFrameOutline(0.92f));
+        WinPlatform::DrawQuad(x, y, w, h, brd);
         float iw = std::max(1.0f, w - 2.0f);
         float ih = std::max(1.0f, h - 2.0f);
-        WinPlatform::DrawGradientQuad(x + 1.0f, y + 1.0f, iw, ih, topBg, botBg);
+        WinPlatform::DrawGradientQuad(x + 1.0f, y + 1.0f, iw, ih, tBg, bBg);
         WinPlatform::DrawGradientQuad(x + 1.0f, y + 1.0f, iw, std::max(2.0f, ih * 0.42f),
-                                      {1.0f, 1.0f, 1.0f, 0.16f}, {1.0f, 1.0f, 1.0f, 0.0f});
-        WinPlatform::DrawQuad(x + 1.0f, y + 1.0f, iw, 1.0f, {1.0f, 1.0f, 1.0f, 0.28f});
-        WinPlatform::DrawQuad(x + 1.0f, y + h - 2.0f, iw, 1.0f, {0.0f, 0.0f, 0.0f, 0.34f});
+                                      {1.0f, 1.0f, 1.0f, 0.16f * gs}, {1.0f, 1.0f, 1.0f, 0.0f});
+        WinPlatform::DrawQuad(x + 1.0f, y + 1.0f, iw, 1.0f, {1.0f, 1.0f, 1.0f, 0.28f * gs});
+        WinPlatform::DrawQuad(x + 1.0f, y + h - 2.0f, iw, 1.0f, {0.0f, 0.0f, 0.0f, UiTheme::IsLightSkin() ? 0.18f : 0.34f});
     }
 
     void DrawEdRecessedBox(float x, float y, float w, float h,
                            const Color4& bg, const Color4& borderCol) {
-        WinPlatform::DrawQuad(x, y, w, h, borderCol);
+        WinPlatform::DrawQuad(x, y, w, h, UiTheme::MapBorder(borderCol, false));
         float iw = std::max(1.0f, w - 2.0f);
         float ih = std::max(1.0f, h - 2.0f);
-        WinPlatform::DrawQuad(x + 1.0f, y + 1.0f, iw, ih, bg);
-        WinPlatform::DrawQuad(x + 1.0f, y + 1.0f, iw, 1.0f, {0.0f, 0.0f, 0.0f, 0.30f});
-        WinPlatform::DrawQuad(x + 1.0f, y + h - 2.0f, iw, 1.0f, {1.0f, 1.0f, 1.0f, 0.08f});
+        WinPlatform::DrawQuad(x + 1.0f, y + 1.0f, iw, ih, UiTheme::MapSurface(bg));
+        WinPlatform::DrawQuad(x + 1.0f, y + 1.0f, iw, 1.0f, {0.0f, 0.0f, 0.0f, UiTheme::IsLightSkin() ? 0.20f : 0.30f});
+        WinPlatform::DrawQuad(x + 1.0f, y + h - 2.0f, iw, 1.0f, {1.0f, 1.0f, 1.0f, 0.08f * UiTheme::GetGlossScale()});
     }
 
     void DrawEdSplitHairline(float x, float y, float w, float h,
                              const Color4& edgeCol, const Color4& midCol) {
+        const Color4 e = UiTheme::MapBorder(edgeCol, false);
+        const Color4 m = UiTheme::MapBorder(midCol, true);
         float hw = w * 0.5f;
-        WinPlatform::DrawGradientQuadH(x, y, hw, h, edgeCol, midCol);
-        WinPlatform::DrawGradientQuadH(x + hw, y, hw, h, midCol, edgeCol);
+        WinPlatform::DrawGradientQuadH(x, y, hw, h, e, m);
+        WinPlatform::DrawGradientQuadH(x + hw, y, hw, h, m, e);
     }
 
     void DrawEdCenteredInBox(const HgeFont& font, float x, float y, float w, float h,
@@ -703,7 +727,7 @@ namespace {
         float tw = 0.0f;
         float sc = FitEdFontScale(font, lbl, baseScale, std::max(4.0f, w - padX), std::max(4.0f, h - padY), &tw);
         float th = font.GetLineHeight(sc);
-        font.Render(x + (w - tw) * 0.5f, y + (h - th) * 0.5f, lbl, sc, fg);
+        font.Render(x + (w - tw) * 0.5f, y + (h - th) * 0.5f, lbl, sc, UiTheme::MapText(fg));
     }
 
     void DrawEdLeftInBox(const HgeFont& font, float x, float y, float w, float h,
@@ -711,7 +735,7 @@ namespace {
                          float padL = 5.0f, float padR = 4.0f, float padY = 2.0f) {
         float sc = FitEdFontScale(font, lbl, baseScale, std::max(4.0f, w - padL - padR), std::max(4.0f, h - padY));
         float th = font.GetLineHeight(sc);
-        font.Render(x + padL, y + (h - th) * 0.5f, lbl, sc, fg);
+        font.Render(x + padL, y + (h - th) * 0.5f, lbl, sc, UiTheme::MapText(fg));
     }
 
     RawGameRectData MakeRawRect(int uid, int tid, float x, float y, float w, float h,
@@ -940,6 +964,7 @@ void LevelEditor::CancelActiveGesture() {
     m_erasing = false;
     m_eraseUndoPushed = false;
     m_panning = false;
+    m_pickingParent = false;
     m_confirmClear = false;
     m_confirmClearTimer = 0.0f;
 }
@@ -1905,12 +1930,22 @@ void LevelEditor::DeleteSelected(SpriteAtlasManager& atlases) {
     PushUndo();
     std::vector<int> sorted = m_selectedIndices;
     std::sort(sorted.begin(), sorted.end(), std::greater<int>());
+    std::unordered_set<int> deletedUids;
     for (int idx : sorted) {
         if (idx >= 0 && idx < (int)m_data.rects.size()) {
+            if (m_data.rects[(size_t)idx].uid != 0) deletedUids.insert(m_data.rects[(size_t)idx].uid);
             m_data.rects.erase(m_data.rects.begin() + idx);
         }
     }
+    if (!deletedUids.empty()) {
+        for (auto& surv : m_data.rects) {
+            if (surv.parentUid != 0 && deletedUids.count(surv.parentUid)) {
+                surv.parentUid = 0;
+            }
+        }
+    }
     int n = (int)sorted.size();
+    m_pickingParent = false;
     ClearSelection();
     RebuildPreview(atlases);
     m_statusMsg = (n == 1) ? "DELETED OBJECT" : ("DELETED " + std::to_string(n) + " OBJECTS");
@@ -1926,13 +1961,23 @@ void LevelEditor::CloneSelected(SpriteAtlasManager& atlases) {
     float dx = (float)std::max(20, m_gridSize);
     std::vector<int> newSel;
     newSel.reserve(sorted.size());
+    std::unordered_map<int, int> uidMap;
     for (int idx : sorted) {
         if (idx < 0 || idx >= (int)m_data.rects.size()) continue;
         RawGameRectData copy = m_data.rects[(size_t)idx];
+        int oldUid = copy.uid;
         copy.uid = NextUid();
+        if (oldUid != 0) uidMap[oldUid] = copy.uid;
         copy.x1 += dx; copy.x2 += dx;
         m_data.rects.push_back(copy);
         newSel.push_back((int)m_data.rects.size() - 1);
+    }
+    for (int ni : newSel) {
+        auto& cr = m_data.rects[(size_t)ni];
+        if (cr.parentUid != 0) {
+            auto it = uidMap.find(cr.parentUid);
+            if (it != uidMap.end()) cr.parentUid = it->second;
+        }
     }
     m_selectedIndices = std::move(newSel);
     SyncSelectedIdx();
@@ -1940,6 +1985,207 @@ void LevelEditor::CloneSelected(SpriteAtlasManager& atlases) {
     int n = (int)m_selectedIndices.size();
     m_statusMsg = (n == 1) ? "CLONED OBJECT" : ("CLONED " + std::to_string(n) + " OBJECTS");
     m_statusTimer = 1.6f;
+}
+
+void LevelEditor::SetZoom(float z) {
+    m_zoom = std::max(kMinEditorZoom, std::min(kMaxEditorZoom, z));
+}
+
+void LevelEditor::ZoomAtScreenPos(float factor, float screenX, float screenY) {
+    const float baseW = WinPlatform::GetBaseVirtualWidth();
+    const float baseH = WinPlatform::GetBaseVirtualHeight();
+    float oldZoom = m_zoom;
+    float newZoom = std::max(kMinEditorZoom, std::min(kMaxEditorZoom, oldZoom * factor));
+    if (std::fabs(newZoom - oldZoom) < 1e-4f) return;
+    float oldViewW = baseW / oldZoom;
+    float oldViewH = baseH / oldZoom;
+    float wx = (m_camX - oldViewW * 0.5f) + screenX / oldZoom;
+    float wy = (m_camY - oldViewH * 0.5f) + screenY / oldZoom;
+    m_zoom = newZoom;
+    float newViewW = baseW / newZoom;
+    float newViewH = baseH / newZoom;
+    m_camX = wx - screenX / newZoom + newViewW * 0.5f;
+    m_camY = wy - screenY / newZoom + newViewH * 0.5f;
+    int pct = (int)std::round(m_zoom / kDefaultEditorZoom * 100.0f);
+    m_statusMsg = "ZOOM " + std::to_string(pct) + "%";
+    m_statusTimer = 1.0f;
+}
+
+bool LevelEditor::ConsumePlaytestSpawnOverride(float& outX, float& outY) {
+    if (!m_hasPlaytestSpawnOverride) return false;
+    outX = m_playtestSpawnX;
+    outY = m_playtestSpawnY;
+    m_hasPlaytestSpawnOverride = false;
+    return true;
+}
+
+void LevelEditor::SetPlaytestSpawnOverrideForTest(float wx, float wy) {
+    m_hasPlaytestSpawnOverride = true;
+    m_playtestSpawnX = wx;
+    m_playtestSpawnY = wy;
+}
+
+int LevelEditor::FindRawIndexByUid(int uid) const {
+    if (uid == 0) return -1;
+    for (size_t i = 0; i < m_data.rects.size(); ++i) {
+        if (m_data.rects[i].uid == uid) return (int)i;
+    }
+    return -1;
+}
+
+bool LevelEditor::WouldCreateParentCycle(int childUid, int candidateParentUid) const {
+    if (childUid == 0 || candidateParentUid == 0) return false;
+    if (childUid == candidateParentUid) return true;
+    int cur = candidateParentUid;
+    for (int hop = 0; hop < 64 && cur != 0; ++hop) {
+        int idx = FindRawIndexByUid(cur);
+        if (idx < 0) return false;
+        int p = m_data.rects[(size_t)idx].parentUid;
+        if (p == childUid) return true;
+        cur = p;
+    }
+    return false;
+}
+
+bool LevelEditor::LinkParent(int childRawIdx, int parentRawIdx, SpriteAtlasManager& atlases) {
+    if (childRawIdx < 0 || childRawIdx >= (int)m_data.rects.size()) return false;
+    if (parentRawIdx < 0 || parentRawIdx >= (int)m_data.rects.size()) return false;
+    if (childRawIdx == parentRawIdx) {
+        m_statusMsg = "CANNOT LINK SELF";
+        m_statusTimer = 1.8f;
+        return false;
+    }
+    if (m_data.rects[(size_t)childRawIdx].uid == 0) m_data.rects[(size_t)childRawIdx].uid = NextUid();
+    if (m_data.rects[(size_t)parentRawIdx].uid == 0) m_data.rects[(size_t)parentRawIdx].uid = NextUid();
+    int childUid = m_data.rects[(size_t)childRawIdx].uid;
+    int parentUid = m_data.rects[(size_t)parentRawIdx].uid;
+    if (WouldCreateParentCycle(childUid, parentUid)) {
+        m_statusMsg = "CYCLE DETECTED";
+        m_statusTimer = 1.8f;
+        return false;
+    }
+    PushUndo();
+    m_data.rects[(size_t)childRawIdx].parentUid = parentUid;
+    RebuildPreview(atlases);
+    m_statusMsg = "LINKED TO PARENT";
+    m_statusTimer = 1.8f;
+    return true;
+}
+
+bool LevelEditor::UnlinkParent(int childRawIdx, SpriteAtlasManager& atlases) {
+    if (childRawIdx < 0 || childRawIdx >= (int)m_data.rects.size()) return false;
+    if (m_data.rects[(size_t)childRawIdx].parentUid == 0) return false;
+    PushUndo();
+    m_data.rects[(size_t)childRawIdx].parentUid = 0;
+    RebuildPreview(atlases);
+    m_statusMsg = "UNLINKED PARENT";
+    m_statusTimer = 1.5f;
+    return true;
+}
+
+void LevelEditor::SelectIndexForTest(int rawIdx) {
+    if (rawIdx >= 0 && rawIdx < (int)m_data.rects.size()) {
+        SelectSingle(rawIdx);
+    } else {
+        ClearSelection();
+    }
+}
+
+int LevelEditor::CountDirectChildren(int rawIdx) const {
+    if (rawIdx < 0 || rawIdx >= (int)m_data.rects.size()) return 0;
+    int uid = m_data.rects[(size_t)rawIdx].uid;
+    if (uid == 0) return 0;
+    int cnt = 0;
+    for (const auto& r : m_data.rects) {
+        if (r.parentUid == uid) cnt++;
+    }
+    return cnt;
+}
+
+void LevelEditor::CollectRelatedBindings(std::vector<int>& outAncestors, std::vector<int>& outDescendants) const {
+    outAncestors.clear();
+    outDescendants.clear();
+    if (m_selectedIndices.empty()) return;
+
+    std::unordered_set<int> selSet(m_selectedIndices.begin(), m_selectedIndices.end());
+    std::unordered_set<int> ancSeen;
+    std::unordered_set<int> descSeen;
+
+    // Walk upward parent chain up to 64 hops from each selected rect
+    for (int si : m_selectedIndices) {
+        if (si < 0 || si >= (int)m_data.rects.size()) continue;
+        int curParUid = m_data.rects[(size_t)si].parentUid;
+        for (int hop = 0; hop < 64 && curParUid != 0; ++hop) {
+            int pIdx = FindRawIndexByUid(curParUid);
+            if (pIdx < 0) break;
+            if (!selSet.count(pIdx) && ancSeen.insert(pIdx).second) {
+                outAncestors.push_back(pIdx);
+            }
+            curParUid = m_data.rects[(size_t)pIdx].parentUid;
+        }
+    }
+
+    // Walk downward children iteratively up to 8 hops from each selected rect
+    std::vector<int> frontier;
+    for (int si : m_selectedIndices) {
+        if (si >= 0 && si < (int)m_data.rects.size()) frontier.push_back(si);
+    }
+    for (int depth = 0; depth < 8 && !frontier.empty(); ++depth) {
+        std::vector<int> next;
+        for (int fi : frontier) {
+            int fUid = m_data.rects[(size_t)fi].uid;
+            if (fUid == 0) continue;
+            for (int i = 0; i < (int)m_data.rects.size(); ++i) {
+                if (m_data.rects[(size_t)i].parentUid == fUid) {
+                    if (!selSet.count(i) && descSeen.insert(i).second) {
+                        outDescendants.push_back(i);
+                        next.push_back(i);
+                    } else if (selSet.count(i) && descSeen.insert(i).second) {
+                        next.push_back(i);
+                    }
+                }
+            }
+        }
+        frontier = std::move(next);
+    }
+}
+
+void LevelEditor::SelectFamily(int rawIdx) {
+    if (rawIdx < 0 || rawIdx >= (int)m_data.rects.size()) return;
+    SelectSingle(rawIdx);
+    std::vector<int> anc, desc;
+    CollectRelatedBindings(anc, desc);
+    for (int ai : anc) {
+        if (!IsSelected(ai)) m_selectedIndices.push_back(ai);
+    }
+    for (int di : desc) {
+        if (!IsSelected(di)) m_selectedIndices.push_back(di);
+    }
+    SyncSelectedIdx();
+    m_statusMsg = "SELECTED BINDING GROUP";
+    m_statusTimer = 1.6f;
+}
+
+void LevelEditor::GetRelatedBindingCountsForTest(int& outAncestors, int& outDescendants) const {
+    std::vector<int> anc, desc;
+    CollectRelatedBindings(anc, desc);
+    outAncestors = (int)anc.size();
+    outDescendants = (int)desc.size();
+}
+
+bool LevelEditor::SetSelectedVisualPropsForTest(int layer, bool passable, int r, int g, int b, int a, SpriteAtlasManager& atlases) {
+    SyncSelectedIdx();
+    if (m_selectedIndices.size() != 1) return false;
+    PushUndo();
+    auto& rect = m_data.rects[(size_t)m_selectedIndices[0]];
+    rect.layer = std::max(-5, std::min(20, layer));
+    rect.isPassable = passable ? 1 : 0;
+    rect.colorR = std::max(0, std::min(255, r));
+    rect.colorG = std::max(0, std::min(255, g));
+    rect.colorB = std::max(0, std::min(255, b));
+    rect.colorA = std::max(0, std::min(255, a));
+    RebuildPreview(atlases);
+    return true;
 }
 
 void LevelEditor::FlipSelected(SpriteAtlasManager& atlases) {
@@ -2257,8 +2503,8 @@ void LevelEditor::DrawLibraryModal(const HgeFont& font) {
                 {0.07f, 0.12f, 0.22f, 0.98f}, {0.04f, 0.07f, 0.14f, 0.98f},
                 {0.38f, 0.84f, 1.0f, 0.96f}, 4.5f, true);
     WinPlatform::DrawGradientQuad(px, py, mw, 31.0f,
-                                  {0.12f, 0.22f, 0.38f, 0.98f}, {0.07f, 0.13f, 0.24f, 0.98f});
-    WinPlatform::DrawQuad(px, py, mw, 1.0f, {1.0f, 1.0f, 1.0f, 0.24f});
+                                  UiTheme::MapSurface({0.12f, 0.22f, 0.38f, 0.98f}), UiTheme::MapSurface({0.07f, 0.13f, 0.24f, 0.98f}));
+    WinPlatform::DrawQuad(px, py, mw, 1.0f, {1.0f, 1.0f, 1.0f, 0.24f * UiTheme::GetGlossScale()});
     DrawEdSplitHairline(px, py + 30.0f, mw, 1.5f,
                         {0.24f, 0.76f, 0.98f, 0.32f}, {1.0f, 0.88f, 0.34f, 0.90f});
 
@@ -2325,7 +2571,7 @@ void LevelEditor::DrawLibraryModal(const HgeFont& font) {
                 DrawEdButton(px + 8.0f, ry, mw - 24.0f, 25.0f,
                              {0.24f, 0.44f, 0.72f, 0.97f}, {0.13f, 0.26f, 0.48f, 0.97f},
                              {1.0f, 0.84f + 0.12f * pulse, 0.24f, 1.0f}, true, 1.5f);
-                WinPlatform::DrawQuad(px + 10.0f, ry + 3.0f, 2.5f, 19.0f, {1.0f, 0.90f, 0.28f, 0.96f});
+                WinPlatform::DrawQuad(px + 10.0f, ry + 3.0f, 2.5f, 19.0f, UiTheme::MapBorder({1.0f, 0.90f, 0.28f, 0.96f}, true));
             } else if (active) {
                 DrawEdButton(px + 8.0f, ry, mw - 24.0f, 25.0f,
                              {0.15f, 0.31f, 0.29f, 0.95f}, {0.09f, 0.19f, 0.19f, 0.95f},
@@ -2393,8 +2639,8 @@ void LevelEditor::DrawLibraryModal(const HgeFont& font) {
             float maxScroll = (float)(n - visibleRows);
             float thumbY = sbY + (sbH - thumbH) * ((float)m_libScroll / std::max(1.0f, maxScroll));
             WinPlatform::DrawGradientQuad(sbX + 1.0f, thumbY + 1.0f, 4.0f, std::max(2.0f, thumbH - 2.0f),
-                                          {0.54f, 0.88f, 1.0f, 0.96f}, {0.24f, 0.58f, 0.86f, 0.96f});
-            WinPlatform::DrawQuad(sbX + 1.0f, thumbY + 1.0f, 4.0f, 1.0f, {1.0f, 1.0f, 1.0f, 0.45f});
+                                          UiTheme::MapAccentFill({0.54f, 0.88f, 1.0f, 0.96f}), UiTheme::MapAccentFill({0.24f, 0.58f, 0.86f, 0.96f}));
+            WinPlatform::DrawQuad(sbX + 1.0f, thumbY + 1.0f, 4.0f, 1.0f, {1.0f, 1.0f, 1.0f, 0.45f * UiTheme::GetGlossScale()});
         }
     }
 
@@ -2638,8 +2884,8 @@ void LevelEditor::DrawTemplateModal(const HgeFont& font) {
                 {0.07f, 0.12f, 0.22f, 0.98f}, {0.04f, 0.07f, 0.14f, 0.98f},
                 {0.96f, 0.84f, 0.30f, 0.96f}, 4.5f, true);
     WinPlatform::DrawGradientQuad(px, py, mw, 30.0f,
-                                  {0.14f, 0.21f, 0.36f, 0.98f}, {0.07f, 0.12f, 0.22f, 0.98f});
-    WinPlatform::DrawQuad(px, py, mw, 1.0f, {1.0f, 1.0f, 1.0f, 0.24f});
+                                  UiTheme::MapSurface({0.14f, 0.21f, 0.36f, 0.98f}), UiTheme::MapSurface({0.07f, 0.12f, 0.22f, 0.98f}));
+    WinPlatform::DrawQuad(px, py, mw, 1.0f, {1.0f, 1.0f, 1.0f, 0.24f * UiTheme::GetGlossScale()});
     DrawEdSplitHairline(px, py + 29.0f, mw, 1.5f,
                         {0.24f, 0.76f, 0.98f, 0.32f}, {1.0f, 0.88f, 0.34f, 0.92f});
 
@@ -2680,7 +2926,7 @@ void LevelEditor::DrawTemplateModal(const HgeFont& font) {
             DrawEdButton(px + 8.0f, ry, 138.0f, 14.5f,
                          {0.24f, 0.44f, 0.72f, 0.98f}, {0.13f, 0.26f, 0.48f, 0.98f},
                          {1.0f, 0.84f + 0.12f * pulse, 0.26f, 1.0f}, false, 0.8f);
-            WinPlatform::DrawQuad(px + 9.5f, ry + 2.0f, 2.5f, 10.5f, {1.0f, 0.90f, 0.28f, 0.98f});
+            WinPlatform::DrawQuad(px + 9.5f, ry + 2.0f, 2.5f, 10.5f, UiTheme::MapBorder({1.0f, 0.90f, 0.28f, 0.98f}, true));
         } else {
             DrawEdButton(px + 8.0f, ry, 138.0f, 14.5f,
                          {0.11f, 0.16f, 0.27f, 0.92f}, {0.07f, 0.10f, 0.18f, 0.92f},
@@ -2745,9 +2991,11 @@ void LevelEditor::DrawTemplateModal(const HgeFont& font) {
         DrawEdCenteredInBox(font, tx, ty + 3.0f, 43.0f, 24.0f, slotTxt, 0.33f,
                             sel ? Color4{1.0f, 0.97f, 0.56f, 1.0f} : Color4{0.96f, 0.98f, 1.0f, 1.0f}, 3.0f, 1.0f);
 
-        WinPlatform::DrawQuad(tx + 3.0f, ty + 29.0f, 37.0f, 13.0f,
-                              !info.hasExitDoor ? Color4{0.46f, 0.26f, 0.06f, 0.86f}
-                                                : Color4{0.04f, 0.08f, 0.16f, 0.72f});
+        DrawEdRecessedBox(tx + 3.0f, ty + 29.0f, 37.0f, 13.0f,
+                          !info.hasExitDoor ? Color4{0.46f, 0.26f, 0.06f, 0.86f}
+                                            : Color4{0.04f, 0.08f, 0.16f, 0.72f},
+                          !info.hasExitDoor ? Color4{0.86f, 0.60f, 0.22f, 0.82f}
+                                            : Color4{0.26f, 0.38f, 0.56f, 0.66f});
         char tagTxt[20];
         if (!info.hasExitDoor) {
             std::snprintf(tagTxt, sizeof(tagTxt), "%s", Loc::L("NO EXIT", "无门"));
@@ -2981,8 +3229,8 @@ void LevelEditor::DrawBgPickerModal(SpriteAtlasManager& atlases, const HgeFont& 
                 {0.07f, 0.12f, 0.22f, 0.98f}, {0.04f, 0.07f, 0.14f, 0.98f},
                 {0.68f, 0.54f, 0.98f, 0.96f}, 4.5f, true);
     WinPlatform::DrawGradientQuad(px, py, mw, 29.0f,
-                                  {0.15f, 0.16f, 0.34f, 0.98f}, {0.08f, 0.10f, 0.22f, 0.98f});
-    WinPlatform::DrawQuad(px, py, mw, 1.0f, {1.0f, 1.0f, 1.0f, 0.24f});
+                                  UiTheme::MapSurface({0.15f, 0.16f, 0.34f, 0.98f}), UiTheme::MapSurface({0.08f, 0.10f, 0.22f, 0.98f}));
+    WinPlatform::DrawQuad(px, py, mw, 1.0f, {1.0f, 1.0f, 1.0f, 0.24f * UiTheme::GetGlossScale()});
     DrawEdSplitHairline(px, py + 28.0f, mw, 1.5f,
                         {0.56f, 0.42f, 0.96f, 0.34f}, {1.0f, 0.88f, 0.34f, 0.90f});
 
@@ -3062,12 +3310,14 @@ void LevelEditor::DrawBgPickerModal(SpriteAtlasManager& atlases, const HgeFont& 
             }
         }
         if (item.tag && item.tag[0]) {
-            WinPlatform::DrawQuad(cx + 6.0f, cy + 6.0f, 34.0f, 11.5f, {0.02f, 0.05f, 0.12f, 0.78f});
+            DrawEdRecessedBox(cx + 6.0f, cy + 6.0f, 34.0f, 11.5f,
+                              {0.02f, 0.05f, 0.12f, 0.82f}, {0.36f, 0.54f, 0.74f, 0.80f});
             DrawEdCenteredInBox(font, cx + 6.0f, cy + 6.0f, 34.0f, 11.5f, item.tag, 0.165f,
                                 {0.66f, 0.94f, 1.0f, 1.0f}, 2.0f, 0.5f);
         }
         if (isCur) {
-            WinPlatform::DrawQuad(cx + 100.0f, cy + 6.0f, 30.0f, 12.0f, {0.10f, 0.52f, 0.28f, 0.92f});
+            DrawEdRecessedBox(cx + 100.0f, cy + 6.0f, 30.0f, 12.0f,
+                              {0.10f, 0.52f, 0.28f, 0.92f}, {0.42f, 0.94f, 0.56f, 0.90f});
             DrawEdCenteredInBox(font, cx + 100.0f, cy + 6.0f, 30.0f, 12.0f, Loc::L("NOW", "当前"), 0.175f,
                                 {0.94f, 1.0f, 0.94f, 1.0f}, 2.0f, 0.5f);
         }
@@ -3171,8 +3421,9 @@ void LevelEditor::Update(float dt, SpriteAtlasManager& atlases, bool& outPlaytes
     WinPlatform::PopTypedText();
 
     const float baseW = WinPlatform::GetBaseVirtualWidth();
-    const float viewW = baseW / kEditorZoom;
-    const float viewH = WinPlatform::GetBaseVirtualHeight() / kEditorZoom;
+    const float baseH = WinPlatform::GetBaseVirtualHeight();
+    const float viewW = baseW / m_zoom;
+    const float viewH = baseH / m_zoom;
 
     float mx = 0.0f, my = 0.0f;
     WinPlatform::GetMousePos(mx, my);
@@ -3185,9 +3436,14 @@ void LevelEditor::Update(float dt, SpriteAtlasManager& atlases, bool& outPlaytes
 
     const bool ctrl = WinPlatform::IsKeyDown(VK_CONTROL);
     const bool shift = WinPlatform::IsKeyDown(VK_SHIFT);
+    const bool alt = WinPlatform::IsKeyDown(VK_MENU);
 
     // Keyboard shortcuts
     if (WinPlatform::WasKeyPressed(VK_ESCAPE)) {
+        if (m_pickingParent) {
+            m_pickingParent = false;
+            return;
+        }
         if (!m_selectedIndices.empty()) {
             ClearSelection();
             return;
@@ -3195,7 +3451,21 @@ void LevelEditor::Update(float dt, SpriteAtlasManager& atlases, bool& outPlaytes
         outBackToMenu = true;
         return;
     }
-    if (WinPlatform::WasKeyPressed(VK_F5)) { outPlaytest = true; return; }
+    if (WinPlatform::WasKeyPressed(VK_F5)) {
+        if (shift || ctrl) {
+            float camLeftNow = m_camX - viewW * 0.5f;
+            float camTopNow  = m_camY - viewH * 0.5f;
+            float swx = (my > 24.0f && my < 266.0f) ? (camLeftNow + mx / m_zoom) : m_camX;
+            float swy = (my > 24.0f && my < 266.0f) ? (camTopNow  + my / m_zoom) : m_camY;
+            m_hasPlaytestSpawnOverride = true;
+            m_playtestSpawnX = swx - 6.5f;
+            m_playtestSpawnY = swy - 11.5f;
+        } else {
+            m_hasPlaytestSpawnOverride = false;
+        }
+        outPlaytest = true;
+        return;
+    }
     if (ctrl && WinPlatform::WasKeyPressed('Z')) { Undo(atlases); return; }
     if (ctrl && WinPlatform::WasKeyPressed('Y')) { Redo(atlases); return; }
     if (ctrl && WinPlatform::WasKeyPressed('A')) { SelectAll(); return; }
@@ -3309,8 +3579,30 @@ void LevelEditor::Update(float dt, SpriteAtlasManager& atlases, bool& outPlaytes
         }
     }
 
+    if (!ctrl && (WinPlatform::WasKeyPressed(VK_OEM_PLUS) || WinPlatform::WasKeyPressed(VK_ADD))) {
+        ZoomAtScreenPos(1.15f, baseW * 0.5f, baseH * 0.5f);
+    }
+    if (!ctrl && (WinPlatform::WasKeyPressed(VK_OEM_MINUS) || WinPlatform::WasKeyPressed(VK_SUBTRACT))) {
+        ZoomAtScreenPos(1.0f / 1.15f, baseW * 0.5f, baseH * 0.5f);
+    }
+    if (!ctrl && (WinPlatform::WasKeyPressed('0') || WinPlatform::WasKeyPressed(VK_NUMPAD0))) {
+        SetZoom(kDefaultEditorZoom);
+        m_statusMsg = "ZOOM 100%";
+        m_statusTimer = 1.0f;
+    }
+    if (!ctrl && !m_selectedIndices.empty() && WinPlatform::WasKeyPressed('P')) {
+        m_pickingParent = !m_pickingParent;
+        if (m_pickingParent) {
+            m_statusMsg = "PICK PARENT MODE";
+            m_statusTimer = 2.6f;
+        }
+    }
+    if (!ctrl && m_selectedIndices.size() == 1 && WinPlatform::WasKeyPressed('I')) {
+        m_inspTab = 1 - m_inspTab;
+    }
+
     // Camera panning (WASD / Arrows / Middle mouse drag)
-    const float panSpd = (WinPlatform::IsKeyDown(VK_SHIFT) ? 620.0f : 340.0f) * dt;
+    const float panSpd = (WinPlatform::IsKeyDown(VK_SHIFT) ? 620.0f : 340.0f) * (kDefaultEditorZoom / m_zoom) * dt;
     if (!ctrl) {
         if (WinPlatform::IsKeyDown('A') || WinPlatform::IsKeyDown(VK_LEFT))  m_camX -= panSpd;
         if (WinPlatform::IsKeyDown('D') || WinPlatform::IsKeyDown(VK_RIGHT)) m_camX += panSpd;
@@ -3323,8 +3615,8 @@ void LevelEditor::Update(float dt, SpriteAtlasManager& atlases, bool& outPlaytes
             m_panLastScreenX = mx;
             m_panLastScreenY = my;
         } else {
-            m_camX -= (mx - m_panLastScreenX) / kEditorZoom;
-            m_camY -= (my - m_panLastScreenY) / kEditorZoom;
+            m_camX -= (mx - m_panLastScreenX) / m_zoom;
+            m_camY -= (my - m_panLastScreenY) / m_zoom;
             m_panLastScreenX = mx;
             m_panLastScreenY = my;
         }
@@ -3344,6 +3636,14 @@ void LevelEditor::Update(float dt, SpriteAtlasManager& atlases, bool& outPlaytes
             bx += kTopBtnW[i] + kTopBtnGap;
         }
         if (rClick) {
+            if (hitIdx == 1) {
+                m_confirmClear = false; m_confirmClearTimer = 0.0f;
+                m_hasPlaytestSpawnOverride = true;
+                m_playtestSpawnX = m_camX - 6.5f;
+                m_playtestSpawnY = m_camY - 11.5f;
+                outPlaytest = true;
+                return;
+            }
             if (hitIdx == 3) {
                 m_confirmClear = false; m_confirmClearTimer = 0.0f;
                 if (m_gridSize == 20) m_gridSize = 1;
@@ -3366,7 +3666,7 @@ void LevelEditor::Update(float dt, SpriteAtlasManager& atlases, bool& outPlaytes
             return;
         }
         if (hitIdx == 0) { m_confirmClear = false; m_confirmClearTimer = 0.0f; outBackToMenu = true; return; }
-        if (hitIdx == 1) { m_confirmClear = false; m_confirmClearTimer = 0.0f; outPlaytest = true; return; }
+        if (hitIdx == 1) { m_confirmClear = false; m_confirmClearTimer = 0.0f; m_hasPlaytestSpawnOverride = false; outPlaytest = true; return; }
         if (hitIdx == 2) { CancelActiveGesture(); m_toolMode = 1 - m_toolMode; return; }
         if (hitIdx == 3) {
             m_confirmClear = false; m_confirmClearTimer = 0.0f;
@@ -3428,10 +3728,18 @@ void LevelEditor::Update(float dt, SpriteAtlasManager& atlases, bool& outPlaytes
     GetTabItems(m_activeTab, itemCount);
     const int totalPages = std::max(1, (itemCount + kPalettePerPage - 1) / kPalettePerPage);
     m_palettePage = std::max(0, std::min(totalPages - 1, m_palettePage));
-    if (std::fabs(wheel) > 0.1f && my > 24.0f) {
-        m_activeItem = (m_activeItem + (wheel < 0 ? 1 : -1) + itemCount) % itemCount;
-        m_palettePage = m_activeItem / kPalettePerPage;
-        m_painting = false;
+    const float inspWCheck = kInspW;
+    const float inspXCheck = baseW - inspWCheck - 4.0f;
+    const bool overInspWheel = (m_selectedIndices.size() == 1 && HitRect(mx, my, inspXCheck, 28.0f, inspWCheck, kInspH)) ||
+                               (m_selectedIndices.size() > 1 && HitRect(mx, my, inspXCheck, 28.0f, inspWCheck, kBatchInspH));
+    if (std::fabs(wheel) > 0.1f) {
+        if (my >= 266.0f) {
+            m_activeItem = (m_activeItem + (wheel < 0 ? 1 : -1) + itemCount) % itemCount;
+            m_palettePage = m_activeItem / kPalettePerPage;
+            m_painting = false;
+        } else if (my > 24.0f && my < 266.0f && !overInspWheel) {
+            ZoomAtScreenPos(wheel > 0.0f ? 1.12f : (1.0f / 1.12f), mx, my);
+        }
     }
     if (lClick && my >= 266.0f) {
         if (my <= 284.0f) {
@@ -3486,66 +3794,191 @@ void LevelEditor::Update(float dt, SpriteAtlasManager& atlases, bool& outPlaytes
         if (HitRect(mx, my, inspX + 8.0f, 52.0f, inspW - 16.0f, 20.0f)) FlipSelected(atlases);
         else if (HitRect(mx, my, inspX + 8.0f, 76.0f, inspW - 16.0f, 20.0f)) CloneSelected(atlases);
         else if (HitRect(mx, my, inspX + 8.0f, 100.0f, inspW - 16.0f, 20.0f)) DeleteSelected(atlases);
-        else if (HitRect(mx, my, inspX + 8.0f, 124.0f, inspW - 16.0f, 20.0f)) ClearSelection();
+        else if (HitRect(mx, my, inspX + 8.0f, 124.0f, inspW - 16.0f, 20.0f)) { m_pickingParent = false; ClearSelection(); }
+        else if (HitRect(mx, my, inspX + 8.0f, 148.0f, 96.0f, 20.0f)) {
+            m_pickingParent = !m_pickingParent;
+            if (m_pickingParent) { m_statusMsg = "PICK PARENT MODE"; m_statusTimer = 2.6f; }
+        } else if (HitRect(mx, my, inspX + 108.0f, 148.0f, 48.0f, 20.0f)) {
+            PushUndo();
+            for (int si : m_selectedIndices) {
+                if (si >= 0 && si < (int)m_data.rects.size()) m_data.rects[(size_t)si].parentUid = 0;
+            }
+            RebuildPreview(atlases);
+            m_statusMsg = "UNLINKED PARENT";
+            m_statusTimer = 1.5f;
+        }
         return;
     }
     if (lClick && singleSel && inInspector) {
         auto& r = m_data.rects[(size_t)m_selectedIndices[0]];
+        // Inspector tab bar (y=44..58)
+        if (HitRect(mx, my, inspX + 5.0f, 44.0f, 75.0f, 14.0f)) { m_inspTab = 0; return; }
+        if (HitRect(mx, my, inspX + 84.0f, 44.0f, 75.0f, 14.0f)) { m_inspTab = 1; return; }
+        // Bottom fixed CLONE / DELETE row (y=244..260)
+        if (HitRect(mx, my, inspX + 6.0f, 244.0f, 74.0f, 16.0f)) { CloneSelected(atlases); return; }
+        if (HitRect(mx, my, inspX + 84.0f, 244.0f, 74.0f, 16.0f)) { DeleteSelected(atlases); return; }
+
         auto rowHit = [&](int row, float xOff, float w) {
-            return HitRect(mx, my, inspX + xOff, 45.0f + row * 18.0f, w, 15.5f);
+            return HitRect(mx, my, inspX + xOff, 60.0f + row * 16.5f, w, 14.5f);
         };
         auto applyEdit = [&](auto fn) {
             PushUndo();
             fn();
             RebuildPreview(atlases);
         };
-        const float szStep = (m_gridSize == 5) ? 5.0f : 10.0f;
-        if (rowHit(0, 6.0f, 74.0f))  applyEdit([&]() { r.flipX = r.flipX ? 0 : 1; });
-        else if (rowHit(0, 84.0f, 74.0f)) applyEdit([&]() {
-            r.rotated90 = r.rotated90 ? 0 : 1;
-            float w = std::fabs(r.x2 - r.x1), h = std::fabs(r.y2 - r.y1);
-            float cx = (r.x1 + r.x2) * 0.5f, cy = (r.y1 + r.y2) * 0.5f;
-            r.x1 = cx - h * 0.5f; r.x2 = cx + h * 0.5f;
-            r.y1 = cy - w * 0.5f; r.y2 = cy + w * 0.5f;
-        });
-        else if (rowHit(1, 46.0f, 15.0f))  ResizeSelected(-szStep, 0.0f, atlases);
-        else if (rowHit(1, 62.0f, 15.0f))  ResizeSelected(szStep, 0.0f, atlases);
-        else if (rowHit(1, 124.0f, 15.0f)) ResizeSelected(0.0f, -szStep, atlases);
-        else if (rowHit(1, 140.0f, 15.0f)) ResizeSelected(0.0f, szStep, atlases);
-        else if (rowHit(2, 111.0f, 22.0f)) applyEdit([&]() {
-            r.aimAngle = WrapAimAngle(r.aimAngle - 45.0f * kDegToRad);
-        });
-        else if (rowHit(2, 137.0f, 22.0f)) applyEdit([&]() {
-            r.aimAngle = WrapAimAngle(r.aimAngle + 45.0f * kDegToRad);
-        });
-        else if (rowHit(3, 111.0f, 22.0f)) applyEdit([&]() { r.moveVelX -= 40.0f; });
-        else if (rowHit(3, 137.0f, 22.0f)) applyEdit([&]() { r.moveVelX += 40.0f; });
-        else if (rowHit(4, 111.0f, 22.0f)) applyEdit([&]() { r.moveDurationX = std::max(0.0f, r.moveDurationX - 0.5f); });
-        else if (rowHit(4, 137.0f, 22.0f)) applyEdit([&]() { r.moveDurationX += 0.5f; });
-        else if (rowHit(5, 111.0f, 22.0f)) applyEdit([&]() { r.moveVelY -= 40.0f; });
-        else if (rowHit(5, 137.0f, 22.0f)) applyEdit([&]() { r.moveVelY += 40.0f; });
-        else if (rowHit(6, 111.0f, 22.0f)) applyEdit([&]() { r.moveDurationY = std::max(0.0f, r.moveDurationY - 0.5f); });
-        else if (rowHit(6, 137.0f, 22.0f)) applyEdit([&]() { r.moveDurationY += 0.5f; });
-        else if (rowHit(7, 111.0f, 22.0f)) applyEdit([&]() { r.movePauseX = r.movePauseY = std::max(0.0f, r.movePauseX - 0.25f); });
-        else if (rowHit(7, 137.0f, 22.0f)) applyEdit([&]() { r.movePauseX = r.movePauseY = r.movePauseX + 0.25f; });
-        else if (rowHit(8, 111.0f, 22.0f)) applyEdit([&]() { r.orbitRadius = std::max(0.0f, r.orbitRadius - 20.0f); });
-        else if (rowHit(8, 137.0f, 22.0f)) applyEdit([&]() { r.orbitRadius += 20.0f; if (r.orbitSpeed < 0.1f) r.orbitSpeed = 1.0f; });
-        else if (rowHit(9, 111.0f, 22.0f)) applyEdit([&]() { r.orbitSpeed = std::max(0.0f, r.orbitSpeed - 0.5f); });
-        else if (rowHit(9, 137.0f, 22.0f)) applyEdit([&]() { r.orbitSpeed += 0.5f; });
-        else if (rowHit(10, 5.0f, 50.0f))  applyEdit([&]() { r.orbitPendulumMode = r.orbitPendulumMode ? 0 : 1; if (r.orbitAmp < 0.1f) r.orbitAmp = 1.0f; });
-        else if (rowHit(10, 111.0f, 22.0f)) applyEdit([&]() { r.param1 -= 20.0f; });
-        else if (rowHit(10, 137.0f, 22.0f)) applyEdit([&]() { r.param1 += 20.0f; });
-        else if (rowHit(11, 6.0f, 74.0f)) CloneSelected(atlases);
-        else if (rowHit(11, 84.0f, 74.0f)) DeleteSelected(atlases);
+        if (m_inspTab == 0) {
+            const float szStep = (m_gridSize == 5) ? 5.0f : 10.0f;
+            if (rowHit(0, 6.0f, 74.0f))  applyEdit([&]() { r.flipX = r.flipX ? 0 : 1; });
+            else if (rowHit(0, 84.0f, 74.0f)) applyEdit([&]() {
+                r.rotated90 = r.rotated90 ? 0 : 1;
+                float w = std::fabs(r.x2 - r.x1), h = std::fabs(r.y2 - r.y1);
+                float cx = (r.x1 + r.x2) * 0.5f, cy = (r.y1 + r.y2) * 0.5f;
+                r.x1 = cx - h * 0.5f; r.x2 = cx + h * 0.5f;
+                r.y1 = cy - w * 0.5f; r.y2 = cy + w * 0.5f;
+            });
+            else if (rowHit(1, 46.0f, 15.0f))  ResizeSelected(-szStep, 0.0f, atlases);
+            else if (rowHit(1, 62.0f, 15.0f))  ResizeSelected(szStep, 0.0f, atlases);
+            else if (rowHit(1, 124.0f, 15.0f)) ResizeSelected(0.0f, -szStep, atlases);
+            else if (rowHit(1, 140.0f, 15.0f)) ResizeSelected(0.0f, szStep, atlases);
+            else if (rowHit(2, 111.0f, 22.0f)) applyEdit([&]() { r.aimAngle = WrapAimAngle(r.aimAngle - 45.0f * kDegToRad); });
+            else if (rowHit(2, 137.0f, 22.0f)) applyEdit([&]() { r.aimAngle = WrapAimAngle(r.aimAngle + 45.0f * kDegToRad); });
+            else if (rowHit(3, 111.0f, 22.0f)) applyEdit([&]() { r.moveVelX -= 40.0f; });
+            else if (rowHit(3, 137.0f, 22.0f)) applyEdit([&]() { r.moveVelX += 40.0f; });
+            else if (rowHit(4, 111.0f, 22.0f)) applyEdit([&]() { r.moveDurationX = std::max(0.0f, r.moveDurationX - 0.5f); });
+            else if (rowHit(4, 137.0f, 22.0f)) applyEdit([&]() { r.moveDurationX += 0.5f; });
+            else if (rowHit(5, 111.0f, 22.0f)) applyEdit([&]() { r.moveVelY -= 40.0f; });
+            else if (rowHit(5, 137.0f, 22.0f)) applyEdit([&]() { r.moveVelY += 40.0f; });
+            else if (rowHit(6, 111.0f, 22.0f)) applyEdit([&]() { r.moveDurationY = std::max(0.0f, r.moveDurationY - 0.5f); });
+            else if (rowHit(6, 137.0f, 22.0f)) applyEdit([&]() { r.moveDurationY += 0.5f; });
+            else if (rowHit(7, 111.0f, 22.0f)) applyEdit([&]() { r.movePauseX = r.movePauseY = std::max(0.0f, r.movePauseX - 0.25f); });
+            else if (rowHit(7, 137.0f, 22.0f)) applyEdit([&]() { r.movePauseX = r.movePauseY = r.movePauseX + 0.25f; });
+            else if (rowHit(8, 111.0f, 22.0f)) applyEdit([&]() { r.orbitRadius = std::max(0.0f, r.orbitRadius - 20.0f); });
+            else if (rowHit(8, 137.0f, 22.0f)) applyEdit([&]() { r.orbitRadius += 20.0f; if (r.orbitSpeed < 0.1f) r.orbitSpeed = 1.0f; });
+            else if (rowHit(9, 111.0f, 22.0f)) applyEdit([&]() { r.orbitSpeed = std::max(0.0f, r.orbitSpeed - 0.5f); });
+            else if (rowHit(9, 137.0f, 22.0f)) applyEdit([&]() { r.orbitSpeed += 0.5f; });
+            else if (rowHit(10, 5.0f, 50.0f))  applyEdit([&]() { r.orbitPendulumMode = r.orbitPendulumMode ? 0 : 1; if (r.orbitAmp < 0.1f) r.orbitAmp = 1.0f; });
+            else if (rowHit(10, 111.0f, 22.0f)) applyEdit([&]() { r.param1 -= 20.0f; });
+            else if (rowHit(10, 137.0f, 22.0f)) applyEdit([&]() { r.param1 += 20.0f; });
+        } else {
+            // Tab 1: VISUAL / PARENT / COLLISION / LAYER / RGBA
+            static constexpr int kPresetRgb[8][3] = {
+                {255,255,255}, {60,245,255}, {255,70,210}, {255,215,60},
+                {80,255,130},  {255,80,70},  {180,95,255}, {85,95,120}
+            };
+            if (rowHit(0, 5.0f, 96.0f)) {
+                m_pickingParent = !m_pickingParent;
+                if (m_pickingParent) { m_statusMsg = "PICK PARENT MODE"; m_statusTimer = 2.6f; }
+            } else if (rowHit(0, 105.0f, 54.0f)) {
+                UnlinkParent(m_selectedIndices[0], atlases);
+            } else if (rowHit(1, 5.0f, 94.0f)) {
+                int pIdx = FindRawIndexByUid(r.parentUid);
+                if (pIdx >= 0) SelectSingle(pIdx);
+            } else if (rowHit(1, 102.0f, 57.0f)) {
+                int selIdx = m_selectedIndices[0];
+                if (FindRawIndexByUid(r.parentUid) >= 0 || CountDirectChildren(selIdx) > 0) {
+                    SelectFamily(selIdx);
+                }
+            } else if (rowHit(2, 5.0f, 154.0f)) {
+                int wId = (int)GetWorldIdForLevel(GetThemeWorldLevel());
+                const TypeInfo* ti = LookupTypeInfo((WorldId)wId, r.typeId);
+                if (ti && ti->kind == RectKind::Decor) {
+                    m_statusMsg = "DECOR IS ALWAYS PASSABLE";
+                    m_statusTimer = 1.6f;
+                } else {
+                    applyEdit([&]() { r.isPassable = r.isPassable ? 0 : 1; });
+                }
+            } else if (rowHit(3, 111.0f, 22.0f)) {
+                applyEdit([&]() { r.layer = std::max(-5, r.layer - 1); });
+            } else if (rowHit(3, 137.0f, 22.0f)) {
+                applyEdit([&]() { r.layer = std::min(20, r.layer + 1); });
+            } else if (rowHit(4, 5.0f, 154.0f)) {
+                for (int si = 0; si < 8; ++si) {
+                    if (HitRect(mx, my, inspX + 6.0f + si * 19.0f, 60.0f + 4 * 16.5f, 17.5f, 14.5f)) {
+                        applyEdit([&]() {
+                            r.colorR = kPresetRgb[si][0];
+                            r.colorG = kPresetRgb[si][1];
+                            r.colorB = kPresetRgb[si][2];
+                            if (r.colorA == 0) r.colorA = 255;
+                        });
+                        break;
+                    }
+                }
+            } else if (rowHit(5, 111.0f, 22.0f)) applyEdit([&]() { r.colorR = std::max(0, r.colorR - 15); });
+            else if (rowHit(5, 137.0f, 22.0f))   applyEdit([&]() { r.colorR = std::min(255, r.colorR + 15); });
+            else if (rowHit(6, 111.0f, 22.0f))   applyEdit([&]() { r.colorG = std::max(0, r.colorG - 15); });
+            else if (rowHit(6, 137.0f, 22.0f))   applyEdit([&]() { r.colorG = std::min(255, r.colorG + 15); });
+            else if (rowHit(7, 111.0f, 22.0f))   applyEdit([&]() { r.colorB = std::max(0, r.colorB - 15); });
+            else if (rowHit(7, 137.0f, 22.0f))   applyEdit([&]() { r.colorB = std::min(255, r.colorB + 15); });
+            else if (rowHit(8, 111.0f, 22.0f))   applyEdit([&]() { r.colorA = std::max(0, r.colorA - 15); });
+            else if (rowHit(8, 137.0f, 22.0f))   applyEdit([&]() { r.colorA = std::min(255, r.colorA + 15); });
+            else if (rowHit(9, 5.0f, 36.0f))     applyEdit([&]() { r.colorA = 255; });
+            else if (rowHit(9, 44.0f, 36.0f))    applyEdit([&]() { r.colorA = 128; });
+            else if (rowHit(9, 83.0f, 39.0f))    applyEdit([&]() { r.colorA = 0; });
+            else if (rowHit(9, 125.0f, 34.0f))   applyEdit([&]() { r.colorR = r.colorG = r.colorB = r.colorA = 255; });
+        }
+        return;
+    }
+
+    // 3.5 Compact Canvas Zoom Pill hit-test (top-left: x=6..82, y=28..44)
+    if (lClick && !m_libraryOpen && !m_templateOpen && !m_bgPickerOpen && HitRect(mx, my, 6.0f, 28.0f, 76.0f, 16.0f)) {
+        if (HitRect(mx, my, 6.0f, 28.0f, 16.0f, 16.0f)) {
+            ZoomAtScreenPos(1.0f / 1.15f, baseW * 0.5f, baseH * 0.5f);
+        } else if (HitRect(mx, my, 66.0f, 28.0f, 16.0f, 16.0f)) {
+            ZoomAtScreenPos(1.15f, baseW * 0.5f, baseH * 0.5f);
+        } else {
+            SetZoom(kDefaultEditorZoom);
+            m_statusMsg = "ZOOM 100%";
+            m_statusTimer = 1.0f;
+        }
         return;
     }
 
     // 4. Canvas Interaction (World space)
     float camLeft = m_camX - viewW * 0.5f;
     float camTop  = m_camY - viewH * 0.5f;
-    float wx = camLeft + mx / kEditorZoom;
-    float wy = camTop  + my / kEditorZoom;
+    float wx = camLeft + mx / m_zoom;
+    float wy = camTop  + my / m_zoom;
     const bool onCanvas = (my > 24.0f && my < 266.0f && !inInspector);
+
+    // Parent-picking mode overrides canvas click/right-click
+    if (m_pickingParent) {
+        if (rClick) {
+            m_pickingParent = false;
+            return;
+        }
+        if (lClick && onCanvas) {
+            int target = PickRectAtWorld(wx, wy);
+            if (target >= 0) {
+                bool anyLinked = false;
+                if (m_selectedIndices.size() == 1) {
+                    anyLinked = LinkParent(m_selectedIndices[0], target, atlases);
+                } else {
+                    if (m_data.rects[(size_t)target].uid == 0) m_data.rects[(size_t)target].uid = NextUid();
+                    int pUid = m_data.rects[(size_t)target].uid;
+                    bool pushed = false;
+                    for (int si : m_selectedIndices) {
+                        if (si == target || si < 0 || si >= (int)m_data.rects.size()) continue;
+                        if (m_data.rects[(size_t)si].uid == 0) m_data.rects[(size_t)si].uid = NextUid();
+                        if (WouldCreateParentCycle(m_data.rects[(size_t)si].uid, pUid)) continue;
+                        if (!pushed) { PushUndo(); pushed = true; }
+                        m_data.rects[(size_t)si].parentUid = pUid;
+                        anyLinked = true;
+                    }
+                    if (anyLinked) {
+                        RebuildPreview(atlases);
+                        m_statusMsg = "LINKED TO PARENT";
+                        m_statusTimer = 1.8f;
+                    } else {
+                        m_statusMsg = "CYCLE DETECTED";
+                        m_statusTimer = 1.8f;
+                    }
+                }
+            }
+            m_pickingParent = false;
+            return;
+        }
+        return;
+    }
 
     // Right-click hold continuous paint-erase (single undo step for entire stroke)
     if (rClick && onCanvas) {
@@ -3560,7 +3993,13 @@ void LevelEditor::Update(float dt, SpriteAtlasManager& atlases, bool& outPlaytes
                 PushUndo();
                 m_eraseUndoPushed = true;
             }
+            int erasedUid = m_data.rects[(size_t)hit].uid;
             m_data.rects.erase(m_data.rects.begin() + hit);
+            if (erasedUid != 0) {
+                for (auto& surv : m_data.rects) {
+                    if (surv.parentUid == erasedUid) surv.parentUid = 0;
+                }
+            }
             std::vector<int> updated;
             for (int si : m_selectedIndices) {
                 if (si < hit) updated.push_back(si);
@@ -3583,16 +4022,23 @@ void LevelEditor::Update(float dt, SpriteAtlasManager& atlases, bool& outPlaytes
     }
 
     if (lClick && onCanvas) {
-        const bool useSelectTool = (m_toolMode == 1) || shift;
+        const bool additiveSelect = shift || alt;
+        const bool useSelectTool = (m_toolMode == 1) || additiveSelect;
         if (useSelectTool) {
             int hit = PickRectAtWorld(wx, wy);
             if (hit >= 0) {
-                if (shift) {
+                if (additiveSelect) {
                     ToggleSelection(hit);
+                    size_t cnt = m_selectedIndices.size();
+                    if (cnt == 0)      m_statusMsg = "SELECTION CLEARED";
+                    else if (cnt == 1) m_statusMsg = "SELECTED 1 OBJECT";
+                    else               m_statusMsg = "SELECTED " + std::to_string(cnt) + " OBJECTS";
+                    m_statusTimer = 1.4f;
                 } else if (!IsSelected(hit)) {
                     SelectSingle(hit);
                 }
-                if (IsSelected(hit) && !m_selectedIndices.empty()) {
+                // Pure precision pick while Alt is held: never accidentally nudge/drag on micro movement
+                if (!alt && IsSelected(hit) && !m_selectedIndices.empty()) {
                     m_draggingRect = true;
                     m_dragUndoPushed = false;
                     m_dragAnchorWX = wx;
@@ -3606,7 +4052,7 @@ void LevelEditor::Update(float dt, SpriteAtlasManager& atlases, bool& outPlaytes
                 }
             } else {
                 m_boxSelecting = true;
-                m_boxSelectAdditive = shift;
+                m_boxSelectAdditive = additiveSelect;
                 m_boxStartWX = m_boxEndWX = wx;
                 m_boxStartWY = m_boxEndWY = wy;
             }
@@ -3718,8 +4164,8 @@ void LevelEditor::Update(float dt, SpriteAtlasManager& atlases, bool& outPlaytes
 void LevelEditor::Draw(SpriteAtlasManager& atlases, const HgeFont& font) {
     const float baseW = WinPlatform::GetBaseVirtualWidth();
     const float baseH = WinPlatform::GetBaseVirtualHeight();
-    const float viewW = baseW / kEditorZoom;
-    const float viewH = baseH / kEditorZoom;
+    const float viewW = baseW / m_zoom;
+    const float viewH = baseH / m_zoom;
     const float camLeft = m_camX - viewW * 0.5f;
     const float camTop  = m_camY - viewH * 0.5f;
 
@@ -3732,14 +4178,45 @@ void LevelEditor::Draw(SpriteAtlasManager& atlases, const HgeFont& font) {
     edFx.shockwaveStrength = 0.0f;
     edFx.lightCount = 0;
     if (edFx.masterEnabled && (edFx.darkLightMode == 2 || edFx.darkLightMode == 3 || (edFx.darkLightMode == 0 && m_themeIndex == 8))) {
+        auto pushEdLight = [&](float wx, float wy, float radWorld, float intensity, float r, float g, float b) {
+            if (edFx.lightCount >= 16) return;
+            float u = (wx - camLeft) / viewW;
+            float v = (wy - camTop) / viewH;
+            float radNorm = radWorld / viewH;
+            if (u < -radNorm || u > 1.0f + radNorm || v < -radNorm || v > 1.0f + radNorm) return;
+            ShaderLight2D& l = edFx.lights[edFx.lightCount++];
+            l.u = u;
+            l.v = v;
+            l.radius = radNorm;
+            l.intensity = intensity;
+            l.r = r; l.g = g; l.b = b;
+            l.pad = 0.0f;
+        };
         float spWX = (float)ReadFooterInt(m_data.footer, 56);
         float spWY = (float)ReadFooterInt(m_data.footer, 60);
-        edFx.lights[0].u = std::max(0.0f, std::min(1.0f, (spWX - camLeft) / viewW));
-        edFx.lights[0].v = std::max(0.0f, std::min(1.0f, (spWY - camTop) / viewH));
-        edFx.lights[0].radius = 0.55f;
-        edFx.lights[0].intensity = 1.15f;
-        edFx.lights[0].r = 1.15f; edFx.lights[0].g = 1.05f; edFx.lights[0].b = 0.88f;
-        edFx.lightCount = 1;
+        pushEdLight(spWX, spWY, 255.0f, 1.15f, 1.15f, 1.05f, 0.88f);
+        for (const auto& pr : m_previewRects) {
+            if (edFx.lightCount >= 16) break;
+            if (pr.typeId == 70) {
+                pushEdLight(pr.centerX, pr.centerY, 175.0f, 1.05f, 1.25f, 0.96f, 0.56f);
+            } else if (pr.typeId == 74) {
+                pushEdLight(pr.centerX, pr.centerY, 240.0f, 1.20f, 1.28f, 1.04f, 0.66f);
+            } else if (pr.typeId == 258) {
+                pushEdLight(pr.centerX, pr.y2 + 26.0f, 210.0f, 1.12f, 1.08f, 1.15f, 1.28f);
+            } else if (pr.mech == MechType::LavaPillar || pr.mech == MechType::Flamer) {
+                pushEdLight(pr.centerX, pr.centerY, 145.0f, 1.08f, 1.32f, 0.52f, 0.18f);
+            } else if (pr.kind == RectKind::ExitDoor) {
+                pushEdLight(pr.centerX, pr.centerY, 200.0f, 1.08f, 0.48f, 1.18f, 0.68f);
+            } else if (pr.mech == MechType::ShrinkPortal || pr.typeId == 652) {
+                pushEdLight(pr.centerX, pr.centerY, 135.0f, 1.04f, 1.18f, 0.36f, 1.32f);
+            } else if (pr.mech == MechType::GrowPortal || pr.typeId == 653) {
+                pushEdLight(pr.centerX, pr.centerY, 135.0f, 1.04f, 0.32f, 1.28f, 0.52f);
+            } else if (pr.kind == RectKind::Portal) {
+                pushEdLight(pr.centerX, pr.centerY, 140.0f, 1.02f, 0.38f, 0.96f, 1.32f);
+            } else if (pr.kind == RectKind::Collectible || pr.kind == RectKind::SecretItem) {
+                pushEdLight(pr.centerX, pr.centerY, 130.0f, 0.92f, 1.20f, 0.96f, 0.38f);
+            }
+        }
     }
     WinPlatform::SetPostFxParams(edFx);
     WinPlatform::BeginScenePass(0.10f, 0.13f, 0.20f);
@@ -3769,20 +4246,21 @@ void LevelEditor::Draw(SpriteAtlasManager& atlases, const HgeFont& font) {
     }
     WinPlatform::DrawQuad(0.0f, 0.0f, baseW, baseH, {0.03f, 0.05f, 0.10f, 0.16f});
 
-    // 2. World space canvas (exact 0.7x gameplay zoom)
+    // 2. World space canvas (dynamic free zoom)
     WinPlatform::SetOrthoProjection(viewW, viewH);
 
-    // Subtle snap grid overlay
+    // Subtle adaptive snap grid overlay
     if (m_gridSize >= 5) {
         float gStep = (m_gridSize == 5) ? 10.0f : (float)m_gridSize;
+        while (gStep * m_zoom < 6.0f) gStep *= 2.0f;
         float gx0 = std::floor(camLeft / gStep) * gStep;
         float gy0 = std::floor(camTop / gStep) * gStep;
         Color4 gCol{ 1.0f, 1.0f, 1.0f, (m_gridSize == 5) ? 0.08f : 0.10f };
         for (float gx = gx0; gx < camLeft + viewW + gStep; gx += gStep) {
-            WinPlatform::DrawQuad(gx - camLeft, 0.0f, 0.8f, viewH, gCol);
+            WinPlatform::DrawQuad(gx - camLeft, 0.0f, 0.8f / m_zoom * kDefaultEditorZoom, viewH, gCol);
         }
         for (float gy = gy0; gy < camTop + viewH + gStep; gy += gStep) {
-            WinPlatform::DrawQuad(0.0f, gy - camTop, viewW, 0.8f, gCol);
+            WinPlatform::DrawQuad(0.0f, gy - camTop, viewW, 0.8f / m_zoom * kDefaultEditorZoom, gCol);
         }
     }
 
@@ -3828,15 +4306,126 @@ void LevelEditor::Draw(SpriteAtlasManager& atlases, const HgeFont& font) {
                 }
             }
         }
-        if (hasSelection) {
+        if (raw.colorA == 0) {
             float sx = pr.x1 - camLeft;
             float sy = pr.y1 - camTop;
             float sw = pr.Width();
             float sh = pr.Height();
-            if (sx + sw >= -16.0f && sx <= viewW + 16.0f && sy + sh >= -16.0f && sy <= viewH + 16.0f) {
-                if (IsSelected(rawIdx)) {
-                    DrawRectOutline(sx - 2.0f, sy - 2.0f, sw + 4.0f, sh + 4.0f,
-                                    2.2f, {1.0f, 0.90f, 0.22f, 1.0f});
+            WinPlatform::DrawQuad(sx, sy, sw, sh, {0.35f, 0.88f, 1.0f, 0.22f});
+            DrawRectOutline(sx, sy, sw, sh, 1.2f, {0.42f, 0.94f, 1.0f, 0.82f});
+            font.Render(sx + 2.0f, sy + 2.0f, "HID", 0.18f, {0.72f, 0.98f, 1.0f, 0.95f});
+        }
+    }
+
+    // High-contrast, always-on-top selection & bidirectional binding overlays
+    const float selPulse = 0.5f + 0.5f * std::sin(m_animTime * 6.5f);
+    const float zScale = std::max(0.65f, std::min(2.2f, kDefaultEditorZoom / m_zoom));
+    auto drawWorldTag = [&](float x, float y, const char* txt, const Color4& fg, const Color4& border) {
+        float sc = 0.175f * std::max(0.8f, std::min(1.35f, zScale));
+        float tw = font.GetStringWidth(txt, sc) + 5.0f * zScale;
+        float th = 10.5f * zScale;
+        WinPlatform::DrawQuad(x - 1.0f, y - th - 1.0f, tw, th, {0.03f, 0.05f, 0.11f, 0.88f});
+        DrawRectOutline(x - 1.0f, y - th - 1.0f, tw, th, 0.9f * zScale, border);
+        font.Render(x + 1.5f, y - th + 0.4f, txt, sc, fg);
+    };
+
+    std::vector<int> relAnc, relDesc;
+    std::unordered_set<int> familySet;
+    if (hasSelection) {
+        CollectRelatedBindings(relAnc, relDesc);
+        familySet.insert(m_selectedIndices.begin(), m_selectedIndices.end());
+        familySet.insert(relAnc.begin(), relAnc.end());
+        familySet.insert(relDesc.begin(), relDesc.end());
+    }
+    for (int ai : relAnc) {
+        const auto& ar = m_data.rects[(size_t)ai];
+        float sx = ar.x1 - camLeft, sy = ar.y1 - camTop;
+        float sw = std::fabs(ar.x2 - ar.x1), sh = std::fabs(ar.y2 - ar.y1);
+        WinPlatform::DrawQuad(sx, sy, sw, sh, {1.0f, 0.82f, 0.22f, 0.13f});
+        DrawRectOutline(sx - 2.6f * zScale, sy - 2.6f * zScale, sw + 5.2f * zScale, sh + 5.2f * zScale, 3.0f * zScale, {0.02f, 0.04f, 0.09f, 0.90f});
+        DrawRectOutline(sx - 1.8f * zScale, sy - 1.8f * zScale, sw + 3.6f * zScale, sh + 3.6f * zScale, 2.0f * zScale, {1.0f, 0.84f, 0.24f, 0.98f});
+        drawWorldTag(sx, sy - 2.8f * zScale, Loc::L("PARENT", "父体"), {1.0f, 0.92f, 0.42f, 1.0f}, {1.0f, 0.84f, 0.24f, 0.92f});
+    }
+    for (int di : relDesc) {
+        const auto& dr = m_data.rects[(size_t)di];
+        float sx = dr.x1 - camLeft, sy = dr.y1 - camTop;
+        float sw = std::fabs(dr.x2 - dr.x1), sh = std::fabs(dr.y2 - dr.y1);
+        WinPlatform::DrawQuad(sx, sy, sw, sh, {0.96f, 0.44f, 1.0f, 0.13f});
+        DrawRectOutline(sx - 2.6f * zScale, sy - 2.6f * zScale, sw + 5.2f * zScale, sh + 5.2f * zScale, 3.0f * zScale, {0.02f, 0.04f, 0.09f, 0.90f});
+        DrawRectOutline(sx - 1.8f * zScale, sy - 1.8f * zScale, sw + 3.6f * zScale, sh + 3.6f * zScale, 2.0f * zScale, {0.96f, 0.44f, 1.0f, 0.98f});
+        drawWorldTag(sx, sy - 2.8f * zScale, Loc::L("CHILD", "子体"), {1.0f, 0.72f, 1.0f, 1.0f}, {0.96f, 0.44f, 1.0f, 0.92f});
+    }
+    for (size_t i = 0; i < m_data.rects.size(); ++i) {
+        const auto& child = m_data.rects[i];
+        if (child.parentUid == 0) continue;
+        int pIdx = FindRawIndexByUid(child.parentUid);
+        if (pIdx < 0) continue;
+        const auto& par = m_data.rects[(size_t)pIdx];
+        float px = (par.x1 + par.x2) * 0.5f - camLeft;
+        float py = (par.y1 + par.y2) * 0.5f - camTop;
+        float cx = (child.x1 + child.x2) * 0.5f - camLeft;
+        float cy = (child.y1 + child.y2) * 0.5f - camTop;
+        bool inFamily = hasSelection && familySet.count((int)i) && familySet.count(pIdx);
+        float lineW = (inFamily ? 2.8f : (hasSelection ? 1.2f : 1.5f)) * zScale;
+        Color4 lineCol = inFamily ? Color4{1.0f, 0.42f, 0.96f, 0.96f}
+                                  : Color4{0.74f, 0.46f, 1.0f, hasSelection ? 0.28f : 0.44f};
+        DrawLineSeg(px, py, cx, cy, lineW, lineCol);
+        // Directional midpoint arrow (Parent -> Child) on active family links
+        if (inFamily) {
+            float dx = cx - px, dy = cy - py;
+            float len = std::hypot(dx, dy);
+            if (len > 14.0f) {
+                float ux = dx / len, uy = dy / len;
+                float ax = px + dx * 0.60f, ay = py + dy * 0.60f;
+                float nx = -uy, ny = ux;
+                DrawLineSeg(ax, ay, ax - ux * 6.5f * zScale + nx * 4.5f * zScale, ay - uy * 6.5f * zScale + ny * 4.5f * zScale, 2.0f * zScale, {1.0f, 0.92f, 0.36f, 0.98f});
+                DrawLineSeg(ax, ay, ax - ux * 6.5f - nx * 4.5f * zScale, ay - uy * 6.5f - ny * 4.5f * zScale, 2.0f * zScale, {1.0f, 0.92f, 0.36f, 0.98f});
+            }
+        }
+        WinPlatform::DrawRotatedQuad(px, py, (inFamily ? 8.5f : 6.0f) * zScale, (inFamily ? 8.5f : 6.0f) * zScale, 45.0f,
+                                     {1.0f, 0.88f, 0.28f, inFamily ? 1.0f : (hasSelection ? 0.48f : 0.72f)});
+        WinPlatform::DrawQuad(cx - 2.5f * zScale, cy - 2.5f * zScale, 5.0f * zScale, 5.0f * zScale,
+                              {0.32f, 0.96f, 1.0f, inFamily ? 1.0f : (hasSelection ? 0.48f : 0.76f)});
+    }
+
+    // Selected-object triple-layer high-contrast deep-crimson frames drawn LAST (never occluded by neighboring tiles!)
+    if (hasSelection) {
+        const Color4 crimsonCol{ 0.84f + 0.14f * selPulse, 0.07f + 0.05f * selPulse, 0.12f + 0.06f * selPulse, 1.0f };
+        for (int rawIdx : m_selectedIndices) {
+            if (rawIdx < 0 || rawIdx >= (int)m_data.rects.size()) continue;
+            const auto& raw = m_data.rects[(size_t)rawIdx];
+            float sx = std::min(raw.x1, raw.x2) - camLeft;
+            float sy = std::min(raw.y1, raw.y2) - camTop;
+            float sw = std::fabs(raw.x2 - raw.x1);
+            float sh = std::fabs(raw.y2 - raw.y1);
+            if (sx + sw < -24.0f || sx > viewW + 24.0f || sy + sh < -24.0f || sy > viewH + 24.0f) continue;
+
+            // Pulsing translucent deep-crimson wash
+            WinPlatform::DrawQuad(sx, sy, sw, sh, {0.82f, 0.06f, 0.12f, 0.18f + 0.08f * selPulse});
+            // Dark burgundy contrast rim -> Bold pulsing deep-crimson frame -> Crisp inner rose-white rim
+            DrawRectOutline(sx - 3.4f * zScale, sy - 3.4f * zScale, sw + 6.8f * zScale, sh + 6.8f * zScale,
+                            3.6f * zScale, {0.14f, 0.01f, 0.03f, 0.96f});
+            DrawRectOutline(sx - 2.0f * zScale, sy - 2.0f * zScale, sw + 4.0f * zScale, sh + 4.0f * zScale,
+                            2.8f * zScale, crimsonCol);
+            DrawRectOutline(sx - 0.6f * zScale, sy - 0.6f * zScale, sw + 1.2f * zScale, sh + 1.2f * zScale,
+                            1.0f * zScale, {1.0f, 0.82f, 0.84f, 0.86f});
+
+            // 4 crisp corner handle squares (clamped proportionally for tiny 10x10 blocks)
+            float pip = std::min(5.4f * zScale, std::min(sw, sh) * 0.34f);
+            float pipO = pip + 2.0f * zScale;
+            float cxArr[2] = { sx - 2.0f * zScale, sx + sw + 2.0f * zScale };
+            float cyArr[2] = { sy - 2.0f * zScale, sy + sh + 2.0f * zScale };
+            for (int ci = 0; ci < 2; ++ci) {
+                for (int cj = 0; cj < 2; ++cj) {
+                    WinPlatform::DrawQuad(cxArr[ci] - pipO * 0.5f, cyArr[cj] - pipO * 0.5f, pipO, pipO, {0.14f, 0.01f, 0.03f, 0.96f});
+                    WinPlatform::DrawQuad(cxArr[ci] - pip * 0.5f, cyArr[cj] - pip * 0.5f, pip, pip, {0.98f, 0.24f, 0.28f, 1.0f});
+                }
+            }
+            if (raw.isPassable != 0) {
+                int wId = (int)GetWorldIdForLevel(GetThemeWorldLevel());
+                const TypeInfo* ti = LookupTypeInfo((WorldId)wId, raw.typeId);
+                if (!ti || ti->kind != RectKind::Decor) {
+                    drawWorldTag(sx, sy - 3.6f * zScale, "PASS", {1.0f, 0.84f, 0.36f, 1.0f}, {1.0f, 0.78f, 0.30f, 0.92f});
                 }
             }
         }
@@ -3866,24 +4455,66 @@ void LevelEditor::Draw(SpriteAtlasManager& atlases, const HgeFont& font) {
     const float inspXDraw = baseW - inspWDraw - 4.0f;
     const bool inInspectorDraw = (m_selectedIndices.size() == 1 && HitRect(mx, my, inspXDraw, 28.0f, inspWDraw, kInspH)) ||
                                  (m_selectedIndices.size() > 1 && HitRect(mx, my, inspXDraw, 28.0f, inspWDraw, kBatchInspH));
-    if (!m_libraryOpen && !m_templateOpen && !m_bgPickerOpen && !inInspectorDraw && m_erasing && my > 24.0f && my < 266.0f) {
-        float ex = mx / kEditorZoom - 10.0f;
-        float ey = my / kEditorZoom - 10.0f;
+    if (!m_libraryOpen && !m_templateOpen && !m_bgPickerOpen && !inInspectorDraw && m_pickingParent && my > 24.0f && my < 266.0f && !m_selectedIndices.empty()) {
+        float wxCur = camLeft + mx / m_zoom;
+        float wyCur = camTop + my / m_zoom;
+        int hov = PickRectAtWorld(wxCur, wyCur);
+        float tx = mx / m_zoom;
+        float ty = my / m_zoom;
+        bool valid = true;
+        if (hov >= 0) {
+            const auto& hr = m_data.rects[(size_t)hov];
+            tx = (hr.x1 + hr.x2) * 0.5f - camLeft;
+            ty = (hr.y1 + hr.y2) * 0.5f - camTop;
+            for (int si : m_selectedIndices) {
+                if (si == hov || WouldCreateParentCycle(m_data.rects[(size_t)si].uid, hr.uid)) {
+                    valid = false;
+                    break;
+                }
+            }
+            DrawRectOutline(hr.x1 - camLeft - 2.0f, hr.y1 - camTop - 2.0f,
+                            (hr.x2 - hr.x1) + 4.0f, (hr.y2 - hr.y1) + 4.0f,
+                            2.4f, valid ? Color4{0.35f, 1.0f, 0.55f, 0.98f} : Color4{1.0f, 0.28f, 0.28f, 0.98f});
+        }
+        Color4 rCol = valid ? Color4{1.0f, 0.42f, 0.96f, 0.92f} : Color4{1.0f, 0.30f, 0.30f, 0.92f};
+        for (int si : m_selectedIndices) {
+            const auto& sr = m_data.rects[(size_t)si];
+            float scx = (sr.x1 + sr.x2) * 0.5f - camLeft;
+            float scy = (sr.y1 + sr.y2) * 0.5f - camTop;
+            DrawLineSeg(scx, scy, tx, ty, 2.2f, rCol);
+        }
+    } else if (!m_libraryOpen && !m_templateOpen && !m_bgPickerOpen && !inInspectorDraw && m_erasing && my > 24.0f && my < 266.0f) {
+        float ex = mx / m_zoom - 10.0f;
+        float ey = my / m_zoom - 10.0f;
         WinPlatform::DrawQuad(ex, ey, 20.0f, 20.0f, {0.95f, 0.22f, 0.22f, 0.28f});
         DrawRectOutline(ex, ey, 20.0f, 20.0f, 1.8f, {1.0f, 0.35f, 0.35f, 0.95f});
+    } else if (!m_libraryOpen && !m_templateOpen && !m_bgPickerOpen && !inInspectorDraw && WinPlatform::IsKeyDown(VK_MENU) && !m_boxSelecting && my > 24.0f && my < 266.0f) {
+        // Alt+Click precision multi-select hover preview (suppresses placement ghost even in PLACE mode)
+        int hov = PickRectAtWorld(camLeft + mx / m_zoom, camTop + my / m_zoom);
+        if (hov >= 0) {
+            const auto& hr = m_data.rects[(size_t)hov];
+            bool already = IsSelected(hov);
+            float hx = hr.x1 - camLeft, hy = hr.y1 - camTop;
+            float hw = std::fabs(hr.x2 - hr.x1), hh = std::fabs(hr.y2 - hr.y1);
+            Color4 hCol = already ? Color4{1.0f, 0.36f, 0.36f, 0.98f} : Color4{0.30f, 1.0f, 0.56f, 0.98f};
+            WinPlatform::DrawQuad(hx, hy, hw, hh, {hCol.r, hCol.g, hCol.b, 0.22f});
+            DrawRectOutline(hx - 3.0f * zScale, hy - 3.0f * zScale, hw + 6.0f * zScale, hh + 6.0f * zScale, 3.2f * zScale, {0.02f, 0.04f, 0.09f, 0.92f});
+            DrawRectOutline(hx - 2.0f * zScale, hy - 2.0f * zScale, hw + 4.0f * zScale, hh + 4.0f * zScale, 2.2f * zScale, hCol);
+            drawWorldTag(hx, hy - 3.0f * zScale, already ? Loc::L("-OUT", "-消") : Loc::L("+SEL", "+选"), hCol, hCol);
+        }
     } else if (!m_libraryOpen && !m_templateOpen && !m_bgPickerOpen && !inInspectorDraw && m_toolMode == 0 && !m_boxSelecting && my > 24.0f && my < 266.0f) {
         int itemCount = 0;
         GetTabItems(m_activeTab, itemCount);
         if (m_activeItem >= 0 && m_activeItem < itemCount) {
             const EditorPaletteItem it = ResolveThemedPaletteItem(m_activeTab, m_activeItem, m_themeIndex);
             if (it.isSpawn) {
-                float wx = SnapCoord(camLeft + mx / kEditorZoom) - camLeft;
-                float wy = SnapCoord(camTop + my / kEditorZoom) - camTop;
+                float wx = SnapCoord(camLeft + mx / m_zoom) - camLeft;
+                float wy = SnapCoord(camTop + my / m_zoom) - camTop;
                 atlases.DrawSpriteCentered("hero_breath_01", wx + 7.0f, wy + 12.0f, 0.48f, 0.48f, 0.0f, {0.55f, 1.0f, 0.72f, 0.56f});
                 DrawRectOutline(wx - 1.0f, wy - 1.0f, 15.0f, 25.0f, 1.2f, {0.35f, 1.0f, 0.56f, 0.85f});
             } else {
-                float wx = SnapCoord(camLeft + mx / kEditorZoom - it.w * 0.5f) - camLeft;
-                float wy = SnapCoord(camTop + my / kEditorZoom - it.h * 0.5f) - camTop;
+                float wx = SnapCoord(camLeft + mx / m_zoom - it.w * 0.5f) - camLeft;
+                float wy = SnapCoord(camTop + my / m_zoom - it.h * 0.5f) - camTop;
                 if (it.previewSprite && it.previewSprite[0]) {
                     atlases.DrawSprite(it.previewSprite, wx, wy, it.w, it.h, false, 0.0f, {1, 1, 1, 0.55f}, false);
                 }
@@ -3897,11 +4528,31 @@ void LevelEditor::Draw(SpriteAtlasManager& atlases, const HgeFont& font) {
     WinPlatform::SetOrthoProjection(baseW, baseH);
     const float pulse = 0.5f + 0.5f * std::sin(m_animTime * 5.2f);
 
+    // Compact Canvas Zoom Pill (top-left of canvas, hidden when modal open)
+    if (!m_libraryOpen && !m_templateOpen && !m_bgPickerOpen) {
+        DrawEdButton(6.0f, 28.0f, 16.0f, 16.0f,
+                     {0.16f, 0.24f, 0.40f, 0.92f}, {0.09f, 0.14f, 0.24f, 0.92f},
+                     {0.42f, 0.70f, 0.96f, 0.82f}, false, 0.8f);
+        DrawEdCenteredInBox(font, 6.0f, 28.0f, 16.0f, 16.0f, "-", 0.24f, {1, 1, 1, 1}, 1.0f, 1.0f);
+        DrawEdRecessedBox(23.0f, 28.0f, 42.0f, 16.0f,
+                          {0.03f, 0.06f, 0.13f, 0.90f}, {0.38f, 0.66f, 0.92f, 0.82f});
+        char zBuf[16];
+        std::snprintf(zBuf, sizeof(zBuf), "%d%%", (int)std::round(m_zoom / kDefaultEditorZoom * 100.0f));
+        DrawEdCenteredInBox(font, 23.0f, 28.0f, 42.0f, 16.0f, zBuf, 0.205f, {0.82f, 0.96f, 1.0f, 1.0f}, 2.0f, 1.0f);
+        DrawEdButton(66.0f, 28.0f, 16.0f, 16.0f,
+                     {0.16f, 0.24f, 0.40f, 0.92f}, {0.09f, 0.14f, 0.24f, 0.92f},
+                     {0.42f, 0.70f, 0.96f, 0.82f}, false, 0.8f);
+        DrawEdCenteredInBox(font, 66.0f, 28.0f, 16.0f, 16.0f, "+", 0.24f, {1, 1, 1, 1}, 1.0f, 1.0f);
+    }
+
     // Top Toolbar (11 buttons sharing exact kTopBtnW[11] & kTopBtnGap = 477px <= 480px)
-    WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, 24.0f,
-                                  {0.03f, 0.06f, 0.13f, 0.96f}, {0.06f, 0.10f, 0.20f, 0.92f});
-    DrawEdSplitHairline(0.0f, 23.0f, baseW, 1.5f,
-                        {0.20f, 0.68f, 0.92f, 0.24f}, {1.0f, 0.88f, 0.34f, 0.86f});
+    {
+        Color4 tbTop, tbBot, tbEdge, tbMid;
+        UiTheme::GetTopBarStyle(tbTop, tbBot, tbEdge, tbMid);
+        WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, 24.0f, tbTop, tbBot);
+        DrawEdSplitHairline(0.0f, 23.0f, baseW, 1.5f, tbEdge, tbMid);
+        UiTheme::DrawHazardStripeBar(0.0f, 23.0f, baseW, 1.8f, 0.88f);
+    }
     WinPlatform::DrawGradientQuad(0.0f, 24.5f, baseW, 4.0f,
                                   {0.0f, 0.0f, 0.0f, 0.28f}, {0.0f, 0.0f, 0.0f, 0.0f});
     float bx = 4.0f;
@@ -3969,7 +4620,7 @@ void LevelEditor::Draw(SpriteAtlasManager& atlases, const HgeFont& font) {
                     {0.07f, 0.12f, 0.22f, 0.95f}, {0.04f, 0.06f, 0.12f, 0.96f},
                     {0.36f, 0.88f, 1.0f, 0.95f}, 3.0f, false);
         WinPlatform::DrawGradientQuad(inspX, 28.0f, inspW, 19.0f,
-                                      {0.11f, 0.24f, 0.40f, 0.96f}, {0.07f, 0.14f, 0.26f, 0.96f});
+                                      UiTheme::MapSurface({0.11f, 0.24f, 0.40f, 0.96f}), UiTheme::MapSurface({0.07f, 0.14f, 0.26f, 0.96f}));
         DrawEdSplitHairline(inspX, 46.5f, inspW, 1.0f,
                             {0.26f, 0.82f, 1.0f, 0.30f}, {1.0f, 0.88f, 0.32f, 0.88f});
         char hdr[48];
@@ -3989,136 +4640,292 @@ void LevelEditor::Draw(SpriteAtlasManager& atlases, const HgeFont& font) {
              {0.76f, 0.22f, 0.24f, 0.98f}, {0.46f, 0.10f, 0.12f, 0.98f}, {0.98f, 0.46f, 0.48f, 0.92f});
         bBtn(124.0f, Loc::L("DESELECT  [ESC]", "取消选择  [ESC]"),
              {0.26f, 0.32f, 0.44f, 0.98f}, {0.14f, 0.18f, 0.28f, 0.98f}, {0.48f, 0.58f, 0.74f, 0.88f});
-        DrawEdRecessedBox(inspX + 6.0f, 148.0f, inspW - 12.0f, 15.0f,
+        DrawEdButton(inspX + 8.0f, 148.0f, 96.0f, 20.0f,
+                     m_pickingParent ? Color4{0.76f, 0.24f, 0.72f, 0.98f} : Color4{0.34f, 0.24f, 0.62f, 0.98f},
+                     m_pickingParent ? Color4{0.46f, 0.12f, 0.46f, 0.98f} : Color4{0.19f, 0.13f, 0.38f, 0.98f},
+                     m_pickingParent ? Color4{1.0f, 0.66f, 0.98f, 1.0f}   : Color4{0.72f, 0.56f, 1.0f, 0.92f},
+                     m_pickingParent, 1.2f);
+        DrawEdCenteredInBox(font, inspX + 8.0f, 148.0f, 96.0f, 20.0f,
+                            m_pickingParent ? Loc::L("PICKING...", "点选中...") : Loc::L("LINK [P]", "绑定父体 [P]"),
+                            0.22f, {1, 1, 1, 1}, 4.0f, 1.5f);
+        DrawEdButton(inspX + 108.0f, 148.0f, 48.0f, 20.0f,
+                     {0.46f, 0.24f, 0.28f, 0.96f}, {0.26f, 0.12f, 0.15f, 0.96f},
+                     {0.92f, 0.52f, 0.56f, 0.88f}, false, 1.2f);
+        DrawEdCenteredInBox(font, inspX + 108.0f, 148.0f, 48.0f, 20.0f, Loc::L("UNLINK", "解绑"), 0.21f, {1, 1, 1, 1}, 3.0f, 1.5f);
+        DrawEdRecessedBox(inspX + 6.0f, 172.0f, inspW - 12.0f, 15.0f,
                           {0.03f, 0.06f, 0.12f, 0.92f}, {0.26f, 0.44f, 0.66f, 0.70f});
-        DrawEdCenteredInBox(font, inspX + 6.0f, 148.0f, inspW - 12.0f, 15.0f,
-                            Loc::L("DRAG ANY TO MOVE ALL", "拖动任意选中物体整体移动"), 0.195f, {0.72f, 0.88f, 1.0f, 1.0f}, 4.0f, 1.5f);
+        DrawEdCenteredInBox(font, inspX + 6.0f, 172.0f, inspW - 12.0f, 15.0f,
+                            Loc::L("ALT+CLICK: PICK  -  DRAG TO MOVE", "ALT+左键点选多物体  拖动移动"), 0.19f, {0.72f, 0.88f, 1.0f, 1.0f}, 3.0f, 1.5f);
     } else if (m_selectedIndices.size() == 1) {
-        const auto& r = m_data.rects[(size_t)m_selectedIndices[0]];
+        const int selRawIdx = m_selectedIndices[0];
+        const auto& r = m_data.rects[(size_t)selRawIdx];
+        const int hdrPIdx = FindRawIndexByUid(r.parentUid);
+        const int hdrChildCnt = CountDirectChildren(selRawIdx);
         const float inspW = kInspW;
         const float inspX = baseW - inspW - 4.0f;
         DrawEdPanel(inspX, 28.0f, inspW, kInspH,
                     {0.07f, 0.11f, 0.21f, 0.95f}, {0.04f, 0.06f, 0.12f, 0.96f},
                     {1.0f, 0.86f, 0.26f, 0.95f}, 3.0f, false);
-        WinPlatform::DrawGradientQuad(inspX, 28.0f, inspW, 16.0f,
-                                      {0.20f, 0.16f, 0.08f, 0.94f}, {0.10f, 0.12f, 0.22f, 0.94f});
-        WinPlatform::DrawQuad(inspX, 43.5f, inspW, 1.0f, {1.0f, 0.86f, 0.26f, 0.86f});
+        WinPlatform::DrawGradientQuad(inspX, 28.0f, inspW, 15.0f,
+                                      UiTheme::MapSurface({0.20f, 0.16f, 0.08f, 0.94f}), UiTheme::MapSurface({0.10f, 0.12f, 0.22f, 0.94f}));
+        WinPlatform::DrawQuad(inspX, 43.0f, inspW, 1.0f, UiTheme::MapBorder({1.0f, 0.86f, 0.26f, 0.86f}, true));
         char hdr[64];
         std::string objName = GetObjectDisplayName(r.typeId);
-        std::snprintf(hdr, sizeof(hdr), Loc::L("PROP: %s (#%d)", "属性: %s (#%d)"), objName.c_str(), r.typeId);
-        DrawEdLeftInBox(font, inspX, 28.0f, inspW, 16.0f, hdr, 0.23f, {1.0f, 0.93f, 0.38f, 1.0f}, 7.0f, 4.0f, 1.5f);
+        std::snprintf(hdr, sizeof(hdr), Loc::L("%s (#%d)", "%s (#%d)"), objName.c_str(), r.uid);
+        bool showLinkBadge = (hdrPIdx >= 0 || hdrChildCnt > 0);
+        DrawEdLeftInBox(font, inspX, 28.0f, showLinkBadge ? (inspW - 48.0f) : inspW, 15.0f, hdr, 0.215f, {1.0f, 0.93f, 0.38f, 1.0f}, 6.0f, 2.0f, 1.5f);
+        if (showLinkBadge) {
+            char bTxt[24];
+            if (hdrPIdx >= 0 && hdrChildCnt > 0) std::snprintf(bTxt, sizeof(bTxt), Loc::L("P+C:%d", "父+子%d"), hdrChildCnt);
+            else if (hdrPIdx >= 0)               std::snprintf(bTxt, sizeof(bTxt), "%s", Loc::L("P", "父"));
+            else                                 std::snprintf(bTxt, sizeof(bTxt), Loc::L("C:%d", "子:%d"), hdrChildCnt);
+            DrawEdRecessedBox(inspX + inspW - 46.0f, 29.5f, 43.0f, 12.0f,
+                              {0.34f, 0.14f, 0.38f, 0.96f}, {1.0f, 0.62f, 0.96f, 0.92f});
+            DrawEdCenteredInBox(font, inspX + inspW - 46.0f, 29.5f, 43.0f, 12.0f, bTxt, 0.175f,
+                                {1.0f, 0.90f, 0.56f, 1.0f}, 2.0f, 1.0f);
+        }
+
+        // Inspector Tab Bar (y=44..58)
+        bool t0 = (m_inspTab == 0);
+        DrawEdButton(inspX + 5.0f, 44.0f, 75.0f, 14.0f,
+                     t0 ? Color4{0.22f, 0.50f, 0.82f, 0.98f} : Color4{0.13f, 0.19f, 0.30f, 0.94f},
+                     t0 ? Color4{0.11f, 0.28f, 0.52f, 0.98f} : Color4{0.07f, 0.11f, 0.19f, 0.94f},
+                     t0 ? Color4{1.0f, 0.86f, 0.28f, 0.98f}  : Color4{0.34f, 0.46f, 0.64f, 0.80f}, t0, 0.9f);
+        DrawEdCenteredInBox(font, inspX + 5.0f, 44.0f, 75.0f, 14.0f, Loc::L("MOTION", "运动"), 0.20f,
+                            t0 ? Color4{1.0f, 0.96f, 0.50f, 1.0f} : Color4{0.80f, 0.88f, 0.98f, 1.0f}, 2.0f, 1.0f);
+        DrawEdButton(inspX + 84.0f, 44.0f, 75.0f, 14.0f,
+                     !t0 ? Color4{0.48f, 0.28f, 0.72f, 0.98f} : Color4{0.13f, 0.19f, 0.30f, 0.94f},
+                     !t0 ? Color4{0.26f, 0.14f, 0.44f, 0.98f} : Color4{0.07f, 0.11f, 0.19f, 0.94f},
+                     !t0 ? Color4{1.0f, 0.70f, 0.98f, 0.98f}  : Color4{0.34f, 0.46f, 0.64f, 0.80f}, !t0, 0.9f);
+        DrawEdCenteredInBox(font, inspX + 84.0f, 44.0f, 75.0f, 14.0f, Loc::L("VISUAL", "视觉"), 0.20f,
+                            !t0 ? Color4{1.0f, 0.86f, 1.0f, 1.0f} : Color4{0.80f, 0.88f, 0.98f, 1.0f}, 2.0f, 1.0f);
 
         auto drawPM = [&](int row, const char* lbl, bool active) {
-            float ry = 45.0f + row * 18.0f;
+            float ry = 60.0f + row * 16.5f;
             Color4 slotBg = (row % 2 == 0) ? Color4{0.04f, 0.07f, 0.14f, 0.94f}
                                            : Color4{0.06f, 0.10f, 0.18f, 0.94f};
             Color4 slotBorder = active ? Color4{0.92f, 0.78f, 0.30f, 0.72f}
                                        : Color4{0.22f, 0.34f, 0.52f, 0.68f};
-            DrawEdRecessedBox(inspX + 5.0f, ry, 102.0f, 15.5f, slotBg, slotBorder);
-            DrawEdLeftInBox(font, inspX + 5.0f, ry, 102.0f, 15.5f, lbl, 0.21f,
-                            active ? Color4{1.0f, 0.95f, 0.62f, 1.0f} : Color4{0.84f, 0.92f, 1.0f, 1.0f}, 5.0f, 3.0f, 1.5f);
-            DrawEdButton(inspX + 111.0f, ry, 22.0f, 15.5f,
+            DrawEdRecessedBox(inspX + 5.0f, ry, 102.0f, 14.5f, slotBg, slotBorder);
+            DrawEdLeftInBox(font, inspX + 5.0f, ry, 102.0f, 14.5f, lbl, 0.20f,
+                            active ? Color4{1.0f, 0.95f, 0.62f, 1.0f} : Color4{0.84f, 0.92f, 1.0f, 1.0f}, 4.0f, 2.0f, 1.0f);
+            DrawEdButton(inspX + 111.0f, ry, 22.0f, 14.5f,
                          {0.24f, 0.34f, 0.54f, 0.98f}, {0.13f, 0.20f, 0.34f, 0.98f},
-                         {0.44f, 0.66f, 0.92f, 0.90f}, false, 1.0f);
-            DrawEdButton(inspX + 137.0f, ry, 22.0f, 15.5f,
+                         {0.44f, 0.66f, 0.92f, 0.90f}, false, 0.8f);
+            DrawEdButton(inspX + 137.0f, ry, 22.0f, 14.5f,
                          {0.24f, 0.34f, 0.54f, 0.98f}, {0.13f, 0.20f, 0.34f, 0.98f},
-                         {0.44f, 0.66f, 0.92f, 0.90f}, false, 1.0f);
-            DrawEdCenteredInBox(font, inspX + 111.0f, ry, 22.0f, 15.5f, "-", 0.26f, {1, 1, 1, 1}, 2.0f, 1.0f);
-            DrawEdCenteredInBox(font, inspX + 137.0f, ry, 22.0f, 15.5f, "+", 0.26f, {1, 1, 1, 1}, 2.0f, 1.0f);
+                         {0.44f, 0.66f, 0.92f, 0.90f}, false, 0.8f);
+            DrawEdCenteredInBox(font, inspX + 111.0f, ry, 22.0f, 14.5f, "-", 0.245f, {1, 1, 1, 1}, 1.0f, 1.0f);
+            DrawEdCenteredInBox(font, inspX + 137.0f, ry, 22.0f, 14.5f, "+", 0.245f, {1, 1, 1, 1}, 1.0f, 1.0f);
         };
-        DrawEdButton(inspX + 6.0f, 45.0f, 74.0f, 15.5f,
-                     r.flipX ? Color4{0.18f, 0.60f, 0.52f, 0.98f} : Color4{0.22f, 0.32f, 0.48f, 0.96f},
-                     r.flipX ? Color4{0.09f, 0.36f, 0.32f, 0.98f} : Color4{0.12f, 0.19f, 0.31f, 0.96f},
-                     r.flipX ? Color4{0.44f, 0.96f, 0.84f, 0.96f} : Color4{0.42f, 0.58f, 0.78f, 0.86f},
-                     r.flipX != 0, 1.0f);
-        DrawEdCenteredInBox(font, inspX + 6.0f, 45.0f, 74.0f, 15.5f, r.flipX ? Loc::L("FLIP X:ON", "水平翻转:开") : Loc::L("FLIP X:OFF", "水平翻转:关"), 0.205f, {1, 1, 1, 1}, 3.0f, 1.5f);
 
-        DrawEdButton(inspX + 84.0f, 45.0f, 74.0f, 15.5f,
-                     r.rotated90 ? Color4{0.28f, 0.52f, 0.84f, 0.98f} : Color4{0.22f, 0.32f, 0.48f, 0.96f},
-                     r.rotated90 ? Color4{0.14f, 0.28f, 0.54f, 0.98f} : Color4{0.12f, 0.19f, 0.31f, 0.96f},
-                     r.rotated90 ? Color4{1.0f, 0.84f, 0.30f, 0.96f}  : Color4{0.42f, 0.58f, 0.78f, 0.86f},
-                     r.rotated90 != 0, 1.0f);
-        DrawEdCenteredInBox(font, inspX + 84.0f, 45.0f, 74.0f, 15.5f, r.rotated90 ? Loc::L("ROT 90:ON", "旋转90°:开") : Loc::L("ROT 90:OFF", "旋转90°:关"), 0.205f, {1, 1, 1, 1}, 3.0f, 1.5f);
+        if (m_inspTab == 0) {
+            float r0y = 60.0f;
+            DrawEdButton(inspX + 6.0f, r0y, 74.0f, 14.5f,
+                         r.flipX ? Color4{0.18f, 0.60f, 0.52f, 0.98f} : Color4{0.22f, 0.32f, 0.48f, 0.96f},
+                         r.flipX ? Color4{0.09f, 0.36f, 0.32f, 0.98f} : Color4{0.12f, 0.19f, 0.31f, 0.96f},
+                         r.flipX ? Color4{0.44f, 0.96f, 0.84f, 0.96f} : Color4{0.42f, 0.58f, 0.78f, 0.86f},
+                         r.flipX != 0, 0.9f);
+            DrawEdCenteredInBox(font, inspX + 6.0f, r0y, 74.0f, 14.5f, r.flipX ? Loc::L("FLIP X:ON", "水平翻转:开") : Loc::L("FLIP X:OFF", "水平翻转:关"), 0.195f, {1, 1, 1, 1}, 3.0f, 1.0f);
 
-        // Row 1: Free Width / Height resize (10..400px, step 10px or 5px when grid=5)
-        float r1y = 45.0f + 18.0f;
-        char wBuf[24], hBuf[24];
-        std::snprintf(wBuf, sizeof(wBuf), Loc::L("W:%.0f", "宽:%.0f"), std::fabs(r.x2 - r.x1));
-        std::snprintf(hBuf, sizeof(hBuf), Loc::L("H:%.0f", "高:%.0f"), std::fabs(r.y2 - r.y1));
-        DrawEdRecessedBox(inspX + 5.0f, r1y, 40.0f, 15.5f, {0.06f, 0.10f, 0.18f, 0.94f}, {0.36f, 0.66f, 0.92f, 0.78f});
-        DrawEdCenteredInBox(font, inspX + 5.0f, r1y, 40.0f, 15.5f, wBuf, 0.20f, {0.82f, 0.94f, 1.0f, 1.0f}, 2.0f, 1.0f);
-        DrawEdButton(inspX + 46.0f, r1y, 15.0f, 15.5f, {0.24f, 0.34f, 0.54f, 0.98f}, {0.13f, 0.20f, 0.34f, 0.98f}, {0.44f, 0.66f, 0.92f, 0.90f}, false, 0.8f);
-        DrawEdButton(inspX + 62.0f, r1y, 15.0f, 15.5f, {0.24f, 0.34f, 0.54f, 0.98f}, {0.13f, 0.20f, 0.34f, 0.98f}, {0.44f, 0.66f, 0.92f, 0.90f}, false, 0.8f);
-        DrawEdCenteredInBox(font, inspX + 46.0f, r1y, 15.0f, 15.5f, "-", 0.245f, {1, 1, 1, 1}, 1.0f, 1.0f);
-        DrawEdCenteredInBox(font, inspX + 62.0f, r1y, 15.0f, 15.5f, "+", 0.245f, {1, 1, 1, 1}, 1.0f, 1.0f);
+            DrawEdButton(inspX + 84.0f, r0y, 74.0f, 14.5f,
+                         r.rotated90 ? Color4{0.28f, 0.52f, 0.84f, 0.98f} : Color4{0.22f, 0.32f, 0.48f, 0.96f},
+                         r.rotated90 ? Color4{0.14f, 0.28f, 0.54f, 0.98f} : Color4{0.12f, 0.19f, 0.31f, 0.96f},
+                         r.rotated90 ? Color4{1.0f, 0.84f, 0.30f, 0.96f}  : Color4{0.42f, 0.58f, 0.78f, 0.86f},
+                         r.rotated90 != 0, 0.9f);
+            DrawEdCenteredInBox(font, inspX + 84.0f, r0y, 74.0f, 14.5f, r.rotated90 ? Loc::L("ROT 90:ON", "旋转90°:开") : Loc::L("ROT 90:OFF", "旋转90°:关"), 0.195f, {1, 1, 1, 1}, 3.0f, 1.0f);
 
-        DrawEdRecessedBox(inspX + 83.0f, r1y, 40.0f, 15.5f, {0.06f, 0.10f, 0.18f, 0.94f}, {0.36f, 0.66f, 0.92f, 0.78f});
-        DrawEdCenteredInBox(font, inspX + 83.0f, r1y, 40.0f, 15.5f, hBuf, 0.20f, {0.82f, 0.94f, 1.0f, 1.0f}, 2.0f, 1.0f);
-        DrawEdButton(inspX + 124.0f, r1y, 15.0f, 15.5f, {0.24f, 0.34f, 0.54f, 0.98f}, {0.13f, 0.20f, 0.34f, 0.98f}, {0.44f, 0.66f, 0.92f, 0.90f}, false, 0.8f);
-        DrawEdButton(inspX + 140.0f, r1y, 15.0f, 15.5f, {0.24f, 0.34f, 0.54f, 0.98f}, {0.13f, 0.20f, 0.34f, 0.98f}, {0.44f, 0.66f, 0.92f, 0.90f}, false, 0.8f);
-        DrawEdCenteredInBox(font, inspX + 124.0f, r1y, 15.0f, 15.5f, "-", 0.245f, {1, 1, 1, 1}, 1.0f, 1.0f);
-        DrawEdCenteredInBox(font, inspX + 140.0f, r1y, 15.0f, 15.5f, "+", 0.245f, {1, 1, 1, 1}, 1.0f, 1.0f);
+            float r1y = 60.0f + 16.5f;
+            char wBuf[24], hBuf[24];
+            std::snprintf(wBuf, sizeof(wBuf), Loc::L("W:%.0f", "宽:%.0f"), std::fabs(r.x2 - r.x1));
+            std::snprintf(hBuf, sizeof(hBuf), Loc::L("H:%.0f", "高:%.0f"), std::fabs(r.y2 - r.y1));
+            DrawEdRecessedBox(inspX + 5.0f, r1y, 40.0f, 14.5f, {0.06f, 0.10f, 0.18f, 0.94f}, {0.36f, 0.66f, 0.92f, 0.78f});
+            DrawEdCenteredInBox(font, inspX + 5.0f, r1y, 40.0f, 14.5f, wBuf, 0.195f, {0.82f, 0.94f, 1.0f, 1.0f}, 2.0f, 1.0f);
+            DrawEdButton(inspX + 46.0f, r1y, 15.0f, 14.5f, {0.24f, 0.34f, 0.54f, 0.98f}, {0.13f, 0.20f, 0.34f, 0.98f}, {0.44f, 0.66f, 0.92f, 0.90f}, false, 0.8f);
+            DrawEdButton(inspX + 62.0f, r1y, 15.0f, 14.5f, {0.24f, 0.34f, 0.54f, 0.98f}, {0.13f, 0.20f, 0.34f, 0.98f}, {0.44f, 0.66f, 0.92f, 0.90f}, false, 0.8f);
+            DrawEdCenteredInBox(font, inspX + 46.0f, r1y, 15.0f, 14.5f, "-", 0.235f, {1, 1, 1, 1}, 1.0f, 1.0f);
+            DrawEdCenteredInBox(font, inspX + 62.0f, r1y, 15.0f, 14.5f, "+", 0.235f, {1, 1, 1, 1}, 1.0f, 1.0f);
 
-        char b1[40], b2[40], b3[40], b4[40], b5[40], b6[40], b7[40], b8[40], b9[40];
-        std::snprintf(b1, sizeof(b1), Loc::L("AIM %.0f DEG", "发射角度 %.0f°"), r.aimAngle * kRadToDeg);
-        std::snprintf(b2, sizeof(b2), Loc::L("MOVE VX %.0f", "横向速度 %.0f"), r.moveVelX);
-        std::snprintf(b3, sizeof(b3), Loc::L("TIME X %.1fs", "横向时长 %.1fs"), r.moveDurationX);
-        std::snprintf(b4, sizeof(b4), Loc::L("MOVE VY %.0f", "纵向速度 %.0f"), r.moveVelY);
-        std::snprintf(b5, sizeof(b5), Loc::L("TIME Y %.1fs", "纵向时长 %.1fs"), r.moveDurationY);
-        std::snprintf(b6, sizeof(b6), Loc::L("PAUSE %.2fs", "往返停顿 %.2fs"), r.movePauseX);
-        std::snprintf(b7, sizeof(b7), Loc::L("ORBIT R %.0f", "环绕半径 %.0f"), r.orbitRadius);
-        std::snprintf(b8, sizeof(b8), Loc::L("ORBIT W %.1f", "环绕速度 %.1f"), r.orbitSpeed);
-        std::snprintf(b9, sizeof(b9), Loc::L("P1 %.0f", "参数 %.0f"), r.param1);
-        drawPM(2, b1, std::fabs(r.aimAngle) > 0.001f);
-        drawPM(3, b2, std::fabs(r.moveVelX) > 0.001f);
-        drawPM(4, b3, std::fabs(r.moveDurationX) > 0.001f);
-        drawPM(5, b4, std::fabs(r.moveVelY) > 0.001f);
-        drawPM(6, b5, std::fabs(r.moveDurationY) > 0.001f);
-        drawPM(7, b6, std::fabs(r.movePauseX) > 0.001f);
-        drawPM(8, b7, std::fabs(r.orbitRadius) > 0.001f);
-        drawPM(9, b8, std::fabs(r.orbitSpeed) > 0.001f);
+            DrawEdRecessedBox(inspX + 83.0f, r1y, 40.0f, 14.5f, {0.06f, 0.10f, 0.18f, 0.94f}, {0.36f, 0.66f, 0.92f, 0.78f});
+            DrawEdCenteredInBox(font, inspX + 83.0f, r1y, 40.0f, 14.5f, hBuf, 0.195f, {0.82f, 0.94f, 1.0f, 1.0f}, 2.0f, 1.0f);
+            DrawEdButton(inspX + 124.0f, r1y, 15.0f, 14.5f, {0.24f, 0.34f, 0.54f, 0.98f}, {0.13f, 0.20f, 0.34f, 0.98f}, {0.44f, 0.66f, 0.92f, 0.90f}, false, 0.8f);
+            DrawEdButton(inspX + 140.0f, r1y, 15.0f, 14.5f, {0.24f, 0.34f, 0.54f, 0.98f}, {0.13f, 0.20f, 0.34f, 0.98f}, {0.44f, 0.66f, 0.92f, 0.90f}, false, 0.8f);
+            DrawEdCenteredInBox(font, inspX + 124.0f, r1y, 15.0f, 14.5f, "-", 0.235f, {1, 1, 1, 1}, 1.0f, 1.0f);
+            DrawEdCenteredInBox(font, inspX + 140.0f, r1y, 15.0f, 14.5f, "+", 0.235f, {1, 1, 1, 1}, 1.0f, 1.0f);
 
-        float r10y = 45.0f + 10 * 18.0f;
-        bool pendOn = (r.orbitPendulumMode != 0);
-        DrawEdButton(inspX + 5.0f, r10y, 50.0f, 15.5f,
-                     pendOn ? Color4{0.80f, 0.48f, 0.14f, 0.98f} : Color4{0.20f, 0.28f, 0.42f, 0.96f},
-                     pendOn ? Color4{0.48f, 0.24f, 0.05f, 0.98f} : Color4{0.11f, 0.16f, 0.26f, 0.96f},
-                     pendOn ? Color4{1.0f, 0.80f, 0.30f, 0.96f}  : Color4{0.38f, 0.52f, 0.70f, 0.85f},
-                     pendOn, 1.0f);
-        DrawEdCenteredInBox(font, inspX + 5.0f, r10y, 50.0f, 15.5f, pendOn ? Loc::L("SWING:ON", "摆动:开") : Loc::L("SWING:OFF", "摆动:关"), 0.195f, {1, 1, 1, 1}, 2.0f, 1.0f);
-        bool p1Nz = (std::fabs(r.param1) > 0.001f);
-        DrawEdRecessedBox(inspX + 58.0f, r10y, 49.0f, 15.5f,
-                          {0.04f, 0.07f, 0.14f, 0.94f},
-                          p1Nz ? Color4{0.92f, 0.78f, 0.30f, 0.72f} : Color4{0.22f, 0.34f, 0.52f, 0.68f});
-        DrawEdCenteredInBox(font, inspX + 58.0f, r10y, 49.0f, 15.5f, b9, 0.195f,
-                            p1Nz ? Color4{1.0f, 0.95f, 0.62f, 1.0f} : Color4{0.84f, 0.92f, 1.0f, 1.0f}, 2.0f, 1.0f);
-        DrawEdButton(inspX + 111.0f, r10y, 22.0f, 15.5f,
-                     {0.24f, 0.34f, 0.54f, 0.98f}, {0.13f, 0.20f, 0.34f, 0.98f},
-                     {0.44f, 0.66f, 0.92f, 0.90f}, false, 1.0f);
-        DrawEdButton(inspX + 137.0f, r10y, 22.0f, 15.5f,
-                     {0.24f, 0.34f, 0.54f, 0.98f}, {0.13f, 0.20f, 0.34f, 0.98f},
-                     {0.44f, 0.66f, 0.92f, 0.90f}, false, 1.0f);
-        DrawEdCenteredInBox(font, inspX + 111.0f, r10y, 22.0f, 15.5f, "-", 0.26f, {1, 1, 1, 1}, 2.0f, 1.0f);
-        DrawEdCenteredInBox(font, inspX + 137.0f, r10y, 22.0f, 15.5f, "+", 0.26f, {1, 1, 1, 1}, 2.0f, 1.0f);
+            char b1[40], b2[40], b3[40], b4[40], b5[40], b6[40], b7[40], b8[40], b9[40];
+            std::snprintf(b1, sizeof(b1), Loc::L("AIM %.0f DEG", "发射角度 %.0f°"), r.aimAngle * kRadToDeg);
+            std::snprintf(b2, sizeof(b2), Loc::L("MOVE VX %.0f", "横向速度 %.0f"), r.moveVelX);
+            std::snprintf(b3, sizeof(b3), Loc::L("TIME X %.1fs", "横向时长 %.1fs"), r.moveDurationX);
+            std::snprintf(b4, sizeof(b4), Loc::L("MOVE VY %.0f", "纵向速度 %.0f"), r.moveVelY);
+            std::snprintf(b5, sizeof(b5), Loc::L("TIME Y %.1fs", "纵向时长 %.1fs"), r.moveDurationY);
+            std::snprintf(b6, sizeof(b6), Loc::L("PAUSE %.2fs", "往返停顿 %.2fs"), r.movePauseX);
+            std::snprintf(b7, sizeof(b7), Loc::L("ORBIT R %.0f", "环绕半径 %.0f"), r.orbitRadius);
+            std::snprintf(b8, sizeof(b8), Loc::L("ORBIT W %.1f", "环绕速度 %.1f"), r.orbitSpeed);
+            std::snprintf(b9, sizeof(b9), Loc::L("P1 %.0f", "参数 %.0f"), r.param1);
+            drawPM(2, b1, std::fabs(r.aimAngle) > 0.001f);
+            drawPM(3, b2, std::fabs(r.moveVelX) > 0.001f);
+            drawPM(4, b3, std::fabs(r.moveDurationX) > 0.001f);
+            drawPM(5, b4, std::fabs(r.moveVelY) > 0.001f);
+            drawPM(6, b5, std::fabs(r.moveDurationY) > 0.001f);
+            drawPM(7, b6, std::fabs(r.movePauseX) > 0.001f);
+            drawPM(8, b7, std::fabs(r.orbitRadius) > 0.001f);
+            drawPM(9, b8, std::fabs(r.orbitSpeed) > 0.001f);
 
-        float r11y = 45.0f + 11 * 18.0f;
-        DrawEdButton(inspX + 6.0f, r11y, 74.0f, 15.5f,
+            float r10y = 60.0f + 10 * 16.5f;
+            bool pendOn = (r.orbitPendulumMode != 0);
+            DrawEdButton(inspX + 5.0f, r10y, 50.0f, 14.5f,
+                         pendOn ? Color4{0.80f, 0.48f, 0.14f, 0.98f} : Color4{0.20f, 0.28f, 0.42f, 0.96f},
+                         pendOn ? Color4{0.48f, 0.24f, 0.05f, 0.98f} : Color4{0.11f, 0.16f, 0.26f, 0.96f},
+                         pendOn ? Color4{1.0f, 0.80f, 0.30f, 0.96f}  : Color4{0.38f, 0.52f, 0.70f, 0.85f},
+                         pendOn, 0.8f);
+            DrawEdCenteredInBox(font, inspX + 5.0f, r10y, 50.0f, 14.5f, pendOn ? Loc::L("SWING:ON", "摆动:开") : Loc::L("SWING:OFF", "摆动:关"), 0.19f, {1, 1, 1, 1}, 2.0f, 1.0f);
+            bool p1Nz = (std::fabs(r.param1) > 0.001f);
+            DrawEdRecessedBox(inspX + 58.0f, r10y, 49.0f, 14.5f,
+                              {0.04f, 0.07f, 0.14f, 0.94f},
+                              p1Nz ? Color4{0.92f, 0.78f, 0.30f, 0.72f} : Color4{0.22f, 0.34f, 0.52f, 0.68f});
+            DrawEdCenteredInBox(font, inspX + 58.0f, r10y, 49.0f, 14.5f, b9, 0.19f,
+                                p1Nz ? Color4{1.0f, 0.95f, 0.62f, 1.0f} : Color4{0.84f, 0.92f, 1.0f, 1.0f}, 2.0f, 1.0f);
+            DrawEdButton(inspX + 111.0f, r10y, 22.0f, 14.5f, {0.24f, 0.34f, 0.54f, 0.98f}, {0.13f, 0.20f, 0.34f, 0.98f}, {0.44f, 0.66f, 0.92f, 0.90f}, false, 0.8f);
+            DrawEdButton(inspX + 137.0f, r10y, 22.0f, 14.5f, {0.24f, 0.34f, 0.54f, 0.98f}, {0.13f, 0.20f, 0.34f, 0.98f}, {0.44f, 0.66f, 0.92f, 0.90f}, false, 0.8f);
+            DrawEdCenteredInBox(font, inspX + 111.0f, r10y, 22.0f, 14.5f, "-", 0.245f, {1, 1, 1, 1}, 1.0f, 1.0f);
+            DrawEdCenteredInBox(font, inspX + 137.0f, r10y, 22.0f, 14.5f, "+", 0.245f, {1, 1, 1, 1}, 1.0f, 1.0f);
+        } else {
+            // Tab 1: VISUAL (Parent link, Collision, Layer, RGBA Swatches & Sliders)
+            float vr0 = 60.0f;
+            DrawEdButton(inspX + 5.0f, vr0, 96.0f, 14.5f,
+                         m_pickingParent ? Color4{0.76f, 0.24f, 0.72f, 0.98f} : Color4{0.34f, 0.24f, 0.62f, 0.98f},
+                         m_pickingParent ? Color4{0.46f, 0.12f, 0.46f, 0.98f} : Color4{0.19f, 0.13f, 0.38f, 0.98f},
+                         m_pickingParent ? Color4{1.0f, 0.66f, 0.98f, 1.0f}   : Color4{0.72f, 0.56f, 1.0f, 0.92f},
+                         m_pickingParent, 0.8f);
+            DrawEdCenteredInBox(font, inspX + 5.0f, vr0, 96.0f, 14.5f,
+                                m_pickingParent ? Loc::L("PICKING...", "点选中...") : Loc::L("PICK PARENT [P]", "点选父体 [P]"),
+                                0.19f, {1, 1, 1, 1}, 3.0f, 1.0f);
+            bool hasPar = (r.parentUid != 0);
+            DrawEdButton(inspX + 105.0f, vr0, 54.0f, 14.5f,
+                         hasPar ? Color4{0.62f, 0.24f, 0.28f, 0.98f} : Color4{0.16f, 0.20f, 0.30f, 0.88f},
+                         hasPar ? Color4{0.36f, 0.12f, 0.15f, 0.98f} : Color4{0.10f, 0.13f, 0.20f, 0.88f},
+                         hasPar ? Color4{1.0f, 0.52f, 0.56f, 0.94f}  : Color4{0.30f, 0.38f, 0.50f, 0.72f}, false, 0.8f);
+            DrawEdCenteredInBox(font, inspX + 105.0f, vr0, 54.0f, 14.5f, Loc::L("UNLINK", "解绑"), 0.19f,
+                                hasPar ? Color4{1, 1, 1, 1} : Color4{0.58f, 0.64f, 0.74f, 0.85f}, 2.0f, 1.0f);
+
+            float vr1 = 60.0f + 16.5f;
+            char pBuf[48];
+            int pIdx = FindRawIndexByUid(r.parentUid);
+            if (pIdx >= 0) {
+                std::string pName = GetObjectDisplayName(m_data.rects[(size_t)pIdx].typeId);
+                std::snprintf(pBuf, sizeof(pBuf), Loc::L("P:#%d %s", "父:#%d %s"), r.parentUid, pName.c_str());
+            } else {
+                std::snprintf(pBuf, sizeof(pBuf), "%s", Loc::L("PARENT:NONE", "父: 无"));
+            }
+            DrawEdRecessedBox(inspX + 5.0f, vr1, 94.0f, 14.5f, {0.04f, 0.07f, 0.14f, 0.94f},
+                              pIdx >= 0 ? Color4{1.0f, 0.82f, 0.28f, 0.86f} : Color4{0.24f, 0.36f, 0.54f, 0.70f});
+            DrawEdLeftInBox(font, inspX + 5.0f, vr1, 94.0f, 14.5f, pBuf, 0.185f,
+                            pIdx >= 0 ? Color4{1.0f, 0.92f, 0.48f, 1.0f} : Color4{0.68f, 0.76f, 0.88f, 1.0f}, 4.0f, 2.0f, 1.0f);
+            bool anyRel = (pIdx >= 0 || hdrChildCnt > 0);
+            char gBuf[24];
+            if (hdrChildCnt > 0) std::snprintf(gBuf, sizeof(gBuf), Loc::L("CHILD:%d", "子体:%d"), hdrChildCnt);
+            else                 std::snprintf(gBuf, sizeof(gBuf), "%s", anyRel ? Loc::L("GROUP", "选全组") : Loc::L("SOLO", "独立"));
+            DrawEdButton(inspX + 102.0f, vr1, 57.0f, 14.5f,
+                         anyRel ? Color4{0.44f, 0.20f, 0.56f, 0.98f} : Color4{0.15f, 0.19f, 0.28f, 0.86f},
+                         anyRel ? Color4{0.24f, 0.10f, 0.34f, 0.98f} : Color4{0.09f, 0.12f, 0.19f, 0.86f},
+                         anyRel ? Color4{0.98f, 0.58f, 1.0f, 0.96f}  : Color4{0.28f, 0.36f, 0.48f, 0.70f}, anyRel, 0.7f);
+            DrawEdCenteredInBox(font, inspX + 102.0f, vr1, 57.0f, 14.5f, gBuf, 0.185f,
+                                anyRel ? Color4{1.0f, 0.90f, 1.0f, 1.0f} : Color4{0.58f, 0.64f, 0.74f, 0.82f}, 2.0f, 1.0f);
+
+            float vr2 = 60.0f + 2 * 16.5f;
+            int wId = (int)GetWorldIdForLevel(GetThemeWorldLevel());
+            const TypeInfo* ti = LookupTypeInfo((WorldId)wId, r.typeId);
+            bool isDecorOnly = (ti && ti->kind == RectKind::Decor);
+            const char* colLbl = isDecorOnly
+                ? Loc::L("PASSABLE (DECOR)", "穿透 (纯装饰)")
+                : (r.isPassable ? Loc::L("PASSABLE (FAKE WALL)", "穿透 (隐藏墙)") : Loc::L("SOLID (COLLIDE)", "实体碰撞"));
+            DrawEdButton(inspX + 5.0f, vr2, 154.0f, 14.5f,
+                         isDecorOnly ? Color4{0.20f, 0.24f, 0.34f, 0.92f} : (r.isPassable ? Color4{0.64f, 0.38f, 0.16f, 0.98f} : Color4{0.16f, 0.48f, 0.56f, 0.98f}),
+                         isDecorOnly ? Color4{0.12f, 0.15f, 0.22f, 0.92f} : (r.isPassable ? Color4{0.38f, 0.20f, 0.08f, 0.98f} : Color4{0.09f, 0.28f, 0.36f, 0.98f}),
+                         isDecorOnly ? Color4{0.38f, 0.46f, 0.60f, 0.78f} : (r.isPassable ? Color4{1.0f, 0.76f, 0.34f, 0.94f} : Color4{0.42f, 0.92f, 0.96f, 0.92f}),
+                         !isDecorOnly && r.isPassable != 0, 0.8f);
+            DrawEdCenteredInBox(font, inspX + 5.0f, vr2, 154.0f, 14.5f, colLbl, 0.19f, {1, 1, 1, 1}, 3.0f, 1.0f);
+
+            const char* zTag = (r.layer < 0) ? Loc::L("BG", "后景") : ((r.layer > 10) ? Loc::L("FG", "前景") : Loc::L("MID", "中景"));
+            char layBuf[36], rb[28], gb[28], bb[28], ab[28];
+            std::snprintf(layBuf, sizeof(layBuf), Loc::L("LAYER %d [%s]", "层级 %d [%s]"), r.layer, zTag);
+            drawPM(3, layBuf, r.layer != 0);
+
+            // Row 4: 8 Color Swatch Presets
+            static constexpr Color4 kSwatches[8] = {
+                {1.0f, 1.0f, 1.0f, 1.0f},             {60/255.f, 245/255.f, 1.0f, 1.0f},
+                {1.0f, 70/255.f, 210/255.f, 1.0f},    {1.0f, 215/255.f, 60/255.f, 1.0f},
+                {80/255.f, 1.0f, 130/255.f, 1.0f},    {1.0f, 80/255.f, 70/255.f, 1.0f},
+                {180/255.f, 95/255.f, 1.0f, 1.0f},    {85/255.f, 95/255.f, 120/255.f, 1.0f}
+            };
+            float vr4 = 60.0f + 4 * 16.5f;
+            for (int si = 0; si < 8; ++si) {
+                float sx = inspX + 6.0f + si * 19.0f;
+                WinPlatform::DrawQuad(sx - 0.5f, vr4 - 0.5f, 18.0f, 15.0f,
+                                      UiTheme::MapBorder({0.42f, 0.58f, 0.80f, 0.78f}, false));
+                WinPlatform::DrawQuad(sx + 0.5f, vr4 + 0.5f, 16.0f, 13.0f, kSwatches[si]);
+            }
+
+            std::snprintf(rb, sizeof(rb), Loc::L("RED (R) %d", "红 (R) %d"), r.colorR);
+            std::snprintf(gb, sizeof(gb), Loc::L("GREEN (G) %d", "绿 (G) %d"), r.colorG);
+            std::snprintf(bb, sizeof(bb), Loc::L("BLUE (B) %d", "蓝 (B) %d"), r.colorB);
+            if (r.colorA == 0) std::snprintf(ab, sizeof(ab), "%s", Loc::L("ALPHA 0% HID", "透明 0% 隐藏"));
+            else std::snprintf(ab, sizeof(ab), Loc::L("ALPHA %d%%", "不透明 %d%%"), (int)std::round(r.colorA / 255.0f * 100.0f));
+            drawPM(5, rb, r.colorR != 255);
+            drawPM(6, gb, r.colorG != 255);
+            drawPM(7, bb, r.colorB != 255);
+            drawPM(8, ab, r.colorA != 255);
+
+            // Row 9: Quick Alpha / Reset buttons
+            float vr9 = 60.0f + 9 * 16.5f;
+            auto qBtn = [&](float xOff, float w, const char* lbl, bool hi) {
+                DrawEdButton(inspX + xOff, vr9, w, 14.5f,
+                             hi ? Color4{0.26f, 0.48f, 0.76f, 0.98f} : Color4{0.18f, 0.25f, 0.38f, 0.96f},
+                             hi ? Color4{0.14f, 0.28f, 0.50f, 0.98f} : Color4{0.10f, 0.14f, 0.24f, 0.96f},
+                             hi ? Color4{0.58f, 0.90f, 1.0f, 0.96f}  : Color4{0.36f, 0.50f, 0.70f, 0.84f}, hi, 0.7f);
+                DrawEdCenteredInBox(font, inspX + xOff, vr9, w, 14.5f, lbl, 0.18f, {1, 1, 1, 1}, 1.0f, 1.0f);
+            };
+            qBtn(5.0f, 36.0f, "100%", r.colorA == 255);
+            qBtn(44.0f, 36.0f, "50%", r.colorA >= 120 && r.colorA <= 135);
+            qBtn(83.0f, 39.0f, Loc::L("0% HID", "0% 隐"), r.colorA == 0);
+            qBtn(125.0f, 34.0f, Loc::L("RST", "重置"), false);
+
+            // Row 10: Live RGBA Swatch Preview Bar + UID
+            float vr10 = 60.0f + 10 * 16.5f;
+            DrawEdRecessedBox(inspX + 5.0f, vr10, 154.0f, 14.5f, {0.06f, 0.08f, 0.14f, 0.96f}, {0.36f, 0.52f, 0.74f, 0.80f});
+            for (int ck = 0; ck < 10; ++ck) {
+                Color4 cc = (ck & 1) ? Color4{0.34f, 0.36f, 0.42f, 1.0f} : Color4{0.18f, 0.20f, 0.26f, 1.0f};
+                WinPlatform::DrawQuad(inspX + 7.0f + ck * 8.0f, vr10 + 2.0f, 8.0f, 10.5f, cc);
+            }
+            WinPlatform::DrawQuad(inspX + 7.0f, vr10 + 2.0f, 80.0f, 10.5f,
+                                  {r.colorR / 255.0f, r.colorG / 255.0f, r.colorB / 255.0f, r.colorA / 255.0f});
+            char uBuf[24];
+            std::snprintf(uBuf, sizeof(uBuf), "UID:#%d", r.uid);
+            DrawEdCenteredInBox(font, inspX + 90.0f, vr10, 66.0f, 14.5f, uBuf, 0.185f, {0.82f, 0.92f, 1.0f, 1.0f}, 2.0f, 1.0f);
+        }
+
+        // Fixed bottom CLONE / DELETE action row
+        DrawEdButton(inspX + 6.0f, 244.0f, 74.0f, 16.0f,
                      {0.20f, 0.62f, 0.36f, 0.98f}, {0.10f, 0.36f, 0.18f, 0.98f},
                      {0.46f, 0.94f, 0.58f, 0.94f}, false, 1.0f);
-        DrawEdCenteredInBox(font, inspX + 6.0f, r11y, 74.0f, 15.5f, Loc::L("CLONE", "复制物体"), 0.215f, {1, 1, 1, 1}, 3.0f, 1.5f);
-        DrawEdButton(inspX + 84.0f, r11y, 74.0f, 15.5f,
+        DrawEdCenteredInBox(font, inspX + 6.0f, 244.0f, 74.0f, 16.0f, Loc::L("CLONE", "复制物体"), 0.205f, {1, 1, 1, 1}, 3.0f, 1.0f);
+        DrawEdButton(inspX + 84.0f, 244.0f, 74.0f, 16.0f,
                      {0.76f, 0.22f, 0.22f, 0.98f}, {0.46f, 0.10f, 0.10f, 0.98f},
                      {0.98f, 0.44f, 0.44f, 0.94f}, false, 1.0f);
-        DrawEdCenteredInBox(font, inspX + 84.0f, r11y, 74.0f, 15.5f, Loc::L("DELETE", "删除物体"), 0.215f, {1, 1, 1, 1}, 3.0f, 1.5f);
+        DrawEdCenteredInBox(font, inspX + 84.0f, 244.0f, 74.0f, 16.0f, Loc::L("DELETE", "删除物体"), 0.205f, {1, 1, 1, 1}, 3.0f, 1.0f);
     }
 
     // Bottom Palette Bar (5 tabs + < 1/3 > pagination + proportional thumbnails)
     WinPlatform::DrawGradientQuad(0.0f, 262.0f, baseW, 4.0f,
                                   {0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.24f});
-    WinPlatform::DrawGradientQuad(0.0f, 266.0f, baseW, 54.0f,
-                                  {0.05f, 0.08f, 0.16f, 0.96f}, {0.02f, 0.04f, 0.10f, 0.98f});
-    DrawEdSplitHairline(0.0f, 265.5f, baseW, 1.5f,
-                        {0.20f, 0.68f, 0.92f, 0.24f}, {1.0f, 0.88f, 0.34f, 0.84f});
+    {
+        Color4 bbTop, bbBot, bbEdge, bbMid;
+        UiTheme::GetBottomBarStyle(bbTop, bbBot, bbEdge, bbMid);
+        WinPlatform::DrawGradientQuad(0.0f, 266.0f, baseW, 54.0f, bbTop, bbBot);
+        DrawEdSplitHairline(0.0f, 265.5f, baseW, 1.5f, bbEdge, bbMid);
+        UiTheme::DrawHazardStripeBar(0.0f, 265.0f, baseW, 1.8f, 0.86f);
+    }
 
     for (int t = 0; t < kTabCount; ++t) {
         bool act = (t == m_activeTab);
@@ -4191,7 +4998,7 @@ void LevelEditor::Draw(SpriteAtlasManager& atlases, const HgeFont& font) {
                      sel, 1.0f);
         if (sel) {
             WinPlatform::DrawQuad(ix + 2.0f, iy + 29.5f, std::max(1.0f, cardW - 4.0f), 1.5f,
-                                  {1.0f, 0.86f + 0.10f * pulse, 0.24f, 0.82f});
+                                  UiTheme::MapBorder({1.0f, 0.86f + 0.10f * pulse, 0.24f, 0.82f}, true));
         }
         const bool isThemedSlot = (it.themeRole != PTR_None);
         const Color4 thumbBg = (isThemedSlot && m_themeIndex == 4)

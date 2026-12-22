@@ -14,6 +14,7 @@ enum class AppScreen {
     CharacterShop,
     SecretsGallery,
     MissionsList,
+    Jukebox,
     LevelEditor,
     Playing,
     Paused,
@@ -51,6 +52,11 @@ public:
     void SetFontModalOpen(bool open) { m_fontModalOpen = open; }
     bool IsFontModalOpen() const { return m_fontModalOpen; }
     void ToggleLanguage();
+    void SetUiSkin(int skinIdx);
+    void SetMiniJukeboxOpen(bool open);
+    bool IsMiniJukeboxOpen() const { return m_miniJukeboxOpen; }
+    void SetInGameBgmTrack(int trackIdx);
+    int GetInGameBgmTrack() const { return m_inGameBgmTrackIdx; }
     void SetTuningModalOpen(bool open, int tab = -1);
     bool IsTuningModalOpen() const { return m_tuningModalOpen; }
     World& GetWorld() { return m_world; }
@@ -87,6 +93,7 @@ private:
     void UpdateCharacterShop();
     void UpdateSecretsGallery();
     void UpdateMissionsList();
+    void UpdateJukebox(float dt);
     void UpdatePaused();
     void UpdateLevelComplete();
 
@@ -96,6 +103,7 @@ private:
     void DrawCharacterShop();
     void DrawSecretsGallery();
     void DrawMissionsList();
+    void DrawJukebox();
     void DrawPausedOverlay();
     void DrawFontModal();
     void OpenFontModal();
@@ -104,6 +112,8 @@ private:
     void UpdateTuningModal();
     void DrawTuningModal();
     void SyncShaderVfxFromSave();
+    void UpdateMiniJukebox(float dt);
+    void DrawMiniJukeboxOverlay();
     void ApplyCameraZoom(float newZoom, bool saveImmediately, bool instantWorld = false);
     void FlushPendingZoomSave();
     void DrawTelemetryHud();
@@ -127,6 +137,17 @@ private:
     int m_secretCursor = 0;
     int m_missionCursor = 0;
     int m_missionPage = 0;
+    int m_jukeboxPanel = 0;
+    int m_jukeboxBgmIdx = 0;
+    int m_jukeboxSfxCat = 0;
+    int m_jukeboxSfxIdx = 0;
+    int m_jukeboxSfxScroll = 0;
+    std::string m_jukeboxLastSfx;
+    float m_jukeboxPeakHold[16]{};
+    bool m_miniJukeboxOpen = false;
+    int m_inGameBgmTrackIdx = -1; // -1 = AUTO (follow level original BGM), 0..9 = custom track
+    float m_miniJukeboxPeakHold[16]{};
+    AppScreen m_jukeboxReturnScreen = AppScreen::MainMenu;
     int m_pauseCursor = 0;
     int m_endCursor = 0;
 

@@ -410,7 +410,7 @@ void World::SetTuning(const WorldTuning& t) {
     m_tuning.bgOverride = std::max(-1, std::min(ThemeCatalog::kBgCount - 1, m_tuning.bgOverride));
     m_tuning.themeOverride = std::max(-1, std::min(ThemeCatalog::kThemeCount - 1, m_tuning.themeOverride));
     m_tuning.bgmOverride = std::max(-1, std::min(ThemeCatalog::kBgmCount - 1, m_tuning.bgmOverride));
-    m_tuning.weatherOverride = std::max(-1, std::min(3, m_tuning.weatherOverride));
+    m_tuning.weatherOverride = std::max(-1, std::min(5, m_tuning.weatherOverride));
 
     if (m_tuning.HasGameplayModifiers()) {
         m_usedTuningModifiers = true;
@@ -481,8 +481,46 @@ void World::ApplyVisualOverrides() {
     if (effWeather != m_lastEffectiveWeather) {
         m_lastEffectiveWeather = effWeather;
         m_weather.clear();
-        m_weatherSpawnTimer = 0.05f;
+        m_weatherSpawnTimer = 0.02f;
+        m_lightningCooldown = 2.2f;
+        m_lightningFlash = 0.0f;
+        m_lightningFlashTimer = 0.0f;
+        m_thunderDelayTimer = 0.0f;
+        m_lightningBolt.clear();
     }
+}
+
+int World::GetEffectiveWeatherMode() const {
+    const int effTheme = GetEffectiveThemeIdx();
+    return (m_tuning.weatherOverride >= 0)
+        ? m_tuning.weatherOverride
+        : ThemeCatalog::GetThemeSpec(effTheme).weatherMode;
+}
+
+void World::TriggerLightning() {
+    const float camZoom = GetEffectiveZoom();
+    const float viewW = WinPlatform::GetBaseVirtualWidth() / camZoom;
+    const float viewH = WinPlatform::GetBaseVirtualHeight() / camZoom;
+    m_lightningCooldown = RandRange(4.8f, 9.2f);
+    m_lightningFlashTimer = 0.26f;
+    m_lightningFlash = 1.0f;
+    m_thunderDelayTimer = 0.10f;
+    m_lightningBolt.clear();
+    float bx = m_camX + RandRange(viewW * 0.16f, viewW * 0.84f);
+    float by = m_camY - 12.0f;
+    const int segs = 7;
+    const float segH = (viewH * 0.66f) / (float)segs;
+    for (int s = 0; s < segs; ++s) {
+        float nx = bx + RandRange(-22.0f, 22.0f);
+        float ny = by + segH * RandRange(0.85f, 1.15f);
+        m_lightningBolt.push_back({ bx, by, nx, ny });
+        bx = nx;
+        by = ny;
+    }
+}
+
+void World::DebugTriggerLightning() {
+    TriggerLightning();
 }
 
 int World::CountSkinnedRects() const {
@@ -625,12 +663,27 @@ bool World::ActivateTimeSlow() {
     return true;
 }
 
-void World::SetShaderVfxConfig(bool enabled, float bloom, int retroFilter, int darkLight, float distortion) {
+void World::SetShaderVfxConfig(bool enabled, float bloom, int retroFilter, int darkLight, float distortion, float audioReactive) {
     m_vfxEnabled = enabled;
     m_vfxBloom = std::max(0.0f, std::min(1.5f, bloom));
-    m_vfxRetro = std::max(0, std::min(5, retroFilter));
+    m_vfxRetro = std::max(0, std::min(7, retroFilter));
     m_vfxDarkLight = std::max(0, std::min(3, darkLight));
     m_vfxDistortion = std::max(0.0f, std::min(1.5f, distortion));
+    m_vfxAudioReactive = std::max(0.0f, std::min(1.5f, audioReactive));
+}
+
+void World::DebugSetAudioReactiveLevels(float bass, float mid, float high) {
+    m_audioDebugOverride = true;
+    m_audioDbgBass = std::max(0.0f, std::min(1.0f, bass));
+    m_audioDbgMid = std::max(0.0f, std::min(1.0f, mid));
+    m_audioDbgHigh = std::max(0.0f, std::min(1.0f, high));
+    m_audioBassSmooth = m_audioDbgBass;
+    m_audioMidSmooth = m_audioDbgMid;
+    m_audioHighSmooth = m_audioDbgHigh;
+}
+
+void World::DebugClearAudioReactiveLevels() {
+    m_audioDebugOverride = false;
 }
 
 void World::TriggerShockwave(float wx, float wy, float strength, float duration, const Color4& tint) {
@@ -1022,9 +1075,13 @@ void World::RebuildBuckets() {
     m_triggerIndices.clear();
     m_waterSandIndices.clear();
     m_parentedIndices.clear();
+    m_lightPropIndices.clear();
 
     for (size_t i = 0; i < m_rects.size(); ++i) {
         const GameRect& r = m_rects[i];
+        if (r.typeId == 70 || r.typeId == 74 || r.typeId == 258) {
+            m_lightPropIndices.push_back(i);
+        }
         if (r.isSolid || r.origSolid || r.mech == MechType::ToggleBlock) {
             m_solidIndices.push_back(i);
         }
@@ -1191,6 +1248,17 @@ bool World::GetFirstMovingRollerState(float& outX, float& outY, int& outDirX, in
             outDirY = r.curMoveDirY;
             outBaseX = r.baseX1;
             outBaseY = r.baseY1;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool World::GetRectCenterByUid(int uid, float& outX, float& outY) const {
+    for (const auto& r : m_rects) {
+        if (r.uid == uid) {
+            outX = (r.x1 + r.x2) * 0.5f;
+            outY = (r.y1 + r.y2) * 0.5f;
             return true;
         }
     }
@@ -1536,6 +1604,11 @@ bool World::LoadLevelFromData(const LevelFileData& data, int worldThemeLevelInde
     m_weather.clear();
     m_weatherSpawnTimer = 0.0f;
     m_birdSpawnTimer = 3.5f;
+    m_lightningBolt.clear();
+    m_lightningCooldown = 2.6f;
+    m_lightningFlash = 0.0f;
+    m_lightningFlashTimer = 0.0f;
+    m_thunderDelayTimer = 0.0f;
     m_standingRectIdx = -1;
     m_ceilingRectIdx = -1;
     m_wallRectIdx = -1;
@@ -4688,23 +4761,97 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
 
 void World::UpdateWeather(float dt) {
     if (m_isMiniGame) return;
-    const int effTheme = GetEffectiveThemeIdx();
-    const int effWeather = (m_tuning.weatherOverride >= 0)
-        ? m_tuning.weatherOverride
-        : ThemeCatalog::GetThemeSpec(effTheme).weatherMode;
+    const int effWeather = GetEffectiveWeatherMode();
     m_lastEffectiveWeather = effWeather;
     const float camZoom = GetEffectiveZoom();
     const float viewW = WinPlatform::GetBaseVirtualWidth() / camZoom;
     const float viewH = WinPlatform::GetBaseVirtualHeight() / camZoom;
 
-    // Advance & cull weather particles
+    // Update storm lightning & thunder timers (visual/audio only)
+    if (effWeather == 4) {
+        if (m_thunderDelayTimer > 0.0f) {
+            m_thunderDelayTimer -= dt;
+            if (m_thunderDelayTimer <= 0.0f) {
+                m_thunderDelayTimer = 0.0f;
+                m_audio.PlaySoundEffect("__thunder_rumble", 0.85f);
+            }
+        }
+        if (m_lightningFlashTimer > 0.0f) {
+            m_lightningFlashTimer -= dt;
+            if (m_lightningFlashTimer <= 0.0f) {
+                m_lightningFlashTimer = 0.0f;
+                m_lightningFlash = 0.0f;
+                m_lightningBolt.clear();
+            } else {
+                float t = 1.0f - (m_lightningFlashTimer / 0.26f);
+                if (t < 0.28f)      m_lightningFlash = 1.0f - t * 1.1f;
+                else if (t < 0.42f) m_lightningFlash = 0.28f;
+                else if (t < 0.65f) m_lightningFlash = 0.92f - (t - 0.42f) * 1.2f;
+                else                m_lightningFlash = std::max(0.0f, (1.0f - t) / 0.35f * 0.64f);
+            }
+        } else {
+            m_lightningFlash = 0.0f;
+        }
+        m_lightningCooldown -= dt;
+        if (m_lightningCooldown <= 0.0f) {
+            TriggerLightning();
+        }
+    } else if (m_lightningFlashTimer > 0.0f || m_lightningFlash > 0.0f || m_thunderDelayTimer > 0.0f) {
+        m_lightningFlash = 0.0f;
+        m_lightningFlashTimer = 0.0f;
+        m_thunderDelayTimer = 0.0f;
+        m_lightningBolt.clear();
+    }
+
+    // Advance & cull weather particles (visual-only)
+    const size_t curCount = m_weather.size();
+    std::vector<WeatherParticle> newSplashes;
     for (size_t i = 0; i < m_weather.size();) {
         WeatherParticle& wp = m_weather[i];
         wp.life -= dt;
+        float oldY = wp.y;
         wp.x += wp.vx * dt;
         wp.y += wp.vy * dt;
         wp.angleDeg += wp.angularVel * dt;
-        if (wp.isBird) {
+        if (wp.kind == 1) {
+            // Slanted thunderstorm raindrop: check solid surface impact for splashes
+            bool hit = false;
+            if (wp.y > m_camY - 20.0f && wp.y < m_camY + viewH + 40.0f) {
+                for (size_t si : m_solidIndices) {
+                    const auto& r = m_rects[si];
+                    if (!r.active || !r.isSolid) continue;
+                    if (oldY <= r.y1 + 6.0f && wp.y >= r.y1 && wp.x >= r.x1 && wp.x <= r.x2) {
+                        hit = true;
+                        wp.y = r.y1;
+                        break;
+                    }
+                }
+            }
+            if (hit) {
+                if (curCount + newSplashes.size() < 96) {
+                    int spCount = 2 + (std::rand() & 1);
+                    for (int k = 0; k < spCount; ++k) {
+                        WeatherParticle sp;
+                        sp.kind = 2;
+                        sp.x = wp.x;
+                        sp.y = wp.y - 1.0f;
+                        sp.vx = RandRange(-55.0f, 55.0f);
+                        sp.vy = RandRange(-85.0f, -40.0f);
+                        sp.life = RandRange(0.16f, 0.28f);
+                        sp.scale = 1.0f;
+                        sp.color = { 0.82f, 0.94f, 1.0f, 0.88f };
+                        newSplashes.push_back(std::move(sp));
+                    }
+                }
+                m_weather[i] = m_weather.back();
+                m_weather.pop_back();
+                continue;
+            }
+        } else if (wp.kind == 2) {
+            wp.vy += 380.0f * dt;
+        } else if (wp.kind == 3) {
+            wp.x += std::sin(m_globalTime * 4.2f + wp.angularVel) * 18.0f * dt;
+        } else if (wp.isBird) {
             wp.animFrame += 12.0f * dt;
             wp.sprite = FormatSpriteFrame("bird_1_fly_", 7, (int)wp.animFrame, false);
         }
@@ -4715,8 +4862,54 @@ void World::UpdateWeather(float dt) {
         }
         ++i;
     }
+    for (auto& sp : newSplashes) {
+        if (m_weather.size() < 100) m_weather.push_back(std::move(sp));
+    }
 
     if (effWeather == 3) return;
+
+    if (effWeather == 4) {
+        // Thunderstorm Night Rain streaks
+        m_weatherSpawnTimer -= dt;
+        if (m_weatherSpawnTimer <= 0.0f) {
+            m_weatherSpawnTimer = 0.016f;
+            int burst = 2 + (std::rand() & 1);
+            for (int k = 0; k < burst && m_weather.size() < 85; ++k) {
+                WeatherParticle r;
+                r.kind = 1;
+                r.x = m_camX + RandRange(-40.0f, viewW + 140.0f);
+                r.y = m_camY - RandRange(10.0f, 55.0f);
+                r.vx = RandRange(-190.0f, -145.0f);
+                r.vy = RandRange(430.0f, 560.0f);
+                r.len = RandRange(14.0f, 24.0f);
+                r.life = 1.45f;
+                r.color = { 0.76f, 0.88f, 1.0f, 0.62f };
+                m_weather.push_back(std::move(r));
+            }
+        }
+        return;
+    }
+
+    if (effWeather == 5) {
+        // Volcanic / Lava Heat rising glowing embers
+        m_weatherSpawnTimer -= dt;
+        if (m_weatherSpawnTimer <= 0.0f && m_weather.size() < 48) {
+            m_weatherSpawnTimer = 0.055f;
+            WeatherParticle em;
+            em.kind = 3;
+            em.x = m_camX + RandRange(-20.0f, viewW + 20.0f);
+            em.y = m_camY + RandRange(viewH * 0.45f, viewH + 10.0f);
+            em.vx = RandRange(-18.0f, 18.0f);
+            em.vy = RandRange(-95.0f, -45.0f);
+            em.angularVel = RandRange(0.0f, 6.283f); // phase offset for sway
+            em.len = RandRange(2.4f, 4.4f);
+            em.life = RandRange(2.4f, 4.4f);
+            float warm = RandRange(0.0f, 1.0f);
+            em.color = { 1.0f, 0.36f + 0.52f * warm, 0.08f + 0.14f * warm, 0.92f };
+            m_weather.push_back(std::move(em));
+        }
+        return;
+    }
 
     // Spawn gentle world-themed weather particles (exact NDK AddWeatherFX 0x861a4)
     m_weatherSpawnTimer -= dt;
@@ -4947,68 +5140,184 @@ void World::Draw(bool debugOverlay) {
         fx.shockwaveTintB = m_shockTint.b;
     }
 
+    const int effWeatherDraw = m_isMiniGame ? 3 : GetEffectiveWeatherMode();
+    fx.lightningFlash = m_lightningFlash;
+    fx.stormOvercast = (effWeatherDraw == 4) ? 1.0f : 0.0f;
+    fx.globalHeatHaze = (effWeatherDraw == 5) ? 1.0f : 0.0f;
+    fx.heatZoneCount = 0;
+    if (!m_isMiniGame && m_vfxEnabled && m_vfxDistortion > 0.001f) {
+        for (size_t idx : m_mechIndices) {
+            if (fx.heatZoneCount >= 8) break;
+            const auto& r = m_rects[idx];
+            if (!r.active || !r.visible) continue;
+            bool isFire = (r.mech == MechType::LavaPillar && r.mechOn) ||
+                          (r.mech == MechType::Flamer && r.mechOn) ||
+                          r.typeId == 413 || r.typeId == 260;
+            if (!isFire) continue;
+            float u0 = (r.x1 - 18.0f - drawCamX) / worldViewW;
+            float u1 = (r.x2 + 18.0f - drawCamX) / worldViewW;
+            float v0 = (r.y1 - 115.0f - drawCamY) / worldViewH;
+            float v1 = (r.y2 + 6.0f - drawCamY) / worldViewH;
+            if (u1 < 0.0f || u0 > 1.0f || v1 < 0.0f || v0 > 1.0f) continue;
+            ShaderHeatZone& hz = fx.heatZones[fx.heatZoneCount++];
+            hz.u0 = std::max(0.0f, std::min(1.0f, u0));
+            hz.v0 = std::max(0.0f, std::min(1.0f, v0));
+            hz.u1 = std::max(0.0f, std::min(1.0f, u1));
+            hz.v1 = std::max(0.0f, std::min(1.0f, v1));
+        }
+    }
+
+    // Sample live 16-band spectrum for audio-reactive post-FX & dynamic light breathing
+    if (m_audioDebugOverride) {
+        m_audioBassSmooth = m_audioDbgBass;
+        m_audioMidSmooth = m_audioDbgMid;
+        m_audioHighSmooth = m_audioDbgHigh;
+    } else {
+        float bands[16]{};
+        m_audio.GetSpectrumBands(bands);
+        float bass = (bands[0] + bands[1] + bands[2] + bands[3]) * 0.25f;
+        float mid  = (bands[4] + bands[5] + bands[6] + bands[7] + bands[8] + bands[9]) / 6.0f;
+        float high = (bands[10] + bands[11] + bands[12] + bands[13] + bands[14] + bands[15]) / 6.0f;
+        auto smoothBand = [](float cur, float target) -> float {
+            float k = (target > cur) ? 0.55f : 0.14f;
+            return cur + (target - cur) * k;
+        };
+        m_audioBassSmooth = std::max(0.0f, std::min(1.0f, smoothBand(m_audioBassSmooth, bass * 1.45f)));
+        m_audioMidSmooth  = std::max(0.0f, std::min(1.0f, smoothBand(m_audioMidSmooth, mid * 1.65f)));
+        m_audioHighSmooth = std::max(0.0f, std::min(1.0f, smoothBand(m_audioHighSmooth, high * 1.95f)));
+    }
+    fx.audioBass = m_audioBassSmooth;
+    fx.audioMid = m_audioMidSmooth;
+    fx.audioHigh = m_audioHighSmooth;
+    fx.audioReactiveStr = m_vfxAudioReactive;
+
     const bool lightsActive = m_vfxEnabled && (m_vfxDarkLight == 2 || m_vfxDarkLight == 3 || (m_vfxDarkLight == 0 && fx.activeThemeIdx == 8));
     if (lightsActive) {
+        const float react = m_vfxAudioReactive;
+        const float radBeat = 1.0f + m_audioBassSmooth * 0.24f * react;
+        const float intBeat = 1.0f + (m_audioBassSmooth * 0.22f + m_audioMidSmooth * 0.12f) * react;
         auto pushLight = [&](float wx, float wy, float radWorld, float intensity, float r, float g, float b) {
             if (fx.lightCount >= 16) return;
+            float effRad = radWorld * radBeat;
+            float effInt = intensity * intBeat;
             float u = (wx - drawCamX) / worldViewW;
             float v = (wy - drawCamY) / worldViewH;
-            float radNorm = radWorld / worldViewH;
+            float radNorm = effRad / worldViewH;
             if (u < -radNorm || u > 1.0f + radNorm || v < -radNorm || v > 1.0f + radNorm) return;
             ShaderLight2D& l = fx.lights[fx.lightCount++];
             l.u = u;
             l.v = v;
             l.radius = radNorm;
-            l.intensity = intensity;
+            l.intensity = effInt;
             l.r = r; l.g = g; l.b = b;
             l.pad = 0.0f;
         };
-        // Hero lantern (brighter cyan-white when Shield is active)
+        auto tintLight = [](const GameRect& r, float dr, float dg, float db, float& or_, float& og_, float& ob_) {
+            bool customTint = (r.rectColor.r < 0.96f || r.rectColor.g < 0.96f || r.rectColor.b < 0.96f);
+            if (customTint) {
+                or_ = 0.35f + r.rectColor.r * 1.15f;
+                og_ = 0.35f + r.rectColor.g * 1.15f;
+                ob_ = 0.35f + r.rectColor.b * 1.15f;
+            } else {
+                or_ = dr; og_ = dg; ob_ = db;
+            }
+        };
+        // 1. Hero lantern (brighter cyan-white when Shield is active)
         if (!m_hero.dead) {
             if (m_hero.hasShield) {
                 pushLight(m_hero.CenterX(), m_hero.CenterY(), 320.0f, 1.30f, 0.55f, 0.95f, 1.25f);
             } else {
                 pushLight(m_hero.CenterX(), m_hero.CenterY(), 285.0f, 1.18f, 1.18f, 1.06f, 0.86f);
             }
-        }
-        // Checkpoint beacon
-        if (m_cpActive && !m_isMiniGame) {
-            pushLight(m_cpX + 7.0f, m_cpY + 12.0f, 120.0f, 0.92f, 0.35f, 0.98f, 1.15f);
-        }
-        // Active lasers (midpoint + endpoints)
-        for (const auto& lb : m_lasers) {
-            if (!lb.active || fx.lightCount >= 16) continue;
-            pushLight((lb.x1 + lb.x2) * 0.5f, (lb.y1 + lb.y2) * 0.5f, 130.0f, 0.95f, 1.25f, 0.32f, 0.24f);
-        }
-        // Projectiles & rockets
-        for (const auto& p : m_projectiles) {
-            if (fx.lightCount >= 16) break;
-            pushLight(p.x, p.y, p.isRocket ? 115.0f : 75.0f, 0.95f, 1.25f, 0.72f, 0.28f);
-        }
-        // Visible glowing world props (Exit door, mushrooms, secrets, portals, active fire)
-        for (size_t idx : m_triggerIndices) {
-            if (fx.lightCount >= 16) break;
-            const auto& r = m_rects[idx];
-            if (!r.active || !r.visible || r.collected) continue;
-            if (r.kind == RectKind::ExitDoor) {
-                pushLight(r.centerX, r.centerY, 200.0f, 1.05f, 0.48f, 1.18f, 0.68f);
-            } else if (r.kind == RectKind::Collectible || r.kind == RectKind::SecretItem) {
-                pushLight(r.centerX, r.centerY, 135.0f, 0.92f, 1.20f, 0.96f, 0.38f);
-            } else if (r.kind == RectKind::Portal) {
-                pushLight(r.centerX, r.centerY, 125.0f, 0.95f, 0.42f, 0.92f, 1.22f);
+            // 2. Shield Pixie orb
+            if (m_hero.hasShield) {
+                pushLight(m_shieldPixX, m_shieldPixY, 145.0f, 1.12f, 0.36f, 0.98f, 1.32f);
+            }
+            // 3. Time-Slow Pixie orb
+            if (m_timeSlowTimer > 0.0f) {
+                pushLight(m_timePixX, m_timePixY, 135.0f, 1.05f, 0.68f, 0.72f, 1.35f);
             }
         }
+        // 4. Checkpoint beacon
+        if (m_cpActive && !m_isMiniGame) {
+            pushLight(m_cpX + 7.0f, m_cpY + 12.0f, 125.0f, 0.95f, 0.35f, 0.98f, 1.15f);
+        }
+        // 5. Editor decorative lamps & stage spotlights (tid=70, tid=74, tid=258)
+        for (size_t idx : m_lightPropIndices) {
+            if (fx.lightCount >= 16) break;
+            const auto& r = m_rects[idx];
+            if (!r.active || !r.visible || r.rectColor.a < 0.02f) continue;
+            float flick = 0.94f + 0.06f * std::sin(m_globalTime * 4.8f + (float)r.uid * 1.7f);
+            float lr = 1.0f, lg = 1.0f, lb = 1.0f;
+            if (r.typeId == 70) {
+                tintLight(r, 1.25f, 0.96f, 0.56f, lr, lg, lb);
+                pushLight(r.centerX, r.centerY, 175.0f, 1.05f * flick, lr, lg, lb);
+            } else if (r.typeId == 74) {
+                tintLight(r, 1.28f, 1.04f, 0.66f, lr, lg, lb);
+                pushLight(r.centerX, r.centerY, 240.0f, 1.20f * flick, lr, lg, lb);
+            } else if (r.typeId == 258) {
+                tintLight(r, 1.08f, 1.15f, 1.28f, lr, lg, lb);
+                pushLight(r.centerX, r.y2 + 26.0f, 210.0f, 1.12f * flick, lr, lg, lb);
+            }
+        }
+        // 6. Active lasers (midpoint + impact endpoint glow for long beams)
+        for (const auto& lb : m_lasers) {
+            if (!lb.active || fx.lightCount >= 16) continue;
+            pushLight((lb.x1 + lb.x2) * 0.5f, (lb.y1 + lb.y2) * 0.5f, 130.0f, 0.95f, 1.28f, 0.30f, 0.22f);
+            float dx = lb.x2 - lb.x1, dy = lb.y2 - lb.y1;
+            if (fx.lightCount < 16 && (dx * dx + dy * dy) > (140.0f * 140.0f)) {
+                pushLight(lb.x2, lb.y2, 85.0f, 1.00f, 1.35f, 0.42f, 0.26f);
+            }
+        }
+        // 7. Projectiles, fireballs & rockets
+        for (const auto& p : m_projectiles) {
+            if (fx.lightCount >= 16) break;
+            if (p.isRocket) {
+                pushLight(p.x, p.y, 125.0f, 1.05f, 1.32f, 0.58f, 0.20f);
+            } else {
+                pushLight(p.x, p.y, 92.0f, 0.98f, 1.28f, 0.80f, 0.28f);
+            }
+        }
+        // 8. Flamer, LavaPillar & FireflySwarm
         for (size_t idx : m_mechIndices) {
             if (fx.lightCount >= 16) break;
             const auto& r = m_rects[idx];
             if (!r.active || !r.visible) continue;
             if (r.mech == MechType::LavaPillar && r.mechOn) {
-                pushLight(r.centerX, r.centerY, 120.0f, 1.00f, 1.25f, 0.48f, 0.18f);
+                pushLight(r.centerX, r.centerY, 135.0f, 1.06f, 1.32f, 0.48f, 0.16f);
+            } else if (r.mech == MechType::Flamer && r.mechOn) {
+                pushLight(r.centerX, r.centerY, 150.0f, 1.12f, 1.34f, 0.58f, 0.18f);
             } else if (r.mech == MechType::FireflySwarm) {
-                pushLight(r.centerX, r.centerY, 130.0f, 0.85f, 1.15f, 0.95f, 0.42f);
+                float flick = 0.90f + 0.10f * std::sin(m_globalTime * 3.6f + (float)r.uid);
+                pushLight(r.centerX, r.centerY, 138.0f, 0.92f * flick, 1.18f, 0.98f, 0.42f);
+            }
+        }
+        // 9. ExitDoor & Color-Coded Portals (652 shrink magenta, 653 grow emerald, 654 warp cyan)
+        for (size_t idx : m_triggerIndices) {
+            if (fx.lightCount >= 16) break;
+            const auto& r = m_rects[idx];
+            if (!r.active || !r.visible || r.collected) continue;
+            if (r.kind == RectKind::ExitDoor) {
+                pushLight(r.centerX, r.centerY, 200.0f, 1.08f, 0.48f, 1.18f, 0.68f);
+            } else if (r.mech == MechType::ShrinkPortal || r.typeId == 652) {
+                pushLight(r.centerX, r.centerY, 135.0f, 1.04f, 1.18f, 0.36f, 1.32f);
+            } else if (r.mech == MechType::GrowPortal || r.typeId == 653) {
+                pushLight(r.centerX, r.centerY, 135.0f, 1.04f, 0.32f, 1.28f, 0.52f);
+            } else if (r.kind == RectKind::Portal) {
+                pushLight(r.centerX, r.centerY, 140.0f, 1.02f, 0.38f, 0.96f, 1.32f);
+            }
+        }
+        // 10. Mushrooms & SecretItems using remaining slots
+        for (size_t idx : m_triggerIndices) {
+            if (fx.lightCount >= 16) break;
+            const auto& r = m_rects[idx];
+            if (!r.active || !r.visible || r.collected) continue;
+            if (r.kind == RectKind::Collectible || r.kind == RectKind::SecretItem) {
+                pushLight(r.centerX, r.centerY, 135.0f, 0.94f, 1.20f, 0.96f, 0.38f);
             }
         }
     }
+    m_lastLightCount = fx.lightCount;
 
     WinPlatform::SetPostFxParams(fx);
     WinPlatform::BeginScenePass(0.08f, 0.09f, 0.12f);
@@ -5050,6 +5359,7 @@ void World::Draw(bool debugOverlay) {
 
     // Ambient background weather & birds
     for (const auto& wp : m_weather) {
+        if (wp.kind != 0) continue;
         float alpha = std::min(0.85f, wp.life * 0.8f);
         float sx = wp.flipX ? -wp.scale : wp.scale;
         m_atlases.DrawSpriteCentered(wp.sprite, wp.x - drawCamX, wp.y - drawCamY, sx, wp.scale, wp.angleDeg, {1, 1, 1, alpha});
@@ -5369,6 +5679,54 @@ void World::Draw(bool debugOverlay) {
         m_rects[i].Draw(m_atlases, drawCamX, drawCamY, m_globalTime, debugOverlay, m_renderAlpha);
     }
 
+    // Foreground extreme weather particles (storm rain streaks, splashes, heat embers & lightning bolt)
+    if (!m_weather.empty() || m_lightningFlash > 0.05f) {
+        bool needEmberAdd = false;
+        for (const auto& wp : m_weather) {
+            if (wp.kind == 1) {
+                float a = std::min(1.0f, wp.life * 1.4f);
+                float ang = std::atan2(wp.vy, wp.vx) * kRadToDeg;
+                Color4 c = wp.color; c.a *= a;
+                WinPlatform::DrawRotatedQuad(wp.x - drawCamX, wp.y - drawCamY, wp.len, 1.35f, ang, c);
+            } else if (wp.kind == 2) {
+                float a = std::max(0.0f, std::min(1.0f, wp.life / 0.25f));
+                Color4 c = wp.color; c.a *= a;
+                WinPlatform::DrawQuad(wp.x - drawCamX - 1.1f, wp.y - drawCamY - 1.1f, 2.2f, 2.2f, c);
+            } else if (wp.kind == 3) {
+                needEmberAdd = true;
+            }
+        }
+        if (needEmberAdd || (m_lightningFlash > 0.05f && !m_lightningBolt.empty())) {
+            WinPlatform::SetAdditiveBlending(true);
+            if (needEmberAdd) {
+                for (const auto& wp : m_weather) {
+                    if (wp.kind != 3) continue;
+                    float a = std::min(1.0f, wp.life * 0.9f);
+                    Color4 outer = wp.color; outer.a *= a * 0.55f;
+                    Color4 inner{ 1.0f, 0.96f, 0.72f, a * 0.95f };
+                    float cx = wp.x - drawCamX;
+                    float cy = wp.y - drawCamY;
+                    WinPlatform::DrawQuad(cx - wp.len * 0.75f, cy - wp.len * 0.75f, wp.len * 1.5f, wp.len * 1.5f, outer);
+                    WinPlatform::DrawQuad(cx - wp.len * 0.32f, cy - wp.len * 0.32f, wp.len * 0.64f, wp.len * 0.64f, inner);
+                }
+            }
+            if (m_lightningFlash > 0.05f && !m_lightningBolt.empty()) {
+                for (const auto& seg : m_lightningBolt) {
+                    float dx = seg.x2 - seg.x1;
+                    float dy = seg.y2 - seg.y1;
+                    float len = std::hypot(dx, dy);
+                    if (len < 1.0f) continue;
+                    float cx = (seg.x1 + seg.x2) * 0.5f - drawCamX;
+                    float cy = (seg.y1 + seg.y2) * 0.5f - drawCamY;
+                    float ang = std::atan2(dy, dx) * kRadToDeg;
+                    WinPlatform::DrawRotatedQuad(cx, cy, len + 2.0f, 6.5f, ang, {0.58f, 0.74f, 1.0f, 0.38f * m_lightningFlash});
+                    WinPlatform::DrawRotatedQuad(cx, cy, len + 1.0f, 2.2f, ang, {0.98f, 0.99f, 1.0f, 0.95f * m_lightningFlash});
+                }
+            }
+            WinPlatform::SetAdditiveBlending(false);
+        }
+    }
+
     if (m_isMiniGame) {
         float groundY = 5040.0f - drawCamY;
         WinPlatform::DrawQuad(0.0f, groundY + 1.0f, worldViewW, 400.0f, {0.03f, 0.05f, 0.11f, 0.96f});
@@ -5386,6 +5744,11 @@ void World::Draw(bool debugOverlay) {
     if (m_timeSlowTimer > 0.0f && (!m_vfxEnabled || m_vfxDistortion <= 0.01f)) {
         float pulse = 0.10f + 0.04f * std::sin(m_globalTime * 10.0f);
         WinPlatform::DrawQuad(0.0f, 0.0f, baseW, baseH, {0.10f, 0.55f, 0.95f, pulse});
+    }
+    if (!m_vfxEnabled && m_lightningFlash > 0.01f) {
+        WinPlatform::SetAdditiveBlending(true);
+        WinPlatform::DrawQuad(0.0f, 0.0f, baseW, baseH, {0.70f, 0.82f, 1.0f, m_lightningFlash * 0.42f});
+        WinPlatform::SetAdditiveBlending(false);
     }
 
     // Brief tactile screen flash on death or shield-break impact

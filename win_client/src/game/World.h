@@ -24,7 +24,7 @@ struct WorldTuning {
     int   bgOverride = -1;        // -1=AUTO, 0..68 = ThemeCatalog bg index
     int   themeOverride = -1;     // -1=AUTO, 0..9  = ThemeCatalog theme index
     int   bgmOverride = -1;       // -1=AUTO, 0..8  = ThemeCatalog bgm index
-    int   weatherOverride = -1;   // -1=AUTO, 0=LEAVES, 1=DUST, 2=STARS, 3=OFF
+    int   weatherOverride = -1;   // -1=AUTO, 0=LEAVES, 1=DUST, 2=STARS, 3=OFF, 4=STORM, 5=HEAT
 
     void ResetDefaults() { *this = WorldTuning{}; }
     bool HasGameplayModifiers() const {
@@ -84,6 +84,9 @@ struct WeatherParticle {
     std::string sprite;
     bool isBird = false;
     bool flipX = false;
+    uint8_t kind = 0; // 0=sprite, 1=rainStreak, 2=rainSplash, 3=heatEmber
+    float len = 16.0f;
+    Color4 color{ 1.0f, 1.0f, 1.0f, 1.0f };
 };
 
 struct Projectile {
@@ -213,6 +216,7 @@ public:
     void DebugTriggerHitstop(float sec) { m_hitstopTimer = sec; }
     void DebugKillHero() { KillHero("death1", 1); }
     bool GetFirstMovingRollerState(float& outX, float& outY, int& outDirX, int& outDirY, float& outBaseX, float& outBaseY) const;
+    bool GetRectCenterByUid(int uid, float& outX, float& outY) const;
     float GetMaxLinearTrackOutOfBounds() const;
     bool IsHeroInCannonFlight() const { return m_hero.cannonFlightRectIdx >= 0; }
     bool CanQuickSwitchHero() const {
@@ -260,8 +264,17 @@ public:
     void ApplyFontConfig(const std::string& presetId, float userScale, int effectMode);
     bool ImportCustomFontFile(const std::string& srcPath, std::string& outPresetId);
     void SetHitstopEnabled(bool enabled) { m_hitstopEnabled = enabled; }
-    void SetShaderVfxConfig(bool enabled, float bloom, int retroFilter, int darkLight, float distortion);
+    void SetShaderVfxConfig(bool enabled, float bloom, int retroFilter, int darkLight, float distortion, float audioReactive = 0.80f);
+    void DebugSetAudioReactiveLevels(float bass, float mid, float high);
+    void DebugClearAudioReactiveLevels();
+    int GetLastFrameLightCount() const { return m_lastLightCount; }
+    size_t GetLightPropCount() const { return m_lightPropIndices.size(); }
+    float GetAudioBassLevel() const { return m_audioBassSmooth; }
     void DebugTriggerShockwave(float strength = 1.0f);
+    void DebugTriggerLightning();
+    float GetLightningFlash() const { return m_lightningFlash; }
+    int GetEffectiveWeatherMode() const;
+    size_t GetWeatherParticleCount() const { return m_weather.size(); }
     size_t GetAfterimageCount() const { return m_afterimages.size(); }
     size_t GetDeathMarkerCount() const { return m_deathMarkers.size(); }
 
@@ -317,6 +330,7 @@ private:
     void TriggerShake(float mag, float duration);
     void TriggerHitFlash(const Color4& col, float duration);
     void TriggerShockwave(float wx, float wy, float strength, float duration, const Color4& tint);
+    void TriggerLightning();
     void TriggerSquash(float sx, float sy);
     void SpawnHeroAfterimage(const Color4& tint, bool additive = true);
     std::string ResolveHeroSpriteName(int charId, int animId, int animFrame, bool onSurface, bool onWall,
@@ -358,6 +372,15 @@ private:
     int   m_vfxRetro = 0;
     int   m_vfxDarkLight = 0;
     float m_vfxDistortion = 1.0f;
+    float m_vfxAudioReactive = 0.80f;
+    float m_audioBassSmooth = 0.0f;
+    float m_audioMidSmooth = 0.0f;
+    float m_audioHighSmooth = 0.0f;
+    bool  m_audioDebugOverride = false;
+    float m_audioDbgBass = 0.0f;
+    float m_audioDbgMid = 0.0f;
+    float m_audioDbgHigh = 0.0f;
+    int   m_lastLightCount = 0;
     float m_slowMoBlend = 0.0f;
     float m_shockTimer = 0.0f;
     float m_shockMax = 0.45f;
@@ -383,6 +406,12 @@ private:
     int m_deltaElectricDeaths = 0;
     float m_weatherSpawnTimer = 0.0f;
     float m_birdSpawnTimer = 4.0f;
+    struct LightningSeg { float x1, y1, x2, y2; };
+    std::vector<LightningSeg> m_lightningBolt;
+    float m_lightningCooldown = 2.6f;
+    float m_lightningFlash = 0.0f;
+    float m_lightningFlashTimer = 0.0f;
+    float m_thunderDelayTimer = 0.0f;
     int m_standingRectIdx = -1;
     int m_ceilingRectIdx = -1;
     int m_wallRectIdx = -1;
@@ -404,6 +433,7 @@ private:
     std::vector<size_t> m_triggerIndices;
     std::vector<size_t> m_waterSandIndices;
     std::vector<size_t> m_parentedIndices;
+    std::vector<size_t> m_lightPropIndices;
 
     int m_levelIndex = 1;
     std::vector<GameRect> m_rects;

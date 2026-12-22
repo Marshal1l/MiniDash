@@ -12,6 +12,13 @@ struct SoundBuffer {
     std::vector<uint8_t> pcm;
 };
 
+struct AudioCatalogEntry {
+    const char* id;
+    const char* nameEn;
+    const char* nameZh;
+    int category; // BGM: 0; SFX: 0=HERO, 1=MECH, 2=ITEM, 3=ENV, 4=UI
+};
+
 class AudioSystem {
 public:
     ~AudioSystem() { Shutdown(); }
@@ -24,7 +31,15 @@ public:
 
     // Looping BGM playback (minidash_theme, world_select, music_gameplay_01..3, music_bonusworld_01..05)
     void PlayMusic(const std::string& name);
+    void PlayMusicForceRestart(const std::string& name);
     void StopMusic();
+    void SetMusicPaused(bool paused);
+    bool IsMusicPaused() const;
+    bool IsMusicPlaying() const;
+    bool GetMusicPlaybackTime(float& outCurSec, float& outTotalSec) const;
+    void StopAllSfx();
+    void GetSpectrumBands(float outBands[16]) const;
+    float GetOutputPeak() const;
     void SetMusicEnabled(bool enabled);
     void SetSfxEnabled(bool enabled);
     void SetSfxVolume(float vol);
@@ -36,12 +51,16 @@ public:
     bool IsSfxEnabled() const { return m_sfxEnabled; }
     const std::string& GetCurrentMusic() const { return m_currentMusic; }
 
+    static const std::vector<AudioCatalogEntry>& GetJukeboxBgmCatalog();
+    static const std::vector<AudioCatalogEntry>& GetJukeboxSfxCatalog();
+
     // Diagnostic check for embedded stb_vorbis decoding
     size_t TestDecodeOggBytes(const std::string& name);
 
 private:
     bool DecodeOggVorbis(const std::string& path, SoundBuffer& out);
     bool DecodeWav(const std::string& path, SoundBuffer& out);
+    void GenerateProceduralThunder();
     void PreloadCommonSfx();
     void StartLoopingMusicBuffer(const std::shared_ptr<SoundBuffer>& buf);
 

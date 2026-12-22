@@ -95,6 +95,22 @@ public:
     void SetWorldTilesetOnly(int themeIdx, SpriteAtlasManager& atlases);
     bool IsCanvasSkinEnabled() const { return m_canvasSkinEnabled; }
     void SetCanvasSkinEnabled(bool enabled, SpriteAtlasManager& atlases);
+    float GetZoom() const { return m_zoom; }
+    void SetZoom(float z);
+    void ZoomAtScreenPos(float factor, float screenX, float screenY);
+    bool ConsumePlaytestSpawnOverride(float& outX, float& outY);
+    void SetPlaytestSpawnOverrideForTest(float wx, float wy);
+    void SetInspectorTab(int tab) { m_inspTab = (tab == 1) ? 1 : 0; }
+    bool LinkParent(int childRawIdx, int parentRawIdx, SpriteAtlasManager& atlases);
+    bool UnlinkParent(int childRawIdx, SpriteAtlasManager& atlases);
+    int FindRawIndexByUid(int uid) const;
+    bool WouldCreateParentCycle(int childUid, int candidateParentUid) const;
+    void SelectIndexForTest(int rawIdx);
+    void ToggleSelectionPublic(int rawIdx) { ToggleSelection(rawIdx); }
+    int CountDirectChildren(int rawIdx) const;
+    void SelectFamily(int rawIdx);
+    void GetRelatedBindingCountsForTest(int& outAncestors, int& outDescendants) const;
+    bool SetSelectedVisualPropsForTest(int layer, bool passable, int r, int g, int b, int a, SpriteAtlasManager& atlases);
     int GetCurrentBgId() const;
     std::string GetFirstPreviewSolidSprite() const;
     static int GetTotalBackgroundCount();
@@ -155,6 +171,7 @@ private:
     bool IsSelected(int rawIdx) const;
     void SelectSingle(int rawIdx);
     void ToggleSelection(int rawIdx);
+    void CollectRelatedBindings(std::vector<int>& outAncestors, std::vector<int>& outDescendants) const;
     void SyncSelectedIdx();
     int NextUid();
 
@@ -234,7 +251,13 @@ private:
 
     float m_camX = 5000.0f;
     float m_camY = 4960.0f;
+    float m_zoom = 0.70f;
     float m_animTime = 0.0f;
+    int m_inspTab = 0; // 0 = MOTION, 1 = VISUAL
+    bool m_pickingParent = false;
+    bool m_hasPlaytestSpawnOverride = false;
+    float m_playtestSpawnX = 0.0f;
+    float m_playtestSpawnY = 0.0f;
 
     bool m_draggingRect = false;
     bool m_dragUndoPushed = false;
