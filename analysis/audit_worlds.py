@@ -1,8 +1,9 @@
 import os, re, struct, sys, json
-sys.path.insert(0, 'e:/AI_space/maonidash/analysis')
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, 'analysis'))
 from disasm import ElfArmAnalyzer
 
-a = ElfArmAnalyzer('e:/AI_space/maonidash/extracted/lib/armeabi/lib_mini_dash_ndk.so')
+a = ElfArmAnalyzer(os.path.join(ROOT, 'extracted', 'lib', 'armeabi', 'lib_mini_dash_ndk.so'))
 
 # 1. Inspect GOT pointers used by CalculateWorldID (0x00088590) and GetNumberOfStarsInWorld (0x0003ee0e)
 # In CalculateWorldID:
@@ -42,7 +43,7 @@ if counts_sym and counts_sym[1] in a.name_to_sym:
 atlases = ['allcommon', 'common_blocks', 'industrial_world', 'doodle_world', 'clay_world',
            'tutorial_world', 'bonus_worlds', 'level0sprites', 'character_lowres']
 atlas_sprites = set()
-img_dir = 'e:/AI_space/maonidash/extracted/assets/game/images'
+img_dir = os.path.join(ROOT, 'extracted', 'assets', 'game', 'images')
 for an in atlases:
     p = os.path.join(img_dir, an + '.cfg')
     if not os.path.exists(p): continue
@@ -59,7 +60,7 @@ for an in atlases:
 standalone_pngs = set(os.path.splitext(f)[0] for f in os.listdir(img_dir) if f.endswith('.png'))
 avail = atlas_sprites | standalone_pngs
 
-tm = open('e:/AI_space/maonidash/win_client/src/engine/TypeMap.h').read()
+tm = open(os.path.join(ROOT, 'win_client', 'src', 'engine', 'TypeMap.h')).read()
 world_maps = {}
 for m in re.finditer(r'GetMap_(WORLD_\w+)\(\) \{(.*?)\n\}', tm, re.S):
     wn = m.group(1)
@@ -80,7 +81,7 @@ def get_world(lvl):
     if 101 <= lvl <= 150: return 'WORLD_3'
     return 'WORLD_BONUS'
 
-lvl_dir = 'e:/AI_space/maonidash/extracted/assets/game/levels'
+lvl_dir = os.path.join(ROOT, 'extracted', 'assets', 'game', 'levels')
 missing_tid = {}
 missing_img = {}
 fallback_to_merged = {}
