@@ -76,7 +76,7 @@ struct InkBossBlade {
     bool falling = false;
     bool parryable = false;
     bool reflected = false;
-    int kind = 0; // 0=sky sword/bell, 1=ricochet iron-fan/coin disc, 2=tethered needle, 3=crescent wave, 4=radial blade, 5=wind crescent, 6=marching card, 7=arcing mortar bomb, 8=orbiting opera mask, 9=magician glove
+    int kind = 0; // 0=sky sword/bell, 1=ricochet iron-fan/coin disc, 2=tethered needle, 3=crescent wave, 4=radial blade, 5=wind crescent, 6=marching card, 7=arcing mortar bomb, 8=orbiting opera mask, 9=magician glove, 10=lotus seed, 11=petal boomerang, 12=pollen orb, 13=sea cannonball, 14=mecha fish/shark fin, 15=medusa wave ring, 16=electric eel
     float x = 0.0f;
     float y = 0.0f;
     float vx = 0.0f;
@@ -135,11 +135,21 @@ struct InkBossState {
         MaskCarousel,
         CurtainDrop,
         MarionetteFinale,
+        LotusLunge,
+        SeedBarrage,
+        PetalBoomerang,
+        ThornAwaken,
+        VineRumble,
+        CannonSalvo,
+        SharkSkim,
+        JawLaser,
+        MedusaGaze,
+        EelSwarm,
         Dying
     };
 
     bool active = false;
-    int bossType = 0; // 0=Blood-Moon (904), 1=Shrine Archon (910), 2=Gale Fan-Master (928), 3=Ink Weaver (929), 4=Astral Shogun (930), 5=Dice-Fiend (931), 6=Iron-Drake Express (932), 7=Puppetmaster Opera (933)
+    int bossType = 0; // 0=Blood-Moon (904), 1=Shrine Archon (910), 2=Gale Fan-Master (928), 3=Ink Weaver (929), 4=Astral Shogun (930), 5=Dice-Fiend (931), 6=Iron-Drake Express (932), 7=Puppetmaster Opera (933), 8=Bloom Lotus (934), 9=Abyssal Galleon (935)
     int hp = 5;
     int maxHp = 5;
     float x = 0.0f;
@@ -271,6 +281,7 @@ struct InkGameplayState {
     int   bgIdx = 0;           // 0..6 Nano Banana cyber-ink backdrop index
     int   dashCharges = 1;
     float dashTimer = 0.0f;
+    float dashInvulnTimer = 0.0f;
     float dashCooldown = 0.0f;
     float dashDir = 1.0f;
     float dashTrailTimer = 0.0f;
@@ -311,6 +322,7 @@ struct InkGameplayState {
     void ResetCombatState() {
         dashCharges = 1;
         dashTimer = 0.0f;
+        dashInvulnTimer = 0.0f;
         dashCooldown = 0.0f;
         dashTrailTimer = 0.0f;
         dashFlash = 0.0f;

@@ -40,6 +40,8 @@ namespace InkTid {
     constexpr int kBoss6           = 931;
     constexpr int kBoss7           = 932;
     constexpr int kBoss8           = 933;
+    constexpr int kBoss9           = 934;
+    constexpr int kBoss10          = 935;
 }
 
 enum class InkMechCategory {
@@ -73,7 +75,7 @@ struct InkMechSpec {
 };
 
 namespace InkMechCatalog {
-    constexpr InkMechSpec kSpecs[33] = {
+    constexpr InkMechSpec kSpecs[35] = {
         { InkTid::kOni, InkMechCategory::Enemy,
           "Ink Oni", "巡山墨鬼", 22.0f, 28.0f, false, 1, 8, false,
           "Patrol Speed", "巡逻速度", 72.0f, "Patrol Range", "巡逻范围", 70.0f, "", "", 0.0f },
@@ -174,7 +176,13 @@ namespace InkMechCatalog {
           "Arena Left X", "场地左界", 4860.0f, "Arena Right X", "场地右界", 5600.0f, "", "", 0.0f },
         { InkTid::kBoss8, InkMechCategory::Boss,
           "Opera Master", "梨园傀师", 46.0f, 54.0f, false, 1, 8, false,
-          "Arena Left X", "场地左界", 4860.0f, "Arena Right X", "场地右界", 5600.0f, "Floor Y", "地面Y", 5080.0f }
+          "Arena Left X", "场地左界", 4860.0f, "Arena Right X", "场地右界", 5600.0f, "Floor Y", "地面Y", 5080.0f },
+        { InkTid::kBoss9, InkMechCategory::Boss,
+          "Bloom Lotus", "狂绽毒莲", 76.0f, 118.0f, false, 1, 8, false,
+          "Arena Left X", "场地左界", 4860.0f, "Arena Right X", "场地右界", 5600.0f, "", "", 0.0f },
+        { InkTid::kBoss10, InkMechCategory::Boss,
+          "Abyssal Galleon", "沧溟妖舰", 96.0f, 112.0f, false, 1, 8, false,
+          "Arena Left X", "场地左界", 4860.0f, "Arena Right X", "场地右界", 5600.0f, "", "", 0.0f }
     };
 
     inline constexpr const InkMechSpec* AllSpecs() { return kSpecs; }
@@ -188,11 +196,11 @@ namespace InkMechCatalog {
     }
 
     inline constexpr bool IsInkMechTid(int tid) {
-        return tid >= InkTid::kOni && tid <= InkTid::kBoss8;
+        return tid >= InkTid::kOni && tid <= InkTid::kBoss10;
     }
 
     inline constexpr bool IsInkEngineMechTid(int tid) {
-        return tid >= InkTid::kSwitchPad && tid <= InkTid::kBoss8;
+        return tid >= InkTid::kSwitchPad && tid <= InkTid::kBoss10;
     }
 
     inline constexpr bool IsDynamicSolidTid(int tid) {

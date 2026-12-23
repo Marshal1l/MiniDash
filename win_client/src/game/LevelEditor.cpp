@@ -34,8 +34,8 @@ namespace {
     constexpr int kFooterThemeIdxOff = 536;
     constexpr int kFooterThemeMagic = 0x4D445448; // 'MDTH'
 
-    constexpr float kTopBtnW[11] = { 34.0f, 34.0f, 34.0f, 45.0f, 69.0f, 32.0f, 49.0f, 36.0f, 52.0f, 34.0f, 34.0f };
-    constexpr float kTopBtnGap = 2.0f;
+    constexpr float kTopBtnW[11] = { 36.0f, 42.0f, 42.0f, 62.0f, 38.0f, 36.0f, 36.0f, 32.0f, 48.0f, 36.0f, 40.0f };
+    float TopBtnGapAfter(int idx) { return (idx == 0 || idx == 6 || idx == 9) ? 4.0f : 2.0f; }
     constexpr float kInspW = 164.0f;
     constexpr float kInspH = 236.0f;
     constexpr float kBatchInspH = 166.0f;
@@ -679,10 +679,11 @@ namespace {
 
     void DrawEdButton(float x, float y, float w, float h,
                       const Color4& topBg, const Color4& botBg,
-                      const Color4& borderCol, bool glow = false, float shadowOff = 1.5f) {
-        const Color4 tBg = UiTheme::MapSurface(topBg);
-        const Color4 bBg = UiTheme::MapSurface(botBg);
-        const Color4 brd = UiTheme::MapBorder(borderCol, glow);
+                      const Color4& borderCol, bool glow = false, float shadowOff = 1.5f,
+                      bool bypassTheme = false) {
+        const Color4 tBg = bypassTheme ? topBg : UiTheme::MapSurface(topBg);
+        const Color4 bBg = bypassTheme ? botBg : UiTheme::MapSurface(botBg);
+        const Color4 brd = bypassTheme ? borderCol : UiTheme::MapBorder(borderCol, glow);
         const float gs = UiTheme::GetGlossScale();
         if (glow) {
             WinPlatform::DrawQuad(x - 1.5f, y - 1.5f, w + 3.0f, h + 3.0f,
@@ -723,11 +724,11 @@ namespace {
 
     void DrawEdCenteredInBox(const HgeFont& font, float x, float y, float w, float h,
                              std::string_view lbl, float baseScale, const Color4& fg,
-                             float padX = 4.0f, float padY = 2.0f) {
+                             float padX = 4.0f, float padY = 2.0f, bool bypassTheme = false) {
         float tw = 0.0f;
         float sc = FitEdFontScale(font, lbl, baseScale, std::max(4.0f, w - padX), std::max(4.0f, h - padY), &tw);
         float th = font.GetLineHeight(sc);
-        font.Render(x + (w - tw) * 0.5f, y + (h - th) * 0.5f, lbl, sc, UiTheme::MapText(fg));
+        font.Render(x + (w - tw) * 0.5f, y + (h - th) * 0.5f, lbl, sc, bypassTheme ? fg : UiTheme::MapText(fg));
     }
 
     void DrawEdLeftInBox(const HgeFont& font, float x, float y, float w, float h,
@@ -3624,19 +3625,20 @@ void LevelEditor::Update(float dt, SpriteAtlasManager& atlases, bool& outPlaytes
         m_panning = false;
     }
 
-    // 1. Top Toolbar Hit-Tests (y = 0..24) - shared kTopBtnW[11] & kTopBtnGap (right edge 477 <= 480)
+    // 1. Top Toolbar Hit-Tests (y = 0..24) - unified 4-zone order & centered 480px span
     if ((lClick || rClick) && my <= 24.0f) {
-        float bx = 4.0f;
+        const float ox = (baseW - 480.0f) * 0.5f;
+        float bx = ox + 3.0f;
         int hitIdx = -1;
         for (int i = 0; i < 11; ++i) {
             if (HitRect(mx, my, bx, 2.0f, kTopBtnW[i], 20.0f)) {
                 hitIdx = i;
                 break;
             }
-            bx += kTopBtnW[i] + kTopBtnGap;
+            bx += kTopBtnW[i] + TopBtnGapAfter(i);
         }
         if (rClick) {
-            if (hitIdx == 1) {
+            if (hitIdx == 10) {
                 m_confirmClear = false; m_confirmClearTimer = 0.0f;
                 m_hasPlaytestSpawnOverride = true;
                 m_playtestSpawnX = m_camX - 6.5f;
@@ -3644,7 +3646,7 @@ void LevelEditor::Update(float dt, SpriteAtlasManager& atlases, bool& outPlaytes
                 outPlaytest = true;
                 return;
             }
-            if (hitIdx == 3) {
+            if (hitIdx == 2) {
                 m_confirmClear = false; m_confirmClearTimer = 0.0f;
                 if (m_gridSize == 20) m_gridSize = 1;
                 else if (m_gridSize == 1) m_gridSize = 5;
@@ -3653,22 +3655,21 @@ void LevelEditor::Update(float dt, SpriteAtlasManager& atlases, bool& outPlaytes
                 else m_gridSize = 20;
                 return;
             }
-            if (hitIdx == 4) {
+            if (hitIdx == 3) {
                 m_confirmClear = false; m_confirmClearTimer = 0.0f;
                 PushUndo();
                 SelectTheme(m_themeIndex + 1, atlases);
                 return;
             }
-            if (hitIdx == 6) {
+            if (hitIdx == 4) {
                 SetTemplateOpen(true);
                 return;
             }
             return;
         }
         if (hitIdx == 0) { m_confirmClear = false; m_confirmClearTimer = 0.0f; outBackToMenu = true; return; }
-        if (hitIdx == 1) { m_confirmClear = false; m_confirmClearTimer = 0.0f; m_hasPlaytestSpawnOverride = false; outPlaytest = true; return; }
-        if (hitIdx == 2) { CancelActiveGesture(); m_toolMode = 1 - m_toolMode; return; }
-        if (hitIdx == 3) {
+        if (hitIdx == 1) { CancelActiveGesture(); m_toolMode = 1 - m_toolMode; return; }
+        if (hitIdx == 2) {
             m_confirmClear = false; m_confirmClearTimer = 0.0f;
             if (m_gridSize == 20) m_gridSize = 40;
             else if (m_gridSize == 40) m_gridSize = 10;
@@ -3677,27 +3678,13 @@ void LevelEditor::Update(float dt, SpriteAtlasManager& atlases, bool& outPlaytes
             else m_gridSize = 20;
             return;
         }
-        if (hitIdx == 4) { m_confirmClear = false; m_confirmClearTimer = 0.0f; SetBgPickerOpen(true); return; }
-        if (hitIdx == 5) {
-            StartNewStarterWithUndo(atlases);
-            return;
-        }
-        if (hitIdx == 6) {
+        if (hitIdx == 3) { m_confirmClear = false; m_confirmClearTimer = 0.0f; SetBgPickerOpen(true); return; }
+        if (hitIdx == 4) {
             m_confirmClear = false; m_confirmClearTimer = 0.0f;
             SetTemplateOpen(true);
             return;
         }
-        if (hitIdx == 7) {
-            m_confirmClear = false; m_confirmClearTimer = 0.0f;
-            SaveCurrentToLibrary();
-            return;
-        }
-        if (hitIdx == 8) {
-            m_confirmClear = false; m_confirmClearTimer = 0.0f;
-            SetLibraryOpen(true);
-            return;
-        }
-        if (hitIdx == 9) {
+        if (hitIdx == 5) {
             m_confirmClear = false; m_confirmClearTimer = 0.0f;
             std::string inPath;
             if (WinPlatform::OpenFileDialog("Import Level to Library",
@@ -3707,7 +3694,7 @@ void LevelEditor::Update(float dt, SpriteAtlasManager& atlases, bool& outPlaytes
             }
             return;
         }
-        if (hitIdx == 10) {
+        if (hitIdx == 6) {
             if (m_confirmClear) {
                 ClearCanvas(atlases);
             } else {
@@ -3718,6 +3705,21 @@ void LevelEditor::Update(float dt, SpriteAtlasManager& atlases, bool& outPlaytes
             }
             return;
         }
+        if (hitIdx == 7) {
+            StartNewStarterWithUndo(atlases);
+            return;
+        }
+        if (hitIdx == 8) {
+            m_confirmClear = false; m_confirmClearTimer = 0.0f;
+            SetLibraryOpen(true);
+            return;
+        }
+        if (hitIdx == 9) {
+            m_confirmClear = false; m_confirmClearTimer = 0.0f;
+            SaveCurrentToLibrary();
+            return;
+        }
+        if (hitIdx == 10) { m_confirmClear = false; m_confirmClearTimer = 0.0f; m_hasPlaytestSpawnOverride = false; outPlaytest = true; return; }
         m_confirmClear = false;
         m_confirmClearTimer = 0.0f;
         return;
@@ -4550,7 +4552,7 @@ void LevelEditor::Draw(SpriteAtlasManager& atlases, const HgeFont& font) {
         DrawEdCenteredInBox(font, 66.0f, 28.0f, 16.0f, 16.0f, "+", 0.24f, {1, 1, 1, 1}, 1.0f, 1.0f);
     }
 
-    // Top Toolbar (11 buttons sharing exact kTopBtnW[11] & kTopBtnGap = 477px <= 480px)
+    // Top Toolbar (11 buttons, unified 4-zone order, centered 480px span)
     {
         Color4 tbTop, tbBot, tbEdge, tbMid;
         UiTheme::GetTopBarStyle(tbTop, tbBot, tbEdge, tbMid);
@@ -4560,62 +4562,146 @@ void LevelEditor::Draw(SpriteAtlasManager& atlases, const HgeFont& font) {
     }
     WinPlatform::DrawGradientQuad(0.0f, 24.5f, baseW, 4.0f,
                                   {0.0f, 0.0f, 0.0f, 0.28f}, {0.0f, 0.0f, 0.0f, 0.0f});
-    float bx = 4.0f;
+    const float topOx = (baseW - 480.0f) * 0.5f;
+    float bx = topOx + 3.0f;
     int btnIdx = 0;
+    const bool anyModal = (m_libraryOpen || m_templateOpen || m_bgPickerOpen);
+    const bool isPaper = (UiTheme::GetSkin() == UiTheme::Paper);
+    const bool isInkWash = (UiTheme::GetSkin() == UiTheme::InkWash);
+    const bool isLightSemantic = (isPaper || isInkWash);
+    const Color4 divCol = UiTheme::IsLightSkin() ? Color4{0.34f, 0.28f, 0.22f, 0.34f}
+                                                 : Color4{0.62f, 0.78f, 0.96f, 0.26f};
     auto drawBtn = [&](const char* lbl,
                        const Color4& topBg, const Color4& botBg,
                        const Color4& borderCol, const Color4& fg = {1, 1, 1, 1},
-                       bool glow = false) {
-        float w = kTopBtnW[btnIdx++];
-        DrawEdButton(bx, 2.0f, w, 19.5f, topBg, botBg, borderCol, glow, 1.2f);
-        DrawEdCenteredInBox(font, bx, 2.0f, w, 19.5f, lbl, 0.225f, fg, 3.0f, 2.0f);
-        bx += w + kTopBtnGap;
+                       bool glow = false, bool bypassTheme = false) {
+        const int idx = btnIdx++;
+        const float w = kTopBtnW[idx];
+        const bool hov = (!anyModal && HitRect(mx, my, bx, 2.0f, w, 19.5f));
+        Color4 tBg = topBg, bBg = botBg, brd = borderCol;
+        if (hov) {
+            tBg.r = std::min(1.0f, tBg.r + 0.06f);
+            tBg.g = std::min(1.0f, tBg.g + 0.06f);
+            tBg.b = std::min(1.0f, tBg.b + 0.06f);
+            bBg.r = std::min(1.0f, bBg.r + 0.05f);
+            bBg.g = std::min(1.0f, bBg.g + 0.05f);
+            bBg.b = std::min(1.0f, bBg.b + 0.05f);
+            brd.a = std::min(1.0f, brd.a + 0.08f);
+        }
+        DrawEdButton(bx, 2.0f, w, 19.5f, tBg, bBg, brd, glow, 1.2f, bypassTheme);
+        DrawEdCenteredInBox(font, bx, 2.0f, w, 19.5f, lbl, 0.225f, fg, 3.0f, 2.0f, bypassTheme);
+        const float gap = TopBtnGapAfter(idx);
+        if (idx == 0 || idx == 6 || idx == 9) {
+            WinPlatform::DrawQuad(bx + w + 1.5f, 6.0f, 1.0f, 12.0f, divCol);
+        }
+        bx += w + gap;
     };
+    const Color4 neuTop{0.20f, 0.26f, 0.38f, 0.96f};
+    const Color4 neuBot{0.11f, 0.15f, 0.24f, 0.96f};
+    const Color4 neuBrd{0.38f, 0.52f, 0.72f, 0.86f};
+    const Color4 neuFg {0.92f, 0.96f, 1.00f, 1.00f};
+
     char gridBuf[32], themeBuf[48], lvlsBuf[32];
     std::snprintf(gridBuf, sizeof(gridBuf), m_gridSize > 1 ? Loc::L("GRID:%d", "网格:%d") : Loc::L("GRID:OFF", "网格:关"), m_gridSize);
     std::snprintf(themeBuf, sizeof(themeBuf), Loc::L("BG:%s", "背景:%s"), ThemeCatalog::GetBgDisplayName(GetCurrentBgId()));
     std::snprintf(lvlsBuf, sizeof(lvlsBuf), Loc::L("LIB(%d)", "关卡库(%d)"), (int)m_library.size());
 
-    drawBtn(Loc::L("<MENU", "<返回"),
-            {0.24f, 0.34f, 0.54f, 0.96f}, {0.13f, 0.19f, 0.34f, 0.96f},
-            {0.44f, 0.64f, 0.88f, 0.92f});
-    drawBtn(Loc::L("PLAY", "试玩"),
-            {0.18f, 0.72f, 0.36f, 0.98f}, {0.09f, 0.44f, 0.20f, 0.98f},
-            {0.46f, 0.98f, 0.58f, 0.98f}, {1.0f, 0.98f, 0.58f, 1.0f}, true);
-    drawBtn(m_toolMode == 0 ? Loc::L("PLACE", "放置") : Loc::L("MOVE", "移动"),
-            m_toolMode == 0 ? Color4{0.22f, 0.54f, 0.82f, 0.98f} : Color4{0.82f, 0.50f, 0.16f, 0.98f},
-            m_toolMode == 0 ? Color4{0.11f, 0.30f, 0.54f, 0.98f} : Color4{0.50f, 0.26f, 0.06f, 0.98f},
-            m_toolMode == 0 ? Color4{0.46f, 0.84f, 1.0f, 0.96f}  : Color4{1.0f, 0.78f, 0.30f, 0.98f},
-            {1, 1, 1, 1}, m_toolMode != 0);
-    drawBtn(gridBuf,
-            {0.20f, 0.28f, 0.44f, 0.96f}, {0.11f, 0.16f, 0.28f, 0.96f},
-            m_gridSize > 1 ? Color4{0.38f, 0.76f, 0.96f, 0.90f} : Color4{0.34f, 0.44f, 0.58f, 0.82f});
-    drawBtn(themeBuf,
-            {0.44f, 0.30f, 0.68f, 0.96f}, {0.26f, 0.16f, 0.44f, 0.96f},
-            {0.70f, 0.52f, 0.98f, 0.92f});
-    drawBtn(Loc::L("NEW", "新建"),
-            {0.24f, 0.30f, 0.44f, 0.96f}, {0.13f, 0.17f, 0.27f, 0.96f},
-            {0.42f, 0.54f, 0.74f, 0.86f});
-    drawBtn(Loc::L("TEMPLATE", "关卡模板"),
-            {0.48f, 0.46f, 0.18f, 0.96f}, {0.28f, 0.26f, 0.08f, 0.96f},
-            {0.88f, 0.86f, 0.36f, 0.94f}, {1.0f, 0.98f, 0.70f, 1.0f});
-    drawBtn(m_dirty ? Loc::L("*SAVE", "*保存") : Loc::L("SAVE", "保存"),
-            m_dirty ? Color4{0.84f, 0.56f, 0.12f, 0.98f} : Color4{0.16f, 0.58f, 0.52f, 0.96f},
-            m_dirty ? Color4{0.52f, 0.30f, 0.04f, 0.98f} : Color4{0.08f, 0.34f, 0.30f, 0.96f},
-            m_dirty ? Color4{1.0f, 0.86f + 0.10f * pulse, 0.28f, 1.0f} : Color4{0.38f, 0.88f, 0.80f, 0.92f},
-            m_dirty ? Color4{1.0f, 0.98f, 0.54f, 1.0f} : Color4{1.0f, 1.0f, 1.0f, 1.0f},
-            m_dirty);
-    drawBtn(lvlsBuf,
-            {0.24f, 0.44f, 0.78f, 0.98f}, {0.13f, 0.24f, 0.52f, 0.98f},
-            {0.46f, 0.82f, 1.0f, 0.96f}, {0.78f, 0.96f, 1.0f, 1.0f});
-    drawBtn(Loc::L("IMPORT", "导入"),
-            {0.20f, 0.48f, 0.64f, 0.96f}, {0.10f, 0.28f, 0.42f, 0.96f},
-            {0.42f, 0.78f, 0.92f, 0.90f});
-    drawBtn(m_confirmClear ? Loc::L("SURE?", "确认?") : Loc::L("CLEAR", "清空"),
-            m_confirmClear ? Color4{0.96f, 0.24f, 0.22f, 0.99f} : Color4{0.68f, 0.20f, 0.22f, 0.96f},
-            m_confirmClear ? Color4{0.62f, 0.10f, 0.10f, 0.99f} : Color4{0.40f, 0.10f, 0.12f, 0.96f},
-            m_confirmClear ? Color4{1.0f, 0.68f + 0.24f * pulse, 0.28f, 1.0f} : Color4{0.94f, 0.42f, 0.46f, 0.92f},
-            {1, 1, 1, 1}, m_confirmClear);
+    // Group 1: Navigation
+    drawBtn(Loc::L("<MENU", "<返回"), neuTop, neuBot, neuBrd, neuFg);
+
+    // Group 2: Build & Canvas
+    if (isLightSemantic) {
+        if (m_toolMode == 0) {
+            drawBtn(Loc::L("PLACE", "放置"),
+                    isPaper ? Color4{0.70f, 0.81f, 0.88f, 0.98f} : Color4{0.76f, 0.85f, 0.93f, 0.98f},
+                    isPaper ? Color4{0.57f, 0.70f, 0.79f, 0.98f} : Color4{0.64f, 0.76f, 0.87f, 0.98f},
+                    isPaper ? Color4{0.25f, 0.44f, 0.58f, 0.96f} : Color4{0.24f, 0.40f, 0.56f, 0.96f},
+                    isPaper ? Color4{0.10f, 0.20f, 0.30f, 1.00f} : Color4{0.09f, 0.16f, 0.24f, 1.00f},
+                    false, true);
+        } else {
+            drawBtn(Loc::L("SELECT", "选择"),
+                    isPaper ? Color4{0.93f, 0.80f, 0.50f, 0.98f} : Color4{0.94f, 0.86f, 0.64f, 0.98f},
+                    isPaper ? Color4{0.84f, 0.67f, 0.34f, 0.98f} : Color4{0.86f, 0.75f, 0.48f, 0.98f},
+                    isPaper ? Color4{0.66f, 0.36f, 0.14f, 0.98f} : Color4{0.68f, 0.38f, 0.14f, 0.98f},
+                    isPaper ? Color4{0.28f, 0.13f, 0.05f, 1.00f} : Color4{0.26f, 0.13f, 0.06f, 1.00f},
+                    true, true);
+        }
+    } else {
+        drawBtn(m_toolMode == 0 ? Loc::L("PLACE", "放置") : Loc::L("SELECT", "选择"),
+                m_toolMode == 0 ? Color4{0.18f, 0.48f, 0.82f, 0.98f} : Color4{0.80f, 0.48f, 0.14f, 0.98f},
+                m_toolMode == 0 ? Color4{0.09f, 0.28f, 0.54f, 0.98f} : Color4{0.50f, 0.26f, 0.06f, 0.98f},
+                m_toolMode == 0 ? Color4{0.42f, 0.82f, 1.00f, 0.96f} : Color4{1.00f, 0.78f, 0.28f, 0.98f},
+                {1, 1, 1, 1}, m_toolMode != 0);
+    }
+    drawBtn(gridBuf, neuTop, neuBot, neuBrd, neuFg);
+    drawBtn(themeBuf, neuTop, neuBot, neuBrd, neuFg);
+    drawBtn(Loc::L("TMPL", "模板"), neuTop, neuBot, neuBrd, neuFg);
+    drawBtn(Loc::L("IMPORT", "导入"), neuTop, neuBot, neuBrd, neuFg);
+    if (isLightSemantic) {
+        if (m_confirmClear) {
+            drawBtn(Loc::L("SURE?", "确认?"),
+                    {0.92f, 0.36f + 0.14f * pulse, 0.30f, 0.99f},
+                    {0.76f, 0.22f, 0.18f, 0.99f},
+                    {0.74f, 0.14f, 0.12f, 1.00f},
+                    {1.00f, 0.96f, 0.92f, 1.00f},
+                    true, true);
+        } else {
+            drawBtn(Loc::L("CLEAR", "清空"),
+                    isPaper ? Color4{0.89f, 0.68f, 0.62f, 0.98f} : Color4{0.94f, 0.77f, 0.73f, 0.98f},
+                    isPaper ? Color4{0.79f, 0.54f, 0.48f, 0.98f} : Color4{0.86f, 0.64f, 0.60f, 0.98f},
+                    isPaper ? Color4{0.64f, 0.22f, 0.18f, 0.96f} : Color4{0.74f, 0.18f, 0.14f, 0.96f},
+                    isPaper ? Color4{0.34f, 0.09f, 0.08f, 1.00f} : Color4{0.38f, 0.08f, 0.07f, 1.00f},
+                    false, true);
+        }
+    } else {
+        drawBtn(m_confirmClear ? Loc::L("SURE?", "确认?") : Loc::L("CLEAR", "清空"),
+                m_confirmClear ? Color4{0.96f, 0.24f, 0.22f, 0.99f} : Color4{0.64f, 0.18f, 0.20f, 0.96f},
+                m_confirmClear ? Color4{0.62f, 0.10f, 0.10f, 0.99f} : Color4{0.38f, 0.09f, 0.11f, 0.96f},
+                m_confirmClear ? Color4{1.00f, 0.68f + 0.24f * pulse, 0.28f, 1.00f} : Color4{0.92f, 0.40f, 0.44f, 0.92f},
+                {1, 1, 1, 1}, m_confirmClear);
+    }
+
+    // Group 3: File & Library
+    drawBtn(Loc::L("NEW", "新建"), neuTop, neuBot, neuBrd, neuFg);
+    drawBtn(lvlsBuf, neuTop, neuBot, neuBrd, neuFg);
+    if (isLightSemantic) {
+        if (m_dirty) {
+            drawBtn(Loc::L("*SAVE", "*保存"),
+                    isPaper ? Color4{0.94f, 0.82f, 0.48f, 0.99f} : Color4{0.95f, 0.86f, 0.56f, 0.99f},
+                    isPaper ? Color4{0.85f, 0.68f, 0.30f, 0.99f} : Color4{0.87f, 0.74f, 0.40f, 0.99f},
+                    Color4{0.70f, 0.42f + 0.10f * pulse, 0.12f, 1.00f},
+                    Color4{0.28f, 0.14f, 0.04f, 1.00f},
+                    true, true);
+        } else {
+            drawBtn(Loc::L("SAVE", "保存"),
+                    isPaper ? Color4{0.70f, 0.83f, 0.80f, 0.98f} : Color4{0.76f, 0.89f, 0.87f, 0.98f},
+                    isPaper ? Color4{0.57f, 0.72f, 0.69f, 0.98f} : Color4{0.64f, 0.80f, 0.78f, 0.98f},
+                    isPaper ? Color4{0.24f, 0.50f, 0.48f, 0.96f} : Color4{0.22f, 0.48f, 0.46f, 0.96f},
+                    isPaper ? Color4{0.09f, 0.24f, 0.23f, 1.00f} : Color4{0.08f, 0.22f, 0.21f, 1.00f},
+                    false, true);
+        }
+    } else {
+        drawBtn(m_dirty ? Loc::L("*SAVE", "*保存") : Loc::L("SAVE", "保存"),
+                m_dirty ? Color4{0.84f, 0.56f, 0.12f, 0.98f} : Color4{0.14f, 0.50f, 0.54f, 0.96f},
+                m_dirty ? Color4{0.52f, 0.30f, 0.04f, 0.98f} : Color4{0.07f, 0.30f, 0.34f, 0.96f},
+                m_dirty ? Color4{1.00f, 0.86f + 0.10f * pulse, 0.28f, 1.00f} : Color4{0.34f, 0.82f, 0.84f, 0.92f},
+                m_dirty ? Color4{1.00f, 0.98f, 0.54f, 1.00f} : Color4{1.00f, 1.00f, 1.00f, 1.00f},
+                m_dirty);
+    }
+
+    // Group 4: Run
+    if (isLightSemantic) {
+        drawBtn(Loc::L("PLAY", "试玩"),
+                isPaper ? Color4{0.68f, 0.82f, 0.58f, 0.98f} : Color4{0.72f, 0.87f, 0.79f, 0.98f},
+                isPaper ? Color4{0.54f, 0.69f, 0.44f, 0.98f} : Color4{0.58f, 0.77f, 0.68f, 0.98f},
+                isPaper ? Color4{0.28f, 0.48f, 0.22f, 0.98f} : Color4{0.22f, 0.48f, 0.36f, 0.98f},
+                isPaper ? Color4{0.10f, 0.22f, 0.09f, 1.00f} : Color4{0.08f, 0.22f, 0.15f, 1.00f},
+                true, true);
+    } else {
+        drawBtn(Loc::L("PLAY", "试玩"),
+                {0.16f, 0.68f, 0.34f, 0.98f}, {0.08f, 0.42f, 0.19f, 0.98f},
+                {0.44f, 0.98f, 0.56f, 0.98f}, {1.00f, 0.98f, 0.62f, 1.00f}, true);
+    }
 
     // Right-side Inspector (single object) or BATCH (N) panel (multi-select)
     if (m_selectedIndices.size() > 1) {

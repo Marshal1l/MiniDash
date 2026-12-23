@@ -299,6 +299,7 @@ public:
     int GetInkBgIdx() const { return m_ink.bgIdx; }
     int GetInkDashCharges() const { return m_ink.dashCharges; }
     bool IsInkDashing() const { return m_ink.dashTimer > 0.0f; }
+    bool IsInkDashInvuln() const { return m_ink.active && (m_ink.dashTimer > 0.0f || m_ink.dashInvulnTimer > 0.0f); }
     bool IsInkSlashing() const { return m_ink.slashTimer > 0.0f; }
     float GetInkSlashAngle() const { return m_ink.slashAngle; }
     float GetInkSlashCooldown() const { return m_ink.slashCooldown; }
@@ -391,6 +392,7 @@ private:
     void UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, bool attackHasAngle);
     void InitInkBossFromRects();
     void UpdateInkBoss(float dt);
+    void StartInkBossMove(int attackIdx, bool clearHazards);
     bool DamageInkBoss(float hitX, float hitY, bool fromParry);
     void UpdateInkCombatIntensity(float dt);
     void ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jumpHeld);

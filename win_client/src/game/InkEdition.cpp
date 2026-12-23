@@ -70,7 +70,7 @@ namespace {
 
     bool IsBossStageId(int stageId) {
         return stageId == 3 || stageId == 9 || stageId == 19 || stageId == 20 || stageId == 21 ||
-               stageId == 22 || stageId == 23 || stageId == 24;
+               stageId == 22 || stageId == 23 || stageId == 24 || stageId == 25 || stageId == 26;
     }
 
     // Crisp single-pass Ink HUD text: dark pine-soot / vermilion on light paper, clean shadow only when night/effectMode==0
@@ -596,7 +596,9 @@ void InkEditionSession::DrawHubContent(const World& world, const HgeFont& font, 
             else if (curSt.stageId == 22) { sealCnt = 8; outerC = {1.0f, 0.24f, 0.72f, 0.98f}; innerC = {0.98f, 0.84f, 0.28f, 0.98f}; }
             else if (curSt.stageId == 23) { sealCnt = 9; outerC = {1.0f, 0.50f, 0.16f, 0.98f}; innerC = {0.14f, 0.96f, 1.0f, 0.98f}; }
             else if (curSt.stageId == 24) { sealCnt = 9; outerC = {0.98f, 0.80f, 0.24f, 0.98f}; innerC = {0.20f, 0.94f, 0.66f, 0.98f}; }
-            const float sp = (sealCnt >= 9) ? 10.5f : ((sealCnt >= 8) ? 12.0f : 13.5f);
+            else if (curSt.stageId == 25) { sealCnt = 10; outerC = {0.13f, 0.94f, 0.53f, 0.98f}; innerC = {1.0f, 0.16f, 0.41f, 0.98f}; }
+            else if (curSt.stageId == 26) { sealCnt = 13; outerC = {0.09f, 0.92f, 1.0f, 0.98f}; innerC = {0.72f, 0.30f, 1.0f, 0.98f}; }
+            const float sp = (sealCnt >= 12) ? 9.2f : ((sealCnt >= 9) ? 10.5f : ((sealCnt >= 8) ? 12.0f : 13.5f));
             for (int s = 0; s < sealCnt; ++s) {
                 float sx = pvX + pvW * 0.5f + ((float)s - (float)(sealCnt - 1) * 0.5f) * sp;
                 float sy = pvY + pvH - 15.0f + std::sin(uiAnimTimer * 4.0f + (float)s) * 1.5f;
@@ -822,6 +824,8 @@ void InkEditionSession::DrawPlayingHud(const World& world, const HgeFont& font, 
                            : (bType == 5) ? Loc::L("ROULETTE DICE-FIEND", "骰机墨魔")
                            : (bType == 6) ? Loc::L("IRON-DRAKE EXPRESS", "墨铁龙辇")
                            : (bType == 7) ? Loc::L("PUPPETMASTER OPERA", "梨园傀师")
+                           : (bType == 8) ? Loc::L("BLOOM LOTUS", "狂绽毒莲")
+                           : (bType == 9) ? Loc::L("ABYSSAL GALLEON", "沧溟妖舰")
                                           : Loc::L("BLOOD-MOON BLADE", "墨铠剑魔");
         Color4 titleCol{1.0f, 0.84f, 0.68f, 0.98f};
         Color4 outerCol{0.96f, 0.76f, 0.28f, 0.96f};
@@ -833,7 +837,9 @@ void InkEditionSession::DrawPlayingHud(const World& world, const HgeFont& font, 
         else if (bType == 5) { titleCol = {1.0f, 0.56f, 0.86f, 0.98f}; outerCol = {1.0f, 0.24f, 0.72f, 0.98f}; innerCol = {0.98f, 0.84f, 0.28f, 0.98f}; }
         else if (bType == 6) { titleCol = {1.0f, 0.72f, 0.36f, 0.98f}; outerCol = {1.0f, 0.50f, 0.16f, 0.98f}; innerCol = {0.14f, 0.96f, 1.0f, 0.98f}; }
         else if (bType == 7) { titleCol = {0.42f, 0.98f, 0.74f, 0.98f}; outerCol = {0.98f, 0.80f, 0.24f, 0.98f}; innerCol = {0.20f, 0.94f, 0.66f, 0.98f}; }
-        const float spacing = (maxHp >= 11) ? 8.5f : ((maxHp >= 9) ? 10.5f : ((maxHp >= 8) ? 11.5f : 12.5f));
+        else if (bType == 8) { titleCol = {0.48f, 1.0f, 0.72f, 0.98f}; outerCol = {0.13f, 0.94f, 0.53f, 0.98f}; innerCol = {1.0f, 0.16f, 0.41f, 0.98f}; }
+        else if (bType == 9) { titleCol = {0.46f, 0.94f, 1.0f, 0.98f}; outerCol = {0.09f, 0.92f, 1.0f, 0.98f}; innerCol = {0.72f, 0.30f, 1.0f, 0.98f}; }
+        const float spacing = (maxHp >= 13) ? 8.0f : ((maxHp >= 11) ? 8.5f : ((maxHp >= 9) ? 10.5f : ((maxHp >= 8) ? 11.5f : 12.5f)));
         const float pillW = std::max(108.0f, (float)maxHp * spacing + 22.0f);
         WinPlatform::DrawQuad(midX - pillW * 0.5f, 1.0f, pillW, 26.5f, {0.03f, 0.04f, 0.08f, 0.70f});
         WinPlatform::DrawQuad(midX - pillW * 0.5f, 27.0f, pillW, 1.0f, {outerCol.r, outerCol.g, outerCol.b, 0.72f});

@@ -2334,7 +2334,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
             // Stage 4: Blood-Moon Temple Boss (5 HP seals, parry orb damage, Leap Slam shockwaves, Kill Climax)
             bool bossStageOk = false;
             {
-                const bool cntOk = (InkStageBuilder::GetStageCount() == 25);
+                const bool cntOk = (InkStageBuilder::GetStageCount() == 27);
                 app.StartInkEngineStage(3);
                 w.SetHitstopEnabled(true);
                 const bool initOk = w.IsInkBossActive() && (w.GetInkMood() == 3) &&
@@ -2800,7 +2800,117 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
                     }
                     w.SetTuning(prevB678Tune);
                 }
-                newStagesOk = newStagesOk && b345Ok && b678Ok;
+
+                // Boss 9 (Bloom Lotus, Stage 26, id=25, type=8, 10 HP), Boss 10 (Abyssal Galleon, Stage 27, id=26, type=9, 11 HP) & Dash i-frames
+                bool dashIFrameOk = false;
+                bool b910Ok = false;
+                {
+                    WorldTuning prevB910Tune = w.GetTuning();
+                    WorldTuning normTune = prevB910Tune;
+                    normTune.invincible = false;
+                    WorldTuning invTune = prevB910Tune;
+                    invTune.invincible = true;
+
+                    // Boss 9: Bloom Lotus
+                    w.SetTuning(normTune);
+                    app.StartInkEngineStage(25);
+                    bool b9Init = w.IsInkBossActive() && (w.GetInkBossType() == 8) && (w.GetInkBossMaxHp() == 10);
+                    w.DebugForceInkBossAttack(0); // LotusLunge telegraph -> lunge
+                    for (int i = 0; i < 18; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b9Lunge = (w.GetInkBossState() == (int)InkBossState::LotusLunge) && (w.GetDeaths() == 0);
+                    for (int i = 0; i < 34; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    w.DebugForceInkBossAttack(1); // SeedBarrage -> 3 seeds arcing up then parachuting
+                    for (int i = 0; i < 70; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b9Seeds = (w.CountActiveInkBossHazards() >= 3);
+                    // Slash the Cyan seed (slot 0 at x≈4967, y≈4852) -> must reflect seed itself over floating platforms and hit Boss #9!
+                    w.SetTuning(invTune);
+                    w.DebugTeleportHero(4966.7f, 4852.2f);
+                    w.Update(1.0f / 60.0f, false, false, false, false, false, true, 1.57f, true);
+                    for (int i = 0; i < 85; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b9SeedParryOk = (w.GetInkBossHp() == 9);
+                    // Check blade persistence across Boss #9 move transition (PetalBoomerang stays alive past Recover!)
+                    w.DebugForceInkBossAttack(2); // PetalBoomerang
+                    for (int i = 0; i < 46; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b9Boom = (w.CountActiveInkBossHazards() >= 1);
+                    for (int i = 0; i < 104; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b9BoomPersist = (w.CountActiveInkBossHazards() >= 1);
+                    w.DebugSetInkBossHp(5);
+                    for (int i = 0; i < 4; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b9Awaken = (w.GetInkBossState() == (int)InkBossState::ThornAwaken);
+                    for (int i = 0; i < 60; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    w.DebugForceInkBossAttack(3); // VineRumble -> 2 pillars
+                    for (int i = 0; i < 38; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b9P2 = b9Awaken && (w.CountActiveInkBossHazards() >= 2);
+                    w.DebugSetInkBossHp(1);
+                    w.DebugForceInkBossAttack(0);
+                    w.DebugTeleportHero(w.GetInkBossX() - 28.0f, w.GetInkBossY() - 70.0f);
+                    w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+                    for (int i = 0; i < 36; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b9Clear = w.IsLevelComplete() && !w.IsInkBossActive();
+                    w.RestartLevel();
+                    bool b9Replay = w.IsInkBossActive() && (w.GetInkBossHp() == 10) && (w.CountActiveInkBossHazards() == 0);
+
+                    // Boss 10: Abyssal Galleon (13 HP buffed) & true Ink Dash i-frames through Medusa Ring (invincible = FALSE!)
+                    w.SetTuning(normTune);
+                    app.StartInkEngineStage(26);
+                    bool b10Init = w.IsInkBossActive() && (w.GetInkBossType() == 9) && (w.GetInkBossMaxHp() == 13);
+                    w.DebugForceInkBossAttack(0); // CannonSalvo -> staggered non-parryable P1 shells
+                    for (int i = 0; i < 44; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    w.SetTuning(invTune); // Prevent non-parryable shell contact death from aborting remaining Boss #10 assertions
+                    w.DebugTeleportHero(5370.0f, 4972.0f);
+                    w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+                    for (int i = 0; i < 21; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b10Cannon = (w.CountActiveInkBossHazards() >= 2);
+                    bool b10HardOk = (w.GetInkBossHp() == 13);
+                    w.DebugTeleportHero(4960.0f, 5052.0f);
+                    w.SetTuning(normTune);
+                    w.DebugForceInkBossAttack(1); // SharkSkim -> staggered leaping fish
+                    for (int i = 0; i < 75; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b10Fish = (w.CountActiveInkBossHazards() >= 3);
+                    w.DebugSetInkBossHp(8);
+                    w.DebugForceInkBossAttack(2); // JawLaser telegraph-before-damage
+                    for (int i = 0; i < 40; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b10Laser = (w.CountActiveInkBossHazards() >= 1) && (w.GetDeaths() == 0);
+                    // P3 Medusa Ring dash-through check with invincibility OFF!
+                    w.DebugSetInkBossHp(4);
+                    w.Update(1.0f / 60.0f, false, false, false, false); // enter P3
+                    w.DebugForceInkBossAttack(3); // MedusaGaze -> spawns expanding wave ring at frame ~50 (245 px/s)
+                    w.DebugTeleportHero(w.GetInkBossX() - 120.0f, w.GetInkBossY());
+                    for (int i = 0; i < 70; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    w.Update(1.0f / 60.0f, false, false, false, false, true); // Dash!
+                    dashIFrameOk = w.IsInkDashInvuln();
+                    for (int i = 0; i < 10; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b10MedusaDash = !w.IsHeroDead() && (w.GetDeaths() == 0);
+                    dashIFrameOk = dashIFrameOk && b10MedusaDash;
+                    // Verify ring persists past Recover into next move (avoid Ring 2 killing stationary hero before EelSwarm)
+                    w.SetTuning(invTune);
+                    for (int i = 0; i < 60; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b10RingPersist = (w.CountActiveInkBossHazards() >= 1);
+                    w.DebugForceInkBossAttack(4); // EelSwarm -> staggered eels
+                    for (int i = 0; i < 66; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b10Eels = (w.CountActiveInkBossHazards() >= 3);
+                    w.DebugSetInkBossHp(1);
+                    w.DebugForceInkBossAttack(4);
+                    w.DebugTeleportHero(w.GetInkBossX() - 28.0f, w.GetInkBossY());
+                    w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+                    for (int i = 0; i < 36; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b10Clear = w.IsLevelComplete() && !w.IsInkBossActive();
+                    w.RestartLevel();
+                    bool b10Replay = w.IsInkBossActive() && (w.GetInkBossHp() == 13) && (w.CountActiveInkBossHazards() == 0);
+
+                    const bool bladePersistOk = b9BoomPersist && b10RingPersist;
+                    b910Ok = b9Init && b9Lunge && b9Seeds && b9SeedParryOk && b9Boom && b9P2 && b9Clear && b9Replay &&
+                             b10Init && b10Cannon && b10HardOk && b10Fish && b10Laser && b10MedusaDash && b10Eels &&
+                             b10Clear && b10Replay && bladePersistOk;
+                    if ((!b910Ok || !dashIFrameOk) && rf) {
+                        std::fprintf(rf, "FAIL b910: dash=%d persist=%d(%d,%d) b9=(%d,%d,%d,sp=%d,%d,%d,%d,%d) b10=(%d,%d,hd=%d,%d,%d,%d,%d,%d,%d)\n",
+                                     dashIFrameOk ? 1 : 0, bladePersistOk ? 1 : 0, b9BoomPersist ? 1 : 0, b10RingPersist ? 1 : 0,
+                                     b9Init ? 1 : 0, b9Lunge ? 1 : 0, b9Seeds ? 1 : 0, b9SeedParryOk ? 1 : 0, b9Boom ? 1 : 0, b9P2 ? 1 : 0, b9Clear ? 1 : 0, b9Replay ? 1 : 0,
+                                     b10Init ? 1 : 0, b10Cannon ? 1 : 0, b10HardOk ? 1 : 0, b10Fish ? 1 : 0, b10Laser ? 1 : 0, b10MedusaDash ? 1 : 0, b10Eels ? 1 : 0, b10Clear ? 1 : 0, b10Replay ? 1 : 0);
+                    }
+                    w.SetTuning(prevB910Tune);
+                }
+                newStagesOk = newStagesOk && b345Ok && b678Ok && dashIFrameOk && b910Ok;
             }
 
             // Stages 11-13: Modular Precision Parkour Suite (tid 914..920)
@@ -3300,7 +3410,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
                          boss3PrevOk && boss4PrevOk && boss5PrevOk &&
                          boss6PrevOk && boss7PrevOk && boss8PrevOk && spritesOk;
 
-            // Verify all 25 official Cyber-Ink stage templates load with matching mood & bgIdx
+            // Verify all 27 official Cyber-Ink stage templates load with matching mood & bgIdx
             bool allTmpl = true;
             for (int sid = 0; sid < InkStageBuilder::GetStageCount(); ++sid) {
                 if (!ied.LoadOfficialInkStage(sid, w)) { allTmpl = false; break; }
@@ -3309,7 +3419,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
                     allTmpl = false; break;
                 }
             }
-            inkEdTmplOk = allTmpl && (InkStageBuilder::GetStageCount() == 25);
+            inkEdTmplOk = allTmpl && (InkStageBuilder::GetStageCount() == 27);
 
             ied.SetScene(9, 12, w);
             bool sc0 = (ied.GetMood() == 9 && ied.GetBgIdx() == 12);

@@ -29,7 +29,9 @@ namespace {
         { 21, 8, 11, "STAGE 22", "关卡 22", "ASTRAL SHOGUN", "苍穹天尊",   48.0f, 74.0f, 110.0f },
         { 22, 3, 6,  "STAGE 23", "关卡 23", "DICE-FIEND",    "骰机墨魔",   45.0f, 68.0f, 100.0f },
         { 23, 2, 5,  "STAGE 24", "关卡 24", "IRON-DRAKE",    "墨铁龙辇",   50.0f, 76.0f, 112.0f },
-        { 24, 4, 7,  "STAGE 25", "关卡 25", "OPERA MASTER",  "梨园傀师",   50.0f, 76.0f, 112.0f }
+        { 24, 4, 7,  "STAGE 25", "关卡 25", "OPERA MASTER",  "梨园傀师",   50.0f, 76.0f, 112.0f },
+        { 25, 6, 9,  "STAGE 26", "关卡 26", "BLOOM LOTUS",   "狂绽毒莲",   48.0f, 72.0f, 108.0f },
+        { 26, 2, 2,  "STAGE 27", "关卡 27", "ABYSSAL GALLEON","沧溟妖舰",  52.0f, 78.0f, 115.0f }
     };
 
     void WriteFooterInt32(uint8_t footer[540], size_t offset, int32_t val) {
@@ -205,6 +207,14 @@ namespace {
         void Boss8(float cx, float cy, float arenaLeft, float arenaRight, float floorY) {
             Add(InkTid::kBoss8, cx - 23.0f, cy - 27.0f, cx + 23.0f, cy + 27.0f, 1, 8,
                 1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, arenaLeft, arenaRight, 0, floorY);
+        }
+        void Boss9(float cx, float footY, float arenaLeft, float arenaRight) {
+            Add(InkTid::kBoss9, cx - 38.0f, footY - 118.0f, cx + 38.0f, footY, 1, 8,
+                1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, arenaLeft, arenaRight);
+        }
+        void Boss10(float cx, float footY, float arenaLeft, float arenaRight) {
+            Add(InkTid::kBoss10, cx - 48.0f, footY - 112.0f, cx + 48.0f, footY, 1, 8,
+                1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, arenaLeft, arenaRight);
         }
         void DormantCrow(float cx, float cy, float speed = 88.0f) {
             Add(195, cx - 17.0f, cy - 17.0f, cx + 17.0f, cy + 17.0f, 1, 8,
@@ -1436,6 +1446,32 @@ namespace {
         w.StoneLamp(5540.0f, 5080.0f);
         w.Boss8(5260.0f, 4962.0f, 4860.0f, 5600.0f, 5080.0f);
     }
+
+    void BuildBloomLotusStage(LevelFileData& out) {
+        StageWriter w(out, kInkStages[25], 4960, 5052);
+        // Emerald Gorge conservatory arena with 3 floating lotus platforms for P2 Thorn Floor
+        w.Cliff(4820.0f, 4660.0f, 4860.0f, 5300.0f);
+        w.Cliff(5600.0f, 4660.0f, 5640.0f, 5300.0f);
+        w.Cliff(4860.0f, 5080.0f, 5600.0f, 5300.0f);
+        w.Cliff(4915.0f, 4985.0f, 5005.0f, 5003.0f);
+        w.Cliff(5075.0f, 4985.0f, 5165.0f, 5003.0f);
+        w.Cliff(5235.0f, 4985.0f, 5325.0f, 5003.0f);
+        w.StoneLamp(4895.0f, 5080.0f);
+        w.StoneLamp(5365.0f, 5080.0f);
+        w.Boss9(5470.0f, 5080.0f, 4860.0f, 5600.0f);
+    }
+
+    void BuildAbyssalGalleonStage(LevelFileData& out) {
+        StageWriter w(out, kInkStages[26], 4960, 5052);
+        // Stormy Pagoda harbor dock with one side perch for dodging ship cannonballs & jaw lasers
+        w.Cliff(4820.0f, 4660.0f, 4860.0f, 5300.0f);
+        w.Cliff(5600.0f, 4660.0f, 5640.0f, 5300.0f);
+        w.Cliff(4860.0f, 5080.0f, 5600.0f, 5300.0f);
+        w.Cliff(4930.0f, 4965.0f, 5025.0f, 4983.0f);
+        w.StoneLamp(4900.0f, 5080.0f);
+        w.StoneLamp(5250.0f, 5080.0f);
+        w.Boss10(5475.0f, 5080.0f, 4860.0f, 5600.0f);
+    }
 }
 
 int InkStageBuilder::GetStageCount() {
@@ -1475,6 +1511,8 @@ bool InkStageBuilder::BuildStage(int idx, LevelFileData& out) {
         case 22: BuildDiceFiendStage(out); return true;
         case 23: BuildIronDrakeStage(out); return true;
         case 24: BuildOperaMasterStage(out); return true;
+        case 25: BuildBloomLotusStage(out); return true;
+        case 26: BuildAbyssalGalleonStage(out); return true;
         default: return false;
     }
 }

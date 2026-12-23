@@ -31,8 +31,8 @@ namespace {
     constexpr float kInspH = 237.0f;
     constexpr float kToolbarH = 22.0f;
     constexpr float kPaletteTopY = 263.0f;
-    constexpr float kTopBtnW[11] = { 38.0f, 34.0f, 32.0f, 38.0f, 66.0f, 40.0f, 48.0f, 38.0f, 38.0f, 38.0f, 46.0f };
-    constexpr float kTopBtnGap = 2.0f;
+    constexpr float kTopBtnW[11] = { 38.0f, 44.0f, 40.0f, 62.0f, 36.0f, 36.0f, 38.0f, 34.0f, 42.0f, 38.0f, 42.0f };
+    float TopBtnGapAfter(int idx) { return (idx == 0 || idx == 6 || idx == 9) ? 4.0f : 2.0f; }
 
     // User-preferred bold deep-crimson / dark-red selection highlight
     constexpr Color4 kSelCrimson      { 0.78f, 0.08f, 0.12f, 0.98f };
@@ -168,6 +168,8 @@ namespace {
         { "BOSS 6",    "骰机墨魔", 931, 48.0f,  54.0f, 1, 8, false, false, false, 0, false, 4880.0f, 5580.0f, 5080.0f },
         { "BOSS 7",    "墨铁龙辇", 932, 84.0f,  56.0f, 1, 8, false, false, false, 0, false, 4860.0f, 5600.0f },
         { "BOSS 8",    "梨园傀师", 933, 46.0f,  54.0f, 1, 8, false, false, false, 0, false, 4860.0f, 5600.0f, 5080.0f },
+        { "BOSS 9",    "狂绽毒莲", 934, 76.0f, 118.0f, 1, 8, false, false, false, 0, false, 4860.0f, 5600.0f },
+        { "BOSS 10",   "沧溟妖舰", 935, 96.0f, 112.0f, 1, 8, false, false, false, 0, false, 4860.0f, 5600.0f },
         { "LAMP",      "石灯笼",   185, 24.0f,  48.0f, 1, 4 },
         { "BAMBOO L",  "高竹",     316, 22.0f,  130.0f,1, 4 },
         { "BAMBOO M",  "中竹",     317, 20.0f,  92.0f, 1, 4 },
@@ -250,23 +252,52 @@ namespace {
         WinPlatform::DrawGradientQuad(x + 1.0f, y + 1.0f, std::max(0.0f, w - 2.0f), std::max(0.0f, h - 2.0f), bt, bb);
     }
 
+    void DrawCyberColorBtn(float x, float y, float w, float h,
+                           const Color4& topBg, const Color4& botBg,
+                           const Color4& borderCol, bool hovered, bool glow = false) {
+        Color4 t = topBg;
+        Color4 b = botBg;
+        Color4 br = borderCol;
+        if (hovered) {
+            t.r = std::min(1.0f, t.r + 0.07f);
+            t.g = std::min(1.0f, t.g + 0.07f);
+            t.b = std::min(1.0f, t.b + 0.07f);
+            b.r = std::min(1.0f, b.r + 0.07f);
+            b.g = std::min(1.0f, b.g + 0.07f);
+            b.b = std::min(1.0f, b.b + 0.07f);
+            br.a = std::min(1.0f, br.a + 0.06f);
+        }
+        if (glow) {
+            WinPlatform::DrawQuad(x - 1.5f, y - 1.5f, w + 3.0f, h + 3.0f,
+                                  {br.r, br.g, br.b, 0.24f});
+        }
+        WinPlatform::DrawQuad(x, y, w, h, br);
+        const float iw = std::max(0.0f, w - 2.0f);
+        const float ih = std::max(0.0f, h - 2.0f);
+        WinPlatform::DrawGradientQuad(x + 1.0f, y + 1.0f, iw, ih, t, b);
+        WinPlatform::DrawQuad(x + 1.0f, y + 1.0f, iw, 1.0f, {1.0f, 1.0f, 1.0f, 0.14f});
+    }
+
     bool IsBossTid(int tid) {
         return tid == InkTid::kBoss1 || tid == InkTid::kBoss2 || tid == InkTid::kBoss3 ||
                tid == InkTid::kBoss4 || tid == InkTid::kBoss5 || tid == InkTid::kBoss6 ||
-               tid == InkTid::kBoss7 || tid == InkTid::kBoss8;
+               tid == InkTid::kBoss7 || tid == InkTid::kBoss8 || tid == InkTid::kBoss9 ||
+               tid == InkTid::kBoss10;
     }
 
     InkBossState MakePreviewBoss(const GameRect& r) {
         InkBossState b;
         b.active = true;
-        if (r.typeId == InkTid::kBoss2)      { b.bossType = 1; b.maxHp = 6; }
-        else if (r.typeId == InkTid::kBoss3) { b.bossType = 2; b.maxHp = 7; }
-        else if (r.typeId == InkTid::kBoss4) { b.bossType = 3; b.maxHp = 9; }
-        else if (r.typeId == InkTid::kBoss5) { b.bossType = 4; b.maxHp = 8; }
-        else if (r.typeId == InkTid::kBoss6) { b.bossType = 5; b.maxHp = 9; }
-        else if (r.typeId == InkTid::kBoss7) { b.bossType = 6; b.maxHp = 11; }
-        else if (r.typeId == InkTid::kBoss8) { b.bossType = 7; b.maxHp = 12; }
-        else                                 { b.bossType = 0; b.maxHp = 5; }
+        if (r.typeId == InkTid::kBoss2)       { b.bossType = 1; b.maxHp = 6; }
+        else if (r.typeId == InkTid::kBoss3)  { b.bossType = 2; b.maxHp = 7; }
+        else if (r.typeId == InkTid::kBoss4)  { b.bossType = 3; b.maxHp = 9; }
+        else if (r.typeId == InkTid::kBoss5)  { b.bossType = 4; b.maxHp = 8; }
+        else if (r.typeId == InkTid::kBoss6)  { b.bossType = 5; b.maxHp = 9; }
+        else if (r.typeId == InkTid::kBoss7)  { b.bossType = 6; b.maxHp = 11; }
+        else if (r.typeId == InkTid::kBoss8)  { b.bossType = 7; b.maxHp = 12; }
+        else if (r.typeId == InkTid::kBoss9)  { b.bossType = 8; b.maxHp = 10; }
+        else if (r.typeId == InkTid::kBoss10) { b.bossType = 9; b.maxHp = 13; }
+        else                                  { b.bossType = 0; b.maxHp = 5; }
         b.hp = b.maxHp;
         const bool isHover = (b.bossType == 1 || b.bossType == 3 || b.bossType == 5 || b.bossType == 7);
         b.spawnX = r.CenterX();
@@ -1481,24 +1512,24 @@ void InkLevelEditor::UpdateTopToolbar(float mx, float my, bool clicked, World& w
         if (PointInRect(mx, my, bx, 1.0f, kTopBtnW[i], kToolbarH - 2.0f)) {
             switch (i) {
                 case 0: outBackToHub = true; return;
-                case 1: SetTemplateOpen(true); return;
-                case 2: SetLibraryOpen(true); return;
-                case 3: SaveCurrentToLibrary(); return;
-                case 4: SetScenePickerOpen(true); return;
-                case 5:
+                case 1: m_toolMode = (m_toolMode == 0) ? 1 : 0; m_pickingParent = false; return;
+                case 2:
                     if (m_gridSize == 20) m_gridSize = 10;
                     else if (m_gridSize == 10) m_gridSize = 5;
                     else if (m_gridSize == 5) m_gridSize = 40;
                     else if (m_gridSize == 40) m_gridSize = 0;
                     else m_gridSize = 20;
                     return;
-                case 6: m_toolMode = (m_toolMode == 0) ? 1 : 0; m_pickingParent = false; return;
-                case 7: Undo(world); return;
-                case 8: Redo(world); return;
-                case 9:
+                case 3: SetScenePickerOpen(true); return;
+                case 4: Undo(world); return;
+                case 5: Redo(world); return;
+                case 6:
                     if (m_confirmClearTimer > 0.0f) { m_confirmClearTimer = 0.0f; ClearCanvas(world); }
                     else { m_confirmClearTimer = 2.6f; SetStatus(Loc::L("CLICK CLEAR AGAIN", "再次点击确认清空")); }
                     return;
+                case 7: SetTemplateOpen(true); return;
+                case 8: SetLibraryOpen(true); return;
+                case 9: SaveCurrentToLibrary(); return;
                 case 10:
                     m_hasPlaytestSpawnOverride = false;
                     outPlaytest = true;
@@ -1506,7 +1537,7 @@ void InkLevelEditor::UpdateTopToolbar(float mx, float my, bool clicked, World& w
                 default: break;
             }
         }
-        bx += kTopBtnW[i] + kTopBtnGap;
+        bx += kTopBtnW[i] + TopBtnGapAfter(i);
     }
 }
 
@@ -2409,6 +2440,26 @@ void InkLevelEditor::DrawPaletteItemIcon(const World& world, const InkEditorPale
             WinPlatform::DrawQuad(cx - 4.4f, cy - 6.0f, 8.8f, 1.8f, {0.98f, 0.80f, 0.24f, 1.0f});
             WinPlatform::DrawRotatedQuad(cx, cy - 6.4f, 2.4f, 2.4f, 45.0f, {0.14f, 0.96f, 1.0f, 1.0f});
             break;
+        case 934: // Boss 9: Bloom Lotus (狂绽毒莲)
+            WinPlatform::DrawQuad(cx - 1.6f, cy - 0.5f, 3.2f, 8.2f, {0.10f, 0.34f, 0.22f, 1.0f});
+            WinPlatform::DrawTriangle(cx - 6.8f, cy + 7.2f, cx, cy + 4.8f, cx - 1.2f, cy + 7.8f, {0.13f, 0.94f, 0.53f, 1.0f});
+            WinPlatform::DrawTriangle(cx + 6.8f, cy + 7.2f, cx, cy + 4.8f, cx + 1.2f, cy + 7.8f, {0.13f, 0.94f, 0.53f, 1.0f});
+            WinPlatform::DrawRotatedQuad(cx, cy - 2.6f, 9.6f, 9.6f, 45.0f, {0.13f, 0.94f, 0.53f, 1.0f});
+            WinPlatform::DrawRotatedQuad(cx, cy - 2.6f, 7.6f, 7.6f, 0.0f, {1.0f, 0.16f, 0.41f, 1.0f});
+            WinPlatform::DrawRotatedQuad(cx, cy - 2.6f, 5.2f, 5.2f, 45.0f, {1.0f, 0.86f, 0.24f, 1.0f});
+            WinPlatform::DrawRotatedQuad(cx, cy - 2.6f, 4.4f, 4.4f, 0.0f, {1.0f, 0.86f, 0.24f, 1.0f});
+            WinPlatform::DrawQuad(cx - 1.2f, cy - 3.3f, 2.4f, 1.4f, {0.08f, 0.06f, 0.10f, 1.0f});
+            break;
+        case 935: // Boss 10: Abyssal Galleon (沧溟妖舰)
+            WinPlatform::DrawQuad(cx - 1.2f, cy - 8.0f, 2.4f, 9.5f, {0.14f, 0.12f, 0.18f, 1.0f});
+            WinPlatform::DrawTriangle(cx - 0.5f, cy - 7.5f, cx + 5.8f, cy - 3.0f, cx - 0.5f, cy - 0.8f, {0.72f, 0.30f, 1.0f, 0.95f});
+            WinPlatform::DrawPolyQuad(cx - 7.5f, cy + 0.5f, {0.12f, 0.10f, 0.16f, 1.0f},
+                                      cx + 7.5f, cy + 0.5f, {0.12f, 0.10f, 0.16f, 1.0f},
+                                      cx + 5.8f, cy + 6.4f, {0.08f, 0.26f, 0.34f, 1.0f},
+                                      cx - 5.8f, cy + 6.4f, {0.08f, 0.26f, 0.34f, 1.0f});
+            WinPlatform::DrawQuad(cx - 7.8f, cy + 0.5f, 15.6f, 1.6f, {0.09f, 0.92f, 1.0f, 1.0f});
+            WinPlatform::DrawQuad(cx - 6.0f, cy + 2.8f, 4.0f, 2.0f, {1.0f, 0.82f, 0.24f, 1.0f});
+            break;
         case 185: // Stone Lamp (石灯笼)
             WinPlatform::DrawQuad(cx - 1.8f, cy + 1.0f, 3.6f, 6.2f, {0.42f, 0.46f, 0.44f, 0.98f});
             WinPlatform::DrawQuad(cx - 4.5f, cy + 6.2f, 9.0f, 2.0f, {0.18f, 0.20f, 0.20f, 0.98f});
@@ -2589,45 +2640,82 @@ void InkLevelEditor::DrawWorldOverlays(float viewCamX, float viewCamY, float wor
 
 void InkLevelEditor::DrawTopToolbar(const HgeFont& font, float baseW, float mx, float my) {
     const float ox = (baseW - 480.0f) * 0.5f;
+    const float pulse = 0.5f + 0.5f * std::sin(m_animTime * 5.2f);
     WinPlatform::DrawQuad(0.0f, 0.0f, baseW, kToolbarH, {0.03f, 0.05f, 0.09f, 0.96f});
     WinPlatform::DrawQuad(0.0f, kToolbarH - 1.0f, baseW, 1.0f, kUiBorder);
 
-    char gridBuf[16];
-    if (m_gridSize > 0) std::snprintf(gridBuf, sizeof(gridBuf), "G:%d", m_gridSize);
-    else std::snprintf(gridBuf, sizeof(gridBuf), "%s", Loc::L("G:OFF", "无网"));
+    char gridBuf[24];
+    if (m_gridSize > 0) std::snprintf(gridBuf, sizeof(gridBuf), Loc::L("G:%d", "网格:%d"), m_gridSize);
+    else std::snprintf(gridBuf, sizeof(gridBuf), "%s", Loc::L("G:OFF", "网格:关"));
+
+    char sceneBuf[32];
+    std::snprintf(sceneBuf, sizeof(sceneBuf), Loc::L("BG:%s", "场景:%s"),
+                  Loc::L(kMoods[m_mood].shortEn, kMoods[m_mood].shortZh));
 
     const char* labels[11] = {
-        Loc::L("< HUB", "< 返回"),
-        Loc::L("NEW", "新建"),
-        Loc::L("LIB", "库"),
-        m_dirty ? Loc::L("SAVE*", "保存*") : Loc::L("SAVE", "保存"),
-        Loc::L(kMoods[m_mood].shortEn, kMoods[m_mood].shortZh),
-        gridBuf,
+        Loc::L("< HUB", "<返回"),
         (m_toolMode == 0) ? Loc::L("PLACE", "放置") : Loc::L("SELECT", "选择"),
+        gridBuf,
+        sceneBuf,
         Loc::L("UNDO", "撤销"),
         Loc::L("REDO", "重做"),
-        (m_confirmClearTimer > 0.0f) ? Loc::L("SURE?", "确定?") : Loc::L("CLEAR", "清空"),
+        (m_confirmClearTimer > 0.0f) ? Loc::L("SURE?", "确认?") : Loc::L("CLEAR", "清空"),
+        Loc::L("NEW", "新建"),
+        Loc::L("LIB", "关卡库"),
+        m_dirty ? Loc::L("*SAVE", "*保存") : Loc::L("SAVE", "保存"),
         Loc::L("PLAY", "试玩")
     };
 
     float bx = ox + 2.0f;
+    const float bh = kToolbarH - 2.0f;
     for (int i = 0; i < 11; ++i) {
-        bool hov = PointInRect(mx, my, bx, 1.0f, kTopBtnW[i], kToolbarH - 2.0f);
-        bool act = (i == 6 && m_toolMode == 1) || (i == 9 && m_confirmClearTimer > 0.0f);
-        Color4 border = (i == 10) ? Color4{1.0f, 0.24f, 0.44f, 0.98f}
-                      : (i == 4)  ? kMoods[m_mood].accent
-                                  : kUiBorder;
-        DrawCyberBtn(bx, 1.0f, kTopBtnW[i], kToolbarH - 2.0f, act, hov, border);
-        if (i == 10) {
-            WinPlatform::DrawGradientQuadH(bx + 1.0f, 2.0f, kTopBtnW[i] - 2.0f, kToolbarH - 4.0f,
-                                           {0.82f, 0.14f, 0.34f, 0.98f}, {0.96f, 0.24f, 0.22f, 0.98f});
+        const float w = kTopBtnW[i];
+        const bool hov = PointInRect(mx, my, bx, 1.0f, w, bh);
+        Color4 fg{0.90f, 0.96f, 1.0f, 1.0f};
+        if (i == 1) {
+            if (m_toolMode == 0) {
+                DrawCyberColorBtn(bx, 1.0f, w, bh,
+                                  {0.08f, 0.34f, 0.52f, 0.98f}, {0.04f, 0.19f, 0.34f, 0.98f},
+                                  {0.26f, 0.88f, 1.00f, 0.96f}, hov, false);
+                fg = {0.92f, 0.99f, 1.00f, 1.00f};
+            } else {
+                DrawCyberColorBtn(bx, 1.0f, w, bh,
+                                  {0.58f, 0.31f, 0.08f, 0.98f}, {0.36f, 0.17f, 0.04f, 0.98f},
+                                  {1.00f, 0.76f, 0.24f, 0.98f}, hov, true);
+                fg = {1.00f, 0.96f, 0.82f, 1.00f};
+            }
+        } else if (i == 6) {
+            const bool confirming = (m_confirmClearTimer > 0.0f);
+            DrawCyberColorBtn(bx, 1.0f, w, bh,
+                              confirming ? Color4{0.76f, 0.14f, 0.18f, 0.99f} : Color4{0.42f, 0.10f, 0.14f, 0.98f},
+                              confirming ? Color4{0.48f, 0.07f, 0.10f, 0.99f} : Color4{0.25f, 0.05f, 0.08f, 0.98f},
+                              confirming ? Color4{1.00f, 0.52f + 0.26f * pulse, 0.26f, 1.00f} : Color4{0.90f, 0.28f, 0.34f, 0.92f},
+                              hov, confirming);
+            fg = confirming ? Color4{1.00f, 0.98f, 0.92f, 1.00f} : Color4{1.00f, 0.88f, 0.90f, 1.00f};
+        } else if (i == 9) {
+            DrawCyberColorBtn(bx, 1.0f, w, bh,
+                              m_dirty ? Color4{0.56f, 0.38f, 0.07f, 0.99f} : Color4{0.09f, 0.32f, 0.36f, 0.98f},
+                              m_dirty ? Color4{0.34f, 0.21f, 0.03f, 0.99f} : Color4{0.05f, 0.18f, 0.22f, 0.98f},
+                              m_dirty ? Color4{1.00f, 0.82f + 0.12f * pulse, 0.24f, 1.00f} : Color4{0.24f, 0.78f, 0.80f, 0.90f},
+                              hov, m_dirty);
+            fg = m_dirty ? Color4{1.00f, 0.97f, 0.72f, 1.00f} : Color4{0.88f, 0.98f, 0.98f, 1.00f};
+        } else if (i == 10) {
+            DrawCyberColorBtn(bx, 1.0f, w, bh,
+                              {0.10f, 0.56f, 0.30f, 0.99f}, {0.05f, 0.34f, 0.17f, 0.99f},
+                              {0.32f, 0.98f, 0.56f, 0.98f}, hov, true);
+            fg = {0.96f, 1.00f, 0.86f, 1.00f};
+        } else {
+            DrawCyberBtn(bx, 1.0f, w, bh, false, hov, kUiBorder);
+            if (i == 3) {
+                WinPlatform::DrawQuad(bx + 2.0f, 3.0f, 2.0f, bh - 4.0f, kMoods[m_mood].accent);
+            }
         }
-        Color4 fg = (i == 10) ? Color4{1.0f, 0.98f, 0.94f, 1.0f}
-                  : (i == 3 && m_dirty) ? Color4{1.0f, 0.84f, 0.34f, 1.0f}
-                  : (i == 4) ? kMoods[m_mood].accent
-                             : Color4{0.90f, 0.96f, 1.0f, 1.0f};
-        DrawTextFitCentered(font, bx, 1.0f, kTopBtnW[i], kToolbarH - 2.0f, labels[i], 0.19f, fg, 2.0f);
-        bx += kTopBtnW[i] + kTopBtnGap;
+        DrawTextFitCentered(font, bx, 1.0f, w, bh, labels[i], 0.19f, fg, 2.0f);
+        const float gap = TopBtnGapAfter(i);
+        if (i == 0 || i == 6 || i == 9) {
+            WinPlatform::DrawQuad(bx + w + 1.5f, 5.0f, 1.0f, 12.0f, {0.18f, 0.86f, 1.0f, 0.28f});
+        }
+        bx += w + gap;
     }
 }
 
