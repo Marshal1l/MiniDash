@@ -18,6 +18,7 @@ add_executable(MiniDash WIN32
     src/game/InkEdition.cpp
     src/game/World.cpp
     src/game/LevelEditor.cpp
+    src/game/InkLevelEditor.cpp
     src/game/GameApp.cpp
 )
 

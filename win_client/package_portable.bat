@@ -14,6 +14,7 @@ if exist "%DIST%\userdata" rmdir /S /Q "%DIST%\userdata"
 mkdir "%DIST%\userdata\saves"
 mkdir "%DIST%\userdata\ghosts"
 mkdir "%DIST%\userdata\levels"
+mkdir "%DIST%\userdata\ink_levels"
 mkdir "%DIST%\userdata\fonts"
 
 copy /Y "build\MiniDash.exe" "%DIST%\MiniDash.exe" >nul
