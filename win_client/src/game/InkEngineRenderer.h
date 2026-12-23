@@ -64,6 +64,12 @@ public:
     void Clear();
     void SetMood(int mood) { m_mood = (mood < 0) ? 0 : (mood > 3 ? 3 : mood); }
     int GetMood() const { return m_mood; }
+    void SetCustomSprites(uint32_t boss2Tex, uint32_t turretTex, uint32_t portalTex, uint32_t burstTex) {
+        m_boss2Tex = boss2Tex;
+        m_turretTex = turretTex;
+        m_portalTex = portalTex;
+        m_burstTex = burstTex;
+    }
     void RebuildGeometry(const std::vector<GameRect>& rects);
     size_t GetMergedEdgeCount() const {
         return m_topEdges.size() + m_botEdges.size() + m_leftEdges.size() + m_rightEdges.size();
@@ -107,9 +113,15 @@ public:
     void DrawInkBoss(const InkBossState& boss, float globalTime, float camX, float camY) const;
     void DrawInkBossPost(const InkBossState& boss, float globalTime, float camX, float camY) const;
     void DrawInkBossKillFlash(const InkBossState& boss, float camX, float camY, float viewW, float viewH) const;
+    void DrawInkBurst(float x, float y, float size, float angleDeg, float alpha,
+                      const Color4& tint, float camX, float camY) const;
 
 private:
     int m_mood = 0; // 0=Dawn Celadon, 1=Dusk Vermilion, 2=Storm Night
+    uint32_t m_boss2Tex = 0;
+    uint32_t m_turretTex = 0;
+    uint32_t m_portalTex = 0;
+    uint32_t m_burstTex = 0;
     std::vector<size_t> m_staticSolidIndices;
     std::vector<ExposedEdge> m_topEdges;
     std::vector<ExposedEdge> m_botEdges;

@@ -1,14 +1,37 @@
-# MiniDash (Windows Native Port — v2.0.0)
+# MiniDash (Windows Native Port — v2.1.0)
 
-A pure native Windows C++17 port of **Mini Dash**, faithfully reconstructed from the original `lib_mini_dash_ndk.so` game engine and binary level/atlas assets with zero external runtime DLL dependencies (`/MT`). **v2.0.0** elevates the project into a **Dual-Edition experience**: the faithful **Classic MiniDash** campaign (180 levels, D3D11 HDR Shader VFX, Jukebox, 5 UI skins, 102-item PC Level Editor) alongside the brand-new **Standalone Ink Edition** — a separate Song Shan-Shui ink-wash action-platformer with **360° directional slash, projectile parry reflection, 4 handcrafted stages, a 5-seal Blood-Moon Temple Boss duel, independent `ink_save.cfg`, and zero-asset procedural Guqin/Xiao + phase-locked War Drums audio**.
+A pure native Windows C++17 port of **Mini Dash**, faithfully reconstructed from the original `lib_mini_dash_ndk.so` game engine and binary level/atlas assets with zero external runtime DLL dependencies (`/MT`). **v2.1.0** upgrades the standalone campaign into the **10-Stage Cyber-Ink Edition** — fusing *Katana ZERO*-inspired neon cyber aesthetics with Song Shan-Shui ink-wash art, **7 Nano Banana backdrops, 4 transparent sprites/VFX, 6 brand-new stages (Stages 5–10) with dedicated mechanisms (`tid 905..913`), a 6-HP Floating Mecha-Shrine Boss #2, a 10-stage scrollable Hub, an isolated 3-tab Cyber-Ink F5 Control Panel, and critical stability fixes** — alongside the complete **Classic MiniDash** campaign (180 levels, D3D11 HDR Shader VFX, Jukebox, 5 UI skins, 102-item PC Level Editor).
 
-![MiniDash Dual-Edition Launcher — Classic & Ink Edition](docs/launcher_dual.png)
+![MiniDash Dual-Edition Launcher — Classic & Cyber-Ink Edition](docs/launcher_dual.png)
 
 ![MiniDash Main Menu](docs/main_menu.png)
 
 ![MiniDash Gameplay — D3D11 CAS HD](docs/gameplay.png)
 
-## What's New in v2.0.0 — Standalone Ink Edition
+## What's New in v2.1.0 — Cyber-Ink 10-Stage Expansion
+
+- **Cyber-Ink Art & Audio Overhaul (*Katana ZERO* × Song Sumi-e)**: Refreshed the standalone edition (`retroMode == 7`) with **7 custom `1280×720` Nano Banana backdrops** (`ink_cyber_hub`, `dawn`, `dusk`, `storm`, `bloodmoon`, `facility`, `rooftop`), **4 RGBA transparent sprites/VFX** (`ink_sprite_boss2`, simplified minimalist sentinel drone orb `ink_sprite_turret`, `ink_vfx_portal`, `ink_vfx_burst`), soft muted ambient particles (replacing sharp red shards), and a dark-synth sub-bass audio overlay layered beneath the procedural Guqin/Xiao & war drums.
+- **6 New Stages (Stages 5–10) & Dedicated Stage Mechanisms (`tid 905..913`)**: Built purely around the core moveset (Move, Jump/Double-Jump, Wall-Cling/Wall-Jump, Brief Horizontal Dash, Normal Omni-Slash/Parry — zero new player abilities), with all new props strictly isolated from Classic (`tid < 900`):
+  - **Stage 5 — *LASER SWITCH*** · **Stage 6 — *CONVEYOR BLITZ*** · **Stage 7 — *ELEVATOR SHAFT*** · **Stage 8 — *PORTAL FOLD*** · **Stage 9 — *PURGE ESCAPE*** · **Stage 10 — *MECHA BOSS***
+  - **New Mechanisms**: Floor Pressure Switches (`905`), Switch Gates/Shortcut Bridges (`906`), Periodic Pulse Laser Emitters (`907` with minimalist drone orbs + directional nozzle ticks), Triggered Rising Elevators (`908` with smooth carry), Advancing Laser Purge Walls (`909`), Color-Coded Paired Warp Portals (`911`), Homing Missile Turrets (`912`, parry clears turn-rate to blast turrets/Boss), and Periodic Flame Vents (`913`).
+- **Stage 10 Boss #2 — *Mecha-Shrine Core* (`tid=910`, `6 HP`)**: Pure ground/wall/dash duel with **0 bounce lanterns**, 3 telegraphed attacks (3-orb fan + P2 homing missile, sweeping laser, dive slam + stagger stun), and a Phase-2 dormant crow summon.
+- **10-Stage Scrollable Cyber-Ink Hub**: Upgraded Hub with 4 visible rows, neon cyan scrollbar, hotkeys `1..9`/`0`, and live Boss #2 preview card, persisting all 10 stage records in `userdata/saves/ink_save.cfg`.
+- **Isolated 3-Tab Cyber-Ink F5 Control Panel**: Split `m_inkTuning` from Classic's `m_classicTuning` profile. Inside Cyber-Ink, `F5`/`F6` opens a dedicated obsidian-glass **3-tab panel** (`1. PHYS`, `2. ASSIST`, `3. DISPLAY`) free of Classic-only options (`HERO SIZE`, `INF POWERUPS`, `ACTIVE HERO`, `THEME`, `RETRO FILTER`, `DARK LIGHTING`), with luminous text unaffected by Classic's light Kraft Paper skin.
+- **Stability & Isolation Fixes**: Disabled Windows IME during play and added `ReconcileStuckKeys()` to prevent phantom continuous leftward movement; eliminated Cyber-Ink dash screen flicker; fixed Boss #1 parry-execute crash and post-kill respawn failure; decoupled UI skin (`ui_skin=5` Kraft Paper) from Classic gameplay `vfxRetroFilter`.
+
+![Cyber-Ink 10-Stage Scrollable Hub](docs/ink_hub.png)
+
+![Cyber-Ink Stage 5 — Laser Switch](docs/ink_stage5.png)
+
+![Cyber-Ink Stage 8 — Portal Fold](docs/ink_stage8.png)
+
+![Cyber-Ink Stage 9 — Purge Escape](docs/ink_stage9.png)
+
+![Cyber-Ink Stage 10 — Mecha Boss](docs/ink_stage10.png)
+
+![Cyber-Ink Isolated 3-Tab F5 Control Panel](docs/ink_tuning_panel.png)
+
+## Carried Over from v2.0.0 — Standalone Ink Engine Foundation
 
 - **Dual-Edition Split & Strict Isolation**: The unified Launcher routes cleanly between **Classic MiniDash** and the **Standalone Ink Edition** (`InkEdition.{h,cpp}`, `InkEngineRenderer.{h,cpp}`, `InkStageBuilder.{h,cpp}`). Classic physics, shop items, ghosts, campaign stats, `minidash_save.cfg`, and `HgeFont` glyph buckets are 100% isolated — switching editions never contaminates Classic records or blurs the FPS readout (per-`(effectMode, pxH)` bucket caching).
 - **Procedural Song Shan-Shui Ink-Wash Art Pipeline (`retroMode == 7`)**: Embedded HLSL Xuan-paper scroll shader supporting **4 distinct moods** (*Dawn Celadon*, *Dusk Vermilion*, *Storm Night*, *Blood-Moon Temple*) with 3-layer karst ridges, drifting mist/cloud ribbons, merged calligraphy cliff contours with ax-cut rock facets and upturned pavilion eaves, interactive ink splatters/trails, and a slamming **Xuan Calligraphy Scroll + Vermilion-Gold Seal** clear celebration.
@@ -20,14 +43,12 @@ A pure native Windows C++17 port of **Mini Dash**, faithfully reconstructed from
   - **Stage 1 — *Mist Peaks*** (Dawn Celadon), **Stage 2 — *Dusk Bamboo*** (Dusk Vermilion), **Stage 3 — *Storm Tower*** (Storm Night with dynamic 16-light lanterns & lightning), and **Stage 4 — *Blood-Moon Temple*** (Boss Arena).
   - Features patrolling **Ink Onis** (`tid=901`), hovering **Cinnabar Talisman Spirits** (`tid=902`), **Awakening Ink Crows** (`tid=195`), **Winged Wisps** (`tid=173`), **Pendulum Halberds** (`tid=182`), **Bamboo Wind-Springs** (`tid=903`), Lotus Pools, Sinking Slabs, and Frost Slabs.
 - **Stage 4 Boss Duel — *Blood-Moon Blade***:
-  - Compact moonlit courtyard with flanking upturned temple pillars, warm dynamic stone lamps, and overhead Cinnabar Sky-Lanterns for aerial evasion.
+  - Compact moonlit courtyard with flanking upturned temple pillars, warm dynamic stone lamps, and **0 bounce lanterns** for focused ground, wall, and dash combat space.
   - **5 HP** displayed diegetically as **5 floating cinnabar-gold seals** above the Boss plus a top-center seal tracker; each broken seal accelerates attack cadence.
   - **3 Clear Telegraphed Moves**: *Iai Dash-Slash* (pogo-parryable), *Cinnabar Orb Barrage* (1→2→3 parry-returnable orbs), and *Leap Slam & Dual Ground Shockwaves* (evadable via Ink Dash i-frames or overhead lanterns).
   - **Kill Climax**: Final blow freezes a dramatic `0.44 s` high-contrast black/Xuan-white diagonal calligraphy cleave with shattering seal shards before stamping the ultimate Gold Seal (`BOSS SLAIN!` / `NO-HIT!`).
 - **Independent `userdata/saves/ink_save.cfg`**: Physically isolated from `minidash_save.cfg`; persists per-stage clear status, best time, Gold/Jade seal tier, **`NO-HIT`** stamp, and **`ALL PEARLS`** record directly on the 4-card Ink Hub.
 - **Zero-Asset Procedural Pentatonic Guqin / Xiao + Phase-Locked War Drums**: Synthesized in-memory at 44.1 kHz stereo inside `AudioSystem` (`ink_bgm_guqin`, `ink_bgm_storm`, sample-locked 120 BPM `ink_bgm_drums` war drums + bamboo clapper, `ink_parry`, `ink_boss_wave`, and full Ink SFX suite). Combat intensity dynamically ramps the war-drum stem up during Crow awakenings, Talisman Spirit encounters, slash combos, and Boss phases — muting seamlessly when exploring or returning to Classic.
-
-![Ink Edition 4-Stage Hub & Blood-Moon Preview](docs/ink_hub.png)
 
 ![Ink Edition Stage 1 — Mist Peaks (Dawn Celadon)](docs/ink_stage1_dawn.png)
 
@@ -110,7 +131,7 @@ Launch directly from the Classic Main Menu (**`E`** or **`LEVEL EDITOR`**):
 | Jukebox / In-Game Mini Jukebox | `J` (Launcher / InkHub / Classic Menu / In-Game) | — |
 | Launch World Rush (Classic) | `G` (on Level Select) | — |
 | Camera Zoom (Gameplay / Editor) | `Mouse Wheel` (`±5%`) / `Middle Click` (`100%` reset) | — |
-| Control & Debug Panel (5 Tabs) | `F5` / `F6` (Physics / Assist / Debug / Theme / Shader VFX) | — |
+| Control & Debug Panel | `F5` / `F6` (Classic: 5-Tab Physics/Assist/Debug/Theme/VFX · Cyber-Ink: Isolated 3-Tab Phys/Assist/Display) | — |
 | UI Skin, Language & Font Settings | `F8` (anywhere) · `F9` (quick EN / 简体中文 toggle) | — |
 | Level Editor (Classic Main Menu) | `E` (Open) · `F5` (Playtest) · `Shift+F5` (Play From Cursor) | — |
 | Level Editor Tools (5 Tabs / 102 Items) | `T` (Templates), `B` (69 Backgrounds), `L`/`Tab` (Library), `Alt+Click` (Multi-Select), `Shift+Drag` (Box Select), `Ctrl+S` (Save), `Ctrl+Shift+S` (Export), `Ctrl+O` (Import), `F2` (Rename), `G` (Grid), `Ctrl+A`/`D`/`Z`/`Y`, `F` (Flip), `Del` | — |
@@ -165,7 +186,7 @@ win_client\build\MiniDash.exe --screenshot-screen vfx_sketch sketch.bmp --en
 MiniDash.exe
 assets/game/                    # Read-only game assets (portable package; dev builds read extracted/assets/game)
   fonts/                        # Bundled SIL OFL 1.1 fonts (incl. LXGWWenKaiLite-Medium.ttf + OFL_LICENSES.txt)
-  backgrounds/                  # Curated CC0 / OGA-BY 3.0 960x640 web backgrounds (+ BG_LICENSES.txt)
+  backgrounds/                  # Curated CC0 / OGA-BY 3.0 web backgrounds + 11 Cyber-Ink Nano Banana assets
 userdata/                       # All player data, anchored beside MiniDash.exe regardless of working directory
   saves/minidash_save.cfg       # Classic campaign progress, settings, UI skin, font config, VFX, Rush PBs
   saves/ink_save.cfg            # Standalone Ink Edition progress (cleared, bestTime, stars, NO-HIT, ALL PEARLS)

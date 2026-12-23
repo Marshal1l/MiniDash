@@ -722,6 +722,7 @@ void GameApp::SetScreen(AppScreen s) {
         m_editorPlaytest = false;
         m_inkSession.Exit(m_world);
     }
+    SyncTuningProfile(IsInkTuningContext());
     if (s == AppScreen::LevelSelect) {
         RefreshGhostCache();
     }
@@ -758,7 +759,7 @@ void GameApp::SetScreen(AppScreen s) {
             }
         }
     }
-    const bool lightFontSurface = UiTheme::IsLightSkin() || s == AppScreen::InkHub || m_inkSession.IsLightHudSurface(m_world);
+    const bool lightFontSurface = UiTheme::IsLightSkin() || m_inkSession.IsLightHudSurface(m_world);
     const int wantFontFx = lightFontSurface ? 0 : m_save.fontEffect;
     if (m_world.GetFont().GetEffectMode() != wantFontFx) {
         m_world.ApplyFontConfig(m_save.fontPreset, m_save.fontScale, wantFontFx);
@@ -865,6 +866,7 @@ bool GameApp::LoadLevel(int lvl) {
 void GameApp::StartLevel(int lvl) {
     m_editorPlaytest = false;
     m_inkSession.Exit(m_world);
+    SyncTuningProfile(false);
     m_rushActive = false;
     m_rushFinished = false;
     if (LoadLevel(lvl)) {
@@ -876,6 +878,7 @@ void GameApp::StartInkEngineStage(int stageIdx) {
     m_editorPlaytest = false;
     m_rushActive = false;
     m_rushFinished = false;
+    SyncTuningProfile(true);
     if (m_inkSession.EnterStage(stageIdx, m_world, m_audioPlaybackAllowed,
                                 m_save.fxJuiceEnabled, m_audioPlaybackAllowed)) {
         m_prevLevelDeaths = 0;
@@ -914,18 +917,9 @@ void GameApp::ToggleLanguage() {
 }
 
 void GameApp::SetUiSkin(int skinIdx) {
-    const int prevSkin = m_save.uiSkin;
     m_save.uiSkin = std::max(0, std::min(UiTheme::kSkinCount - 1, skinIdx));
     UiTheme::SetSkin(m_save.uiSkin);
-    if (m_save.uiSkin == UiTheme::InkWash) {
-        m_save.vfxEnabled = true;
-        m_save.vfxRetroFilter = 8;
-        SyncShaderVfxFromSave();
-    } else if (prevSkin == UiTheme::InkWash && m_save.vfxRetroFilter == 8) {
-        m_save.vfxRetroFilter = 0;
-        SyncShaderVfxFromSave();
-    }
-    const int effFontFx = (UiTheme::IsLightSkin() || m_screen == AppScreen::InkHub || m_inkSession.IsLightHudSurface(m_world)) ? 0 : m_save.fontEffect;
+    const int effFontFx = (UiTheme::IsLightSkin() || m_inkSession.IsLightHudSurface(m_world)) ? 0 : m_save.fontEffect;
     m_world.ApplyFontConfig(m_save.fontPreset, m_save.fontScale, effFontFx);
     if (m_audioPlaybackAllowed) m_save.Save();
 }
@@ -2835,95 +2829,87 @@ void GameApp::DrawLauncher() {
                               {0.96f, 1.0f, 0.94f, 1.0f}, 2.0f, 1.5f);
     }
 
-    // RIGHT CARD: INK EDITION (ox+248, 92, 216, 192) — Direct font.Render so dark ink never inverts!
+    // RIGHT CARD: CYBER-INK EDITION (ox+248, 92, 216, 192)
     {
         const float cx = ox + 248.0f, cy = 92.0f, cw = 216.0f, ch = 192.0f;
         const bool sel = (m_launcherCursor == 1);
         const float lift = sel ? 1.5f : 0.0f;
-        WinPlatform::DrawQuad(cx + 2.5f, cy + 3.0f, cw, ch, {0.0f, 0.0f, 0.0f, 0.28f});
+        WinPlatform::DrawQuad(cx + 2.5f, cy + 3.0f, cw, ch, {0.0f, 0.0f, 0.0f, 0.38f});
         if (sel) {
-            WinPlatform::DrawQuad(cx - 2.5f, cy - lift - 2.5f, cw + 5.0f, ch + 5.0f, {0.96f, 0.72f, 0.22f, 0.42f + 0.22f * pulse});
+            WinPlatform::DrawQuad(cx - 2.5f, cy - lift - 2.5f, cw + 5.0f, ch + 5.0f, {0.10f, 0.96f, 1.0f, 0.42f + 0.24f * pulse});
         }
-        WinPlatform::DrawQuad(cx, cy - lift, cw, ch, sel ? Color4{0.82f, 0.16f, 0.11f, 0.98f} : Color4{0.18f, 0.20f, 0.19f, 0.94f});
+        WinPlatform::DrawQuad(cx, cy - lift, cw, ch, sel ? Color4{1.0f, 0.16f, 0.48f, 0.98f} : Color4{0.10f, 0.78f, 0.86f, 0.84f});
         WinPlatform::DrawGradientQuad(cx + 2.0f, cy - lift + 2.0f, cw - 4.0f, ch - 4.0f,
-                                      sel ? Color4{0.99f, 0.97f, 0.91f, 0.99f} : Color4{0.96f, 0.94f, 0.88f, 0.99f},
-                                      sel ? Color4{0.93f, 0.90f, 0.82f, 0.99f} : Color4{0.90f, 0.88f, 0.80f, 0.99f});
+                                      {0.06f, 0.09f, 0.13f, 0.99f}, {0.03f, 0.05f, 0.08f, 0.99f});
 
-        // Procedural Song ink-wash preview pane
+        // Nano Banana Cyber-Ink artwork preview pane
         const float px = cx + 8.0f, py = cy - lift + 8.0f, pw = 200.0f, ph = 82.0f;
-        WinPlatform::DrawQuad(px - 1.0f, py - 1.0f, pw + 2.0f, ph + 2.0f, {0.14f, 0.16f, 0.15f, 0.88f});
-        WinPlatform::DrawGradientQuad(px, py, pw, ph, {0.97f, 0.95f, 0.89f, 1.0f}, {0.88f, 0.87f, 0.82f, 1.0f});
-        DrawInkSunDisc(px + 158.0f, py + 24.0f, 15.0f, {0.92f, 0.34f, 0.22f, 0.72f}, {0.92f, 0.34f, 0.22f, 0.0f});
-        WinPlatform::DrawTriangle(px, py + ph, px + 58.0f, py + 32.0f, px + 128.0f, py + ph, {0.46f, 0.58f, 0.56f, 0.34f});
-        WinPlatform::DrawTriangle(px + 68.0f, py + ph, px + 132.0f, py + 26.0f, px + pw, py + ph, {0.32f, 0.46f, 0.44f, 0.38f});
-        WinPlatform::DrawTriangle(px + 116.0f, py + ph, px + 174.0f, py + 44.0f, px + pw, py + ph, {0.20f, 0.34f, 0.32f, 0.34f});
-        WinPlatform::DrawQuad(px + 28.0f, py + 58.0f, 144.0f, 24.0f, {0.67f, 0.73f, 0.70f, 1.0f});
-        WinPlatform::DrawGradientQuad(px + 28.0f, py + 59.0f, 144.0f, 11.0f, {0.18f, 0.48f, 0.40f, 0.50f}, {0.18f, 0.48f, 0.40f, 0.0f});
-        WinPlatform::DrawQuad(px + 27.0f, py + 57.0f, 146.0f, 2.2f, {0.08f, 0.09f, 0.09f, 0.94f});
-        WinPlatform::DrawQuad(px + 27.0f, py + 57.0f, 2.2f, 25.0f, {0.08f, 0.09f, 0.09f, 0.94f});
-        WinPlatform::DrawQuad(px + 171.0f, py + 57.0f, 2.2f, 25.0f, {0.08f, 0.09f, 0.09f, 0.94f});
-        WinPlatform::DrawQuad(px + 126.0f, py + 31.0f, 26.0f, 26.0f, {0.96f, 0.92f, 0.84f, 0.88f});
-        WinPlatform::DrawRotatedQuad(px + 139.0f, py + 44.0f, 14.0f, 14.0f, m_uiAnimTimer * 40.0f, {0.94f, 0.76f, 0.30f, 0.82f});
-        WinPlatform::DrawQuad(px + 125.0f, py + 30.0f, 4.5f, 27.0f, {0.86f, 0.16f, 0.11f, 0.98f});
-        WinPlatform::DrawQuad(px + 148.5f, py + 30.0f, 4.5f, 27.0f, {0.86f, 0.16f, 0.11f, 0.98f});
-        WinPlatform::DrawQuad(px + 121.0f, py + 29.0f, 36.0f, 4.0f, {0.86f, 0.16f, 0.11f, 0.98f});
-        WinPlatform::DrawQuad(px + 119.0f, py + 26.0f, 40.0f, 3.0f, {0.10f, 0.10f, 0.10f, 0.96f});
-        float hBob = 1.0f * std::sin(m_uiAnimTimer * 2.8f);
-        float wx = px + 68.0f, wy = py + 47.0f + hBob;
-        WinPlatform::DrawPolyQuad(wx - 15.0f, wy - 1.5f + hBob, {0.92f, 0.18f, 0.12f, 0.30f},
-                                  wx - 2.0f, wy - 2.5f, {0.94f, 0.16f, 0.11f, 0.96f},
-                                  wx - 2.0f, wy + 1.0f, {0.94f, 0.16f, 0.11f, 0.96f},
-                                  wx - 15.0f, wy + 1.0f + hBob, {0.92f, 0.18f, 0.12f, 0.0f});
-        WinPlatform::DrawPolyQuad(wx - 3.5f, wy - 2.5f, {0.07f, 0.08f, 0.08f, 1.0f},
-                                  wx + 3.5f, wy - 2.5f, {0.07f, 0.08f, 0.08f, 1.0f},
-                                  wx + 5.8f, wy + 9.5f, {0.07f, 0.08f, 0.08f, 1.0f},
-                                  wx - 5.8f, wy + 9.5f, {0.07f, 0.08f, 0.08f, 1.0f});
-        WinPlatform::DrawTriangle(wx - 10.5f, wy - 4.0f, wx + 10.5f, wy - 4.0f, wx, wy - 11.0f, {0.08f, 0.09f, 0.09f, 1.0f});
-        WinPlatform::DrawTriangle(wx, wy - 12.6f, wx - 1.8f, wy - 10.6f, wx + 1.8f, wy - 10.6f, {0.92f, 0.16f, 0.11f, 1.0f});
-        WinPlatform::DrawQuad(px + 6.0f, py + 6.0f, 19.0f, 19.0f, {0.82f, 0.16f, 0.11f, 0.95f});
-        WinPlatform::DrawQuad(px + 7.5f, py + 7.5f, 16.0f, 16.0f, {0.96f, 0.93f, 0.86f, 0.92f});
-        WinPlatform::DrawQuad(px + 8.8f, py + 8.8f, 13.4f, 13.4f, {0.80f, 0.14f, 0.10f, 0.98f});
+        WinPlatform::DrawQuad(px - 1.0f, py - 1.0f, pw + 2.0f, ph + 2.0f, {0.10f, 0.96f, 1.0f, 0.62f});
+        const Texture& hubTex = m_world.GetInkCyberBg(4);
+        if (hubTex.id != 0) {
+            WinPlatform::DrawTexturedQuad(hubTex.id, px, py, pw, ph, 0.0f, 0.0f, 1.0f, 1.0f, {1.0f, 1.0f, 1.0f, 1.0f});
+            WinPlatform::DrawGradientQuad(px, py + ph * 0.56f, pw, ph * 0.44f,
+                                          {0.02f, 0.04f, 0.07f, 0.0f}, {0.02f, 0.04f, 0.07f, 0.55f});
+        } else {
+            WinPlatform::DrawGradientQuad(px, py, pw, ph, {0.05f, 0.08f, 0.13f, 1.0f}, {0.12f, 0.04f, 0.09f, 1.0f});
+            DrawInkSunDisc(px + 158.0f, py + 24.0f, 15.0f, {1.0f, 0.18f, 0.48f, 0.72f}, {0.10f, 0.94f, 1.0f, 0.0f});
+        }
+        // Subtle cyan corner targeting brackets
+        const Color4 brCol{0.10f, 0.96f, 1.0f, 0.90f};
+        WinPlatform::DrawQuad(px + 3.0f, py + 3.0f, 10.0f, 1.3f, brCol);
+        WinPlatform::DrawQuad(px + 3.0f, py + 3.0f, 1.3f, 8.0f, brCol);
+        WinPlatform::DrawQuad(px + pw - 13.0f, py + 3.0f, 10.0f, 1.3f, brCol);
+        WinPlatform::DrawQuad(px + pw - 4.3f, py + 3.0f, 1.3f, 8.0f, brCol);
+        // Cinnabar-magenta seal badge
+        WinPlatform::DrawQuad(px + 7.0f, py + 7.0f, 19.0f, 19.0f, {0.10f, 0.96f, 1.0f, 0.90f});
+        WinPlatform::DrawQuad(px + 8.5f, py + 8.5f, 16.0f, 16.0f, {0.06f, 0.08f, 0.11f, 0.94f});
+        WinPlatform::DrawQuad(px + 9.8f, py + 9.8f, 13.4f, 13.4f, {0.88f, 0.14f, 0.34f, 0.98f});
         const char* sg = Loc::L("INK", "墨");
         float sgSc = FitFontScale(font, sg, Loc::IsZh() ? 0.24f : 0.16f, 12.0f, 12.0f);
-        font.Render(px + 15.5f - font.GetStringWidth(sg, sgSc) * 0.5f,
-                    py + 15.5f - font.GetLineHeight(sgSc) * 0.5f, sg, sgSc, {0.99f, 0.96f, 0.88f, 1.0f});
+        font.Render(px + 16.5f - font.GetStringWidth(sg, sgSc) * 0.5f,
+                    py + 16.5f - font.GetLineHeight(sgSc) * 0.5f, sg, sgSc, {1.0f, 0.98f, 0.95f, 1.0f});
 
-        // Refined deep pine-soot lacquer inkstone lower panel for crisp contrast against dark skins
+        // Obsidian-glass lower panel with cyan-to-magenta accent bar
         WinPlatform::DrawGradientQuad(cx + 2.0f, cy - lift + 92.0f, cw - 4.0f, ch - 94.0f,
-                                      {0.10f, 0.14f, 0.13f, 0.99f}, {0.06f, 0.09f, 0.08f, 0.99f});
-        WinPlatform::DrawQuad(cx + 2.0f, cy - lift + 92.0f, cw - 4.0f, 1.5f, {0.88f, 0.70f, 0.30f, 0.72f});
+                                      {0.05f, 0.08f, 0.12f, 0.99f}, {0.03f, 0.05f, 0.08f, 0.99f});
+        WinPlatform::DrawGradientQuadH(cx + 2.0f, cy - lift + 92.0f, cw - 4.0f, 1.6f,
+                                       {0.10f, 0.96f, 1.0f, 0.92f}, {1.0f, 0.16f, 0.54f, 0.88f});
 
-        const char* iTitle = Loc::L("INK EDITION", "水墨新版");
+        const char* iTitle = Loc::L("CYBER-INK", "赛博水墨");
         float itSc = FitFontScale(font, iTitle, 0.35f, 190.0f, 22.0f);
         font.Render(cx + (cw - font.GetStringWidth(iTitle, itSc)) * 0.5f, cy - lift + 97.0f, iTitle, itSc,
-                    sel ? Color4{1.0f, 0.90f, 0.56f, 1.0f} : Color4{0.99f, 0.96f, 0.89f, 1.0f});
+                    sel ? Color4{0.20f, 0.96f, 1.0f, 1.0f} : Color4{0.96f, 0.98f, 1.0f, 1.0f});
 
-        const char* iSub = Loc::L("STANDALONE INK ENGINE", "独立水墨引擎 · 专属关卡");
+        const char* iSub = Loc::L("CYBER-INK ENGINE", "水墨赛博引擎 · 专属关卡");
         float isSc = FitFontScale(font, iSub, 0.205f, 196.0f, 14.0f);
         font.Render(cx + (cw - font.GetStringWidth(iSub, isSc)) * 0.5f, cy - lift + 119.5f, iSub, isSc,
-                    {0.66f, 0.92f, 0.84f, 1.0f});
+                    {1.0f, 0.42f, 0.68f, 1.0f});
 
         char iProg[64];
         std::snprintf(iProg, sizeof(iProg), Loc::L("STAGES: %d/%d CLEAR", "关卡进度: %d/%d 通关"), inkCleared, inkTotal);
         float ipSc = FitFontScale(font, iProg, 0.205f, 196.0f, 13.0f);
         font.Render(cx + (cw - font.GetStringWidth(iProg, ipSc)) * 0.5f, cy - lift + 135.0f, iProg, ipSc,
-                    {1.0f, 0.78f, 0.44f, 1.0f});
+                    {0.62f, 0.94f, 0.98f, 1.0f});
 
-        WinPlatform::DrawQuad(cx + 22.0f, cy - lift + 149.0f, 172.0f, 6.5f, {0.96f, 0.94f, 0.88f, 0.16f});
+        WinPlatform::DrawQuad(cx + 22.0f, cy - lift + 149.0f, 172.0f, 6.5f, {0.10f, 0.96f, 1.0f, 0.16f});
         float iPct = (float)inkCleared / (float)inkTotal;
         if (iPct > 0.001f) {
             WinPlatform::DrawGradientQuadH(cx + 22.0f, cy - lift + 149.0f, 172.0f * iPct, 6.5f,
-                                           {0.86f, 0.20f, 0.14f, 0.96f}, {0.94f, 0.62f, 0.24f, 0.96f});
+                                           {0.10f, 0.96f, 1.0f, 0.96f}, {1.0f, 0.16f, 0.52f, 0.96f});
         }
-        Color4 btnBrd = sel ? Color4{0.96f, 0.78f, 0.34f, 0.98f} : Color4{0.42f, 0.54f, 0.50f, 0.88f};
-        Color4 btnBg  = sel ? Color4{0.82f, 0.16f, 0.11f, 0.98f} : Color4{0.18f, 0.28f, 0.26f, 0.96f};
+        Color4 btnBrd = sel ? Color4{0.10f, 0.96f, 1.0f, 0.98f} : Color4{0.26f, 0.58f, 0.66f, 0.88f};
         WinPlatform::DrawQuad(cx + 17.0f, cy - lift + 160.0f, 182.0f, 24.0f, btnBrd);
-        WinPlatform::DrawQuad(cx + 18.0f, cy - lift + 161.0f, 180.0f, 22.0f, btnBg);
-        const char* cta = Loc::L("ENTER INK  [2]", "进入新版  [2 / 回车]");
-        float ctaSc = FitFontScale(font, cta, 0.23f, 170.0f, 19.0f);
+        if (sel) {
+            WinPlatform::DrawGradientQuadH(cx + 18.0f, cy - lift + 161.0f, 180.0f, 22.0f,
+                                           {0.86f, 0.14f, 0.36f, 0.98f}, {0.98f, 0.24f, 0.22f, 0.98f});
+        } else {
+            WinPlatform::DrawQuad(cx + 18.0f, cy - lift + 161.0f, 180.0f, 22.0f, {0.09f, 0.18f, 0.26f, 0.96f});
+        }
+        const char* cta = Loc::L("ENTER CYBER-INK [2]", "进入赛博水墨 [2 / 回车]");
+        float ctaSc = FitFontScale(font, cta, 0.225f, 170.0f, 19.0f);
         font.Render(cx + 18.0f + (180.0f - font.GetStringWidth(cta, ctaSc)) * 0.5f,
                     cy - lift + 161.0f + (22.0f - font.GetLineHeight(ctaSc)) * 0.5f,
-                    cta, ctaSc, {0.99f, 0.96f, 0.89f, 1.0f});
+                    cta, ctaSc, {1.0f, 0.98f, 0.96f, 1.0f});
     }
 
     // Shared global bottom hint bar
@@ -2943,8 +2929,8 @@ void GameApp::DrawInkHub() {
 
     WinPlatform::SetOrthoProjection(baseW, baseH);
 
-    // 1. Ink Edition backdrop, stage list, preview card, and action buttons
-    m_inkSession.DrawHubContent(font, m_uiAnimTimer, baseW, baseH);
+    // 1. Cyber-Ink Edition backdrop, stage list, preview card, and action buttons
+    m_inkSession.DrawHubContent(m_world, font, m_uiAnimTimer, baseW, baseH);
 
     // 2. Shared global top bar (y=0..26)
     DrawTopBar(baseW, 26.0f);
@@ -2955,10 +2941,10 @@ void GameApp::DrawInkHub() {
                           Loc::L("< LAUNCHER", "< 返回入口"), 0.215f, {1.0f, 1.0f, 1.0f, 1.0f}, 3.0f, 1.5f);
 
     DrawArcadePanel(ox + 92.0f, 4.0f, 88.0f, 18.0f,
-                    {0.52f, 0.14f, 0.10f, 0.96f}, {0.34f, 0.08f, 0.06f, 0.96f},
-                    {0.92f, 0.72f, 0.30f, 0.90f}, 1.5f);
+                    {0.58f, 0.10f, 0.28f, 0.96f}, {0.16f, 0.08f, 0.18f, 0.96f},
+                    {0.10f, 0.96f, 1.0f, 0.90f}, 1.5f);
     DrawTextCenteredInBox(font, ox + 92.0f, 4.0f, 88.0f, 18.0f,
-                          Loc::L("INK EDITION", "水墨新版"), 0.22f, {0.99f, 0.95f, 0.86f, 1.0f}, 2.0f, 1.5f);
+                          Loc::L("CYBER-INK", "赛博水墨"), 0.22f, {0.94f, 0.99f, 1.0f, 1.0f}, 2.0f, 1.5f);
     DrawSharedGlobalUtilityPills(ox);
 
     // 3. Shared global bottom bar
@@ -4420,7 +4406,7 @@ void GameApp::UpdateFontModal() {
     }
 
     auto applyAndSave = [&]() {
-        const int effFontFx = (UiTheme::IsLightSkin() || m_screen == AppScreen::InkHub || m_inkSession.IsLightHudSurface(m_world)) ? 0 : m_save.fontEffect;
+        const int effFontFx = (UiTheme::IsLightSkin() || m_inkSession.IsLightHudSurface(m_world)) ? 0 : m_save.fontEffect;
         m_world.ApplyFontConfig(m_save.fontPreset, m_save.fontScale, effFontFx);
         m_save.Save();
     };
@@ -4646,14 +4632,44 @@ void GameApp::SyncShaderVfxFromSave() {
     WinPlatform::SetPostFxParams(fx);
 }
 
+bool GameApp::IsInkTuningContext() const {
+    return (m_screen == AppScreen::InkHub) || m_inkSession.IsActive();
+}
+
+int GameApp::GetActiveTuningTabCount() const {
+    return IsInkTuningContext() ? 3 : 5;
+}
+
+void GameApp::SyncTuningProfile(bool forInk) {
+    if (forInk == m_tuningInInkProfile) return;
+    if (forInk) {
+        m_classicTuning = m_world.GetTuning();
+        m_inkTuning.sizeOverride = 0;
+        m_inkTuning.infPowerups = false;
+        m_inkTuning.bgOverride = -1;
+        m_inkTuning.themeOverride = -1;
+        m_inkTuning.bgmOverride = -1;
+        m_inkTuning.weatherOverride = -1;
+        m_world.SetTuning(m_inkTuning);
+    } else {
+        m_inkTuning = m_world.GetTuning();
+        m_world.SetTuning(m_classicTuning);
+    }
+    m_tuningInInkProfile = forInk;
+}
+
 void GameApp::SetTuningModalOpen(bool open, int tab) {
     m_tuningModalOpen = open;
-    if (tab >= 0 && tab < 5) {
-        m_tuningTab = tab;
+    const bool inkCtx = IsInkTuningContext();
+    if (inkCtx) {
+        if (tab >= 0 && tab < 3) m_inkTuningTab = tab;
+    } else {
+        if (tab >= 0 && tab < 5) m_tuningTab = tab;
     }
     if (open) {
         m_fontModalOpen = false;
-        m_tuningCursor = 0;
+        if (inkCtx) m_inkTuningCursor = 0;
+        else        m_tuningCursor = 0;
         m_lastHorizDir = 0;
         m_prevRawLeft = false;
         m_prevRawRight = false;
@@ -4669,7 +4685,479 @@ void GameApp::OpenTuningModal() {
     SetTuningModalOpen(true, -1);
 }
 
+void GameApp::UpdateInkTuningModal() {
+    static constexpr float kGameSpeeds[] = { 0.25f, 0.40f, 0.50f, 0.65f, 0.75f, 0.85f, 1.00f, 1.15f, 1.25f, 1.50f, 2.00f };
+    static constexpr int   kAirJumps[]   = { 0, 1, 2, 3, 5, 99 };
+    static constexpr float kGravMuls[]   = { 0.25f, 0.40f, 0.50f, 0.65f, 0.75f, 0.85f, 1.00f, 1.20f, 1.40f, 1.75f, 2.00f };
+    static constexpr int   kZoomPcts[]   = { 60, 70, 80, 90, 100, 115, 130, 150, 180 };
+    static constexpr float kBloomVals[]  = { 0.00f, 0.25f, 0.55f, 0.85f, 1.20f, 1.50f };
+    const int kRows = (m_inkTuningTab == 1) ? 3 : 5;
+    const float rowPitch = 28.0f;
+    const float rowH = 24.0f;
+
+    auto stepFloatArr = [](float cur, const float* arr, int n, int dir) -> float {
+        int best = 0;
+        float bestDiff = 999.0f;
+        for (int i = 0; i < n; ++i) {
+            float d = std::fabs(cur - arr[i]);
+            if (d < bestDiff) { bestDiff = d; best = i; }
+        }
+        return arr[std::max(0, std::min(n - 1, best + dir))];
+    };
+    auto stepIntArr = [](int cur, const int* arr, int n, int dir) -> int {
+        int best = 0;
+        int bestDiff = 9999;
+        for (int i = 0; i < n; ++i) {
+            int d = std::abs(cur - arr[i]);
+            if (d < bestDiff) { bestDiff = d; best = i; }
+        }
+        return arr[std::max(0, std::min(n - 1, best + dir))];
+    };
+    auto applyInkTuning = [&](WorldTuning t) {
+        t.sizeOverride = 0;
+        t.infPowerups = false;
+        t.bgOverride = -1;
+        t.themeOverride = -1;
+        t.bgmOverride = -1;
+        t.weatherOverride = -1;
+        m_inkTuning = t;
+        m_world.SetTuning(t);
+    };
+
+    auto stepRow = [&](int row, int dir) {
+        WorldTuning t = m_world.GetTuning();
+        if (m_inkTuningTab == 0) {
+            if (row == 0)      t.gameSpeed = stepFloatArr(t.gameSpeed, kGameSpeeds, (int)(sizeof(kGameSpeeds) / sizeof(kGameSpeeds[0])), dir);
+            else if (row == 1) t.airJumps = stepIntArr(t.airJumps, kAirJumps, (int)(sizeof(kAirJumps) / sizeof(kAirJumps[0])), dir);
+            else if (row == 2) t.runSpeedMul = std::max(0.50f, std::min(2.00f, std::round((t.runSpeedMul + 0.10f * dir) * 10.0f) / 10.0f));
+            else if (row == 3) t.jumpPowerMul = std::max(0.60f, std::min(1.80f, std::round((t.jumpPowerMul + 0.10f * dir) * 10.0f) / 10.0f));
+            else if (row == 4) t.gravityMul = stepFloatArr(t.gravityMul, kGravMuls, (int)(sizeof(kGravMuls) / sizeof(kGravMuls[0])), dir);
+            applyInkTuning(t);
+        } else if (m_inkTuningTab == 1) {
+            if (row == 0)      t.invincible = !t.invincible;
+            else if (row == 1) t.noCooldown = !t.noCooldown;
+            else if (row == 2) t.mirrorControls = !t.mirrorControls;
+            applyInkTuning(t);
+        } else {
+            if (row == 0) {
+                int curPct = (int)std::round(m_save.cameraZoom / 0.70f * 100.0f);
+                int nextPct = stepIntArr(curPct, kZoomPcts, (int)(sizeof(kZoomPcts) / sizeof(kZoomPcts[0])), dir);
+                ApplyCameraZoom(0.70f * ((float)nextPct / 100.0f), true, false);
+            } else if (row == 1) {
+                m_debugOverlay = !m_debugOverlay;
+            } else if (row == 2) {
+                m_save.showFps = !m_save.showFps;
+                m_save.Save();
+            } else if (row == 3) {
+                t.showTelemetry = !t.showTelemetry;
+                applyInkTuning(t);
+            } else if (row == 4) {
+                m_save.vfxBloom = stepFloatArr(m_save.vfxBloom, kBloomVals, (int)(sizeof(kBloomVals) / sizeof(kBloomVals[0])), dir);
+                SyncShaderVfxFromSave();
+                m_save.Save();
+            }
+        }
+        m_world.GetAudio().PlaySoundEffect("mouseover");
+    };
+
+    auto resetRow = [&](int row) {
+        WorldTuning t = m_world.GetTuning();
+        if (m_inkTuningTab == 0) {
+            if (row == 0)      t.gameSpeed = 1.0f;
+            else if (row == 1) t.airJumps = 1;
+            else if (row == 2) t.runSpeedMul = 1.0f;
+            else if (row == 3) t.jumpPowerMul = 1.0f;
+            else if (row == 4) t.gravityMul = 1.0f;
+            applyInkTuning(t);
+        } else if (m_inkTuningTab == 1) {
+            if (row == 0)      t.invincible = false;
+            else if (row == 1) t.noCooldown = false;
+            else if (row == 2) t.mirrorControls = false;
+            applyInkTuning(t);
+        } else {
+            if (row == 0)      ApplyCameraZoom(0.70f, true, false);
+            else if (row == 1) m_debugOverlay = false;
+            else if (row == 2) { m_save.showFps = false; m_save.Save(); }
+            else if (row == 3) { t.showTelemetry = false; applyInkTuning(t); }
+            else if (row == 4) { m_save.vfxBloom = 0.55f; SyncShaderVfxFromSave(); m_save.Save(); }
+        }
+        m_world.GetAudio().PlaySoundEffect("mouseup");
+    };
+
+    auto resetInkAll = [&]() {
+        WorldTuning def;
+        applyInkTuning(def);
+        ApplyCameraZoom(0.70f, true, false);
+        m_debugOverlay = false;
+        m_save.vfxBloom = 0.55f;
+        SyncShaderVfxFromSave();
+        m_save.Save();
+        m_world.GetAudio().PlaySoundEffect("mouseup");
+        ShowActionToast(Loc::L("CYBER-INK PARAMETERS RESET", "已重置赛博水墨参数"), {0.20f, 0.96f, 1.0f, 1.0f});
+    };
+
+    auto applyPreset = [&](int p) {
+        WorldTuning t;
+        t.showTelemetry = m_world.GetTuning().showTelemetry;
+        if (p == 0) {
+            t.gameSpeed = 0.75f;
+            t.airJumps = 3;
+            ShowActionToast(Loc::L("PRESET: ASSIST  (0.75x / 3 JUMPS)", "预设: 辅助模式 (0.75x / 3段跳)"), {0.20f, 0.96f, 1.0f, 1.0f});
+        } else if (p == 1) {
+            t.gravityMul = 0.40f;
+            t.airJumps = 3;
+            t.jumpPowerMul = 1.20f;
+            ShowActionToast(Loc::L("PRESET: MOON  (0.4x GRAV / 3 JUMPS / 1.2x JMP)", "预设: 月球引力 (0.4x重力 / 3段跳 / 1.2x跳力)"), {0.82f, 0.76f, 1.0f, 1.0f});
+        } else {
+            t.gameSpeed = 1.25f;
+            t.runSpeedMul = 1.30f;
+            t.noCooldown = true;
+            ShowActionToast(Loc::L("PRESET: TURBO  (1.25x SPD / 1.3x RUN / NO CD)", "预设: 极速模式 (1.25x流速 / 1.3x移速 / 无冷却)"), {1.0f, 0.42f, 0.62f, 1.0f});
+        }
+        applyInkTuning(t);
+        m_world.GetAudio().PlaySoundEffect("mouseup");
+    };
+
+    const auto& gp = WinPlatform::GetGamepad();
+    float wheel = WinPlatform::GetMouseWheelDelta();
+
+    if (WinPlatform::WasKeyPressed(VK_ESCAPE) || gp.backPressed) {
+        m_world.GetAudio().PlaySoundEffect("mouseup");
+        m_tuningModalOpen = false;
+        return;
+    }
+    if (WinPlatform::WasKeyPressed('1')) { m_inkTuningTab = 0; m_inkTuningCursor = 0; m_world.GetAudio().PlaySoundEffect("mouseover"); return; }
+    if (WinPlatform::WasKeyPressed('2')) { m_inkTuningTab = 1; m_inkTuningCursor = 0; m_world.GetAudio().PlaySoundEffect("mouseover"); return; }
+    if (WinPlatform::WasKeyPressed('3')) { m_inkTuningTab = 2; m_inkTuningCursor = 0; m_world.GetAudio().PlaySoundEffect("mouseover"); return; }
+    if (WinPlatform::WasKeyPressed(VK_TAB) || WinPlatform::WasKeyPressed('E') || gp.slowMoPressed) {
+        m_inkTuningTab = (m_inkTuningTab + 1) % 3;
+        m_inkTuningCursor = 0;
+        m_world.GetAudio().PlaySoundEffect("mouseover");
+        return;
+    }
+    if (WinPlatform::WasKeyPressed('Q') || gp.shieldPressed) {
+        m_inkTuningTab = (m_inkTuningTab + 2) % 3;
+        m_inkTuningCursor = 0;
+        m_world.GetAudio().PlaySoundEffect("mouseover");
+        return;
+    }
+    if (WinPlatform::WasKeyPressed('R') || WinPlatform::WasKeyPressed(VK_BACK)) {
+        resetInkAll();
+        return;
+    }
+    if (WinPlatform::WasKeyPressed(VK_DELETE)) {
+        if (m_inkTuningCursor < kRows) resetRow(m_inkTuningCursor);
+        return;
+    }
+    if (m_inkTuningCursor >= kRows) m_inkTuningCursor = kRows - 1;
+    if (WinPlatform::WasKeyPressed(VK_UP) || WinPlatform::WasKeyPressed('W') || gp.upPressed || wheel > 0.1f) {
+        m_inkTuningCursor = (m_inkTuningCursor + kRows - 1) % kRows;
+        m_world.GetAudio().PlaySoundEffect("mouseover");
+    } else if (WinPlatform::WasKeyPressed(VK_DOWN) || WinPlatform::WasKeyPressed('S') || gp.downPressed || wheel < -0.1f) {
+        m_inkTuningCursor = (m_inkTuningCursor + 1) % kRows;
+        m_world.GetAudio().PlaySoundEffect("mouseover");
+    } else if (WinPlatform::WasKeyPressed(VK_LEFT) || WinPlatform::WasKeyPressed('A') || gp.leftPressed) {
+        stepRow(m_inkTuningCursor, -1);
+    } else if (WinPlatform::WasKeyPressed(VK_RIGHT) || WinPlatform::WasKeyPressed('D') || gp.rightPressed ||
+               WinPlatform::WasKeyPressed(VK_RETURN) || WinPlatform::WasKeyPressed(VK_SPACE) || gp.jumpPressed) {
+        stepRow(m_inkTuningCursor, 1);
+    }
+
+    float mx = 0.0f, my = 0.0f;
+    bool clicked = false;
+    bool allowHover = PollMenuMouse(mx, my, clicked);
+    bool rClicked = WinPlatform::WasMousePressed(1);
+    const float mw = 436.0f, mh = 274.0f;
+    const float px = (480.0f - mw) * 0.5f;
+    const float py = (320.0f - mh) * 0.5f;
+
+    if (clicked && (!PointInRect(mx, my, px, py, mw, mh) || PointInRect(mx, my, px + mw - 26.0f, py + 6.0f, 20.0f, 18.0f))) {
+        m_world.GetAudio().PlaySoundEffect("mouseup");
+        m_tuningModalOpen = false;
+        return;
+    }
+    for (int t = 0; t < 3; ++t) {
+        if (clicked && PointInRect(mx, my, px + 10.0f + (float)t * 141.0f, py + 35.0f, 134.0f, 20.0f)) {
+            m_inkTuningTab = t;
+            m_inkTuningCursor = 0;
+            m_world.GetAudio().PlaySoundEffect("mouseover");
+            return;
+        }
+    }
+    for (int i = 0; i < kRows; ++i) {
+        float ry = py + 62.0f + (float)i * rowPitch;
+        if (PointInRect(mx, my, px + 10.0f, ry, 416.0f, rowH)) {
+            if (allowHover) m_inkTuningCursor = i;
+            if (rClicked) {
+                resetRow(i);
+                return;
+            }
+            if (clicked) {
+                if (PointInRect(mx, my, px + 224.0f, ry + 1.5f, 24.0f, rowH - 3.0f)) stepRow(i, -1);
+                else if (PointInRect(mx, my, px + 356.0f, ry + 1.5f, 24.0f, rowH - 3.0f)) stepRow(i, 1);
+                else if (PointInRect(mx, my, px + 384.0f, ry + 1.5f, 38.0f, rowH - 3.0f)) resetRow(i);
+                else stepRow(i, 1);
+                return;
+            }
+        }
+    }
+    const float by = py + 207.0f;
+    if (clicked) {
+        if (PointInRect(mx, my, px + 10.0f, by, 86.0f, 24.0f))       applyPreset(0);
+        else if (PointInRect(mx, my, px + 100.0f, by, 84.0f, 24.0f)) applyPreset(1);
+        else if (PointInRect(mx, my, px + 188.0f, by, 84.0f, 24.0f)) applyPreset(2);
+        else if (PointInRect(mx, my, px + 280.0f, by, 146.0f, 24.0f)) resetInkAll();
+    }
+}
+
+void GameApp::DrawInkTuningModal() {
+    const float baseW = WinPlatform::GetBaseVirtualWidth();
+    const float baseH = WinPlatform::GetBaseVirtualHeight();
+    const float mw = 436.0f, mh = 274.0f;
+    const float px = (baseW - mw) * 0.5f;
+    const float py = (baseH - mh) * 0.5f;
+    const float pulse = 0.5f + 0.5f * std::sin(m_uiAnimTimer * 5.2f);
+    const HgeFont& font = m_world.GetFont();
+    const WorldTuning& t = m_world.GetTuning();
+
+    // Bypass UiTheme::MapText so light Classic skins (e.g. Kraft Paper) never darken text on obsidian Cyber-Ink glass
+    auto drawRawCenter = [&](float x, float y, float w, float h, std::string_view text,
+                             float baseScale, const Color4& col, float padX = 8.0f, float padY = 2.5f) {
+        float tw = 0.0f;
+        float sc = FitFontScale(font, text, baseScale, std::max(4.0f, w - padX), std::max(4.0f, h - padY), &tw);
+        float th = font.GetLineHeight(sc);
+        font.Render(x + (w - tw) * 0.5f, y + (h - th) * 0.5f, text, sc, col);
+    };
+    auto drawRawLeft = [&](float x, float y, float w, float h, std::string_view text,
+                           float baseScale, const Color4& col, float padL = 8.0f, float padR = 6.0f, float padY = 2.5f) {
+        float sc = FitFontScale(font, text, baseScale, std::max(4.0f, w - padL - padR), std::max(4.0f, h - padY));
+        float th = font.GetLineHeight(sc);
+        font.Render(x + padL, y + (h - th) * 0.5f, text, sc, col);
+    };
+
+    const int inkModCount =
+        (std::fabs(t.gameSpeed - 1.0f) > 0.001f ? 1 : 0) +
+        (t.airJumps != 1 ? 1 : 0) +
+        (std::fabs(t.runSpeedMul - 1.0f) > 0.001f ? 1 : 0) +
+        (std::fabs(t.jumpPowerMul - 1.0f) > 0.001f ? 1 : 0) +
+        (std::fabs(t.gravityMul - 1.0f) > 0.001f ? 1 : 0) +
+        (t.invincible ? 1 : 0) +
+        (t.noCooldown ? 1 : 0) +
+        (t.mirrorControls ? 1 : 0) +
+        (t.showTelemetry ? 1 : 0) +
+        (m_debugOverlay ? 1 : 0) +
+        (m_save.showFps ? 1 : 0) +
+        (std::fabs(m_save.cameraZoom - 0.70f) > 0.002f ? 1 : 0) +
+        (std::fabs(m_save.vfxBloom - 0.55f) > 0.01f ? 1 : 0);
+    const bool hasGameplayMod =
+        std::fabs(t.gameSpeed - 1.0f) > 0.001f ||
+        t.airJumps != 1 ||
+        std::fabs(t.runSpeedMul - 1.0f) > 0.001f ||
+        std::fabs(t.jumpPowerMul - 1.0f) > 0.001f ||
+        std::fabs(t.gravityMul - 1.0f) > 0.001f ||
+        t.invincible || t.noCooldown || t.mirrorControls;
+
+    const Color4 borderCol = hasGameplayMod ? Color4{1.0f, 0.24f, 0.48f, 0.96f}
+                                            : Color4{0.12f, 0.96f, 1.0f, 0.92f};
+
+    WinPlatform::SetOrthoProjection(baseW, baseH);
+    WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, baseH,
+                                  {0.01f, 0.02f, 0.05f, 0.76f}, {0.0f, 0.01f, 0.03f, 0.84f});
+
+    // Cyber-Ink obsidian-glass panel
+    WinPlatform::DrawQuad(px + 2.5f, py + 3.0f, mw, mh, {0.0f, 0.0f, 0.0f, 0.48f});
+    WinPlatform::DrawQuad(px, py, mw, mh, borderCol);
+    WinPlatform::DrawGradientQuad(px + 1.4f, py + 1.4f, mw - 2.8f, mh - 2.8f,
+                                  {0.05f, 0.08f, 0.12f, 0.97f}, {0.03f, 0.05f, 0.08f, 0.98f});
+    WinPlatform::DrawGradientQuad(px + 1.4f, py + 1.4f, mw - 2.8f, 28.6f,
+                                  {0.08f, 0.13f, 0.19f, 0.98f}, {0.05f, 0.09f, 0.14f, 0.96f});
+    WinPlatform::DrawGradientQuadH(px + 1.4f, py + 29.0f, mw - 2.8f, 1.2f,
+                                   {0.12f, 0.96f, 1.0f, 0.85f}, {1.0f, 0.18f, 0.48f, 0.75f});
+
+    drawRawLeft(px, py, mw - 188.0f, 30.0f,
+                Loc::L("CYBER-INK CONTROL PANEL", "赛博水墨控制面板"),
+                0.295f, {0.88f, 0.98f, 1.0f, 1.0f}, 12.0f, 4.0f, 3.0f);
+
+    char statusTxt[48];
+    Color4 stBg, stBrd, stFg;
+    if (hasGameplayMod) {
+        std::snprintf(statusTxt, sizeof(statusTxt), Loc::L("MODIFIED (%d) [SANDBOX]", "已修改 (%d) [沙盒]"), inkModCount);
+        stBg = {0.26f, 0.08f, 0.14f, 0.96f}; stBrd = {1.0f, 0.24f, 0.48f, 0.96f}; stFg = {1.0f, 0.82f, 0.88f, 1.0f};
+    } else if (inkModCount > 0) {
+        std::snprintf(statusTxt, sizeof(statusTxt), Loc::L("DEBUG (%d) [RANKED]", "调试 (%d) [计分]"), inkModCount);
+        stBg = {0.06f, 0.20f, 0.28f, 0.96f}; stBrd = {0.14f, 0.96f, 1.0f, 0.92f}; stFg = {0.74f, 0.98f, 1.0f, 1.0f};
+    } else {
+        std::snprintf(statusTxt, sizeof(statusTxt), "%s", Loc::L("DEFAULT [RANKED]", "默认参数 [计分]"));
+        stBg = {0.06f, 0.20f, 0.16f, 0.96f}; stBrd = {0.24f, 0.94f, 0.72f, 0.92f}; stFg = {0.76f, 1.0f, 0.88f, 1.0f};
+    }
+    const float stX = px + mw - 182.0f;
+    WinPlatform::DrawQuad(stX, py + 6.0f, 150.0f, 18.0f, stBrd);
+    WinPlatform::DrawQuad(stX + 1.0f, py + 7.0f, 148.0f, 16.0f, stBg);
+    drawRawCenter(stX, py + 6.0f, 150.0f, 18.0f, statusTxt, 0.23f, stFg, 6.0f, 2.0f);
+
+    WinPlatform::DrawQuad(px + mw - 26.0f, py + 6.0f, 20.0f, 18.0f, {1.0f, 0.24f, 0.44f, 0.92f});
+    WinPlatform::DrawQuad(px + mw - 25.0f, py + 7.0f, 18.0f, 16.0f, {0.34f, 0.08f, 0.14f, 0.98f});
+    drawRawCenter(px + mw - 26.0f, py + 6.0f, 20.0f, 18.0f, "X", 0.26f, {1, 1, 1, 1}, 2.0f, 1.5f);
+
+    // 3 Wide Tabs (134px each, gap 7px -> 10 + 134*3 + 7*2 = 426px)
+    const char* tabNames[3] = {
+        Loc::L("1. PHYS",    "1. 物理参数"),
+        Loc::L("2. ASSIST",  "2. 辅助练习"),
+        Loc::L("3. DISPLAY", "3. 显示与调试")
+    };
+    for (int i = 0; i < 3; ++i) {
+        float tx = px + 10.0f + (float)i * 141.0f;
+        bool act = (i == m_inkTuningTab);
+        WinPlatform::DrawQuad(tx, py + 35.0f, 134.0f, 20.0f,
+                              act ? Color4{0.12f, 0.96f, 1.0f, 0.96f} : Color4{0.16f, 0.34f, 0.42f, 0.72f});
+        WinPlatform::DrawGradientQuad(tx + 1.1f, py + 36.1f, 131.8f, 17.8f,
+                                      act ? Color4{0.10f, 0.20f, 0.28f, 0.98f} : Color4{0.06f, 0.09f, 0.13f, 0.94f},
+                                      act ? Color4{0.08f, 0.11f, 0.19f, 0.98f} : Color4{0.04f, 0.06f, 0.10f, 0.94f});
+        drawRawCenter(tx, py + 35.0f, 134.0f, 20.0f, tabNames[i], 0.24f,
+                      act ? Color4{0.42f, 0.98f, 1.0f, 1.0f} : Color4{0.78f, 0.88f, 0.94f, 0.92f}, 6.0f, 2.0f);
+    }
+
+    const int rowCount = (m_inkTuningTab == 1) ? 3 : 5;
+    const float rowPitch = 28.0f;
+    const float rowH = 24.0f;
+    const char* labels[5]{};
+    char vals[5][48]{};
+    bool modified[5]{};
+
+    if (m_inkTuningTab == 0) {
+        labels[0] = Loc::L("GAME SPEED", "全局速度");
+        std::snprintf(vals[0], sizeof(vals[0]), "%.2fx", t.gameSpeed);
+        modified[0] = (std::fabs(t.gameSpeed - 1.0f) > 0.001f);
+
+        labels[1] = Loc::L("AIR JUMPS", "空中跳跃次数");
+        if (t.airJumps >= 99)      std::snprintf(vals[1], sizeof(vals[1]), "%s", Loc::L("INF", "无限"));
+        else if (t.airJumps == 0)  std::snprintf(vals[1], sizeof(vals[1]), "%s", Loc::L("0 (NONE)", "0 (无二段)"));
+        else if (t.airJumps == 1)  std::snprintf(vals[1], sizeof(vals[1]), "%s", Loc::L("1 (DEF)", "1 (默认)"));
+        else                       std::snprintf(vals[1], sizeof(vals[1]), "%d", t.airJumps);
+        modified[1] = (t.airJumps != 1);
+
+        labels[2] = Loc::L("RUN SPEED", "移动速度");
+        std::snprintf(vals[2], sizeof(vals[2]), "%.2fx", t.runSpeedMul);
+        modified[2] = (std::fabs(t.runSpeedMul - 1.0f) > 0.001f);
+
+        labels[3] = Loc::L("JUMP POWER", "跳跃力度");
+        std::snprintf(vals[3], sizeof(vals[3]), "%.2fx", t.jumpPowerMul);
+        modified[3] = (std::fabs(t.jumpPowerMul - 1.0f) > 0.001f);
+
+        labels[4] = Loc::L("GRAVITY", "重力倍率");
+        std::snprintf(vals[4], sizeof(vals[4]), "%.2fx", t.gravityMul);
+        modified[4] = (std::fabs(t.gravityMul - 1.0f) > 0.001f);
+    } else if (m_inkTuningTab == 1) {
+        labels[0] = Loc::L("INVINCIBLE (GOD)", "无敌模式 (防坠)");
+        std::snprintf(vals[0], sizeof(vals[0]), "%s", t.invincible ? Loc::L("ON", "开") : Loc::L("OFF", "关"));
+        modified[0] = t.invincible;
+
+        labels[1] = Loc::L("NO DASH/SLASH CD", "瞬闪挥斩无冷却");
+        std::snprintf(vals[1], sizeof(vals[1]), "%s", t.noCooldown ? Loc::L("ON", "开") : Loc::L("OFF", "关"));
+        modified[1] = t.noCooldown;
+
+        labels[2] = Loc::L("MIRROR CONTROLS", "镜像反转操作");
+        std::snprintf(vals[2], sizeof(vals[2]), "%s", t.mirrorControls ? Loc::L("ON", "开") : Loc::L("OFF", "关"));
+        modified[2] = t.mirrorControls;
+    } else {
+        labels[0] = Loc::L("CAMERA ZOOM", "视角缩放");
+        std::snprintf(vals[0], sizeof(vals[0]), "%d%% (%.2fx)", (int)std::round(m_save.cameraZoom / 0.70f * 100.0f), m_save.cameraZoom);
+        modified[0] = (std::fabs(m_save.cameraZoom - 0.70f) > 0.002f);
+
+        labels[1] = Loc::L("HITBOXES [F1]", "碰撞盒 [F1]");
+        std::snprintf(vals[1], sizeof(vals[1]), "%s", m_debugOverlay ? Loc::L("ON", "开") : Loc::L("OFF", "关"));
+        modified[1] = m_debugOverlay;
+
+        labels[2] = Loc::L("FPS / HZ HUD", "帧率显示");
+        std::snprintf(vals[2], sizeof(vals[2]), "%s", m_save.showFps ? Loc::L("ON", "开") : Loc::L("OFF", "关"));
+        modified[2] = m_save.showFps;
+
+        labels[3] = Loc::L("TELEMETRY HUD", "遥测信息栏");
+        std::snprintf(vals[3], sizeof(vals[3]), "%s", t.showTelemetry ? Loc::L("ON", "开") : Loc::L("OFF", "关"));
+        modified[3] = t.showTelemetry;
+
+        labels[4] = Loc::L("HDR BLOOM", "泛光强度");
+        if (std::fabs(m_save.vfxBloom - 0.55f) < 0.01f) std::snprintf(vals[4], sizeof(vals[4]), "%s", Loc::L("55% (DEF)", "55% (默认)"));
+        else std::snprintf(vals[4], sizeof(vals[4]), "%.0f%%", m_save.vfxBloom * 100.0f);
+        modified[4] = (std::fabs(m_save.vfxBloom - 0.55f) > 0.01f);
+    }
+
+    for (int i = 0; i < rowCount; ++i) {
+        float ry = py + 62.0f + (float)i * rowPitch;
+        float bh = rowH - 3.0f;
+        bool sel = (i == m_inkTuningCursor);
+        bool mod = modified[i];
+        Color4 rBrd = sel ? Color4{1.0f, 0.22f, 0.50f, 0.96f}
+                          : (mod ? Color4{0.14f, 0.96f, 1.0f, 0.86f} : Color4{0.16f, 0.34f, 0.42f, 0.68f});
+        if (sel) {
+            WinPlatform::DrawQuad(px + 8.8f, ry - 1.2f, 418.4f, rowH + 2.4f, {0.12f, 0.96f, 1.0f, 0.24f + 0.16f * pulse});
+        }
+        WinPlatform::DrawQuad(px + 10.0f, ry, 416.0f, rowH, rBrd);
+        WinPlatform::DrawGradientQuad(px + 11.2f, ry + 1.2f, 413.6f, rowH - 2.4f,
+                                      sel ? Color4{0.11f, 0.16f, 0.23f, 0.98f} : Color4{0.06f, 0.09f, 0.13f, 0.95f},
+                                      sel ? Color4{0.08f, 0.10f, 0.17f, 0.98f} : Color4{0.04f, 0.06f, 0.10f, 0.95f});
+        if (mod) {
+            WinPlatform::DrawQuad(px + 11.2f, ry + 1.2f, 3.2f, rowH - 2.4f, {0.14f, 0.96f, 1.0f, 0.96f});
+        }
+        drawRawLeft(px + 16.0f, ry, 204.0f, rowH, labels[i], 0.265f,
+                    sel ? Color4{1.0f, 0.94f, 0.96f, 1.0f} : Color4{0.88f, 0.94f, 0.98f, 1.0f}, 6.0f, 4.0f, 2.0f);
+
+        Color4 abBrd = sel ? Color4{0.14f, 0.96f, 1.0f, 0.90f} : Color4{0.20f, 0.40f, 0.50f, 0.78f};
+        WinPlatform::DrawQuad(px + 224.0f, ry + 1.5f, 24.0f, bh, abBrd);
+        WinPlatform::DrawQuad(px + 225.0f, ry + 2.5f, 22.0f, bh - 2.0f, {0.07f, 0.12f, 0.18f, 0.96f});
+        WinPlatform::DrawQuad(px + 356.0f, ry + 1.5f, 24.0f, bh, abBrd);
+        WinPlatform::DrawQuad(px + 357.0f, ry + 2.5f, 22.0f, bh - 2.0f, {0.07f, 0.12f, 0.18f, 0.96f});
+        drawRawCenter(px + 224.0f, ry + 1.5f, 24.0f, bh, "<", 0.27f, {0.88f, 0.98f, 1.0f, 1.0f}, 2.0f, 1.0f);
+        drawRawCenter(px + 356.0f, ry + 1.5f, 24.0f, bh, ">", 0.27f, {0.88f, 0.98f, 1.0f, 1.0f}, 2.0f, 1.0f);
+
+        WinPlatform::DrawQuad(px + 252.0f, ry + 1.5f, 100.0f, bh, mod ? Color4{0.14f, 0.96f, 1.0f, 0.88f} : Color4{0.18f, 0.34f, 0.42f, 0.72f});
+        WinPlatform::DrawQuad(px + 253.0f, ry + 2.5f, 98.0f, bh - 2.0f, {0.03f, 0.05f, 0.08f, 0.98f});
+        drawRawCenter(px + 252.0f, ry + 1.5f, 100.0f, bh, vals[i], 0.265f,
+                      mod ? Color4{0.42f, 0.98f, 1.0f, 1.0f} : Color4{0.82f, 0.92f, 0.98f, 1.0f}, 6.0f, 1.5f);
+
+        WinPlatform::DrawQuad(px + 384.0f, ry + 1.5f, 38.0f, bh, mod ? Color4{1.0f, 0.24f, 0.48f, 0.92f} : Color4{0.20f, 0.30f, 0.38f, 0.68f});
+        WinPlatform::DrawQuad(px + 385.0f, ry + 2.5f, 36.0f, bh - 2.0f, mod ? Color4{0.32f, 0.08f, 0.16f, 0.96f} : Color4{0.06f, 0.09f, 0.13f, 0.94f});
+        drawRawCenter(px + 384.0f, ry + 1.5f, 38.0f, bh, Loc::L("RST", "重置"), 0.23f,
+                      mod ? Color4{1.0f, 0.88f, 0.92f, 1.0f} : Color4{0.56f, 0.66f, 0.74f, 0.86f}, 4.0f, 1.5f);
+    }
+
+    if (m_inkTuningTab == 1) {
+        const float ny = py + 62.0f + 3.0f * rowPitch + 12.0f;
+        drawRawCenter(px + 14.0f, ny, 408.0f, 18.0f,
+                      Loc::L("CYBER-INK ISOLATED PROFILE  -  CLASSIC SETTINGS UNAFFECTED",
+                             "赛博水墨独立参数配置  -  与原版控制面板完全隔离"),
+                      0.215f, {0.56f, 0.76f, 0.86f, 0.86f}, 8.0f, 1.5f);
+    }
+
+    const float by = py + 207.0f;
+    auto drawBottomBtn = [&](float x, float w, const char* lbl, const Color4& brdC, const Color4& fillTop, const Color4& fillBot) {
+        WinPlatform::DrawQuad(x, by, w, 24.0f, brdC);
+        WinPlatform::DrawGradientQuad(x + 1.1f, by + 1.1f, w - 2.2f, 21.8f, fillTop, fillBot);
+        drawRawCenter(x, by, w, 24.0f, lbl, 0.26f, {0.96f, 0.98f, 1.0f, 1.0f}, 6.0f, 2.0f);
+    };
+    drawBottomBtn(px + 10.0f, 86.0f, Loc::L("ASSIST", "辅助预设"),
+                  {0.14f, 0.96f, 1.0f, 0.88f}, {0.07f, 0.24f, 0.30f, 0.98f}, {0.04f, 0.14f, 0.19f, 0.98f});
+    drawBottomBtn(px + 100.0f, 84.0f, Loc::L("MOON", "月球预设"),
+                  {0.68f, 0.56f, 1.0f, 0.88f}, {0.18f, 0.14f, 0.32f, 0.98f}, {0.10f, 0.08f, 0.20f, 0.98f});
+    drawBottomBtn(px + 188.0f, 84.0f, Loc::L("TURBO", "极速预设"),
+                  {1.0f, 0.38f, 0.58f, 0.90f}, {0.32f, 0.10f, 0.20f, 0.98f}, {0.19f, 0.06f, 0.12f, 0.98f});
+    drawBottomBtn(px + 280.0f, 146.0f, Loc::L("RESET ALL [R]", "全部重置 [R]"),
+                  inkModCount > 0 ? Color4{1.0f, 0.24f, 0.44f, 0.96f} : Color4{0.20f, 0.36f, 0.44f, 0.78f},
+                  inkModCount > 0 ? Color4{0.46f, 0.10f, 0.20f, 0.98f} : Color4{0.08f, 0.12f, 0.18f, 0.96f},
+                  inkModCount > 0 ? Color4{0.28f, 0.06f, 0.12f, 0.98f} : Color4{0.05f, 0.08f, 0.12f, 0.96f});
+
+    WinPlatform::DrawQuad(px + 10.0f, py + 237.0f, 416.0f, 26.0f, {0.14f, 0.30f, 0.38f, 0.72f});
+    WinPlatform::DrawQuad(px + 11.0f, py + 238.0f, 414.0f, 24.0f, {0.03f, 0.05f, 0.08f, 0.96f});
+    const char* h1 = Loc::L("UP/DN: ROW  LEFT/RT: TUNE  TAB/1-3: TAB  DEL: RESET ROW",
+                            "上下: 选行  左右: 调整  TAB/1-3: 切页  DEL: 重置单项");
+    const char* h2 = Loc::L("R: RESET INK DEFAULTS   -   ESC / F5 / F6: CLOSE",
+                            "R: 仅重置赛博水墨参数   -   ESC / F5 / F6: 关闭面板");
+    drawRawCenter(px + 10.0f, py + 237.0f, 416.0f, 13.0f, h1, 0.205f, {0.72f, 0.88f, 0.96f, 1.0f}, 10.0f, 1.0f);
+    drawRawCenter(px + 10.0f, py + 250.0f, 416.0f, 13.0f, h2, 0.205f, {0.42f, 0.96f, 1.0f, 1.0f}, 10.0f, 1.0f);
+}
+
 void GameApp::UpdateTuningModal() {
+    if (IsInkTuningContext()) { UpdateInkTuningModal(); return; }
     static constexpr float kGameSpeeds[] = { 0.25f, 0.40f, 0.50f, 0.65f, 0.75f, 0.85f, 1.00f, 1.15f, 1.25f, 1.50f, 2.00f };
     static constexpr int   kAirJumps[]   = { 0, 1, 2, 3, 5, 99 };
     static constexpr float kGravMuls[]   = { 0.25f, 0.40f, 0.50f, 0.65f, 0.75f, 0.85f, 1.00f, 1.20f, 1.40f, 1.75f, 2.00f };
@@ -4710,6 +5198,7 @@ void GameApp::UpdateTuningModal() {
     };
 
     auto applyTuning = [&](const WorldTuning& t) {
+        m_classicTuning = t;
         m_world.SetTuning(t);
         if (m_rushActive && m_world.GetTuning().HasGameplayModifiers()) {
             AbortWorldRush();
@@ -4851,6 +5340,7 @@ void GameApp::UpdateTuningModal() {
 
     auto resetAll = [&]() {
         m_inGameBgmTrackIdx = -1;
+        m_classicTuning.ResetDefaults();
         m_world.ResetTuning();
         ApplyCameraZoom(0.70f, true, false);
         m_debugOverlay = false;
@@ -5009,6 +5499,7 @@ void GameApp::UpdateTuningModal() {
 }
 
 void GameApp::DrawTuningModal() {
+    if (IsInkTuningContext()) { DrawInkTuningModal(); return; }
     const float baseW = WinPlatform::GetBaseVirtualWidth();
     const float baseH = WinPlatform::GetBaseVirtualHeight();
     const float mw = 436.0f, mh = 274.0f;

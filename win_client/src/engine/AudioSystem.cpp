@@ -1085,6 +1085,25 @@ void AudioSystem::GenerateProceduralInkAudio() {
                 tmpR[idx] += sig * gR;
             }
         };
+        // Katana ZERO-inspired dark-synth analog 8th-note sub-bass pulse (low-pass saw + warm fundamental)
+        auto addSynthSubNote = [&](float startSec, float freq, float durSec, float amp) {
+            const size_t startF = (size_t)(startSec * kSr) % nLoop;
+            const size_t lenF = (size_t)(durSec * kSr);
+            float ph = 0.0f;
+            float lp = 0.0f;
+            const float a = 1.0f - std::exp(-kTwoPi * 260.0f / kSr);
+            for (size_t k = 0; k < lenF; ++k) {
+                float t = (float)k / kSr;
+                ph = std::fmod(ph + freq / kSr, 1.0f);
+                float saw = ph * 2.0f - 1.0f;
+                lp += a * (saw - lp);
+                float env = std::min(1.0f, t / 0.006f) * std::exp(-t * 9.0f);
+                float sig = (lp * 0.55f + std::sin(kTwoPi * freq * t) * 0.45f) * env * amp;
+                size_t idx = (startF + k) % nLoop;
+                tmpL[idx] += sig;
+                tmpR[idx] += sig;
+            }
+        };
 
         for (int bar = 0; bar < 4; ++bar) {
             float base = (float)bar * 2.0f;
@@ -1100,6 +1119,12 @@ void AudioSystem::GenerateProceduralInkAudio() {
             addClapper(base + 0.50f, 0.24f, -0.35f);
             addClapper(base + 1.25f, 0.20f,  0.35f);
             addClapper(base + 1.50f, 0.26f, -0.20f);
+            // Dark-synth analog 8th-note sub-bass ostinato (D2=73.42 / A1=55.00 / G1=49.00)
+            const float rootFreq = (bar == 2) ? 55.00f : ((bar == 3) ? 49.00f : 73.42f);
+            for (int st = 0; st < 8; ++st) {
+                float stepAccent = (st == 0 || st == 4) ? 0.24f : ((st & 1) ? 0.14f : 0.18f);
+                addSynthSubNote(base + (float)st * 0.25f, rootFreq, 0.23f, stepAccent);
+            }
             // Low driving D3/A3 ostinato pluck underneath drums
             addGuqinNote(tmpL, tmpR, nLoop, base + 0.00f, 146.83f, 0.55f, 0.20f, -0.15f, false);
             addGuqinNote(tmpL, tmpR, nLoop, base + 0.50f, 146.83f, 0.45f, 0.14f,  0.15f, false);

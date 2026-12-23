@@ -66,6 +66,8 @@ public:
     int GetInGameBgmTrack() const { return m_inGameBgmTrackIdx; }
     void SetTuningModalOpen(bool open, int tab = -1);
     bool IsTuningModalOpen() const { return m_tuningModalOpen; }
+    bool IsInkTuningContext() const;
+    int GetActiveTuningTabCount() const;
     World& GetWorld() { return m_world; }
     LevelEditor& GetEditor() { return m_editor; }
     SaveSystem& GetSave() { return m_save; }
@@ -124,6 +126,9 @@ private:
     void OpenTuningModal();
     void UpdateTuningModal();
     void DrawTuningModal();
+    void SyncTuningProfile(bool forInk);
+    void UpdateInkTuningModal();
+    void DrawInkTuningModal();
     void SyncShaderVfxFromSave();
     void UpdateMiniJukebox(float dt);
     void DrawMiniJukeboxOverlay();
@@ -199,6 +204,11 @@ private:
     bool m_tuningModalOpen = false;
     int m_tuningTab = 0;
     int m_tuningCursor = 0;
+    WorldTuning m_classicTuning;
+    WorldTuning m_inkTuning;
+    bool m_tuningInInkProfile = false;
+    int m_inkTuningTab = 0;
+    int m_inkTuningCursor = 0;
 
     float m_missionToastTimer = 0.0f;
     std::string m_missionToastTitle;

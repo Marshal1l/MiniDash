@@ -247,7 +247,71 @@ bool World::Init(const std::string& assetsRoot) {
     m_atlases.LoadStandalone("images/2x_bonus7_rocket_fx_1.png");
     m_atlases.LoadStandalone("images/2x_bonus7_rocket_fx_2.png");
     if (const Texture* t = m_atlases.LoadStandalone("images/background_w2_960x640_03.jpg")) m_bgTex = *t;
+    EnsureInkCyberTexturesLoaded();
     return true;
+}
+
+void World::EnsureInkCyberTexturesLoaded() {
+    if (m_inkCyberBgsLoaded) return;
+    static const char* kPaths[7] = {
+        "backgrounds/ink_cyber_dawn.jpg",
+        "backgrounds/ink_cyber_dusk.jpg",
+        "backgrounds/ink_cyber_storm.jpg",
+        "backgrounds/ink_cyber_bloodmoon.jpg",
+        "backgrounds/ink_cyber_hub.jpg",
+        "backgrounds/ink_cyber_facility.jpg",
+        "backgrounds/ink_cyber_rooftop.jpg"
+    };
+    static const char* kSpritePaths[4] = {
+        "backgrounds/ink_sprite_boss2.png",
+        "backgrounds/ink_sprite_turret.png",
+        "backgrounds/ink_vfx_portal.png",
+        "backgrounds/ink_vfx_burst.png"
+    };
+    bool allOk = true;
+    for (int i = 0; i < 7; ++i) {
+        if (const Texture* t = m_atlases.LoadStandalone(kPaths[i])) {
+            m_inkCyberBgs[i] = *t;
+        } else {
+            allOk = false;
+        }
+    }
+    for (int i = 0; i < 4; ++i) {
+        if (const Texture* t = m_atlases.LoadStandalone(kSpritePaths[i])) {
+            m_inkSprites[i] = *t;
+        } else {
+            allOk = false;
+        }
+    }
+    m_inkRenderer.SetCustomSprites(m_inkSprites[0].id, m_inkSprites[1].id,
+                                   m_inkSprites[2].id, m_inkSprites[3].id);
+    m_inkCyberBgsLoaded = allOk;
+}
+
+const Texture& World::GetInkCyberBg(int idx) const {
+    static const Texture kEmpty{};
+    if (idx < 0 || idx >= 7) return kEmpty;
+    return m_inkCyberBgs[idx];
+}
+
+const Texture& World::GetInkSprite(int idx) const {
+    static const Texture kEmpty{};
+    if (idx < 0 || idx >= 4) return kEmpty;
+    return m_inkSprites[idx];
+}
+
+void World::SpawnInkBurstFx(float x, float y, float size, const Color4& tint) {
+    if (!m_ink.active) return;
+    if (m_ink.bursts.size() >= 24) m_ink.bursts.erase(m_ink.bursts.begin());
+    InkBurstFx fx;
+    fx.x = x;
+    fx.y = y;
+    fx.size = size;
+    fx.angleDeg = RandRange(0.0f, 360.0f);
+    fx.maxLife = 0.24f;
+    fx.life = fx.maxLife;
+    fx.tint = tint;
+    m_ink.bursts.push_back(fx);
 }
 
 void World::RefreshFontPresets() {
@@ -1324,7 +1388,7 @@ void World::RebuildBuckets() {
         if (r.typeId == 70 || r.typeId == 74 || r.typeId == 258 || r.typeId == 185) {
             m_lightPropIndices.push_back(i);
         }
-        if (r.isSolid || r.origSolid || r.mech == MechType::ToggleBlock) {
+        if (r.isSolid || r.origSolid || r.mech == MechType::ToggleBlock || r.typeId == 906) {
             m_solidIndices.push_back(i);
         }
         if (r.parentIdx >= 0) {
@@ -1333,7 +1397,8 @@ void World::RebuildBuckets() {
         bool hasTrack = (r.moveDurationX > 0.01f || r.moveDurationY > 0.01f ||
                          (r.orbitSpeed > 0.001f && std::fabs(r.orbitRadius) > 0.5f));
         if (hasTrack || r.mech != MechType::None || r.kind == RectKind::CrumbleBlock ||
-            r.kind == RectKind::Portal || r.typeId == 488) {
+            r.kind == RectKind::Portal || r.typeId == 488 ||
+            (r.typeId >= 905 && r.typeId <= 913)) {
             m_mechIndices.push_back(i);
         }
         if (r.mech == MechType::Water || r.mech == MechType::Sand) {
@@ -1524,6 +1589,29 @@ void World::DebugForceInkBossAttack(int attackIdx) {
     const int phase = b.maxHp - b.hp;
     const float spdMul = 1.0f + (float)std::max(0, phase) * 0.12f;
     const int sel = ((attackIdx % 3) + 3) % 3;
+    if (b.bossType == 1) {
+        if (sel == 0) {
+            b.state = InkBossState::OrbTelegraph;
+            b.stateTimer = 0.42f / spdMul;
+            b.orbsRemaining = (b.hp <= 3) ? 2 : 1;
+            b.orbShotTimer = 0.0f;
+        } else if (sel == 1) {
+            const float midX = (b.arenaLeft + b.arenaRight) * 0.5f;
+            b.x = midX;
+            b.y = b.hoverBaseY - 18.0f;
+            const bool heroLeft = (m_hero.CenterX() < midX);
+            b.laserSweepStart = heroLeft ? 2.40f : 0.74f;
+            b.laserSweepEnd   = heroLeft ? 0.74f : 2.40f;
+            b.laserAngle = b.laserSweepStart;
+            b.state = InkBossState::LaserTelegraph;
+            b.stateTimer = (b.hp <= 3) ? 0.52f : 0.65f;
+        } else {
+            b.leapTargetX = std::max(b.arenaLeft + 56.0f, std::min(b.arenaRight - 56.0f, m_hero.CenterX()));
+            b.state = InkBossState::DiveTelegraph;
+            b.stateTimer = (b.hp <= 3) ? 0.46f : 0.55f;
+        }
+        return;
+    }
     if (sel == 0) {
         b.y = b.floorY;
         b.iaiStartX = b.x;
@@ -1547,15 +1635,36 @@ void World::DebugForceInkBossAttack(int attackIdx) {
 void World::InitInkBossFromRects() {
     m_ink.boss.Clear();
     if (!m_ink.active) return;
+    for (auto& r : m_rects) {
+        if (r.typeId == 195 && std::fabs(r.param2 - 910.0f) < 0.5f) {
+            r.active = false;
+            r.visible = false;
+        }
+    }
     for (const auto& r : m_rects) {
         if (r.typeId == 904) {
             m_ink.boss.active = true;
+            m_ink.boss.bossType = 0;
             m_ink.boss.maxHp = 5;
             m_ink.boss.spawnX = r.CenterX();
             m_ink.boss.spawnY = r.y2;
             m_ink.boss.floorY = r.y2;
             m_ink.boss.arenaLeft = (r.param1 > 100.0f) ? r.param1 : 4930.0f;
             m_ink.boss.arenaRight = (r.param2 > 100.0f) ? r.param2 : 5510.0f;
+            m_ink.boss.ResetToSpawn();
+            m_ink.boss.facingRight = (m_hero.CenterX() >= m_ink.boss.x);
+            break;
+        }
+        if (r.typeId == 910) {
+            m_ink.boss.active = true;
+            m_ink.boss.bossType = 1;
+            m_ink.boss.maxHp = 6;
+            m_ink.boss.spawnX = r.CenterX();
+            m_ink.boss.spawnY = r.CenterY();
+            m_ink.boss.hoverBaseY = r.CenterY();
+            m_ink.boss.floorY = (r.orbitPhase > 100.0f) ? r.orbitPhase : 5080.0f;
+            m_ink.boss.arenaLeft = (r.param1 > 100.0f) ? r.param1 : 4930.0f;
+            m_ink.boss.arenaRight = (r.param2 > 100.0f) ? r.param2 : 5530.0f;
             m_ink.boss.ResetToSpawn();
             m_ink.boss.facingRight = (m_hero.CenterX() >= m_ink.boss.x);
             break;
@@ -1594,6 +1703,8 @@ bool World::DamageInkBoss(float hitX, float hitY, bool fromParry) {
         m_inkMarks.push_back(sp);
     }
     SpawnInkDeathBloom(hitX, hitY);
+    SpawnInkBurstFx(hitX, hitY, fromParry ? 68.0f : 50.0f,
+                    fromParry ? Color4{ 0.14f, 0.98f, 1.0f, 1.0f } : Color4{ 1.0f, 0.34f, 0.24f, 1.0f });
     if (m_vfxEnabled) {
         TriggerShockwave(hitX, hitY, 0.34f, 0.26f, { 1.0f, 0.82f, 0.30f, 1.0f });
     }
@@ -1608,13 +1719,28 @@ bool World::DamageInkBoss(float hitX, float hitY, bool fromParry) {
         b.vy = 0.0f;
         for (int i = 0; i < 4; ++i) b.waves[i].active = false;
         m_projectiles.clear();
+        m_lasers.clear();
+        for (auto& r : m_rects) {
+            if (r.typeId == 195 && std::fabs(r.param2 - 910.0f) < 0.5f) {
+                r.active = false;
+                r.visible = false;
+            }
+        }
         m_hitstopTimer = 0.0f;
-        SpawnInkDeathBloom(b.x, b.y - 24.0f);
+        SpawnInkDeathBloom(b.x, (b.bossType == 1) ? b.y : (b.y - 24.0f));
+        SpawnInkBurstFx(b.x, (b.bossType == 1) ? b.y : (b.y - 24.0f), 96.0f, { 1.0f, 0.86f, 0.42f, 1.0f });
         m_audio.PlaySoundEffect("ink_parry", 1.0f);
         m_audio.PlaySoundEffect("ink_boss_wave", 0.95f);
     } else {
         if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, fromParry ? 0.044f : 0.026f);
-        if (fromParry || b.state == InkBossState::IaiDash || b.state == InkBossState::IaiTelegraph) {
+        if (b.bossType == 1) {
+            if (fromParry && b.state != InkBossState::DiveStun) {
+                b.state = InkBossState::Stagger;
+                b.stateTimer = 0.42f;
+                b.vx = (m_hero.CenterX() < b.x) ? 68.0f : -68.0f;
+                b.vy = 0.0f;
+            }
+        } else if (fromParry || b.state == InkBossState::IaiDash || b.state == InkBossState::IaiTelegraph) {
             b.state = InkBossState::Stagger;
             b.stateTimer = 0.48f;
             b.vx = (m_hero.CenterX() < b.x) ? 90.0f : -90.0f;
@@ -1654,6 +1780,236 @@ void World::UpdateInkBoss(float dt) {
     }
 
     if (b.state == InkBossState::Dying || m_levelComplete) return;
+
+    if (b.bossType == 1) {
+        // Stage 10 Floating Mecha-Shrine Boss #2 (6 HP, 3 attacks + Phase-2 lone Crow summon)
+        const bool phase2 = (b.hp <= 3);
+        const float midX = (b.arenaLeft + b.arenaRight) * 0.5f;
+        const float heroCX = m_hero.CenterX();
+        const float heroCY = m_hero.CenterY();
+        b.facingRight = (heroCX >= b.x);
+
+        auto trySummonDormantCrow = [&]() {
+            if (!phase2) return;
+            b.summonCycle++;
+            if ((b.summonCycle % 2) != 1) return;
+            if (CountActiveInkEnemies() > 0) return;
+            for (auto& r : m_rects) {
+                if (r.typeId == 195 && std::fabs(r.param2 - 910.0f) < 0.5f && !r.active) {
+                    r.ResetMechanicState();
+                    r.active = true;
+                    r.visible = true;
+                    r.chasingAwake = true;
+                    SpawnInkBurstFx(r.CenterX(), r.CenterY(), 48.0f, { 1.0f, 0.22f, 0.58f, 1.0f });
+                    break;
+                }
+            }
+        };
+
+        auto startBoss2Attack = [&]() {
+            const int moveSel = b.attackIndex % 3;
+            b.attackIndex++;
+            if (moveSel == 0) {
+                b.state = InkBossState::OrbTelegraph;
+                b.stateTimer = phase2 ? 0.34f : 0.44f;
+                b.orbsRemaining = phase2 ? 2 : 1;
+                b.orbShotTimer = 0.0f;
+                m_audio.PlaySoundEffect("ink_lantern", 0.62f);
+            } else if (moveSel == 1) {
+                const bool heroLeft = (heroCX < midX);
+                b.laserSweepStart = heroLeft ? 2.40f : 0.74f;
+                b.laserSweepEnd   = heroLeft ? 0.74f : 2.40f;
+                b.laserAngle = b.laserSweepStart;
+                b.state = InkBossState::LaserTelegraph;
+                b.stateTimer = phase2 ? 0.52f : 0.65f;
+                m_audio.PlaySoundEffect("ink_clash", 0.68f);
+            } else {
+                b.leapTargetX = std::max(b.arenaLeft + 56.0f, std::min(b.arenaRight - 56.0f, heroCX));
+                b.state = InkBossState::DiveTelegraph;
+                b.stateTimer = phase2 ? 0.46f : 0.55f;
+                m_audio.PlaySoundEffect("ink_clash", 0.58f);
+            }
+        };
+
+        switch (b.state) {
+            case InkBossState::Idle: {
+                const float desiredX = (heroCX < midX) ? std::min(b.arenaRight - 96.0f, midX + 120.0f)
+                                                       : std::max(b.arenaLeft + 96.0f, midX - 120.0f);
+                const float desiredY = b.hoverBaseY + std::sin(m_physTime * 2.4f) * 10.0f;
+                b.x += (desiredX - b.x) * std::min(1.0f, dt * 2.8f);
+                b.y += (desiredY - b.y) * std::min(1.0f, dt * 3.5f);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) startBoss2Attack();
+                break;
+            }
+            case InkBossState::OrbTelegraph:
+                b.y += (b.hoverBaseY - b.y) * std::min(1.0f, dt * 4.0f);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) {
+                    b.state = InkBossState::OrbFire;
+                    b.orbShotTimer = 0.0f;
+                }
+                break;
+            case InkBossState::OrbFire: {
+                b.orbShotTimer -= dt;
+                if (b.orbShotTimer <= 0.0f && b.orbsRemaining > 0) {
+                    b.orbsRemaining--;
+                    b.orbShotTimer = phase2 ? 0.48f : 0.56f;
+                    const float baseAng = std::atan2(heroCY - b.y, heroCX - b.x);
+                    const float fanOffsets[3] = { -0.24f, 0.0f, 0.24f };
+                    for (int k = 0; k < 3; ++k) {
+                        if (m_projectiles.size() >= 128) break;
+                        const float ang = baseAng + fanOffsets[k];
+                        Projectile proj;
+                        proj.speed = phase2 ? 192.0f : 168.0f;
+                        proj.turnRate = 0.0f;
+                        proj.life = 3.4f;
+                        proj.radius = 7.0f;
+                        proj.splashRadius = 0.0f;
+                        proj.isRocket = false;
+                        proj.isBonusRocket = false;
+                        proj.reflected = false;
+                        proj.sprite = "ink_orb";
+                        proj.x = b.x + std::cos(ang) * 28.0f;
+                        proj.y = b.y + std::sin(ang) * 28.0f;
+                        proj.prevX = proj.x;
+                        proj.prevY = proj.y;
+                        proj.vx = std::cos(ang) * proj.speed;
+                        proj.vy = std::sin(ang) * proj.speed;
+                        m_projectiles.push_back(proj);
+                    }
+                    // Phase 2 adds a parryable homing missile
+                    if (phase2 && b.orbsRemaining == 0 && m_projectiles.size() < 128) {
+                        Projectile msl;
+                        msl.speed = 162.0f;
+                        msl.turnRate = 1.85f;
+                        msl.life = 4.2f;
+                        msl.radius = 6.5f;
+                        msl.splashRadius = 0.0f;
+                        msl.isRocket = true;
+                        msl.isBonusRocket = false;
+                        msl.reflected = false;
+                        msl.sprite = "2x_rocket_rocket";
+                        msl.x = b.x;
+                        msl.y = b.y + 18.0f;
+                        msl.prevX = msl.x;
+                        msl.prevY = msl.y;
+                        msl.vx = std::cos(baseAng) * msl.speed;
+                        msl.vy = std::sin(baseAng) * msl.speed;
+                        m_projectiles.push_back(msl);
+                    }
+                    m_audio.PlaySoundEffect("ink_slash", 0.72f);
+                    if (b.orbsRemaining <= 0) {
+                        trySummonDormantCrow();
+                        b.state = InkBossState::Recover;
+                        b.stateTimer = phase2 ? 0.68f : 0.90f;
+                    }
+                }
+                break;
+            }
+            case InkBossState::LaserTelegraph: {
+                b.x += (midX - b.x) * std::min(1.0f, dt * 6.0f);
+                b.y += ((b.hoverBaseY - 18.0f) - b.y) * std::min(1.0f, dt * 6.0f);
+                float ex = 0.0f, ey = 0.0f;
+                const float ox = b.x;
+                const float oy = b.y + 18.0f;
+                CastLaserRay(ox, oy, std::cos(b.laserSweepStart), std::sin(b.laserSweepStart), 720.0f, ex, ey);
+                m_lasers.push_back({ ox, oy, ex, ey, false, true });
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) {
+                    b.state = InkBossState::LaserSweep;
+                    b.stateTimer = phase2 ? 0.95f : 1.15f;
+                    b.laserAngle = b.laserSweepStart;
+                    m_audio.PlaySoundEffect("ink_boss_wave", 0.78f);
+                }
+                break;
+            }
+            case InkBossState::LaserSweep: {
+                const float dur = phase2 ? 0.95f : 1.15f;
+                b.stateTimer -= dt;
+                const float t = std::max(0.0f, std::min(1.0f, 1.0f - b.stateTimer / dur));
+                b.laserAngle = b.laserSweepStart + (b.laserSweepEnd - b.laserSweepStart) * t;
+                float ex = 0.0f, ey = 0.0f;
+                const float ox = b.x;
+                const float oy = b.y + 18.0f;
+                CastLaserRay(ox, oy, std::cos(b.laserAngle), std::sin(b.laserAngle), 720.0f, ex, ey);
+                m_lasers.push_back({ ox, oy, ex, ey, true, false });
+                if (b.stateTimer <= 0.0f) {
+                    b.state = InkBossState::Recover;
+                    b.stateTimer = phase2 ? 0.62f : 0.85f;
+                }
+                break;
+            }
+            case InkBossState::DiveTelegraph:
+                b.x += (b.leapTargetX - b.x) * std::min(1.0f, dt * 6.5f);
+                b.y += ((b.hoverBaseY - 12.0f) - b.y) * std::min(1.0f, dt * 5.0f);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) {
+                    b.state = InkBossState::DiveSlam;
+                    b.vy = phase2 ? 560.0f : 480.0f;
+                }
+                break;
+            case InkBossState::DiveSlam:
+                b.y += b.vy * dt;
+                if (b.y >= b.floorY - 30.0f) {
+                    b.y = b.floorY - 30.0f;
+                    b.vy = 0.0f;
+                    int spawned = 0;
+                    for (int i = 0; i < 4 && spawned < 2; ++i) {
+                        if (b.waves[i].active) continue;
+                        const float dir = (spawned == 0) ? -1.0f : 1.0f;
+                        b.waves[i].active = true;
+                        b.waves[i].x = b.x + dir * 20.0f;
+                        b.waves[i].y = b.floorY;
+                        b.waves[i].vx = dir * (phase2 ? 275.0f : 225.0f);
+                        b.waves[i].maxLife = 1.6f;
+                        b.waves[i].life = 1.6f;
+                        spawned++;
+                    }
+                    SpawnInkBurstFx(b.x, b.floorY - 14.0f, 74.0f, { 1.0f, 0.28f, 0.44f, 1.0f });
+                    m_audio.PlaySoundEffect("ink_boss_wave", 0.92f);
+                    b.state = InkBossState::DiveStun;
+                    b.stateTimer = phase2 ? 1.05f : 1.35f;
+                }
+                break;
+            case InkBossState::DiveStun:
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) {
+                    b.state = InkBossState::Recover;
+                    b.stateTimer = phase2 ? 0.50f : 0.72f;
+                }
+                break;
+            case InkBossState::Recover:
+                b.y += (b.hoverBaseY - b.y) * std::min(1.0f, dt * 3.8f);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) startBoss2Attack();
+                break;
+            case InkBossState::Stagger:
+                b.x = std::max(b.arenaLeft + 44.0f, std::min(b.arenaRight - 44.0f, b.x + b.vx * dt));
+                b.vx *= std::exp(-6.5f * dt);
+                b.y += (b.hoverBaseY - b.y) * std::min(1.0f, dt * 2.5f);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) {
+                    b.vx = 0.0f;
+                    startBoss2Attack();
+                }
+                break;
+            default:
+                b.state = InkBossState::Idle;
+                b.stateTimer = 0.6f;
+                break;
+        }
+
+        if (!m_hero.dead && !m_levelComplete &&
+            b.state != InkBossState::Stagger && b.state != InkBossState::DiveStun &&
+            b.invulnTimer <= 0.0f && m_hero.invulnTimer <= 0.0f && m_ink.dashTimer <= 0.0f) {
+            if (Overlaps(b.x - 24.0f, b.y - 26.0f, b.x + 24.0f, b.y + 24.0f,
+                         m_hero.x1 + 2.0f, m_hero.y1 + 2.0f, m_hero.x2 - 2.0f, m_hero.y2 - 2.0f)) {
+                KillHero("ink_death", 1);
+            }
+        }
+        return;
+    }
 
     const int phase = std::max(0, b.maxHp - b.hp);
     const float spdMul = 1.0f + (float)phase * 0.12f;
@@ -1827,6 +2183,10 @@ void World::UpdateInkBoss(float dt) {
             }
             break;
         case InkBossState::Dying:
+            break;
+        default:
+            b.state = InkBossState::Idle;
+            b.stateTimer = 0.6f;
             break;
     }
 
@@ -2328,8 +2688,13 @@ void World::SetInkStageMood(int mood) {
     m_inkRenderer.SetMood(m_ink.mood);
 }
 
+void World::SetInkStageBgIdx(int idx) {
+    m_ink.bgIdx = std::max(0, std::min(6, idx));
+}
+
 void World::SetInkEngineStage(bool enabled) {
     if (enabled) {
+        EnsureInkCyberTexturesLoaded();
         m_ink.active = true;
         m_ink.ResetCombatState();
         m_inkRenderer.SetMood(m_ink.mood);
@@ -2605,6 +2970,9 @@ void World::RestartLevel() {
     m_shakeMag = 0.0f;
     m_hitFlashTimer = 0.0f;
     m_ink.ResetCombatState();
+    if (m_ink.active) {
+        InitInkBossFromRects();
+    }
     m_prevEffectiveZoom = GetEffectiveZoom();
     m_shockTimer = 0.0f;
     m_slowMoBlend = 0.0f;
@@ -3258,6 +3626,15 @@ void World::Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bo
         ++i;
     }
     UpdateHeroScarf(simDt);
+    for (size_t i = 0; i < m_ink.bursts.size();) {
+        m_ink.bursts[i].life -= simDt;
+        if (m_ink.bursts[i].life <= 0.0f) {
+            m_ink.bursts[i] = m_ink.bursts.back();
+            m_ink.bursts.pop_back();
+            continue;
+        }
+        ++i;
+    }
 
     for (size_t i = 0; i < m_particles.size();) {
         Particle& p = m_particles[i];
@@ -3396,7 +3773,8 @@ void World::Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bo
             jPress = false;
             sPress = false;
             aPress = false;
-            if (m_hero.dead || m_levelComplete) break;
+            if (m_hero.dead || m_levelComplete ||
+                (m_ink.active && m_ink.boss.active && m_ink.boss.state == InkBossState::Dying)) break;
         }
         if (!m_hero.dead && !m_levelComplete) {
             UpdateHeroAnimation(kFixedDt);
@@ -3878,8 +4256,123 @@ void World::UpdateMechanics(float dt) {
             continue;
         }
 
-        if (r.mech != MechType::Gun && r.mech != MechType::RocketLauncher && r.typeId != 902) {
+        if (r.mech != MechType::Gun && r.mech != MechType::RocketLauncher &&
+            r.typeId != 902 && r.typeId != 907 && r.typeId != 912 && r.typeId != 913) {
             r.mechTimer += dt;
+        }
+
+        // Cyber-Ink Stage Mechanisms (tid 906..913, isolated from Classic tid < 900)
+        if (r.typeId == 906) {
+            const bool wantSolid = (r.param1 >= 0.0f) ? !m_switchActivated : m_switchActivated;
+            if (r.isSolid != wantSolid) {
+                r.isSolid = wantSolid;
+                SpawnInkBurstFx(r.CenterX(), r.CenterY(), 46.0f,
+                                wantSolid ? Color4{ 1.0f, 0.24f, 0.64f, 1.0f } : Color4{ 0.14f, 0.98f, 1.0f, 1.0f });
+                m_audio.PlaySoundEffect("ink_break", 0.58f);
+            }
+            continue;
+        }
+        if (r.typeId == 907) {
+            const float period = (r.param2 > 0.4f) ? r.param2 : 2.6f;
+            float phase = std::fmod(m_physTime / period + r.orbitPhase, 1.0f);
+            if (phase < 0.0f) phase += 1.0f;
+            const bool warning = (phase >= 0.44f && phase < 0.64f);
+            const bool firing  = (phase >= 0.64f && phase < 0.92f);
+            r.mechOn = firing;
+            r.mechTimer = phase;
+            if (warning || firing) {
+                const float rad = r.param1 * (kPi / 180.0f);
+                const float dx = std::cos(rad);
+                const float dy = std::sin(rad);
+                float ex = 0.0f, ey = 0.0f;
+                CastLaserRay(r.centerX + dx * 12.0f, r.centerY + dy * 12.0f, dx, dy, 900.0f, ex, ey);
+                m_lasers.push_back({ r.centerX + dx * 12.0f, r.centerY + dy * 12.0f, ex, ey, firing, warning });
+            }
+            continue;
+        }
+        if (r.typeId == 908) {
+            if (!r.mechOn && m_hero.onGround && m_standingRectIdx == (int)i) {
+                r.mechOn = true;
+                SpawnInkBurstFx(r.CenterX(), r.y1, 38.0f, { 0.12f, 0.96f, 1.0f, 1.0f });
+                m_audio.PlaySoundEffect("ink_break", 0.50f);
+            }
+            if (r.mechOn) {
+                const float speed = (r.param1 > 1.0f) ? r.param1 : 58.0f;
+                const float stopY = (r.param2 != 0.0f) ? r.param2 : (r.spawnY1 - 480.0f);
+                float dy = -speed * dt;
+                if (r.y1 + dy <= stopY) {
+                    dy = stopY - r.y1;
+                    r.vy = 0.0f;
+                } else {
+                    r.vy = -speed;
+                }
+                if (std::fabs(dy) > 1e-4f) {
+                    r.SetPosition(r.x1, r.y1 + dy);
+                }
+            }
+            continue;
+        }
+        if (r.typeId == 909) {
+            if (!r.mechOn && !m_hero.dead && (m_hero.CenterX() > m_hero.spawnX1 + 36.0f)) {
+                r.mechOn = true;
+            }
+            if (r.mechOn) {
+                const float spd = (r.param1 > 1.0f) ? r.param1 : 78.0f;
+                const float stopX = (r.param2 > r.spawnX1) ? r.param2 : (r.spawnX1 + 2000.0f);
+                float dx = spd * dt;
+                if (r.x1 + dx > stopX) dx = stopX - r.x1;
+                if (dx > 0.0f) {
+                    r.SetPosition(r.x1 + dx, r.y1);
+                }
+            }
+            continue;
+        }
+        if (r.typeId == 912) {
+            r.mechTimer -= dt;
+            if (!m_hero.dead) {
+                const float dxH = m_hero.CenterX() - r.centerX;
+                const float dyH = m_hero.CenterY() - r.centerY;
+                const float d2 = dxH * dxH + dyH * dyH;
+                if (d2 <= 520.0f * 520.0f) {
+                    r.curAimAngle = std::atan2(dyH, dxH);
+                    if (r.mechTimer <= 0.0f) {
+                        r.mechTimer = (r.param1 > 0.5f) ? r.param1 : 2.4f;
+                        if (m_projectiles.size() < 128) {
+                            const float dirX = std::cos(r.curAimAngle);
+                            const float dirY = std::sin(r.curAimAngle);
+                            Projectile proj;
+                            proj.x = r.centerX + dirX * 16.0f;
+                            proj.y = r.centerY + dirY * 16.0f;
+                            proj.prevX = proj.x;
+                            proj.prevY = proj.y;
+                            proj.speed = 155.0f;
+                            proj.turnRate = 2.15f;
+                            proj.vx = dirX * proj.speed;
+                            proj.vy = dirY * proj.speed;
+                            proj.radius = 6.5f;
+                            proj.isRocket = true;
+                            proj.isBonusRocket = false;
+                            proj.splashRadius = 0.0f;
+                            proj.life = 4.5f;
+                            proj.reflected = false;
+                            proj.sprite = "2x_rocket_rocket";
+                            m_projectiles.push_back(proj);
+                        }
+                        m_audio.PlaySoundEffect("ink_slash", 0.45f);
+                    }
+                } else if (r.mechTimer < 0.35f) {
+                    r.mechTimer = 0.35f;
+                }
+            }
+            continue;
+        }
+        if (r.typeId == 913) {
+            const float period = (r.param1 > 0.4f) ? r.param1 : 2.4f;
+            float phase = std::fmod(m_physTime / period + r.orbitPhase, 1.0f);
+            if (phase < 0.0f) phase += 1.0f;
+            r.mechOn = (phase >= 0.55f && phase < 0.95f);
+            r.mechTimer = phase;
+            continue;
         }
 
         // 2. Continuous LavaPillar (tid=413) / Flamer (tid=260) / Bolter (tid=262, 264):
@@ -4374,10 +4867,35 @@ void World::UpdateProjectiles(float dt) {
             if (!remove && m_ink.boss.active && m_ink.boss.hp > 0 && m_ink.boss.state != InkBossState::Dying) {
                 const InkBossState& b = m_ink.boss;
                 const float pr = p.radius + 4.0f;
-                if (Overlaps(p.x - pr, p.y - pr, p.x + pr, p.y + pr,
-                             b.x - 20.0f, b.y - 46.0f, b.x + 20.0f, b.y)) {
-                    DamageInkBoss(p.x, p.y, true);
+                const float hitX = p.x;
+                const float hitY = p.y;
+                const float bx1 = (b.bossType == 1) ? (b.x - 34.0f) : (b.x - 20.0f);
+                const float by1 = (b.bossType == 1) ? (b.y - 34.0f) : (b.y - 46.0f);
+                const float bx2 = (b.bossType == 1) ? (b.x + 34.0f) : (b.x + 20.0f);
+                const float by2 = (b.bossType == 1) ? (b.y + 34.0f) : b.y;
+                if (Overlaps(hitX - pr, hitY - pr, hitX + pr, hitY + pr, bx1, by1, bx2, by2)) {
+                    DamageInkBoss(hitX, hitY, true);
+                    if (i >= m_projectiles.size()) break; // Kill climax clears m_projectiles and invalidates p!
                     remove = true;
+                }
+            }
+            if (!remove) {
+                const float pr = p.radius + 3.0f;
+                for (size_t idx : m_mechIndices) {
+                    auto& r = m_rects[idx];
+                    if (!r.active || r.typeId != 912) continue;
+                    if (Overlaps(p.x - pr, p.y - pr, p.x + pr, p.y + pr, r.x1, r.y1, r.x2, r.y2)) {
+                        r.active = false;
+                        r.visible = false;
+                        m_ink.combatHeat = 1.0f;
+                        SpawnInkBurstFx(r.CenterX(), r.CenterY(), 58.0f, { 1.0f, 0.42f, 0.16f, 1.0f });
+                        SpawnInkDeathBloom(r.CenterX(), r.CenterY());
+                        if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.024f);
+                        m_audio.PlaySoundEffect("ink_parry", 0.90f);
+                        m_audio.PlaySoundEffect("ink_break", 0.85f);
+                        remove = true;
+                        break;
+                    }
                 }
             }
             if (!remove) {
@@ -4489,6 +5007,7 @@ void World::UpdateProjectiles(float dt) {
                 KillHero(p.isRocket ? "death_fire" : "death1", p.isRocket ? 3 : 1);
             }
         }
+        if (i >= m_projectiles.size()) break;
         if (remove) {
             m_projectiles[i] = m_projectiles.back();
             m_projectiles.pop_back();
@@ -4497,7 +5016,7 @@ void World::UpdateProjectiles(float dt) {
         }
     }
 
-    if (m_hero.inCannonRectIdx < 0) {
+    if (m_hero.inCannonRectIdx < 0 && (!m_ink.active || m_ink.dashTimer <= 0.0f)) {
         for (const auto& lb : m_lasers) {
             if (!lb.active) continue;
             if (SegmentHitsBox(lb.x1, lb.y1, lb.x2, lb.y2,
@@ -4517,6 +5036,7 @@ void World::StepFixed(float dt, bool moveLeft, bool moveRight, bool jumpPressed,
     UpdateMechanics(dt);
     UpdateProjectiles(dt);
     if (m_hero.dead) return;
+    if (m_ink.active && m_ink.boss.active && m_ink.boss.state == InkBossState::Dying) return;
 
     UpdateHeroPhysics(dt, moveLeft, moveRight, jumpPressed, jumpHeld, specialPressed, attackPressed, attackAngleRad, attackHasAngle);
     if (m_ink.active) {
@@ -5438,6 +5958,23 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
         }
     }
 
+    // Hit Loop 2b: Destroy Homing Missile Turrets (tid=912) via direct slash
+    for (size_t idx : m_mechIndices) {
+        auto& r = m_rects[idx];
+        if (!r.active || r.typeId != 912 || alreadyHit(r.uid)) continue;
+        if (!circleHitsBox(r.x1, r.y1, r.x2, r.y2)) continue;
+        markHit(r.uid);
+        r.active = false;
+        r.visible = false;
+        m_ink.dashCharges = 1;
+        m_ink.dashCooldown = 0.0f;
+        m_ink.combatHeat = 1.0f;
+        SpawnInkBurstFx(r.CenterX(), r.CenterY(), 54.0f, { 1.0f, 0.36f, 0.22f, 1.0f });
+        SpawnInkDeathBloom(r.CenterX(), r.CenterY());
+        if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.020f);
+        m_audio.PlaySoundEffect("ink_break", 0.90f);
+    }
+
     // Hit Loop 3: Flush perched swallows into flight
     for (size_t idx : m_mechIndices) {
         auto& r = m_rects[idx];
@@ -5471,7 +6008,12 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
                 }
             };
             if (m_ink.boss.active && m_ink.boss.hp > 0 && m_ink.boss.state != InkBossState::Dying) {
-                tryAssist(m_ink.boss.x, m_ink.boss.y - 23.0f);
+                tryAssist(m_ink.boss.x, (m_ink.boss.bossType == 1) ? m_ink.boss.y : (m_ink.boss.y - 23.0f));
+            }
+            for (size_t idx : m_mechIndices) {
+                const GameRect& r = m_rects[idx];
+                if (!r.active || r.typeId != 912) continue;
+                tryAssist(r.CenterX(), r.CenterY());
             }
             for (size_t idx : m_triggerIndices) {
                 const GameRect& r = m_rects[idx];
@@ -5496,17 +6038,24 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
             if (m_vfxEnabled) {
                 TriggerShockwave(p.x, p.y, 0.28f, 0.22f, { 1.0f, 0.88f, 0.36f, 1.0f });
             }
+            SpawnInkBurstFx(p.x, p.y, 46.0f, { 0.14f, 0.98f, 1.0f, 1.0f });
             m_audio.PlaySoundEffect("ink_parry", 0.96f);
         }
     }
 
-    // Hit Loop 5: Direct slash / aerial pogo-parry against active Blood-Moon Ink Boss
+    // Hit Loop 5: Direct slash / aerial pogo-parry against active Ink Bosses (#1 & #2)
     if (m_ink.boss.active && m_ink.boss.hp > 0 && m_ink.boss.state != InkBossState::Dying && !alreadyHit(-904)) {
         const InkBossState& b = m_ink.boss;
-        if (circleHitsBox(b.x - 20.0f, b.y - 46.0f, b.x + 20.0f, b.y)) {
+        const float bx1 = (b.bossType == 1) ? (b.x - 34.0f) : (b.x - 20.0f);
+        const float by1 = (b.bossType == 1) ? (b.y - 34.0f) : (b.y - 46.0f);
+        const float bx2 = (b.bossType == 1) ? (b.x + 34.0f) : (b.x + 20.0f);
+        const float by2 = (b.bossType == 1) ? (b.y + 34.0f) : b.y;
+        const float hitCY = (b.bossType == 1) ? b.y : (b.y - 24.0f);
+        if (circleHitsBox(bx1, by1, bx2, by2)) {
             markHit(-904);
-            const bool isIaiParry = (b.state == InkBossState::IaiDash || b.state == InkBossState::IaiTelegraph);
-            if (DamageInkBoss(b.x, b.y - 24.0f, isIaiParry)) {
+            const bool isIaiParry = (b.bossType == 0) &&
+                                    (b.state == InkBossState::IaiDash || b.state == InkBossState::IaiTelegraph);
+            if (DamageInkBoss(b.x, hitCY, isIaiParry)) {
                 m_ink.dashCharges = 1;
                 m_ink.dashCooldown = 0.0f;
                 if ((!m_hero.onGround && dirY > 0.35f) || isIaiParry) {
@@ -5790,7 +6339,12 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
                 if (r.mech == MechType::SwitchButton && !r.buttonPressed) {
                     r.buttonPressed = true;
                     m_switchActivated = true;
-                    m_audio.PlaySoundEffect("trap");
+                    if (m_ink.active) {
+                        SpawnInkBurstFx(r.CenterX(), r.CenterY(), 46.0f, { 0.12f, 0.96f, 1.0f, 1.0f });
+                        m_audio.PlaySoundEffect("ink_parry", 0.65f);
+                    } else {
+                        m_audio.PlaySoundEffect("trap");
+                    }
                     SpawnBurst(r.CenterX(), r.CenterY(), 6, false);
                 }
             } else {
@@ -6001,13 +6555,14 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
             continue;
         }
         if (r.kind == RectKind::Hazard) {
+            if (r.typeId == 913 && !r.mechOn) continue;
             if (r.mech == MechType::PendulumAxe && m_levelTime < 0.75f) continue;
-            if (!HazardAabbHitsHero(r, m_hero.x1, m_hero.y1, m_hero.x2, m_hero.y2)) continue;
+            if (r.typeId != 909 && !HazardAabbHitsHero(r, m_hero.x1, m_hero.y1, m_hero.x2, m_hero.y2)) continue;
             const char* sfx = "death1";
             int dk = 1;
             if (r.mech == MechType::Flamer || r.mech == MechType::LavaPillar ||
-                r.typeId == 491 || r.typeId == 492) { sfx = "death_fire"; dk = 3; }
-            else if (r.mech == MechType::Bolter) { sfx = "death_electric"; dk = 2; }
+                r.typeId == 491 || r.typeId == 492 || r.typeId == 913) { sfx = "death_fire"; dk = 3; }
+            else if (r.mech == MechType::Bolter || r.typeId == 909) { sfx = "death_electric"; dk = 2; }
             KillHero(sfx, dk);
             if (m_hero.dead) return;
             continue;
@@ -6041,6 +6596,7 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
             if (targetIdx < 0 || targetIdx >= (int)m_rects.size()) {
                 for (size_t j = 0; j < m_rects.size(); ++j) {
                     if (j != i && m_rects[j].kind == RectKind::Portal && m_rects[j].typeId == r.typeId) {
+                        if (r.typeId == 911 && std::round(m_rects[j].param1) != std::round(r.param1)) continue;
                         targetIdx = (int)j;
                         break;
                     }
@@ -6058,14 +6614,28 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
                 m_hero.y2 = m_hero.y1 + hh;
                 m_heroPrevX1 = m_hero.x1;
                 m_heroPrevY1 = m_hero.y1;
-                r.portalCooldown = 0.70f;
-                dst.portalCooldown = 0.70f;
-                m_portalCooldown = 0.15f;
+                r.portalCooldown = (r.typeId == 911) ? 0.55f : 0.70f;
+                dst.portalCooldown = (r.typeId == 911) ? 0.55f : 0.70f;
+                m_portalCooldown = (r.typeId == 911) ? 0.28f : 0.15f;
                 m_deltaPortals++;
-                SpawnBurst(r.CenterX(), r.CenterY(), 6, false);
-                SpawnBurst(dstCX, dstCY, 6, false);
-                m_audio.PlaySoundEffect("teleport_in");
-                m_audio.PlaySoundEffect("teleport_out");
+                if (r.typeId == 911) {
+                    static const Color4 kPairCols[4] = {
+                        { 0.18f, 0.98f, 1.0f, 1.0f },
+                        { 1.0f, 0.24f, 0.72f, 1.0f },
+                        { 1.0f, 0.84f, 0.22f, 1.0f },
+                        { 0.22f, 1.0f, 0.56f, 1.0f }
+                    };
+                    const int pid = std::max(0, std::min(3, (int)std::round(r.param1)));
+                    SpawnInkBurstFx(r.CenterX(), r.CenterY(), 54.0f, kPairCols[pid]);
+                    SpawnInkBurstFx(dstCX, dstCY, 60.0f, kPairCols[pid]);
+                    m_audio.PlaySoundEffect("teleport_in", 0.75f);
+                    m_audio.PlaySoundEffect("teleport_out", 0.85f);
+                } else {
+                    SpawnBurst(r.CenterX(), r.CenterY(), 6, false);
+                    SpawnBurst(dstCX, dstCY, 6, false);
+                    m_audio.PlaySoundEffect("teleport_in");
+                    m_audio.PlaySoundEffect("teleport_out");
+                }
             }
         } else if (r.kind == RectKind::Collectible) {
             r.collected = true;
@@ -6268,7 +6838,7 @@ void World::UpdateWeather(float dt) {
     }
 
     if (effWeather == 6) {
-        // Poetic Ink-Wash Weather: drifting Sakura petals + slender ink bamboo leaves + fine drizzle
+        // Calm, non-hostile atmospheric mist/ash specks + soft drizzle (never bright red/sharp!)
         bool hasPoetic = false;
         for (const auto& existing : m_weather) {
             if (existing.kind >= 4) { hasPoetic = true; break; }
@@ -6278,60 +6848,65 @@ void World::UpdateWeather(float dt) {
             wp.kind = (uint8_t)kind;
             wp.x = px;
             wp.y = py;
+            const int mood = m_ink.active ? m_ink.mood : 0;
             if (kind == 4) {
-                wp.vx = RandRange(-34.0f, -12.0f);
-                wp.vy = RandRange(24.0f, 48.0f);
+                wp.vx = RandRange(-22.0f, -8.0f);
+                wp.vy = RandRange(14.0f, 32.0f);
                 wp.angleDeg = RandRange(0.0f, 360.0f);
-                wp.angularVel = RandRange(-85.0f, 85.0f);
+                wp.angularVel = RandRange(-45.0f, 45.0f);
                 wp.len = RandRange(0.0f, 6.283f); // phase
-                wp.scale = RandRange(7.8f, 11.2f);
-                wp.life = RandRange(6.0f, 9.5f);
-                if (m_ink.active && m_ink.mood == 3) {
-                    wp.color = (std::rand() & 1) ? Color4{0.96f, 0.22f, 0.16f, 0.90f}
-                                                 : Color4{1.0f, 0.44f, 0.24f, 0.84f};
-                } else if (m_ink.active && m_ink.mood == 1) {
-                    wp.color = (std::rand() & 1) ? Color4{0.96f, 0.34f, 0.16f, 0.90f}
-                                                 : Color4{0.98f, 0.62f, 0.22f, 0.88f};
+                wp.scale = RandRange(2.2f, 3.6f);
+                wp.life = RandRange(6.5f, 10.0f);
+                if (mood == 3) {
+                    wp.color = (std::rand() & 1) ? Color4{0.78f, 0.80f, 0.86f, 0.36f}
+                                                 : Color4{0.64f, 0.68f, 0.76f, 0.28f};
+                } else if (mood == 2) {
+                    wp.color = (std::rand() & 1) ? Color4{0.70f, 0.84f, 0.90f, 0.34f}
+                                                 : Color4{0.62f, 0.72f, 0.80f, 0.28f};
+                } else if (mood == 1) {
+                    wp.color = (std::rand() & 1) ? Color4{0.84f, 0.80f, 0.76f, 0.34f}
+                                                 : Color4{0.76f, 0.72f, 0.78f, 0.28f};
                 } else {
-                    wp.color = (std::rand() & 1) ? Color4{0.98f, 0.62f, 0.70f, 0.88f}
-                                                 : Color4{0.94f, 0.46f, 0.56f, 0.84f};
+                    wp.color = (std::rand() & 1) ? Color4{0.90f, 0.93f, 0.91f, 0.34f}
+                                                 : Color4{0.92f, 0.86f, 0.88f, 0.30f};
                 }
             } else if (kind == 5) {
-                wp.vx = RandRange(-48.0f, -20.0f);
-                wp.vy = RandRange(32.0f, 58.0f);
+                wp.vx = RandRange(-28.0f, -12.0f);
+                wp.vy = RandRange(16.0f, 34.0f);
                 wp.angleDeg = RandRange(0.0f, 360.0f);
-                wp.angularVel = RandRange(-110.0f, 110.0f);
+                wp.angularVel = RandRange(-55.0f, 55.0f);
                 wp.len = RandRange(0.0f, 6.283f);
-                wp.scale = RandRange(1.30f, 1.75f);
-                wp.life = RandRange(5.5f, 8.8f);
-                wp.color = (m_ink.active && m_ink.mood == 1)
-                    ? Color4{0.44f, 0.18f, 0.12f, 0.86f}
-                    : Color4{0.14f, 0.28f, 0.23f, 0.84f};
+                wp.scale = RandRange(0.75f, 1.05f);
+                wp.life = RandRange(6.0f, 9.2f);
+                if (mood == 3)      wp.color = {0.54f, 0.58f, 0.66f, 0.26f};
+                else if (mood == 2) wp.color = {0.46f, 0.62f, 0.68f, 0.28f};
+                else if (mood == 1) wp.color = {0.48f, 0.44f, 0.52f, 0.28f};
+                else                wp.color = {0.36f, 0.50f, 0.45f, 0.32f};
             } else {
-                wp.vx = RandRange(-115.0f, -85.0f);
-                wp.vy = RandRange(340.0f, 450.0f);
-                wp.len = RandRange(18.0f, 28.0f);
-                wp.life = RandRange(0.75f, 1.55f);
-                wp.color = {0.22f, 0.28f, 0.30f, 0.46f};
+                wp.vx = RandRange(-105.0f, -75.0f);
+                wp.vy = RandRange(300.0f, 390.0f);
+                wp.len = RandRange(14.0f, 22.0f);
+                wp.life = RandRange(0.75f, 1.50f);
+                wp.color = {0.56f, 0.66f, 0.72f, 0.30f};
             }
             m_weather.push_back(std::move(wp));
         };
         if (!hasPoetic) {
-            for (int k = 0; k < 28 && m_weather.size() < 72; ++k) {
-                int kind = (k < 12) ? 4 : ((k < 21) ? 5 : 6);
+            for (int k = 0; k < 16 && m_weather.size() < 44; ++k) {
+                int kind = (k < 8) ? 4 : ((k < 13) ? 5 : 6);
                 makePoetic(kind,
                            m_camX + RandRange(-20.0f, viewW + 40.0f),
                            m_camY + RandRange(6.0f, viewH - 6.0f));
             }
-            m_weatherSpawnTimer = 0.052f;
+            m_weatherSpawnTimer = 0.095f;
         }
         m_weatherSpawnTimer -= dt;
-        if (m_weatherSpawnTimer <= 0.0f && m_weather.size() < 72) {
-            m_weatherSpawnTimer = 0.052f;
+        if (m_weatherSpawnTimer <= 0.0f && m_weather.size() < 44) {
+            m_weatherSpawnTimer = 0.095f;
             int roll = std::rand() % 10;
             int kind = (m_ink.active && m_ink.mood == 3)
                 ? ((roll < 7) ? 4 : 5)
-                : ((roll < 4) ? 4 : ((roll < 7) ? 5 : 6));
+                : ((roll < 5) ? 4 : ((roll < 8) ? 5 : 6));
             makePoetic(kind,
                        m_camX + RandRange(-40.0f, viewW + 100.0f),
                        m_camY - RandRange(10.0f, 38.0f));
@@ -6654,15 +7229,17 @@ void World::Draw(bool debugOverlay) {
         // 1. Hero lantern (brighter crimson-gold when Ink Dashing; cyan-white when Shield is active)
         if (!m_hero.dead) {
             if (inkNightLights) {
-                if (m_ink.dashTimer > 0.0f) {
-                    pushLight(m_hero.CenterX(), m_hero.CenterY(), 240.0f, 1.45f, 1.35f, 0.56f, 0.28f);
-                } else {
-                    pushLight(m_hero.CenterX(), m_hero.CenterY(), 195.0f, 1.22f, 1.28f, 0.68f, 0.36f);
-                }
+                const float df = std::max(0.0f, std::min(1.0f, m_ink.dashFlash / 0.65f));
+                pushLight(m_hero.CenterX(), m_hero.CenterY(),
+                          195.0f + 26.0f * df,
+                          1.22f + 0.14f * df,
+                          0.85f - 0.37f * df,
+                          1.05f + 0.17f * df,
+                          1.28f + 0.12f * df);
                 if (m_ink.slashTimer > 0.0f) {
                     const float slOx = std::cos(m_ink.slashAngle) * 24.0f;
                     const float slOy = std::sin(m_ink.slashAngle) * 24.0f;
-                    pushLight(m_hero.CenterX() + slOx, m_hero.CenterY() + slOy, 175.0f, 1.38f, 1.38f, 0.62f, 0.34f);
+                    pushLight(m_hero.CenterX() + slOx, m_hero.CenterY() + slOy, 175.0f, 1.38f, 0.35f, 1.32f, 1.48f);
                 }
             } else if (m_hero.hasShield) {
                 pushLight(m_hero.CenterX(), m_hero.CenterY(), 320.0f, 1.30f, 0.55f, 0.95f, 1.25f);
@@ -6711,9 +7288,15 @@ void World::Draw(bool debugOverlay) {
                 pushLight(lb.x2, lb.y2, 85.0f, 1.00f, 1.35f, 0.42f, 0.26f);
             }
         }
-        // 7. Projectiles, fireballs, rockets & Blood-Moon Boss aura / shockwaves
+        // 7. Projectiles, fireballs, rockets & Boss aura / shockwaves
         if (inkNightLights && m_ink.boss.active && m_ink.boss.state != InkBossState::Dying) {
-            pushLight(m_ink.boss.x, m_ink.boss.y - 24.0f, 215.0f, 1.38f, 1.48f, 0.30f, 0.18f);
+            if (m_ink.boss.bossType == 1) {
+                const bool p2 = (m_ink.boss.hp <= 3);
+                pushLight(m_ink.boss.x, m_ink.boss.y, 240.0f, 1.42f,
+                          p2 ? 1.48f : 0.28f, p2 ? 0.26f : 1.24f, p2 ? 0.42f : 1.45f);
+            } else {
+                pushLight(m_ink.boss.x, m_ink.boss.y - 24.0f, 215.0f, 1.38f, 1.48f, 0.30f, 0.18f);
+            }
             for (int wi = 0; wi < 4 && fx.lightCount < 16; ++wi) {
                 if (m_ink.boss.waves[wi].active) {
                     pushLight(m_ink.boss.waves[wi].x, m_ink.boss.waves[wi].y - 12.0f, 108.0f, 1.15f, 1.40f, 0.32f, 0.18f);
@@ -6723,7 +7306,7 @@ void World::Draw(bool debugOverlay) {
         for (const auto& p : m_projectiles) {
             if (fx.lightCount >= 16) break;
             if (p.reflected) {
-                pushLight(p.x, p.y, 125.0f, 1.32f, 1.42f, 1.06f, 0.42f);
+                pushLight(p.x, p.y, 130.0f, 1.34f, 0.22f, 1.32f, 1.48f);
             } else if (p.isRocket) {
                 pushLight(p.x, p.y, 125.0f, 1.05f, 1.32f, 0.58f, 0.20f);
             } else {
@@ -6763,7 +7346,19 @@ void World::Draw(bool debugOverlay) {
             } else if (r.mech == MechType::GrowPortal || r.typeId == 653) {
                 pushLight(r.centerX, r.centerY, 135.0f, 1.04f, 0.32f, 1.28f, 0.52f);
             } else if (r.kind == RectKind::Portal) {
-                pushLight(r.centerX, r.centerY, 140.0f, 1.02f, 0.38f, 0.96f, 1.32f);
+                if (r.typeId == 911) {
+                    static const float kPR[4] = { 0.24f, 1.42f, 1.42f, 0.28f };
+                    static const float kPG[4] = { 1.32f, 0.34f, 1.14f, 1.38f };
+                    static const float kPB[4] = { 1.48f, 0.96f, 0.28f, 0.72f };
+                    const int pid = std::max(0, std::min(3, (int)std::round(r.param1)));
+                    pushLight(r.centerX, r.centerY, 155.0f, 1.18f, kPR[pid], kPG[pid], kPB[pid]);
+                } else {
+                    pushLight(r.centerX, r.centerY, 140.0f, 1.02f, 0.38f, 0.96f, 1.32f);
+                }
+            } else if (r.typeId == 909) {
+                pushLight(r.centerX, m_hero.CenterY(), 220.0f, 1.40f, 1.50f, 0.20f, 0.30f);
+            } else if (r.typeId == 913 && r.mechOn) {
+                pushLight(r.centerX, r.centerY, 140.0f, 1.16f, 1.40f, 0.52f, 0.18f);
             }
         }
         // 10. Mushrooms & SecretItems using remaining slots
@@ -6787,9 +7382,14 @@ void World::Draw(bool debugOverlay) {
         fx.darkLightMode = 1; // Night lighting runs inside retroMode == 7 post-composite!
         fx.inkMood = m_ink.mood;
         fx.inkDashFlash = m_ink.dashFlash;
+        const int bgIdx = std::max(0, std::min(6, m_ink.bgIdx));
+        fx.inkBgTexId = m_inkCyberBgs[bgIdx].id;
+        fx.inkCyberAmount = 1.0f;
     } else {
         fx.inkMood = 0;
         fx.inkDashFlash = 0.0f;
+        fx.inkBgTexId = 0;
+        fx.inkCyberAmount = 0.0f;
     }
     fx.scrollX = drawCamX;
     fx.scrollY = drawCamY;
@@ -6847,7 +7447,9 @@ void World::Draw(bool debugOverlay) {
 
     // Pass 1 (Exact NDK SortAllObjects + Hero layer==10): draw all layer <= 10 terrain, hazards, collectibles & doors
     if (inkStage) {
-        m_inkRenderer.DrawMidgroundScenery(drawCamX, drawCamY, worldViewW, worldViewH, m_globalTime, m_lightningFlash);
+        if (fx.inkBgTexId == 0) {
+            m_inkRenderer.DrawMidgroundScenery(drawCamX, drawCamY, worldViewW, worldViewH, m_globalTime, m_lightningFlash);
+        }
         m_inkRenderer.DrawMergedCliffs(m_rects, drawCamX, drawCamY, worldViewW, worldViewH, m_globalTime);
     }
     size_t fgStart = m_rects.size();
@@ -7355,6 +7957,14 @@ void World::Draw(bool debugOverlay) {
                 px - dfx * hl, py - dfy * hl, { c.r, c.g, c.b, 0.0f },
                 px + dfx * hl * 0.22f + drx * ht, py + dfy * hl * 0.22f + dry * ht, c);
         }
+        // Post-Sobel Nano Banana impact starburst VFX
+        for (const auto& fxItem : m_ink.bursts) {
+            const float ratio = std::max(0.0f, std::min(1.0f, fxItem.life / std::max(0.01f, fxItem.maxLife)));
+            const float expand = 0.55f + (1.0f - ratio) * 0.85f;
+            m_inkRenderer.DrawInkBurst(fxItem.x, fxItem.y, fxItem.size * expand,
+                                       fxItem.angleDeg + (1.0f - ratio) * 32.0f,
+                                       ratio, fxItem.tint, drawCamX, drawCamY);
+        }
     }
 
     // Post-composite poetic weather (sakura petals, ink bamboo leaves & crisp drizzle stay luminous without Sobel darkening)
@@ -7371,50 +7981,42 @@ void World::Draw(bool debugOverlay) {
                 Color4 c = wp.color; c.a *= a;
                 WinPlatform::DrawRotatedQuad(wp.x - drawCamX, wp.y - drawCamY, wp.len, 1.0f, ang, c);
             } else if (wp.kind == 4) {
-                float a = std::min(1.0f, wp.life * 1.0f);
-                float px = wp.x - drawCamX, py = wp.y - drawCamY;
-                float rad = wp.angleDeg * (kPi / 180.0f);
-                float dfx = std::sin(rad), dfy = -std::cos(rad);
-                float drx = -dfy, dry = dfx;
-                float len = std::max(3.6f, wp.scale * 1.15f);
-                Color4 baseCol = (m_ink.active && m_ink.mood == 3)
-                    ? Color4{ 1.0f, 0.48f, 0.30f, a * 0.90f }
-                    : ((m_ink.active && m_ink.mood == 1)
-                        ? Color4{ 1.0f, 0.72f, 0.42f, a * 0.90f }
-                        : Color4{ 1.0f, 0.80f, 0.84f, a * 0.88f });
-                Color4 tipCol = (m_ink.active && m_ink.mood == 3)
-                    ? Color4{ 0.94f, 0.16f, 0.12f, a * 0.96f }
-                    : ((m_ink.active && m_ink.mood == 1)
-                        ? Color4{ 0.96f, 0.34f, 0.16f, a * 0.96f }
-                        : Color4{ 0.96f, 0.56f, 0.66f, a * 0.96f });
-                // Delicate V-notched cherry blossom petal (2 soft gradient triangles)
-                WinPlatform::DrawTriangle(px - dfx * len * 0.45f, py - dfy * len * 0.45f, baseCol,
-                                          px + dfx * len * 0.25f - drx * len * 0.48f, py + dfy * len * 0.25f - dry * len * 0.48f, tipCol,
-                                          px + dfx * len * 0.62f - drx * len * 0.20f, py + dfy * len * 0.62f - dry * len * 0.20f, tipCol);
-                WinPlatform::DrawTriangle(px - dfx * len * 0.45f, py - dfy * len * 0.45f, baseCol,
-                                          px + dfx * len * 0.62f + drx * len * 0.20f, py + dfy * len * 0.62f + dry * len * 0.20f, tipCol,
-                                          px + dfx * len * 0.25f + drx * len * 0.48f, py + dfy * len * 0.25f + dry * len * 0.48f, tipCol);
-                WinPlatform::DrawTriangle(px - dfx * len * 0.45f, py - dfy * len * 0.45f, baseCol,
-                                          px + dfx * len * 0.28f - drx * len * 0.16f, py + dfy * len * 0.28f - dry * len * 0.16f, { 1.0f, 0.92f, 0.94f, a * 0.82f },
-                                          px + dfx * len * 0.28f + drx * len * 0.16f, py + dfy * len * 0.28f + dry * len * 0.16f, { 1.0f, 0.92f, 0.94f, a * 0.82f });
+                // Soft rounded atmospheric mist / ash speck (6-segment feathered fan, zero sharp points)
+                const float fade = std::min(1.0f, wp.life * 0.9f);
+                const float px = wp.x - drawCamX, py = wp.y - drawCamY;
+                const float r = std::max(1.8f, std::min(4.2f, wp.scale));
+                const Color4 coreCol{ wp.color.r, wp.color.g, wp.color.b, wp.color.a * fade };
+                const Color4 edgeCol{ wp.color.r, wp.color.g, wp.color.b, 0.0f };
+                constexpr int kSegs = 6;
+                constexpr float kStep = 6.2831853f / (float)kSegs;
+                for (int s = 0; s < kSegs; ++s) {
+                    const float a0 = (float)s * kStep;
+                    const float a1 = (float)(s + 1) * kStep;
+                    WinPlatform::DrawTriangle(px, py, coreCol,
+                                              px + std::cos(a0) * r, py + std::sin(a0) * r, edgeCol,
+                                              px + std::cos(a1) * r, py + std::sin(a1) * r, edgeCol);
+                }
             } else if (wp.kind == 5) {
-                float a = std::min(1.0f, wp.life * 1.0f);
-                Color4 tipCol = wp.color; tipCol.a *= a;
-                Color4 baseCol{ tipCol.r * 0.72f, tipCol.g * 0.78f, tipCol.b * 0.76f, tipCol.a };
-                float px = wp.x - drawCamX, py = wp.y - drawCamY;
-                float rad = wp.angleDeg * (kPi / 180.0f);
-                float dfx = std::cos(rad), dfy = std::sin(rad);
-                float drx = -dfy, dry = dfx;
-                float halfL = 6.2f * wp.scale;
-                float halfW = 1.65f * wp.scale;
-                // Sharp fusiform bamboo leaf (4-vertex poly quad) + faint central vein
-                WinPlatform::DrawPolyQuad(px - dfx * halfL, py - dfy * halfL, baseCol,
-                                          px - dfx * halfL * 0.15f - drx * halfW, py - dfy * halfL * 0.15f - dry * halfW, baseCol,
-                                          px + dfx * halfL, py + dfy * halfL, tipCol,
-                                          px - dfx * halfL * 0.15f + drx * halfW, py - dfy * halfL * 0.15f + dry * halfW, baseCol);
-                WinPlatform::DrawTriangle(px - dfx * halfL * 0.75f, py - dfy * halfL * 0.75f, { 0.44f, 0.60f, 0.54f, a * 0.52f },
-                                          px + dfx * halfL * 0.65f, py + dfy * halfL * 0.65f, { 0.44f, 0.60f, 0.54f, a * 0.25f },
-                                          px - drx * 0.45f, py - dry * 0.45f, { 0.44f, 0.60f, 0.54f, a * 0.46f });
+                // Tiny soft rounded drifting mist-wisp oval (zero sharp spear points)
+                const float fade = std::min(1.0f, wp.life * 0.9f);
+                const float px = wp.x - drawCamX, py = wp.y - drawCamY;
+                const float rad = wp.angleDeg * (kPi / 180.0f);
+                const float ca = std::cos(rad), sa = std::sin(rad);
+                const float rx = 3.2f * wp.scale;
+                const float ry = 1.35f * wp.scale;
+                const Color4 coreCol{ wp.color.r, wp.color.g, wp.color.b, std::min(0.36f, wp.color.a) * fade };
+                const Color4 edgeCol{ wp.color.r, wp.color.g, wp.color.b, 0.0f };
+                constexpr int kSegs = 6;
+                constexpr float kStep = 6.2831853f / (float)kSegs;
+                for (int s = 0; s < kSegs; ++s) {
+                    const float a0 = (float)s * kStep;
+                    const float a1 = (float)(s + 1) * kStep;
+                    const float lx0 = std::cos(a0) * rx, ly0 = std::sin(a0) * ry;
+                    const float lx1 = std::cos(a1) * rx, ly1 = std::sin(a1) * ry;
+                    WinPlatform::DrawTriangle(px, py, coreCol,
+                                              px + lx0 * ca - ly0 * sa, py + lx0 * sa + ly0 * ca, edgeCol,
+                                              px + lx1 * ca - ly1 * sa, py + lx1 * sa + ly1 * ca, edgeCol);
+                }
             }
         }
     }

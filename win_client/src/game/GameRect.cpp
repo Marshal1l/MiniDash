@@ -323,7 +323,7 @@ void GameRect::InitFromRaw(const RawGameRectData& raw, int worldId, SpriteAtlasM
     vy = 0.0f;
     collected = false;
     active = true;
-    visible = (typeId != 199 && typeId != 904);
+    visible = (typeId != 199 && typeId != 904 && typeId != 910);
     crumbleTimer = -1.0f;
 
     SetupSpriteAndKind(worldId, atlases);
@@ -436,7 +436,7 @@ void GameRect::ResetMechanicState() {
     flipX = origFlipX;
     collected = false;
     active = true;
-    visible = (typeId != 199 && typeId != 904);
+    visible = (typeId != 199 && typeId != 904 && typeId != 910);
     crumbleTimer = -1.0f;
     rawX1 = spawnRawX1; rawY1 = spawnRawY1;
     rawX2 = spawnRawX2; rawY2 = spawnRawY2;
@@ -470,7 +470,7 @@ void GameRect::ResetMechanicState() {
 
     mechPhase = (float)(PosMod(uid, 7) * 0.45f);
     mechTimer = mechPhase;
-    mechOn = true;
+    mechOn = (typeId != 907 && typeId != 908 && typeId != 909 && typeId != 913);
     respawnTimer = 0.0f;
     patrolDir = flipX ? -1.0f : 1.0f;
     buttonPressed = false;
@@ -513,6 +513,10 @@ void GameRect::ResetMechanicState() {
     if (mech == MechType::Gun || mech == MechType::RocketLauncher) {
         // Exact UpdateParametersAfterLoad (0x00056662): initial fireTimer = 5.0f - param2 / 10.0f
         mechTimer = 5.0f - param2 / 10.0f;
+    } else if (typeId == 912) {
+        mechTimer = (param2 > 0.01f) ? param2 : 0.7f;
+    } else if (typeId == 907 || typeId == 913) {
+        mechTimer = 0.0f;
     } else if (mech == MechType::ToggleBlock) {
         // Exact UpdateParametersAfterLoad (0x000566e2) & ProcessCustom (0x000591da..0x00059210):
         // initFrame = param1 / 1000.0f + param2 / 100.0f; frame 0 = empty (passable), frame 1 = solid!
@@ -612,6 +616,84 @@ void GameRect::SetupSpriteAndKind(int worldId, SpriteAtlasManager& atlases) {
         isSolid = false;
         origSolid = false;
         visible = false;
+        return;
+    }
+    if (typeId == 905) {
+        // Cyber-Ink Stage Mechanism: Floor Pressure Switch (triggers m_switchActivated)
+        mech = MechType::SwitchButton;
+        kind = RectKind::Solid;
+        isSolid = true;
+        origSolid = true;
+        return;
+    }
+    if (typeId == 906) {
+        // Cyber-Ink Stage Mechanism: Switch Gate / Toggle Barrier (param1>=0: closed->open, param1<0: open->closed)
+        mech = MechType::None;
+        kind = RectKind::Solid;
+        origSolid = (param1 >= 0.0f);
+        isSolid = origSolid;
+        return;
+    }
+    if (typeId == 907) {
+        // Cyber-Ink Stage Mechanism: Periodic Pulse Laser Emitter (param1=deg, param2=period, orbitPhase=offset0..1)
+        mech = MechType::None;
+        kind = RectKind::Decor;
+        isSolid = false;
+        origSolid = false;
+        mechOn = false;
+        return;
+    }
+    if (typeId == 908) {
+        // Cyber-Ink Stage Mechanism: Triggered Rising Elevator (param1=upSpeed, param2=topStopY)
+        mech = MechType::None;
+        kind = RectKind::MovingPlatform;
+        isSolid = true;
+        origSolid = true;
+        mechOn = false;
+        return;
+    }
+    if (typeId == 909) {
+        // Cyber-Ink Stage Mechanism: Advancing Laser Purge Wall (param1=rightSpeed, param2=maxStopX)
+        mech = MechType::None;
+        kind = RectKind::Hazard;
+        isSolid = false;
+        origSolid = false;
+        mechOn = false;
+        return;
+    }
+    if (typeId == 910) {
+        // Cyber-Ink Stage Mechanism: Floating Mecha-Shrine Boss #2 Anchor (hidden; drives World::m_ink.boss)
+        mech = MechType::None;
+        kind = RectKind::Decor;
+        isSolid = false;
+        origSolid = false;
+        visible = false;
+        return;
+    }
+    if (typeId == 911) {
+        // Cyber-Ink Stage Mechanism: Color-Coded Paired Warp Portal (param1=pairId 0..3)
+        mech = MechType::None;
+        kind = RectKind::Portal;
+        isSolid = false;
+        origSolid = false;
+        return;
+    }
+    if (typeId == 912) {
+        // Cyber-Ink Stage Mechanism: Homing Missile Turret (param1=fireInterval, param2=initDelay)
+        mech = MechType::None;
+        kind = RectKind::Decor;
+        isSolid = false;
+        origSolid = false;
+        mechTimer = (param2 > 0.01f) ? param2 : 0.7f;
+        return;
+    }
+    if (typeId == 913) {
+        // Cyber-Ink Stage Mechanism: Periodic Flame Vent (param1=period, orbitPhase=offset0..1)
+        mech = MechType::None;
+        kind = RectKind::Hazard;
+        isSolid = false;
+        origSolid = false;
+        mechOn = false;
         return;
     }
 

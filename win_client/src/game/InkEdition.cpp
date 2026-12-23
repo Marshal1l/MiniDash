@@ -92,11 +92,12 @@ void InkEditionSession::Init(const std::string& savePath) {
     m_stages.clear();
     for (int i = 0; i < InkStageBuilder::GetStageCount(); ++i) {
         const InkStageMeta& sm = InkStageBuilder::GetStageMeta(i);
-        m_stages.push_back({ sm.id, sm.mood, sm.nameEn, sm.nameZh, sm.tagEn, sm.tagZh,
+        m_stages.push_back({ sm.id, sm.mood, sm.bgIdx, sm.nameEn, sm.nameZh, sm.tagEn, sm.tagZh,
                              sm.goldTime, sm.star3Time, sm.star2Time });
     }
     m_records.assign(m_stages.size(), {});
     m_stageIndex = 0;
+    m_hubScroll = 0;
     m_active = false;
     m_savePath = savePath;
     if (!m_savePath.empty()) {
@@ -177,6 +178,10 @@ bool InkEditionSession::EnterStage(int stageIdx, World& world, bool allowAudio, 
     (void)allowAudio;
     if (m_stages.empty()) Init();
     m_stageIndex = std::max(0, std::min((int)m_stages.size() - 1, stageIdx));
+    const int maxScroll = std::max(0, (int)m_stages.size() - 4);
+    if (m_stageIndex < m_hubScroll) m_hubScroll = m_stageIndex;
+    if (m_stageIndex > m_hubScroll + 3) m_hubScroll = m_stageIndex - 3;
+    m_hubScroll = std::max(0, std::min(maxScroll, m_hubScroll));
     const InkStageDef& st = m_stages[(size_t)m_stageIndex];
     LevelFileData stageData;
     if (!InkStageBuilder::BuildStage(st.stageId, stageData)) return false;
@@ -189,6 +194,7 @@ bool InkEditionSession::EnterStage(int stageIdx, World& world, bool allowAudio, 
     world.SetJuiceEnabled(juiceEnabled);
     world.SetHitstopEnabled(hitstopEnabled);
     world.SetInkStageMood(st.mood);
+    world.SetInkStageBgIdx(st.bgIdx);
     world.SetInkEngineStage(true);
     if (!world.LoadLevelFromData(stageData, 1, true)) {
         Exit(world);
@@ -230,7 +236,7 @@ const char* InkEditionSession::ResolveBgmTrack(const World& world) const {
 }
 
 bool InkEditionSession::IsLightHudSurface(const World& world) const {
-    return m_active && (world.GetInkMood() < 2);
+    return m_active && (world.GetInkMood() == 0);
 }
 
 void InkEditionSession::PollPlayingInput(const World& world, float mx, float my, bool mouseInHudBtn,
@@ -272,17 +278,27 @@ InkHubAction InkEditionSession::UpdateHub(float mx, float my, bool clicked, bool
     const int stageCount = (int)m_stages.size();
     if (stageCount <= 0) return InkHubAction::None;
 
+    constexpr int kVisRows = 4;
+    const int maxScroll = std::max(0, stageCount - kVisRows);
+    auto keepInView = [&]() {
+        if (m_stageIndex < m_hubScroll) m_hubScroll = m_stageIndex;
+        if (m_stageIndex >= m_hubScroll + kVisRows) m_hubScroll = m_stageIndex - kVisRows + 1;
+        m_hubScroll = std::max(0, std::min(maxScroll, m_hubScroll));
+    };
+    keepInView();
+
     if (clicked && PointInRect(mx, my, 8.0f, 4.0f, 80.0f, 18.0f)) {
         audio.PlaySoundEffect("mouseup");
         return InkHubAction::GoLauncher;
     }
-    for (int i = 0; i < stageCount; ++i) {
-        float ry = 68.0f + (float)i * 53.0f;
-        if (PointInRect(mx, my, 24.0f, ry, 180.0f, 47.0f)) {
-            if (allowHover) m_stageIndex = i;
+    for (int vis = 0; vis < kVisRows && m_hubScroll + vis < stageCount; ++vis) {
+        int idx = m_hubScroll + vis;
+        float ry = 68.0f + (float)vis * 53.0f;
+        if (PointInRect(mx, my, 24.0f, ry, 172.0f, 47.0f)) {
+            if (allowHover) m_stageIndex = idx;
             if (clicked) {
                 audio.PlaySoundEffect("mouseup");
-                outStageToStart = i;
+                outStageToStart = idx;
                 return InkHubAction::StartStage;
             }
         }
@@ -297,27 +313,33 @@ InkHubAction InkEditionSession::UpdateHub(float mx, float my, bool clicked, bool
         return InkHubAction::OpenTuning;
     }
 
-    if (WinPlatform::WasKeyPressed(VK_DOWN) || WinPlatform::WasKeyPressed('S') || gp.downPressed || wheel < -0.1f) {
+    if (WinPlatform::WasKeyPressed(VK_DOWN) || WinPlatform::WasKeyPressed('S') || gp.downPressed) {
         m_stageIndex = (m_stageIndex + 1) % stageCount;
+        keepInView();
         audio.PlaySoundEffect("mouseover");
-    } else if (WinPlatform::WasKeyPressed(VK_UP) || WinPlatform::WasKeyPressed('W') || gp.upPressed || wheel > 0.1f) {
+    } else if (WinPlatform::WasKeyPressed(VK_UP) || WinPlatform::WasKeyPressed('W') || gp.upPressed) {
         m_stageIndex = (m_stageIndex + stageCount - 1) % stageCount;
+        keepInView();
+        audio.PlaySoundEffect("mouseover");
+    } else if (wheel < -0.1f) {
+        if (m_hubScroll < maxScroll) {
+            m_hubScroll++;
+            if (m_stageIndex < m_hubScroll) m_stageIndex = m_hubScroll;
+        } else {
+            m_stageIndex = std::min(stageCount - 1, m_stageIndex + 1);
+        }
+        audio.PlaySoundEffect("mouseover");
+    } else if (wheel > 0.1f) {
+        if (m_hubScroll > 0) {
+            m_hubScroll--;
+            if (m_stageIndex >= m_hubScroll + kVisRows) m_stageIndex = m_hubScroll + kVisRows - 1;
+        } else {
+            m_stageIndex = std::max(0, m_stageIndex - 1);
+        }
         audio.PlaySoundEffect("mouseover");
     } else if (WinPlatform::WasKeyPressed(VK_RETURN) || WinPlatform::WasKeyPressed(VK_SPACE) || gp.jumpPressed) {
         audio.PlaySoundEffect("mouseup");
         outStageToStart = m_stageIndex;
-        return InkHubAction::StartStage;
-    } else if (WinPlatform::WasKeyPressed('1') && stageCount >= 1) {
-        outStageToStart = 0;
-        return InkHubAction::StartStage;
-    } else if (WinPlatform::WasKeyPressed('2') && stageCount >= 2) {
-        outStageToStart = 1;
-        return InkHubAction::StartStage;
-    } else if (WinPlatform::WasKeyPressed('3') && stageCount >= 3) {
-        outStageToStart = 2;
-        return InkHubAction::StartStage;
-    } else if (WinPlatform::WasKeyPressed('4') && stageCount >= 4) {
-        outStageToStart = 3;
         return InkHubAction::StartStage;
     } else if (WinPlatform::WasKeyPressed('J')) {
         audio.PlaySoundEffect("mouseup");
@@ -325,338 +347,313 @@ InkHubAction InkEditionSession::UpdateHub(float mx, float my, bool clicked, bool
     } else if (WinPlatform::WasKeyPressed(VK_ESCAPE) || gp.backPressed) {
         audio.PlaySoundEffect("mouseup");
         return InkHubAction::GoLauncher;
+    } else {
+        for (int k = 0; k < 9 && k < stageCount; ++k) {
+            if (WinPlatform::WasKeyPressed('1' + k)) {
+                m_stageIndex = k;
+                keepInView();
+                outStageToStart = k;
+                return InkHubAction::StartStage;
+            }
+        }
+        if (stageCount >= 10 && WinPlatform::WasKeyPressed('0')) {
+            m_stageIndex = 9;
+            keepInView();
+            outStageToStart = 9;
+            return InkHubAction::StartStage;
+        }
     }
     return InkHubAction::None;
 }
 
 void InkEditionSession::DrawMiniWandererBadge(float x, float y) {
-    WinPlatform::DrawQuad(x, y, 13.0f, 14.0f, {0.14f, 0.15f, 0.14f, 0.90f});
-    WinPlatform::DrawQuad(x + 1.0f, y + 1.0f, 11.0f, 12.0f, {0.95f, 0.93f, 0.86f, 0.96f});
-    WinPlatform::DrawQuad(x + 4.3f, y + 6.3f, 4.4f, 5.2f, {0.09f, 0.10f, 0.10f, 0.96f});
-    WinPlatform::DrawQuad(x + 2.0f, y + 4.7f, 9.0f, 1.6f, {0.08f, 0.09f, 0.09f, 0.98f});
-    WinPlatform::DrawQuad(x + 4.0f, y + 3.0f, 5.0f, 2.0f, {0.18f, 0.20f, 0.19f, 0.96f});
-    WinPlatform::DrawQuad(x + 2.6f, y + 7.0f, 2.4f, 1.6f, {0.90f, 0.16f, 0.11f, 0.96f});
+    WinPlatform::DrawQuad(x, y, 13.0f, 14.0f, {0.10f, 0.94f, 1.0f, 0.90f});
+    WinPlatform::DrawQuad(x + 1.0f, y + 1.0f, 11.0f, 12.0f, {0.06f, 0.09f, 0.12f, 0.98f});
+    // Conical kasa hat silhouette
+    WinPlatform::DrawTriangle(x + 2.0f, y + 6.2f, x + 11.0f, y + 6.2f, x + 6.5f, y + 2.6f, {0.26f, 0.34f, 0.38f, 0.98f});
+    // Cloaked torso + trailing magenta scarf + bright cyan visor
+    WinPlatform::DrawTriangle(x + 2.2f, y + 7.6f, x + 6.0f, y + 6.8f, x + 5.6f, y + 9.2f, {1.0f, 0.16f, 0.56f, 0.98f});
+    WinPlatform::DrawPolyQuad(x + 4.4f, y + 7.0f, {0.16f, 0.22f, 0.26f, 0.98f},
+                              x + 8.6f, y + 7.0f, {0.16f, 0.22f, 0.26f, 0.98f},
+                              x + 9.6f, y + 12.0f, {0.12f, 0.16f, 0.20f, 0.98f},
+                              x + 3.4f, y + 12.0f, {0.12f, 0.16f, 0.20f, 0.98f});
+    WinPlatform::DrawQuad(x + 5.4f, y + 6.3f, 4.0f, 1.2f, {0.10f, 0.96f, 1.0f, 1.0f});
 }
 
-void InkEditionSession::DrawHubContent(const HgeFont& font, float uiAnimTimer, float baseW, float baseH) const {
+void InkEditionSession::DrawHubContent(const World& world, const HgeFont& font, float uiAnimTimer, float baseW, float baseH) const {
     const float ox = (baseW - 480.0f) * 0.5f;
     const float pulse = 0.5f + 0.5f * std::sin(uiAnimTimer * 4.8f);
 
-    // 1. Standalone Xuan-paper & Song Shan-Shui full-screen backdrop
-    WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, baseH,
-                                  {0.96f, 0.94f, 0.88f, 1.0f}, {0.91f, 0.89f, 0.82f, 1.0f});
-    DrawInkSunDisc(ox + 412.0f, 70.0f, 36.0f, {0.90f, 0.34f, 0.24f, 0.50f}, {0.90f, 0.34f, 0.24f, 0.0f});
-    WinPlatform::DrawTriangle(0.0f, baseH, ox + 110.0f, 152.0f, ox + 290.0f, baseH, {0.48f, 0.60f, 0.58f, 0.20f});
-    WinPlatform::DrawTriangle(ox + 150.0f, baseH, ox + 350.0f, 128.0f, baseW, baseH, {0.36f, 0.49f, 0.47f, 0.24f});
-    WinPlatform::DrawTriangle(ox + 280.0f, baseH, ox + 455.0f, 178.0f, baseW + 40.0f, baseH, {0.22f, 0.36f, 0.34f, 0.22f});
+    // 1. Cyber-Ink full-screen Nano Banana backdrop + subtle obsidian-teal readability veil
+    const Texture& hubBg = world.GetInkCyberBg(4);
+    if (hubBg.id != 0) {
+        WinPlatform::DrawTexturedQuad(hubBg.id, 0.0f, 0.0f, baseW, baseH, 0.0f, 0.0f, 1.0f, 1.0f, {1.0f, 1.0f, 1.0f, 1.0f});
+        WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, baseH,
+                                      {0.02f, 0.05f, 0.08f, 0.44f}, {0.03f, 0.06f, 0.10f, 0.62f});
+    } else {
+        WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, baseH,
+                                      {0.04f, 0.08f, 0.11f, 1.0f}, {0.02f, 0.04f, 0.07f, 1.0f});
+        DrawInkSunDisc(ox + 412.0f, 70.0f, 36.0f, {0.96f, 0.18f, 0.46f, 0.46f}, {0.10f, 0.94f, 1.0f, 0.0f});
+    }
+    // Soft translucent mist bokeh discs (calm background ambience, zero sharp projectile silhouettes)
     for (int i = 0; i < 8; ++i) {
-        float px = std::fmod((float)i * 78.0f + uiAnimTimer * (12.0f + (float)(i % 3) * 4.0f), baseW + 30.0f) - 15.0f;
-        float py = std::fmod((float)i * 44.0f + uiAnimTimer * (9.0f + (float)(i % 2) * 5.0f), baseH + 20.0f) - 10.0f;
-        float ang = uiAnimTimer * 28.0f + (float)i * 45.0f;
-        if (i & 1) {
-            float rad = ang * (3.14159265f / 180.0f);
-            float fx = std::cos(rad), fy = std::sin(rad), rx = -fy, ry = fx;
-            WinPlatform::DrawPolyQuad(px - fx * 6.0f, py - fy * 6.0f, {0.14f, 0.30f, 0.24f, 0.45f},
-                                      px - rx * 1.6f, py - ry * 1.6f, {0.14f, 0.30f, 0.24f, 0.45f},
-                                      px + fx * 6.0f, py + fy * 6.0f, {0.22f, 0.42f, 0.34f, 0.30f},
-                                      px + rx * 1.6f, py + ry * 1.6f, {0.14f, 0.30f, 0.24f, 0.45f});
-        } else {
-            WinPlatform::DrawTriangle(px, py - 3.5f, {1.0f, 0.80f, 0.84f, 0.55f},
-                                      px - 3.2f, py + 2.2f, {0.96f, 0.58f, 0.68f, 0.50f},
-                                      px + 3.2f, py + 2.2f, {0.96f, 0.58f, 0.68f, 0.50f});
-        }
+        float px = std::fmod((float)i * 78.0f + uiAnimTimer * (9.0f + (float)(i % 3) * 3.0f), baseW + 30.0f) - 15.0f;
+        float py = std::fmod((float)i * 44.0f + uiAnimTimer * (7.0f + (float)(i % 2) * 3.5f), baseH + 20.0f) - 10.0f;
+        float r = (i & 1) ? 2.4f : 3.3f;
+        Color4 c = (i & 1) ? Color4{0.62f, 0.88f, 0.94f, 0.30f} : Color4{0.84f, 0.88f, 0.94f, 0.26f};
+        DrawInkSunDisc(px, py, r, c, {c.r, c.g, c.b, 0.0f});
     }
 
-    // 2. Left Panel: Stage List (ox+16, 36, 196, 250)
+    // 2. Left Panel: Obsidian-Glass Stage List (ox+16, 36, 196, 250)
     const int clearedCnt = GetClearedCount();
     const float lx = ox + 16.0f, ly = 36.0f, lw = 196.0f, lh = 250.0f;
-    WinPlatform::DrawQuad(lx + 2.0f, ly + 2.5f, lw, lh, {0.0f, 0.0f, 0.0f, 0.14f});
-    WinPlatform::DrawQuad(lx, ly, lw, lh, {0.18f, 0.20f, 0.19f, 0.88f});
-    WinPlatform::DrawGradientQuad(lx + 1.5f, ly + 1.5f, lw - 3.0f, lh - 3.0f,
-                                  {0.98f, 0.96f, 0.90f, 0.97f}, {0.93f, 0.90f, 0.83f, 0.97f});
-    WinPlatform::DrawQuad(lx + 10.0f, ly + 8.0f, 16.0f, 16.0f, {0.82f, 0.16f, 0.11f, 0.96f});
+    WinPlatform::DrawQuad(lx + 2.0f, ly + 2.5f, lw, lh, {0.0f, 0.0f, 0.0f, 0.42f});
+    WinPlatform::DrawQuad(lx, ly, lw, lh, {0.10f, 0.94f, 1.0f, 0.62f});
+    WinPlatform::DrawGradientQuad(lx + 1.2f, ly + 1.2f, lw - 2.4f, lh - 2.4f,
+                                  {0.05f, 0.08f, 0.12f, 0.92f}, {0.03f, 0.05f, 0.08f, 0.95f});
+    WinPlatform::DrawQuad(lx + 10.0f, ly + 8.0f, 16.0f, 16.0f, {0.88f, 0.16f, 0.24f, 0.96f});
     const char* hdrSeal = Loc::L("I", "墨");
     float hsSc = FitFontScale(font, hdrSeal, Loc::IsZh() ? 0.22f : 0.18f, 12.0f, 12.0f);
     font.Render(lx + 18.0f - font.GetStringWidth(hdrSeal, hsSc) * 0.5f,
-                ly + 16.0f - font.GetLineHeight(hsSc) * 0.5f, hdrSeal, hsSc, {0.99f, 0.96f, 0.88f, 1.0f});
-    const char* listHdr = Loc::L("INK STAGES", "水墨关卡");
+                ly + 16.0f - font.GetLineHeight(hsSc) * 0.5f, hdrSeal, hsSc, {1.0f, 0.97f, 0.94f, 1.0f});
+    const char* listHdr = Loc::L("CYBER-INK", "赛博水墨");
     float lhSc = FitFontScale(font, listHdr, 0.26f, 110.0f, 18.0f);
-    font.Render(lx + 31.0f, ly + 16.0f - font.GetLineHeight(lhSc) * 0.5f, listHdr, lhSc, {0.11f, 0.11f, 0.10f, 1.0f});
+    font.Render(lx + 31.0f, ly + 16.0f - font.GetLineHeight(lhSc) * 0.5f, listHdr, lhSc, {0.92f, 0.97f, 1.0f, 1.0f});
     char cntBuf[24];
     std::snprintf(cntBuf, sizeof(cntBuf), "%d/%d", clearedCnt, (int)m_stages.size());
     float cntSc = FitFontScale(font, cntBuf, 0.21f, 40.0f, 16.0f);
     font.Render(lx + lw - 10.0f - font.GetStringWidth(cntBuf, cntSc),
-                ly + 16.0f - font.GetLineHeight(cntSc) * 0.5f, cntBuf, cntSc, {0.78f, 0.16f, 0.11f, 1.0f});
-    WinPlatform::DrawQuad(lx + 10.0f, ly + 27.0f, lw - 20.0f, 1.0f, {0.20f, 0.22f, 0.21f, 0.30f});
+                ly + 16.0f - font.GetLineHeight(cntSc) * 0.5f, cntBuf, cntSc, {0.14f, 0.96f, 1.0f, 1.0f});
+    WinPlatform::DrawGradientQuadH(lx + 10.0f, ly + 27.0f, lw - 20.0f, 1.1f,
+                                   {0.10f, 0.96f, 1.0f, 0.72f}, {1.0f, 0.16f, 0.56f, 0.52f});
 
-    for (size_t i = 0; i < m_stages.size(); ++i) {
+    constexpr int kVisRows = 4;
+    const int stageCount = (int)m_stages.size();
+    const int maxScroll = std::max(0, stageCount - kVisRows);
+    const int clampedScroll = std::max(0, std::min(maxScroll, m_hubScroll));
+
+    for (int vis = 0; vis < kVisRows && (clampedScroll + vis) < stageCount; ++vis) {
+        const size_t i = (size_t)(clampedScroll + vis);
         const auto& st = m_stages[i];
         const InkStageRecord rec = (i < m_records.size()) ? m_records[i] : InkStageRecord{};
         const bool sel = ((int)i == m_stageIndex);
-        const float rrx = ox + 24.0f, rry = 68.0f + (float)i * 53.0f, rrw = 180.0f, rrh = 47.0f;
+        const bool isBossRow = (st.stageId == 3 || st.stageId == 9);
+        const float rrx = ox + 24.0f, rry = 68.0f + (float)vis * 53.0f, rrw = 172.0f, rrh = 47.0f;
 
         if (sel) {
-            WinPlatform::DrawQuad(rrx - 1.5f, rry - 1.5f, rrw + 3.0f, rrh + 3.0f, {0.94f, 0.68f, 0.22f, 0.32f + 0.20f * pulse});
+            WinPlatform::DrawQuad(rrx - 1.6f, rry - 1.6f, rrw + 3.2f, rrh + 3.2f,
+                                  {0.10f, 0.96f, 1.0f, 0.30f + 0.22f * pulse});
         }
-        WinPlatform::DrawQuad(rrx, rry, rrw, rrh, sel ? Color4{0.82f, 0.16f, 0.11f, 0.96f} : Color4{0.24f, 0.26f, 0.25f, 0.64f});
-        WinPlatform::DrawGradientQuad(rrx + 1.5f, rry + 1.5f, rrw - 3.0f, rrh - 3.0f,
-                                      sel ? Color4{0.99f, 0.95f, 0.87f, 0.99f} : Color4{0.95f, 0.93f, 0.86f, 0.95f},
-                                      sel ? Color4{0.96f, 0.88f, 0.78f, 0.99f} : Color4{0.91f, 0.89f, 0.81f, 0.95f});
-        const Color4 moodAccent = (st.mood == 3) ? Color4{0.76f, 0.13f, 0.16f, 0.98f}
-                                : (st.mood == 2) ? Color4{0.18f, 0.28f, 0.44f, 0.96f}
-                                : (st.mood == 1) ? Color4{0.82f, 0.32f, 0.14f, 0.96f}
-                                                 : Color4{0.18f, 0.48f, 0.42f, 0.96f};
-        WinPlatform::DrawQuad(rrx + 7.0f, rry + 10.5f, 26.0f, 26.0f, (sel || rec.cleared) ? Color4{0.80f, 0.16f, 0.11f, 0.96f} : moodAccent);
-        WinPlatform::DrawQuad(rrx + 1.5f, rry + 1.5f, 4.0f, rrh - 3.0f, moodAccent);
+        WinPlatform::DrawQuad(rrx, rry, rrw, rrh,
+                              sel ? Color4{1.0f, 0.18f, 0.48f, 0.96f} : Color4{0.16f, 0.36f, 0.44f, 0.68f});
+        WinPlatform::DrawGradientQuad(rrx + 1.3f, rry + 1.3f, rrw - 2.6f, rrh - 2.6f,
+                                      sel ? Color4{0.10f, 0.15f, 0.21f, 0.98f} : Color4{0.06f, 0.09f, 0.13f, 0.94f},
+                                      sel ? Color4{0.08f, 0.09f, 0.15f, 0.98f} : Color4{0.04f, 0.06f, 0.09f, 0.94f});
+        const Color4 moodAccent = (st.mood == 3) ? Color4{1.0f, 0.20f, 0.36f, 0.98f}
+                                : (st.mood == 2) ? Color4{0.12f, 0.94f, 1.0f, 0.96f}
+                                : (st.mood == 1) ? Color4{1.0f, 0.36f, 0.62f, 0.96f}
+                                                 : Color4{0.24f, 0.96f, 0.84f, 0.96f};
+        WinPlatform::DrawQuad(rrx + 7.0f, rry + 10.5f, 26.0f, 26.0f,
+                              (sel || rec.cleared) ? Color4{0.90f, 0.16f, 0.34f, 0.96f} : Color4{0.10f, 0.16f, 0.22f, 0.96f});
+        WinPlatform::DrawQuad(rrx + 1.3f, rry + 1.3f, 3.6f, rrh - 2.6f, moodAccent);
         char numBuf[8];
         std::snprintf(numBuf, sizeof(numBuf), "%02d", (int)i + 1);
         float nSc = FitFontScale(font, numBuf, 0.23f, 20.0f, 18.0f);
         font.Render(rrx + 20.0f - font.GetStringWidth(numBuf, nSc) * 0.5f,
-                    rry + 23.5f - font.GetLineHeight(nSc) * 0.5f, numBuf, nSc, {0.99f, 0.96f, 0.88f, 1.0f});
+                    rry + 23.5f - font.GetLineHeight(nSc) * 0.5f, numBuf, nSc, {0.98f, 0.99f, 1.0f, 1.0f});
 
         const char* sName = Loc::L(st.nameEn, st.nameZh);
         const char* sTag  = Loc::L(st.tagEn, st.tagZh);
-        float snSc = FitFontScale(font, sName, 0.255f, 88.0f, 16.0f);
-        float stSc = FitFontScale(font, sTag,  0.195f, 88.0f, 13.0f);
-        font.Render(rrx + 39.0f, rry + 8.0f, sName, snSc, sel ? Color4{0.76f, 0.14f, 0.10f, 1.0f} : Color4{0.11f, 0.11f, 0.10f, 1.0f});
+        float snSc = FitFontScale(font, sName, 0.25f, 82.0f, 16.0f);
+        float stSc = FitFontScale(font, sTag,  0.19f, 86.0f, 13.0f);
+        font.Render(rrx + 39.0f, rry + 8.0f, sName, snSc, sel ? Color4{1.0f, 0.94f, 0.96f, 1.0f} : Color4{0.88f, 0.94f, 0.98f, 1.0f});
         font.Render(rrx + 39.0f, rry + 26.0f, sTag, stSc, moodAccent);
 
         if (rec.cleared) {
-            Color4 diaCol = (rec.bestStars >= 4) ? Color4{0.88f, 0.66f, 0.18f, 0.98f} : Color4{0.20f, 0.56f, 0.46f, 0.96f};
+            Color4 diaCol = (rec.bestStars >= 4) ? Color4{1.0f, 0.80f, 0.24f, 0.98f} : Color4{0.14f, 0.94f, 0.88f, 0.96f};
             WinPlatform::DrawRotatedQuad(rrx + rrw - 14.0f, rry + 14.0f, 6.5f, 6.5f, 45.0f, diaCol);
             if (rec.noDeath) {
-                WinPlatform::DrawQuad(rrx + rrw - 28.0f, rry + 10.5f, 6.8f, 6.8f, {0.86f, 0.16f, 0.11f, 0.96f});
-                WinPlatform::DrawQuad(rrx + rrw - 26.4f, rry + 12.1f, 3.6f, 3.6f, {0.98f, 0.84f, 0.34f, 0.96f});
+                WinPlatform::DrawQuad(rrx + rrw - 28.0f, rry + 10.5f, 6.8f, 6.8f, {1.0f, 0.16f, 0.44f, 0.96f});
+                WinPlatform::DrawQuad(rrx + rrw - 26.4f, rry + 12.1f, 3.6f, 3.6f, {1.0f, 0.90f, 0.42f, 0.96f});
             }
             if (rec.allPearls) {
-                WinPlatform::DrawRotatedQuad(rrx + rrw - 37.5f, rry + 14.0f, 5.2f, 5.2f, 45.0f, {0.90f, 0.18f, 0.12f, 0.96f});
-                WinPlatform::DrawQuad(rrx + rrw - 38.6f, rry + 12.9f, 2.2f, 2.2f, {1.0f, 0.90f, 0.56f, 0.94f});
+                WinPlatform::DrawRotatedQuad(rrx + rrw - 37.5f, rry + 14.0f, 5.2f, 5.2f, 45.0f, {0.10f, 0.96f, 1.0f, 0.96f});
+                WinPlatform::DrawQuad(rrx + rrw - 38.6f, rry + 12.9f, 2.2f, 2.2f, {1.0f, 0.98f, 0.94f, 0.94f});
             }
             char btBuf[20];
             std::snprintf(btBuf, sizeof(btBuf), "%.2fs", rec.bestTime);
-            float btSc = FitFontScale(font, btBuf, 0.18f, 52.0f, 12.0f);
-            font.Render(rrx + rrw - 7.0f - font.GetStringWidth(btBuf, btSc), rry + 27.0f, btBuf, btSc, {0.56f, 0.20f, 0.16f, 1.0f});
+            float btSc = FitFontScale(font, btBuf, 0.18f, 48.0f, 12.0f);
+            font.Render(rrx + rrw - 7.0f - font.GetStringWidth(btBuf, btSc), rry + 27.0f, btBuf, btSc, {1.0f, 0.78f, 0.46f, 1.0f});
         } else {
-            const char* readyTxt = (st.mood == 3) ? Loc::L("BOSS", "首领") : Loc::L("READY", "待挑战");
-            float rdSc = FitFontScale(font, readyTxt, 0.18f, 48.0f, 13.0f);
-            Color4 rdCol = (st.mood == 3) ? Color4{0.76f, 0.13f, 0.16f, 0.94f} : Color4{0.36f, 0.38f, 0.36f, 0.85f};
-            font.Render(rrx + rrw - 8.0f - font.GetStringWidth(readyTxt, rdSc),
+            const char* readyTxt = isBossRow ? Loc::L("BOSS", "首领") : Loc::L("READY", "待挑战");
+            float rdSc = FitFontScale(font, readyTxt, 0.18f, 44.0f, 13.0f);
+            Color4 rdCol = isBossRow ? Color4{1.0f, 0.24f, 0.44f, 0.96f} : Color4{0.56f, 0.74f, 0.82f, 0.86f};
+            font.Render(rrx + rrw - 7.0f - font.GetStringWidth(readyTxt, rdSc),
                         rry + 23.5f - font.GetLineHeight(rdSc) * 0.5f, readyTxt, rdSc, rdCol);
         }
     }
 
-    // 3. Right Panel: Selected Stage Preview & Launch (ox+224, 36, 240, 250)
+    // Crisp neon cyan scrollbar for >4 stages
+    if (stageCount > kVisRows) {
+        const float trX = lx + lw - 10.5f, trY = 68.0f, trW = 3.8f, trH = 206.0f;
+        WinPlatform::DrawQuad(trX, trY, trW, trH, {0.10f, 0.24f, 0.30f, 0.72f});
+        const float thumbH = std::max(28.0f, trH * ((float)kVisRows / (float)stageCount));
+        const float frac = (maxScroll > 0) ? ((float)clampedScroll / (float)maxScroll) : 0.0f;
+        const float thumbY = trY + (trH - thumbH) * frac;
+        WinPlatform::DrawQuad(trX - 0.5f, thumbY, trW + 1.0f, thumbH, {0.14f, 0.96f, 1.0f, 0.92f});
+        // Scroll indicator arrows above/below track
+        if (clampedScroll > 0) {
+            WinPlatform::DrawTriangle(trX + trW * 0.5f, trY - 6.0f, trX - 1.5f, trY - 2.0f, trX + trW + 1.5f, trY - 2.0f, {0.14f, 0.96f, 1.0f, 0.85f});
+        }
+        if (clampedScroll < maxScroll) {
+            WinPlatform::DrawTriangle(trX + trW * 0.5f, trY + trH + 6.0f, trX - 1.5f, trY + trH + 2.0f, trX + trW + 1.5f, trY + trH + 2.0f, {0.14f, 0.96f, 1.0f, 0.85f});
+        }
+    }
+
+    // 3. Right Panel: Obsidian-Glass Preview & Launch (ox+224, 36, 240, 250)
     const float rx = ox + 224.0f, ry = 36.0f, rw = 240.0f, rh = 250.0f;
-    WinPlatform::DrawQuad(rx + 2.0f, ry + 2.5f, rw, rh, {0.0f, 0.0f, 0.0f, 0.14f});
-    WinPlatform::DrawQuad(rx, ry, rw, rh, {0.18f, 0.20f, 0.19f, 0.88f});
-    WinPlatform::DrawGradientQuad(rx + 1.5f, ry + 1.5f, rw - 3.0f, rh - 3.0f,
-                                  {0.98f, 0.96f, 0.90f, 0.97f}, {0.93f, 0.90f, 0.83f, 0.97f});
+    WinPlatform::DrawQuad(rx + 2.0f, ry + 2.5f, rw, rh, {0.0f, 0.0f, 0.0f, 0.42f});
+    WinPlatform::DrawQuad(rx, ry, rw, rh, {0.10f, 0.94f, 1.0f, 0.62f});
+    WinPlatform::DrawGradientQuad(rx + 1.2f, ry + 1.2f, rw - 2.4f, rh - 2.4f,
+                                  {0.05f, 0.08f, 0.12f, 0.92f}, {0.03f, 0.05f, 0.08f, 0.95f});
 
     const int si = std::max(0, std::min((int)m_stages.size() - 1, m_stageIndex));
     const auto& curSt = m_stages[(size_t)si];
+    const bool isBossCur = (curSt.stageId == 3 || curSt.stageId == 9);
     const float pvX = ox + 234.0f, pvY = 46.0f, pvW = 220.0f, pvH = 108.0f;
-    WinPlatform::DrawQuad(pvX - 1.0f, pvY - 1.0f, pvW + 2.0f, pvH + 2.0f, {0.14f, 0.16f, 0.15f, 0.88f});
-    if (curSt.mood == 3) {
-        WinPlatform::DrawGradientQuad(pvX, pvY, pvW, pvH, {0.06f, 0.02f, 0.04f, 1.0f}, {0.18f, 0.05f, 0.07f, 1.0f});
-        DrawInkSunDisc(pvX + 150.0f, pvY + 34.0f, 28.0f, {0.96f, 0.20f, 0.14f, 0.88f}, {0.68f, 0.06f, 0.08f, 0.0f});
-        DrawInkSunDisc(pvX + 150.0f, pvY + 34.0f, 17.0f, {1.0f, 0.62f, 0.38f, 0.65f}, {0.90f, 0.14f, 0.12f, 0.0f});
-        WinPlatform::DrawTriangle(pvX, pvY + pvH, pvX + 58.0f, pvY + 54.0f, pvX + 128.0f, pvY + pvH, {0.14f, 0.06f, 0.09f, 0.84f});
-        WinPlatform::DrawTriangle(pvX + 92.0f, pvY + pvH, pvX + 172.0f, pvY + 46.0f, pvX + pvW, pvY + pvH, {0.10f, 0.04f, 0.06f, 0.90f});
-    } else if (curSt.mood == 2) {
-        WinPlatform::DrawGradientQuad(pvX, pvY, pvW, pvH, {0.06f, 0.09f, 0.16f, 1.0f}, {0.14f, 0.19f, 0.28f, 1.0f});
-        DrawInkSunDisc(pvX + 180.0f, pvY + 24.0f, 15.0f, {0.82f, 0.88f, 0.96f, 0.78f}, {0.42f, 0.56f, 0.76f, 0.0f});
-        WinPlatform::DrawTriangle(pvX, pvY + pvH, pvX + 64.0f, pvY + 48.0f, pvX + 138.0f, pvY + pvH, {0.14f, 0.20f, 0.28f, 0.82f});
-        WinPlatform::DrawTriangle(pvX + 80.0f, pvY + pvH, pvX + 150.0f, pvY + 38.0f, pvX + pvW, pvY + pvH, {0.09f, 0.14f, 0.20f, 0.88f});
-    } else if (curSt.mood == 1) {
-        WinPlatform::DrawGradientQuad(pvX, pvY, pvW, pvH, {0.95f, 0.78f, 0.56f, 1.0f}, {0.98f, 0.56f, 0.34f, 1.0f});
-        DrawInkSunDisc(pvX + 168.0f, pvY + 38.0f, 22.0f, {0.98f, 0.36f, 0.18f, 0.78f}, {0.98f, 0.54f, 0.22f, 0.0f});
-        WinPlatform::DrawTriangle(pvX, pvY + pvH, pvX + 68.0f, pvY + 46.0f, pvX + 144.0f, pvY + pvH, {0.42f, 0.26f, 0.26f, 0.68f});
-        WinPlatform::DrawTriangle(pvX + 82.0f, pvY + pvH, pvX + 150.0f, pvY + 38.0f, pvX + pvW, pvY + pvH, {0.26f, 0.16f, 0.18f, 0.76f});
-    } else {
-        WinPlatform::DrawGradientQuad(pvX, pvY, pvW, pvH, {0.97f, 0.95f, 0.89f, 1.0f}, {0.88f, 0.87f, 0.81f, 1.0f});
-        DrawInkSunDisc(pvX + 176.0f, pvY + 26.0f, 17.0f, {0.92f, 0.34f, 0.22f, 0.68f}, {0.92f, 0.34f, 0.22f, 0.0f});
-        WinPlatform::DrawTriangle(pvX, pvY + pvH, pvX + 68.0f, pvY + 46.0f, pvX + 144.0f, pvY + pvH, {0.46f, 0.58f, 0.56f, 0.30f});
-        WinPlatform::DrawTriangle(pvX + 82.0f, pvY + pvH, pvX + 150.0f, pvY + 38.0f, pvX + pvW, pvY + pvH, {0.32f, 0.46f, 0.44f, 0.34f});
-    }
-
-    auto drawMiniCliff = [&](float x, float y, float w, float h) {
-        Color4 bodyCol = (curSt.mood == 3) ? Color4{0.16f, 0.10f, 0.13f, 1.0f}
-                       : (curSt.mood == 2) ? Color4{0.18f, 0.23f, 0.29f, 1.0f}
-                       : (curSt.mood == 1) ? Color4{0.58f, 0.44f, 0.34f, 1.0f}
-                                           : Color4{0.67f, 0.73f, 0.70f, 1.0f};
-        Color4 rimCol  = (curSt.mood == 3) ? Color4{0.72f, 0.18f, 0.18f, 0.56f}
-                       : (curSt.mood == 2) ? Color4{0.34f, 0.52f, 0.64f, 0.58f}
-                       : (curSt.mood == 1) ? Color4{0.86f, 0.48f, 0.22f, 0.60f}
-                                           : Color4{0.18f, 0.48f, 0.40f, 0.50f};
-        WinPlatform::DrawQuad(x, y, w, h, bodyCol);
-        WinPlatform::DrawGradientQuad(x, y + 1.0f, w, std::min(12.0f, h - 1.0f), rimCol, {rimCol.r, rimCol.g, rimCol.b, 0.0f});
-        WinPlatform::DrawQuad(x, y, w, 2.0f, {0.08f, 0.09f, 0.09f, 0.94f});
-        WinPlatform::DrawQuad(x, y, 2.0f, h, {0.08f, 0.09f, 0.09f, 0.94f});
-        WinPlatform::DrawQuad(x + w - 2.0f, y, 2.0f, h, {0.08f, 0.09f, 0.09f, 0.94f});
-    };
-    auto drawMiniLantern = [&](float lxp, float lyp) {
-        DrawInkSunDisc(lxp, lyp, 10.0f, {1.0f, 0.54f, 0.20f, 0.34f}, {1.0f, 0.54f, 0.20f, 0.0f});
-        WinPlatform::DrawQuad(lxp - 4.0f, lyp - 5.0f, 8.0f, 10.0f, {0.96f, 0.24f, 0.12f, 0.96f});
-        WinPlatform::DrawQuad(lxp - 2.0f, lyp - 2.5f, 4.0f, 5.0f, {1.0f, 0.86f, 0.42f, 0.95f});
-        WinPlatform::DrawQuad(lxp - 0.8f, lyp + 5.0f, 1.6f, 5.0f, {0.94f, 0.18f, 0.12f, 0.90f});
-    };
-    auto drawMiniGate = [&](float gx, float gy) {
-        WinPlatform::DrawQuad(gx + 2.0f, gy + 4.0f, 22.0f, 26.0f, {0.96f, 0.92f, 0.84f, 0.88f});
-        WinPlatform::DrawRotatedQuad(gx + 13.0f, gy + 17.0f, 12.0f, 12.0f, uiAnimTimer * 44.0f, {0.94f, 0.76f, 0.30f, 0.85f});
-        WinPlatform::DrawQuad(gx + 1.0f, gy + 2.0f, 4.0f, 28.0f, {0.86f, 0.16f, 0.11f, 0.98f});
-        WinPlatform::DrawQuad(gx + 21.0f, gy + 2.0f, 4.0f, 28.0f, {0.86f, 0.16f, 0.11f, 0.98f});
-        WinPlatform::DrawQuad(gx - 3.0f, gy + 1.0f, 32.0f, 3.8f, {0.86f, 0.16f, 0.11f, 0.98f});
-        WinPlatform::DrawQuad(gx - 5.0f, gy - 2.0f, 36.0f, 2.8f, {0.10f, 0.10f, 0.10f, 0.96f});
-    };
-    auto drawMiniHero = [&](float hx, float hy) {
-        WinPlatform::DrawTriangle(hx - 14.0f, hy - 1.0f, hx - 2.0f, hy - 3.0f, hx - 2.0f, hy + 1.0f, {0.94f, 0.16f, 0.11f, 0.90f});
-        WinPlatform::DrawPolyQuad(hx - 3.0f, hy - 3.0f, {0.07f, 0.08f, 0.08f, 1.0f},
-                                  hx + 3.0f, hy - 3.0f, {0.07f, 0.08f, 0.08f, 1.0f},
-                                  hx + 5.0f, hy + 7.5f, {0.07f, 0.08f, 0.08f, 1.0f},
-                                  hx - 5.0f, hy + 7.5f, {0.07f, 0.08f, 0.08f, 1.0f});
-        WinPlatform::DrawTriangle(hx - 9.5f, hy - 4.0f, hx + 9.5f, hy - 4.0f, hx, hy - 10.5f, {0.08f, 0.09f, 0.09f, 1.0f});
-    };
-
-    if (si == 0) {
-        drawMiniCliff(pvX + 8.0f, pvY + 74.0f, 64.0f, 34.0f);
-        WinPlatform::DrawQuad(pvX + 76.0f, pvY + 74.0f, 30.0f, 6.0f, {0.72f, 0.58f, 0.36f, 0.96f});
-        drawMiniCliff(pvX + 114.0f, pvY + 62.0f, 98.0f, 46.0f);
-        drawMiniLantern(pvX + 91.0f, pvY + 48.0f + 2.0f * std::sin(uiAnimTimer * 3.0f));
-        drawMiniGate(pvX + 156.0f, pvY + 32.0f);
-        drawMiniHero(pvX + 36.0f, pvY + 66.0f);
-    } else if (si == 1) {
-        drawMiniCliff(pvX + 8.0f, pvY + 68.0f, 52.0f, 40.0f);
-        drawMiniCliff(pvX + 68.0f, pvY + 76.0f, 38.0f, 10.0f);
-        drawMiniCliff(pvX + 122.0f, pvY + 86.0f, 46.0f, 22.0f);
-        drawMiniCliff(pvX + 158.0f, pvY + 58.0f, 54.0f, 50.0f);
-        drawMiniLantern(pvX + 96.0f, pvY + 46.0f + 2.0f * std::sin(uiAnimTimer * 3.1f));
-        drawMiniLantern(pvX + 132.0f, pvY + 38.0f + 2.0f * std::sin(uiAnimTimer * 3.1f + 1.2f));
-        drawMiniGate(pvX + 174.0f, pvY + 28.0f);
-        drawMiniHero(pvX + 30.0f, pvY + 60.0f);
-    } else if (si == 2) {
-        drawMiniCliff(pvX + 8.0f, pvY + 78.0f, 42.0f, 30.0f);
-        drawMiniCliff(pvX + 62.0f, pvY + 24.0f, 18.0f, 84.0f);
-        drawMiniCliff(pvX + 122.0f, pvY + 24.0f, 18.0f, 84.0f);
-        drawMiniCliff(pvX + 162.0f, pvY + 48.0f, 50.0f, 60.0f);
-        drawMiniLantern(pvX + 98.0f, pvY + 60.0f + 2.0f * std::sin(uiAnimTimer * 3.2f));
-        drawMiniLantern(pvX + 102.0f, pvY + 36.0f + 2.0f * std::sin(uiAnimTimer * 3.2f + 1.5f));
-        drawMiniHero(pvX + 26.0f, pvY + 70.0f);
-        drawMiniGate(pvX + 174.0f, pvY + 18.0f);
-    } else {
-        // Blood-Moon Temple Courtyard boss preview
-        drawMiniCliff(pvX, pvY + 86.0f, pvW, 22.0f);
-        drawMiniCliff(pvX, pvY + 12.0f, 14.0f, 74.0f);
-        drawMiniCliff(pvX - 4.0f, pvY + 8.0f, 32.0f, 6.0f);
-        drawMiniCliff(pvX + pvW - 14.0f, pvY + 12.0f, 14.0f, 74.0f);
-        drawMiniCliff(pvX + pvW - 28.0f, pvY + 8.0f, 32.0f, 6.0f);
-        drawMiniLantern(pvX + 78.0f, pvY + 44.0f + 2.0f * std::sin(uiAnimTimer * 3.0f));
-        drawMiniLantern(pvX + 140.0f, pvY + 44.0f + 2.0f * std::sin(uiAnimTimer * 3.0f + 1.1f));
-        drawMiniHero(pvX + 48.0f, pvY + 78.0f);
-        // Mini armored Ink Boss silhouette + 5 floating crimson seals
-        const float bx = pvX + 162.0f, by = pvY + 86.0f;
-        WinPlatform::DrawPolyQuad(bx - 8.0f, by - 24.0f, {0.06f, 0.05f, 0.07f, 1.0f},
-                                  bx + 8.0f, by - 24.0f, {0.06f, 0.05f, 0.07f, 1.0f},
-                                  bx + 12.0f, by, {0.05f, 0.04f, 0.06f, 1.0f},
-                                  bx - 12.0f, by, {0.05f, 0.04f, 0.06f, 1.0f});
-        WinPlatform::DrawTriangle(bx - 10.0f, by - 28.0f, bx - 4.0f, by - 24.0f, bx - 6.0f, by - 36.0f, {0.08f, 0.06f, 0.08f, 1.0f});
-        WinPlatform::DrawTriangle(bx + 10.0f, by - 28.0f, bx + 4.0f, by - 24.0f, bx + 6.0f, by - 36.0f, {0.08f, 0.06f, 0.08f, 1.0f});
-        WinPlatform::DrawQuad(bx - 5.0f, by - 29.0f, 3.0f, 2.0f, {0.98f, 0.24f, 0.16f, 0.98f});
-        WinPlatform::DrawQuad(bx + 2.0f, by - 29.0f, 3.0f, 2.0f, {0.98f, 0.24f, 0.16f, 0.98f});
-        WinPlatform::DrawRotatedQuad(bx - 14.0f, by - 16.0f, 24.0f, 2.2f, 28.0f, {0.96f, 0.26f, 0.16f, 0.95f});
-        for (int s = 0; s < 5; ++s) {
-            float sx = bx + ((float)s - 2.0f) * 9.0f;
-            float sy = by - 46.0f - std::sin((float)s * 0.78f + 0.0f) * 4.0f + std::sin(uiAnimTimer * 4.0f + (float)s) * 1.5f;
-            WinPlatform::DrawRotatedQuad(sx, sy, 5.2f, 5.2f, 45.0f, {0.96f, 0.74f, 0.26f, 0.96f});
-            WinPlatform::DrawRotatedQuad(sx, sy, 3.4f, 3.4f, 45.0f, {0.90f, 0.16f, 0.12f, 0.98f});
+    WinPlatform::DrawQuad(pvX - 1.0f, pvY - 1.0f, pvW + 2.0f, pvH + 2.0f, {0.10f, 0.96f, 1.0f, 0.58f});
+    const Texture& pvTex = world.GetInkCyberBg(curSt.bgIdx);
+    if (pvTex.id != 0) {
+        WinPlatform::DrawTexturedQuad(pvTex.id, pvX, pvY, pvW, pvH, 0.0f, 0.0f, 1.0f, 1.0f, {1.0f, 1.0f, 1.0f, 1.0f});
+        WinPlatform::DrawGradientQuad(pvX, pvY + pvH * 0.60f, pvW, pvH * 0.40f,
+                                      {0.02f, 0.04f, 0.07f, 0.0f}, {0.02f, 0.04f, 0.07f, 0.66f});
+        // Subtle cyan corner targeting brackets
+        const Color4 brCol{0.10f, 0.96f, 1.0f, 0.90f};
+        WinPlatform::DrawQuad(pvX + 3.0f, pvY + 3.0f, 12.0f, 1.4f, brCol);
+        WinPlatform::DrawQuad(pvX + 3.0f, pvY + 3.0f, 1.4f, 10.0f, brCol);
+        WinPlatform::DrawQuad(pvX + pvW - 15.0f, pvY + 3.0f, 12.0f, 1.4f, brCol);
+        WinPlatform::DrawQuad(pvX + pvW - 4.4f, pvY + 3.0f, 1.4f, 10.0f, brCol);
+        WinPlatform::DrawQuad(pvX + 3.0f, pvY + pvH - 4.4f, 12.0f, 1.4f, brCol);
+        WinPlatform::DrawQuad(pvX + 3.0f, pvY + pvH - 13.0f, 1.4f, 10.0f, brCol);
+        WinPlatform::DrawQuad(pvX + pvW - 15.0f, pvY + pvH - 4.4f, 12.0f, 1.4f, brCol);
+        WinPlatform::DrawQuad(pvX + pvW - 4.4f, pvY + pvH - 13.0f, 1.4f, 10.0f, brCol);
+        // Boss seal overlays inside preview card
+        if (curSt.stageId == 3) {
+            for (int s = 0; s < 5; ++s) {
+                float sx = pvX + pvW * 0.5f + ((float)s - 2.0f) * 14.0f;
+                float sy = pvY + pvH - 16.0f + std::sin(uiAnimTimer * 4.0f + (float)s) * 1.6f;
+                WinPlatform::DrawRotatedQuad(sx, sy, 6.8f, 6.8f, 45.0f, {0.98f, 0.78f, 0.28f, 0.96f});
+                WinPlatform::DrawRotatedQuad(sx, sy, 4.4f, 4.4f, 45.0f, {0.96f, 0.16f, 0.28f, 0.98f});
+            }
+        } else if (curSt.stageId == 9) {
+            const Texture& b2Tex = world.GetInkSprite(0);
+            if (b2Tex.id != 0) {
+                const float bsz = 64.0f;
+                WinPlatform::DrawTexturedQuad(b2Tex.id, pvX + (pvW - bsz) * 0.5f, pvY + 12.0f + std::sin(uiAnimTimer * 3.0f) * 2.5f,
+                                              bsz, bsz, 0.0f, 0.0f, 1.0f, 1.0f, {1.0f, 1.0f, 1.0f, 0.98f});
+            }
+            for (int s = 0; s < 6; ++s) {
+                float sx = pvX + pvW * 0.5f + ((float)s - 2.5f) * 13.0f;
+                float sy = pvY + pvH - 14.0f + std::sin(uiAnimTimer * 4.0f + (float)s) * 1.5f;
+                WinPlatform::DrawRotatedQuad(sx, sy, 6.8f, 6.8f, 45.0f, {0.14f, 0.96f, 1.0f, 0.98f});
+                WinPlatform::DrawRotatedQuad(sx, sy, 4.4f, 4.4f, 45.0f, {1.0f, 0.22f, 0.44f, 0.98f});
+            }
         }
+    } else {
+        WinPlatform::DrawGradientQuad(pvX, pvY, pvW, pvH, {0.06f, 0.08f, 0.14f, 1.0f}, {0.14f, 0.05f, 0.10f, 1.0f});
     }
 
     const InkStageRecord curRec = ((size_t)si < m_records.size()) ? m_records[(size_t)si] : InkStageRecord{};
     char titleLine[80];
     std::snprintf(titleLine, sizeof(titleLine), "%s · %s", Loc::L(curSt.nameEn, curSt.nameZh), Loc::L(curSt.tagEn, curSt.tagZh));
     float tlSc = FitFontScale(font, titleLine, 0.295f, 220.0f, 20.0f);
-    font.Render(rx + 12.0f, ry + 122.0f, titleLine, tlSc, {0.11f, 0.11f, 0.10f, 1.0f});
-    WinPlatform::DrawQuad(rx + 12.0f, ry + 142.0f, 216.0f, 1.0f, {0.20f, 0.22f, 0.21f, 0.26f});
+    font.Render(rx + 12.0f, ry + 122.0f, titleLine, tlSc, {0.96f, 0.98f, 1.0f, 1.0f});
+    WinPlatform::DrawGradientQuadH(rx + 12.0f, ry + 142.0f, 216.0f, 1.1f,
+                                   {0.10f, 0.96f, 1.0f, 0.74f}, {1.0f, 0.16f, 0.56f, 0.42f});
 
     char paceBuf[80];
     std::snprintf(paceBuf, sizeof(paceBuf), Loc::L("GOLD <= %.1fs  ·  3* <= %.1fs", "金牌 <= %.1fs  ·  3星 <= %.1fs"),
                   curSt.goldTime, curSt.star3Time);
     float pcSc = FitFontScale(font, paceBuf, 0.205f, 216.0f, 15.0f);
-    font.Render(rx + 12.0f, ry + 147.0f, paceBuf, pcSc, {0.20f, 0.38f, 0.34f, 1.0f});
+    font.Render(rx + 12.0f, ry + 147.0f, paceBuf, pcSc, {0.42f, 0.96f, 0.94f, 1.0f});
 
     char bestBuf[96];
     if (curRec.cleared) std::snprintf(bestBuf, sizeof(bestBuf), Loc::L("BEST: %.2fs", "最佳记录: %.2fs"), curRec.bestTime);
     else                std::snprintf(bestBuf, sizeof(bestBuf), "%s", Loc::L("BEST: --", "最佳记录: --"));
     float bsSc = FitFontScale(font, bestBuf, 0.215f, 118.0f, 15.0f);
-    font.Render(rx + 12.0f, ry + 162.0f, bestBuf, bsSc, {0.62f, 0.20f, 0.14f, 1.0f});
-    // Compact badge pills for persisted No-Hit & All-Pearls records
+    font.Render(rx + 12.0f, ry + 162.0f, bestBuf, bsSc, {1.0f, 0.78f, 0.44f, 1.0f});
     float bpx = rx + 124.0f;
     if (curRec.noDeath) {
         const char* nhTxt = Loc::L("NO-HIT", "无伤");
-        WinPlatform::DrawQuad(bpx, ry + 161.5f, 44.0f, 12.5f, {0.82f, 0.16f, 0.11f, 0.94f});
+        WinPlatform::DrawQuad(bpx, ry + 161.5f, 44.0f, 12.5f, {0.92f, 0.16f, 0.36f, 0.96f});
         float nhSc = FitFontScale(font, nhTxt, 0.165f, 40.0f, 10.5f);
         font.Render(bpx + (44.0f - font.GetStringWidth(nhTxt, nhSc)) * 0.5f,
-                    ry + 167.8f - font.GetLineHeight(nhSc) * 0.5f, nhTxt, nhSc, {0.99f, 0.96f, 0.88f, 1.0f});
+                    ry + 167.8f - font.GetLineHeight(nhSc) * 0.5f, nhTxt, nhSc, {1.0f, 0.97f, 0.94f, 1.0f});
         bpx += 47.0f;
     }
     if (curRec.allPearls) {
         const char* apTxt = Loc::L("PEARLS", "全珠");
-        WinPlatform::DrawQuad(bpx, ry + 161.5f, 46.0f, 12.5f, {0.86f, 0.62f, 0.18f, 0.96f});
+        WinPlatform::DrawQuad(bpx, ry + 161.5f, 46.0f, 12.5f, {0.10f, 0.84f, 0.92f, 0.96f});
         float apSc = FitFontScale(font, apTxt, 0.165f, 42.0f, 10.5f);
         font.Render(bpx + (46.0f - font.GetStringWidth(apTxt, apSc)) * 0.5f,
-                    ry + 167.8f - font.GetLineHeight(apSc) * 0.5f, apTxt, apSc, {0.16f, 0.11f, 0.06f, 1.0f});
-    } else if (!curRec.cleared && curSt.mood == 3) {
+                    ry + 167.8f - font.GetLineHeight(apSc) * 0.5f, apTxt, apSc, {0.04f, 0.08f, 0.11f, 1.0f});
+    } else if (!curRec.cleared && isBossCur) {
         const char* bsTag = Loc::L("PARRY DUEL", "弹反首领战");
-        WinPlatform::DrawQuad(bpx + 18.0f, ry + 160.0f, 74.0f, 15.0f, {0.68f, 0.12f, 0.14f, 0.94f});
+        WinPlatform::DrawQuad(bpx + 18.0f, ry + 160.0f, 74.0f, 15.0f, {0.88f, 0.14f, 0.36f, 0.96f});
         float btSc = FitFontScale(font, bsTag, 0.19f, 68.0f, 12.5f);
         font.Render(bpx + 18.0f + (74.0f - font.GetStringWidth(bsTag, btSc)) * 0.5f,
-                    ry + 167.5f - font.GetLineHeight(btSc) * 0.5f, bsTag, btSc, {0.99f, 0.95f, 0.88f, 1.0f});
+                    ry + 167.5f - font.GetLineHeight(btSc) * 0.5f, bsTag, btSc, {1.0f, 0.97f, 0.94f, 1.0f});
     }
     const char* ctrlHint = Loc::L("A/D: MOVE · SPACE: JUMP · LMB/J: SLASH/PARRY · SHIFT: DASH",
                                   "A/D: 移动 · 空格: 跳 · 左键/J: 挥斩弹反 · Shift: 瞬闪");
     float chSc = FitFontScale(font, ctrlHint, 0.185f, 216.0f, 14.0f);
-    font.Render(rx + 12.0f, ry + 179.0f, ctrlHint, chSc, {0.30f, 0.36f, 0.34f, 0.92f});
+    font.Render(rx + 12.0f, ry + 179.0f, ctrlHint, chSc, {0.68f, 0.80f, 0.88f, 0.92f});
 
-    WinPlatform::DrawQuad(ox + 233.0f, 233.0f, 140.0f, 40.0f, {0.54f, 0.09f, 0.06f, 0.98f});
-    WinPlatform::DrawQuad(ox + 234.0f, 234.0f, 138.0f, 38.0f, {0.82f, 0.16f, 0.11f, 0.98f});
+    WinPlatform::DrawQuad(ox + 233.0f, 233.0f, 140.0f, 40.0f, {0.10f, 0.96f, 1.0f, 0.85f});
+    WinPlatform::DrawGradientQuadH(ox + 234.0f, 234.0f, 138.0f, 38.0f,
+                                   {0.86f, 0.14f, 0.36f, 0.98f}, {0.98f, 0.24f, 0.22f, 0.98f});
     const char* playTxt = Loc::L("PLAY [ENTER]", "开始关卡 [回车]");
     float plSc = FitFontScale(font, playTxt, 0.255f, 128.0f, 28.0f);
     font.Render(ox + 234.0f + (138.0f - font.GetStringWidth(playTxt, plSc)) * 0.5f,
-                234.0f + (38.0f - font.GetLineHeight(plSc)) * 0.5f, playTxt, plSc, {0.99f, 0.96f, 0.89f, 1.0f});
+                234.0f + (38.0f - font.GetLineHeight(plSc)) * 0.5f, playTxt, plSc, {1.0f, 0.98f, 0.96f, 1.0f});
 
-    WinPlatform::DrawQuad(ox + 377.0f, 233.0f, 78.0f, 40.0f, {0.10f, 0.12f, 0.11f, 0.96f});
-    WinPlatform::DrawQuad(ox + 378.0f, 234.0f, 76.0f, 38.0f, {0.20f, 0.28f, 0.26f, 0.96f});
+    WinPlatform::DrawQuad(ox + 377.0f, 233.0f, 78.0f, 40.0f, {0.10f, 0.94f, 1.0f, 0.72f});
+    WinPlatform::DrawQuad(ox + 378.0f, 234.0f, 76.0f, 38.0f, {0.09f, 0.16f, 0.24f, 0.96f});
     const char* tuneTxt = Loc::L("TUNE [F5]", "调试 [F5]");
     float tnSc = FitFontScale(font, tuneTxt, 0.23f, 68.0f, 26.0f);
     font.Render(ox + 378.0f + (76.0f - font.GetStringWidth(tuneTxt, tnSc)) * 0.5f,
-                234.0f + (38.0f - font.GetLineHeight(tnSc)) * 0.5f, tuneTxt, tnSc, {0.96f, 0.94f, 0.88f, 1.0f});
+                234.0f + (38.0f - font.GetLineHeight(tnSc)) * 0.5f, tuneTxt, tnSc, {0.86f, 0.98f, 1.0f, 1.0f});
 }
 
 void InkEditionSession::DrawPlayingHud(const World& world, const HgeFont& font, float baseW) const {
     const int mood = world.GetInkMood();
-    const bool lightPaper = (mood < 2);
+    const bool lightPaper = (mood == 0);
 
-    // Mood-matched soft edge scrims
+    // Mood-matched soft edge scrims with subtle Cyber-Ink hairline accents
     if (mood == 3) {
         WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, 32.0f,
-                                      {0.08f, 0.03f, 0.05f, 0.72f}, {0.08f, 0.03f, 0.05f, 0.0f});
+                                      {0.08f, 0.02f, 0.05f, 0.80f}, {0.08f, 0.02f, 0.05f, 0.0f});
         WinPlatform::DrawGradientQuad(0.0f, 288.0f, baseW, 32.0f,
-                                      {0.08f, 0.03f, 0.05f, 0.0f}, {0.08f, 0.03f, 0.05f, 0.74f});
+                                      {0.08f, 0.02f, 0.05f, 0.0f}, {0.08f, 0.02f, 0.05f, 0.82f});
+        WinPlatform::DrawQuad(0.0f, 20.0f, baseW, 0.8f, {1.0f, 0.18f, 0.34f, 0.28f});
     } else if (mood == 2) {
         WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, 30.0f,
-                                      {0.04f, 0.07f, 0.12f, 0.64f}, {0.04f, 0.07f, 0.12f, 0.0f});
+                                      {0.03f, 0.06f, 0.12f, 0.76f}, {0.03f, 0.06f, 0.12f, 0.0f});
         WinPlatform::DrawGradientQuad(0.0f, 290.0f, baseW, 30.0f,
-                                      {0.04f, 0.07f, 0.12f, 0.0f}, {0.04f, 0.07f, 0.12f, 0.68f});
+                                      {0.03f, 0.06f, 0.12f, 0.0f}, {0.03f, 0.06f, 0.12f, 0.78f});
+        WinPlatform::DrawQuad(0.0f, 19.5f, baseW, 0.8f, {0.10f, 0.96f, 1.0f, 0.28f});
     } else if (mood == 1) {
-        WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, 34.0f,
-                                      {0.96f, 0.87f, 0.72f, 0.86f}, {0.96f, 0.87f, 0.72f, 0.0f});
-        WinPlatform::DrawGradientQuad(0.0f, 286.0f, baseW, 34.0f,
-                                      {0.96f, 0.87f, 0.72f, 0.0f}, {0.96f, 0.87f, 0.72f, 0.86f});
+        WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, 32.0f,
+                                      {0.10f, 0.05f, 0.12f, 0.76f}, {0.10f, 0.05f, 0.12f, 0.0f});
+        WinPlatform::DrawGradientQuad(0.0f, 288.0f, baseW, 32.0f,
+                                      {0.10f, 0.05f, 0.12f, 0.0f}, {0.10f, 0.05f, 0.12f, 0.78f});
+        WinPlatform::DrawQuad(0.0f, 19.5f, baseW, 0.8f, {1.0f, 0.30f, 0.58f, 0.26f});
     } else {
         WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, 34.0f,
                                       {0.96f, 0.94f, 0.88f, 0.92f}, {0.96f, 0.94f, 0.88f, 0.0f});
         WinPlatform::DrawGradientQuad(0.0f, 286.0f, baseW, 34.0f,
                                       {0.96f, 0.94f, 0.88f, 0.0f}, {0.96f, 0.94f, 0.88f, 0.90f});
+        WinPlatform::DrawQuad(0.0f, 19.5f, baseW, 0.8f, {0.08f, 0.78f, 0.86f, 0.28f});
     }
 
     const Color4 inkMain   = lightPaper ? Color4{0.10f, 0.11f, 0.10f, 0.98f} : Color4{0.95f, 0.97f, 1.0f, 0.94f};
@@ -717,24 +714,30 @@ void InkEditionSession::DrawPlayingHud(const World& world, const HgeFont& font, 
         DrawInkHudText(font, cx, 3.0f, 14.0f, mBuf, 0.20f, lightPaper ? inkRed : Color4{1.0f, 0.94f, 0.46f, 0.96f}, lightPaper, 42.0f);
     }
 
-    // Top-center Boss Seal Tracker during Blood-Moon Temple duel
+    // Top-center Boss Seal Tracker during Boss #1 & Boss #2 duels
     if (world.IsInkBossActive() && world.GetInkBossHp() > 0) {
         const float midX = baseW * 0.5f;
         const int maxHp = std::max(1, world.GetInkBossMaxHp());
         const int hp = std::max(0, std::min(maxHp, world.GetInkBossHp()));
-        const char* bTitle = Loc::L("BLOOD-MOON BLADE", "墨铠剑魔");
+        const bool isBoss2 = (world.GetInkBossType() == 1);
+        const char* bTitle = isBoss2 ? Loc::L("SHRINE CORE", "浮空机甲核心")
+                                     : Loc::L("BLOOD-MOON BLADE", "墨铠剑魔");
         float btW = 0.0f;
-        float btSc = FitFontScale(font, bTitle, 0.18f, 110.0f, 11.0f, &btW);
-        DrawInkHudText(font, midX - btW * 0.5f, 1.0f, 11.0f, bTitle, btSc, {1.0f, 0.84f, 0.68f, 0.96f}, false, 110.0f);
+        float btSc = FitFontScale(font, bTitle, 0.18f, 120.0f, 11.0f, &btW);
+        DrawInkHudText(font, midX - btW * 0.5f, 1.0f, 11.0f, bTitle, btSc,
+                       isBoss2 ? Color4{0.42f, 0.96f, 1.0f, 0.98f} : Color4{1.0f, 0.84f, 0.68f, 0.96f},
+                       false, 120.0f);
         const float spacing = 12.5f;
         const float startX = midX - (float)(maxHp - 1) * spacing * 0.5f;
         for (int i = 0; i < maxHp; ++i) {
             float sx = startX + (float)i * spacing;
             float sy = 20.5f;
             if (i < hp) {
-                WinPlatform::DrawRotatedQuad(sx, sy, 8.2f, 8.2f, 45.0f, {0.96f, 0.76f, 0.28f, 0.96f});
-                WinPlatform::DrawRotatedQuad(sx, sy, 5.6f, 5.6f, 45.0f, {0.90f, 0.16f, 0.12f, 0.98f});
-                WinPlatform::DrawQuad(sx - 1.0f, sy - 1.0f, 2.0f, 2.0f, {1.0f, 0.92f, 0.60f, 0.92f});
+                WinPlatform::DrawRotatedQuad(sx, sy, 8.2f, 8.2f, 45.0f,
+                                             isBoss2 ? Color4{0.14f, 0.96f, 1.0f, 0.98f} : Color4{0.96f, 0.76f, 0.28f, 0.96f});
+                WinPlatform::DrawRotatedQuad(sx, sy, 5.6f, 5.6f, 45.0f,
+                                             isBoss2 ? Color4{1.0f, 0.22f, 0.44f, 0.98f} : Color4{0.90f, 0.16f, 0.12f, 0.98f});
+                WinPlatform::DrawQuad(sx - 1.0f, sy - 1.0f, 2.0f, 2.0f, {1.0f, 0.96f, 0.82f, 0.94f});
             } else {
                 WinPlatform::DrawRotatedQuad(sx, sy, 7.0f, 7.0f, 45.0f, {0.26f, 0.18f, 0.20f, 0.70f});
                 WinPlatform::DrawRotatedQuad(sx, sy, 4.6f, 4.6f, 45.0f, {0.06f, 0.04f, 0.05f, 0.82f});
@@ -748,18 +751,18 @@ void InkEditionSession::DrawPlayingHud(const World& world, const HgeFont& font, 
     bx += 18.0f;
 
     const bool dashReady = (world.GetInkDashCharges() > 0);
-    const Color4 dOuter = dashReady ? Color4{0.92f, 0.20f, 0.12f, 0.98f} : Color4{0.34f, 0.40f, 0.46f, 0.62f};
-    const Color4 dInner = dashReady ? Color4{1.0f, 0.84f, 0.36f, 0.98f} : Color4{0.18f, 0.22f, 0.26f, 0.40f};
+    const Color4 dOuter = dashReady ? Color4{0.10f, 0.96f, 1.0f, 0.98f} : Color4{0.34f, 0.40f, 0.46f, 0.62f};
+    const Color4 dInner = dashReady ? Color4{1.0f, 0.24f, 0.56f, 0.98f} : Color4{0.18f, 0.22f, 0.26f, 0.40f};
     WinPlatform::DrawRotatedQuad(bx + 4.8f, 309.5f, 7.6f, 7.6f, 45.0f, dOuter);
     WinPlatform::DrawRotatedQuad(bx + 4.8f, 309.5f, 3.8f, 3.8f, 45.0f, dInner);
     bx += 11.5f;
     bx += DrawInkHudText(font, bx, 302.5f, 14.0f, Loc::L("SHIFT", "瞬闪"), 0.175f,
-                         dashReady ? (lightPaper ? inkRed : Color4{1.0f, 0.86f, 0.36f, 0.98f}) : inkMuted,
+                         dashReady ? (lightPaper ? Color4{0.06f, 0.52f, 0.62f, 0.98f} : Color4{0.20f, 0.96f, 1.0f, 0.98f}) : inkMuted,
                          lightPaper, 36.0f) + 8.0f;
 
     const bool slashReady = (world.GetInkSlashCooldown() <= 0.01f);
-    const Color4 sBlade = slashReady ? Color4{0.99f, 0.95f, 0.84f, 0.98f} : Color4{0.44f, 0.48f, 0.52f, 0.58f};
-    const Color4 sEdge  = slashReady ? Color4{0.94f, 0.19f, 0.12f, 0.98f} : Color4{0.24f, 0.26f, 0.30f, 0.44f};
+    const Color4 sBlade = slashReady ? Color4{0.99f, 0.98f, 0.96f, 0.98f} : Color4{0.44f, 0.48f, 0.52f, 0.58f};
+    const Color4 sEdge  = slashReady ? Color4{0.10f, 0.96f, 1.0f, 0.98f} : Color4{0.24f, 0.26f, 0.30f, 0.44f};
     WinPlatform::DrawRotatedQuad(bx + 4.8f, 309.5f, 9.6f, 2.2f, -38.0f, sEdge);
     WinPlatform::DrawRotatedQuad(bx + 5.3f, 309.0f, 7.8f, 1.1f, -38.0f, sBlade);
     bx += 11.5f;

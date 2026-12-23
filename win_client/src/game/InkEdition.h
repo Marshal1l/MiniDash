@@ -11,6 +11,7 @@ class AudioSystem;
 struct InkStageDef {
     int stageId = 0;
     int mood = 0;
+    int bgIdx = 0;
     const char* nameEn = "";
     const char* nameZh = "";
     const char* tagEn = "";
@@ -38,6 +39,16 @@ struct InkShockwave {
     float maxLife = 1.6f;
 };
 
+struct InkBurstFx {
+    float x = 0.0f;
+    float y = 0.0f;
+    float size = 56.0f;
+    float angleDeg = 0.0f;
+    float life = 0.24f;
+    float maxLife = 0.24f;
+    Color4 tint{ 1.0f, 1.0f, 1.0f, 1.0f };
+};
+
 struct InkBossState {
     enum PhaseState {
         Idle = 0,
@@ -50,16 +61,23 @@ struct InkBossState {
         LeapSlam,
         Recover,
         Stagger,
+        LaserTelegraph,
+        LaserSweep,
+        DiveTelegraph,
+        DiveSlam,
+        DiveStun,
         Dying
     };
 
     bool active = false;
+    int bossType = 0; // 0=Stage 4 Blood-Moon Blade (904), 1=Stage 10 Floating Mecha-Shrine Core (910)
     int hp = 5;
     int maxHp = 5;
     float x = 0.0f;
     float y = 0.0f;
     float spawnX = 0.0f;
     float spawnY = 0.0f;
+    float hoverBaseY = 4930.0f;
     float vx = 0.0f;
     float vy = 0.0f;
     bool facingRight = false;
@@ -76,6 +94,10 @@ struct InkBossState {
     float iaiStartX = 0.0f;
     float iaiTargetX = 0.0f;
     float leapTargetX = 0.0f;
+    float laserAngle = 1.5708f;
+    float laserSweepStart = 0.0f;
+    float laserSweepEnd = 0.0f;
+    int summonCycle = 0;
     float killFlashTimer = 0.0f;
     float killHeroX = 0.0f;
     float killHeroY = 0.0f;
@@ -98,6 +120,10 @@ struct InkBossState {
         iaiStartX = spawnX;
         iaiTargetX = spawnX;
         leapTargetX = spawnX;
+        laserAngle = 1.5708f;
+        laserSweepStart = 0.0f;
+        laserSweepEnd = 0.0f;
+        summonCycle = 0;
         killFlashTimer = 0.0f;
         killHeroX = 0.0f;
         killHeroY = 0.0f;
@@ -106,8 +132,11 @@ struct InkBossState {
 
     void Clear() {
         active = false;
+        bossType = 0;
+        maxHp = 5;
         spawnX = 0.0f;
         spawnY = 0.0f;
+        hoverBaseY = 4930.0f;
         arenaLeft = 4930.0f;
         arenaRight = 5510.0f;
         floorY = 5080.0f;
@@ -118,6 +147,7 @@ struct InkBossState {
 struct InkGameplayState {
     bool  active = false;
     int   mood = 0;            // 0=Dawn Celadon, 1=Dusk Vermilion, 2=Storm Night, 3=Blood-Moon Temple
+    int   bgIdx = 0;           // 0..6 Nano Banana cyber-ink backdrop index
     int   dashCharges = 1;
     float dashTimer = 0.0f;
     float dashCooldown = 0.0f;
@@ -138,6 +168,7 @@ struct InkGameplayState {
     float combatIntensity = 0.0f;
     InkBossState boss;
     std::vector<int> slashHitUids;
+    std::vector<InkBurstFx> bursts;
 
     void ResetCombatState() {
         dashCharges = 1;
@@ -157,11 +188,13 @@ struct InkGameplayState {
         combatIntensity = 0.0f;
         if (boss.active) boss.ResetToSpawn();
         slashHitUids.clear();
+        bursts.clear();
     }
 
     void ResetAll() {
         active = false;
         mood = 0;
+        bgIdx = 0;
         dashDir = 1.0f;
         slashSwingFlip = false;
         boss.Clear();
@@ -207,13 +240,14 @@ public:
     InkHubAction UpdateHub(float mx, float my, bool clicked, bool allowHover, float wheel,
                            const GamepadState& gp, AudioSystem& audio, int& outStageToStart);
 
-    void DrawHubContent(const HgeFont& font, float uiAnimTimer, float baseW, float baseH) const;
+    void DrawHubContent(const World& world, const HgeFont& font, float uiAnimTimer, float baseW, float baseH) const;
     void DrawPlayingHud(const World& world, const HgeFont& font, float baseW) const;
     static void DrawMiniWandererBadge(float x, float y);
 
 private:
     bool m_active = false;
     int m_stageIndex = 0;
+    int m_hubScroll = 0;
     std::string m_savePath;
     std::vector<InkStageDef> m_stages;
     std::vector<InkStageRecord> m_records;

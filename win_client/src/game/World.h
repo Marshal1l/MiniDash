@@ -295,6 +295,8 @@ public:
     bool IsInkEngineStage() const { return m_ink.active; }
     void SetInkStageMood(int mood);
     int GetInkMood() const { return m_ink.mood; }
+    void SetInkStageBgIdx(int idx);
+    int GetInkBgIdx() const { return m_ink.bgIdx; }
     int GetInkDashCharges() const { return m_ink.dashCharges; }
     bool IsInkDashing() const { return m_ink.dashTimer > 0.0f; }
     bool IsInkSlashing() const { return m_ink.slashTimer > 0.0f; }
@@ -303,6 +305,7 @@ public:
     int CountActiveInkEnemies() const;
     int CountInkEnemiesByType(int tid) const;
     bool IsInkBossActive() const { return m_ink.boss.active; }
+    int GetInkBossType() const { return m_ink.boss.bossType; }
     int GetInkBossHp() const { return m_ink.boss.hp; }
     int GetInkBossMaxHp() const { return m_ink.boss.maxHp; }
     float GetInkBossX() const { return m_ink.boss.x; }
@@ -313,7 +316,10 @@ public:
     float GetInkCombatIntensity() const { return m_ink.combatIntensity; }
     void DebugSetInkBossHp(int hp);
     void DebugForceInkBossAttack(int attackIdx);
+    void SpawnInkBurstFx(float x, float y, float size, const Color4& tint);
     bool IsInkWashMode() const { return m_ink.active || (m_vfxEnabled && m_vfxRetro == 8); }
+    const Texture& GetInkCyberBg(int idx) const;
+    const Texture& GetInkSprite(int idx) const;
     size_t GetInkMergedEdgeCount() const { return m_inkRenderer.GetMergedEdgeCount(); }
     bool GetFirstRectCenterByKind(RectKind k, float& outX, float& outY) const;
     size_t GetInkMarkCount() const { return m_inkMarks.size(); }
@@ -369,6 +375,7 @@ private:
     void ApplyInitialTrackPositions();
     void ApplyMiniGameOverrides();
     void ApplyVisualOverrides();
+    void EnsureInkCyberTexturesLoaded();
     void RebuildBuckets();
     void DepenetrateHeroFromSolids(bool avoidHazards);
     void ApplyCharacterStats();
@@ -420,6 +427,9 @@ private:
     HgeFont m_font;
     AudioSystem m_audio;
     Texture m_bgTex{};
+    Texture m_inkCyberBgs[7]{};
+    Texture m_inkSprites[4]{};
+    bool m_inkCyberBgsLoaded = false;
     int m_bgId = 10;
     Color4 m_bgTint{ 1.0f, 1.0f, 1.0f, 1.0f };
     int m_levelBgId = 10;

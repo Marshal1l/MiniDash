@@ -2,8 +2,9 @@
 #include "engine/LevelData.h"
 
 struct InkStageMeta {
-    int id = 0;         // 0..3
+    int id = 0;         // 0..9
     int mood = 0;       // 0=Dawn Celadon, 1=Dusk Vermilion, 2=Storm Night, 3=Blood-Moon Temple
+    int bgIdx = 0;      // 0=dawn, 1=dusk, 2=storm, 3=bloodmoon, 4=hub, 5=facility, 6=rooftop
     const char* nameEn = "";
     const char* nameZh = "";
     const char* tagEn = "";
