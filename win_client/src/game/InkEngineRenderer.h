@@ -62,7 +62,7 @@ public:
     };
 
     void Clear();
-    void SetMood(int mood) { m_mood = (mood < 0) ? 0 : (mood > 3 ? 3 : mood); }
+    void SetMood(int mood) { m_mood = (mood < 0) ? 0 : (mood > 9 ? 9 : mood); }
     int GetMood() const { return m_mood; }
     void SetCustomSprites(uint32_t boss2Tex, uint32_t turretTex, uint32_t portalTex, uint32_t burstTex) {
         m_boss2Tex = boss2Tex;
@@ -94,6 +94,9 @@ public:
     void DrawEntity(const GameRect& r,
                     float camX, float camY, float viewW, float viewH,
                     float globalTime, float alpha, bool debugOverlay) const;
+    void DrawInkParkourEntity(const GameRect& r, float sx, float sy, float w, float h,
+                              float cx, float cy, float rawCamX, float rawCamY,
+                              float globalTime, float a, bool debugOverlay) const;
 
     void DrawInkHero(float hcx, float hcy, float heroW, float heroH, float sizeMul,
                      float squashX, float squashY, bool facingRight, bool onSurface,

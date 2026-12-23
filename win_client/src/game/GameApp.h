@@ -1,6 +1,7 @@
 #pragma once
 #include "game/World.h"
 #include "game/LevelEditor.h"
+#include "game/InkLevelEditor.h"
 #include "game/InkEdition.h"
 #include "engine/SaveSystem.h"
 #include <string>
@@ -19,6 +20,7 @@ enum class AppScreen {
     MissionsList,
     Jukebox,
     LevelEditor,
+    InkLevelEditor,
     Playing,
     Paused,
     LevelComplete
@@ -44,6 +46,7 @@ public:
     bool LoadLevel(int lvl);
     void StartLevel(int lvl);
     void StartInkEngineStage(int stageIdx = 0);
+    void StartInkEditorPlaytest();
     bool IsInkStageMode() const { return m_inkSession.IsActive(); }
     int GetInkStageIndex() const { return m_inkSession.GetStageIndex(); }
     AppScreen GetScreen() const { return m_screen; }
@@ -53,6 +56,7 @@ public:
     void AbortWorldRush();
     bool IsRushActive() const { return m_rushActive; }
     bool IsEditorPlaytest() const { return m_editorPlaytest; }
+    bool IsInkEditorPlaytest() const { return m_inkEditorPlaytest; }
     bool QuickSwitchHero();
     static int GetSecretIndexForLevel(int lvl);
     void ForceLevelCompleteForPreview(int earnedStars, float clearTime);
@@ -70,6 +74,7 @@ public:
     int GetActiveTuningTabCount() const;
     World& GetWorld() { return m_world; }
     LevelEditor& GetEditor() { return m_editor; }
+    InkLevelEditor& GetInkEditor() { return m_inkEditor; }
     SaveSystem& GetSave() { return m_save; }
     int GetMaxEarnableStars() const { return m_maxEarnableStars; }
     void RunLegacyGoldUpgradeCheck();
@@ -198,6 +203,8 @@ private:
     int m_maxEarnableStars = 528;
     LevelEditor m_editor;
     bool m_editorPlaytest = false;
+    InkLevelEditor m_inkEditor;
+    bool m_inkEditorPlaytest = false;
     InkEditionSession m_inkSession;
     bool m_fontModalOpen = false;
     int m_fontCursor = 0;

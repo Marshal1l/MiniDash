@@ -1,19 +1,35 @@
 #include "game/InkStageBuilder.h"
+#include "game/InkMechanismCatalog.h"
 #include <algorithm>
 #include <cstring>
 
 namespace {
     constexpr InkStageMeta kInkStages[] = {
-        { 0, 0, 0, "STAGE 1",  "关卡 1",  "NEON PEAKS",     "霓虹孤峰",   14.5f, 21.0f, 32.0f },
-        { 1, 1, 1, "STAGE 2",  "关卡 2",  "CYBER BAMBOO",   "赤霓竹林",   17.5f, 25.0f, 38.0f },
-        { 2, 2, 2, "STAGE 3",  "关卡 3",  "STORM PAGODA",   "雨夜霓塔",   20.5f, 29.0f, 44.0f },
-        { 3, 3, 3, "STAGE 4",  "关卡 4",  "BLOOD SANCTUM",  "血月霓殿",   35.0f, 55.0f, 80.0f },
-        { 4, 2, 5, "STAGE 5",  "关卡 5",  "LASER SWITCH",   "激光开关",   21.0f, 30.0f, 45.0f },
-        { 5, 1, 5, "STAGE 6",  "关卡 6",  "CONVEYOR BLITZ", "传送带突进", 22.0f, 32.0f, 48.0f },
-        { 6, 2, 5, "STAGE 7",  "关卡 7",  "ELEVATOR SHAFT", "升降竖井",   24.0f, 35.0f, 52.0f },
-        { 7, 2, 6, "STAGE 8",  "关卡 8",  "PORTAL FOLD",    "传送门折叠", 23.0f, 33.0f, 50.0f },
-        { 8, 3, 6, "STAGE 9",  "关卡 9",  "PURGE ESCAPE",   "光墙追逐",   20.0f, 29.0f, 42.0f },
-        { 9, 3, 6, "STAGE 10", "关卡 10", "MECHA BOSS",     "浮空首领",   42.0f, 65.0f, 95.0f }
+        { 0,  0, 0, "STAGE 1",  "关卡 1",  "NEON PEAKS",     "霓虹孤峰",   14.5f, 21.0f, 32.0f },
+        { 1,  1, 1, "STAGE 2",  "关卡 2",  "CYBER BAMBOO",   "赤霓竹林",   17.5f, 25.0f, 38.0f },
+        { 2,  2, 2, "STAGE 3",  "关卡 3",  "STORM PAGODA",   "雨夜霓塔",   20.5f, 29.0f, 44.0f },
+        { 3,  3, 3, "STAGE 4",  "关卡 4",  "BLOOD SANCTUM",  "血月霓殿",   35.0f, 55.0f, 80.0f },
+        { 4,  2, 5, "STAGE 5",  "关卡 5",  "LASER SWITCH",   "激光开关",   21.0f, 30.0f, 45.0f },
+        { 5,  1, 5, "STAGE 6",  "关卡 6",  "CONVEYOR BLITZ", "传送带突进", 22.0f, 32.0f, 48.0f },
+        { 6,  2, 5, "STAGE 7",  "关卡 7",  "ELEVATOR SHAFT", "升降竖井",   24.0f, 35.0f, 52.0f },
+        { 7,  2, 6, "STAGE 8",  "关卡 8",  "PORTAL FOLD",    "传送门折叠", 23.0f, 33.0f, 50.0f },
+        { 8,  3, 6, "STAGE 9",  "关卡 9",  "PURGE ESCAPE",   "光墙追逐",   20.0f, 29.0f, 42.0f },
+        { 9,  3, 6, "STAGE 10", "关卡 10", "SHRINE ARCHON",  "悬殿墨傀",   42.0f, 65.0f, 95.0f },
+        { 10, 2, 5, "STAGE 11", "关卡 11", "POGO GAUNTLET",  "下劈试炼",   21.0f, 30.0f, 45.0f },
+        { 11, 1, 6, "STAGE 12", "关卡 12", "UPDRAFT CLIMB",  "气流脆壁",   22.0f, 32.0f, 48.0f },
+        { 12, 3, 6, "STAGE 13", "关卡 13", "DOMINO SPRINT",  "崩桥疾跑",   20.0f, 29.0f, 42.0f },
+        { 13, 4, 7, "STAGE 14", "关卡 14", "SKY PALACE",     "白玉云宫",   42.0f, 62.0f, 90.0f },
+        { 14, 5, 8, "STAGE 15", "关卡 15", "SAKURA GALE",    "樱风绝壁",   44.0f, 65.0f, 95.0f },
+        { 15, 6, 9, "STAGE 16", "关卡 16", "JADE GAUNTLET",  "翡翠绝渊",   48.0f, 72.0f, 105.0f },
+        { 16, 7, 10, "STAGE 17", "关卡 17", "AURORA SUMMIT", "极光雪巅",   78.0f, 110.0f, 155.0f },
+        { 17, 8, 11, "STAGE 18", "关卡 18", "PATH OF TRIALS", "苦痛圣殿",  105.0f, 150.0f, 215.0f },
+        { 18, 9, 12, "STAGE 19", "关卡 19", "CRYSTAL SPIRE", "紫晶鸣渊",   68.0f, 102.0f, 150.0f },
+        { 19, 5, 8,  "STAGE 20", "关卡 20", "GALE FAN-MASTER", "绯扇墨客",   40.0f, 62.0f, 92.0f },
+        { 20, 9, 12, "STAGE 21", "关卡 21", "INK WEAVER",    "织墨蛛姬",   44.0f, 68.0f, 100.0f },
+        { 21, 8, 11, "STAGE 22", "关卡 22", "ASTRAL SHOGUN", "苍穹天尊",   48.0f, 74.0f, 110.0f },
+        { 22, 3, 6,  "STAGE 23", "关卡 23", "DICE-FIEND",    "骰机墨魔",   45.0f, 68.0f, 100.0f },
+        { 23, 2, 5,  "STAGE 24", "关卡 24", "IRON-DRAKE",    "墨铁龙辇",   50.0f, 76.0f, 112.0f },
+        { 24, 4, 7,  "STAGE 25", "关卡 25", "OPERA MASTER",  "梨园傀师",   50.0f, 76.0f, 112.0f }
     };
 
     void WriteFooterInt32(uint8_t footer[540], size_t offset, int32_t val) {
@@ -107,9 +123,9 @@ namespace {
             Add(195, cx - 17.0f, cy - 17.0f, cx + 17.0f, cy + 17.0f, 1, 8,
                 1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, speed, 0.0f);
         }
-        void TalismanSpirit(float cx, float cy, float fireInterval = 2.35f, float velY = 26.0f, float durY = 1.4f) {
+        void TalismanSpirit(float cx, float cy, float fireInterval = 2.35f, float velY = 26.0f, float durY = 1.4f, float respawnSec = 0.0f) {
             Add(902, cx - 14.0f, cy - 14.0f, cx + 14.0f, cy + 14.0f, 1, 8,
-                1, 0.0f, 0.0f, 0.0f, 1, velY, durY, 0.15f, fireInterval, 0.0f);
+                1, 0.0f, 0.0f, 0.0f, 1, velY, durY, 0.15f, fireInterval, respawnSec);
         }
         void Raft(float x1, float y1, float w, float velX, float durX, float pauseX = 0.2f) {
             Add(412, x1, y1, x1 + w, y1 + 16.0f, 0, 6, 1, velX, durX, pauseX, 1, 0.0f, 0.0f, 0.0f);
@@ -166,6 +182,30 @@ namespace {
             Add(910, cx - 32.0f, cy - 32.0f, cx + 32.0f, cy + 32.0f, 1, 8,
                 1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, arenaLeft, arenaRight, 0, floorY);
         }
+        void Boss3(float cx, float footY, float arenaLeft, float arenaRight) {
+            Add(InkTid::kBoss3, cx - 20.0f, footY - 46.0f, cx + 20.0f, footY, 1, 8,
+                1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, arenaLeft, arenaRight);
+        }
+        void Boss4(float cx, float cy, float arenaLeft, float arenaRight, float floorY) {
+            Add(InkTid::kBoss4, cx - 20.0f, cy - 24.0f, cx + 20.0f, cy + 24.0f, 1, 8,
+                1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, arenaLeft, arenaRight, 0, floorY);
+        }
+        void Boss5(float cx, float footY, float arenaLeft, float arenaRight) {
+            Add(InkTid::kBoss5, cx - 22.0f, footY - 52.0f, cx + 22.0f, footY, 1, 8,
+                1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, arenaLeft, arenaRight);
+        }
+        void Boss6(float cx, float cy, float arenaLeft, float arenaRight, float floorY) {
+            Add(InkTid::kBoss6, cx - 24.0f, cy - 27.0f, cx + 24.0f, cy + 27.0f, 1, 8,
+                1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, arenaLeft, arenaRight, 0, floorY);
+        }
+        void Boss7(float cx, float footY, float arenaLeft, float arenaRight) {
+            Add(InkTid::kBoss7, cx - 42.0f, footY - 56.0f, cx + 42.0f, footY, 1, 8,
+                1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, arenaLeft, arenaRight);
+        }
+        void Boss8(float cx, float cy, float arenaLeft, float arenaRight, float floorY) {
+            Add(InkTid::kBoss8, cx - 23.0f, cy - 27.0f, cx + 23.0f, cy + 27.0f, 1, 8,
+                1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, arenaLeft, arenaRight, 0, floorY);
+        }
         void DormantCrow(float cx, float cy, float speed = 88.0f) {
             Add(195, cx - 17.0f, cy - 17.0f, cx + 17.0f, cy + 17.0f, 1, 8,
                 1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, speed, 910.0f);
@@ -181,6 +221,113 @@ namespace {
         void FlameVent(float cx, float footY, float h = 58.0f, float period = 2.4f, float phase01 = 0.0f) {
             Add(913, cx - 15.0f, footY - h, cx + 15.0f, footY, 1, 7,
                 1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, period, 0.0f, 0, phase01);
+        }
+        RawGameRectData& AddCatalog(int tid, float x1, float y1, float w = -1.0f, float h = -1.0f,
+                                    float param1 = 0.0f, float param2 = 0.0f, float orbitPhase = 0.0f,
+                                    bool useDefaultParams = true) {
+            RawGameRectData r = InkMechCatalog::MakeRawRect(tid, nextUid++, x1, y1, w, h,
+                                                            param1, param2, orbitPhase, useDefaultParams);
+            out.rects.push_back(r);
+            return out.rects.back();
+        }
+        void PogoSaw(float cx, float cy, float velX = 0.0f, float durX = 0.0f, float pauseX = 0.25f,
+                     float velY = 0.0f, float durY = 0.0f, float pauseY = 0.25f) {
+            RawGameRectData& r = AddCatalog(InkTid::kPogoSaw, cx - 18.0f, cy - 18.0f);
+            // ProcessAnimation flips curMoveDir from 0 -> -moveDir on frame 1 when resetOnLoop == 0
+            if (durX > 0.01f) r.moveDirX = -1;
+            if (durY > 0.01f) r.moveDirY = -1;
+            r.moveVelX = velX; r.moveDurationX = durX; r.movePauseX = pauseX;
+            r.moveVelY = velY; r.moveDurationY = durY; r.movePauseY = pauseY;
+        }
+        void ArmoredPogoDrone(float cx, float cy, float velX = 0.0f, float durX = 0.0f, float pauseX = 0.25f,
+                              float velY = 0.0f, float durY = 0.0f, float pauseY = 0.25f, float bounceMul = 1.0f) {
+            RawGameRectData& r = AddCatalog(InkTid::kArmoredPogoDrone, cx - 26.0f, cy - 11.0f,
+                                            52.0f, 22.0f, bounceMul, 0.0f, 0.0f, false);
+            if (durX > 0.01f) r.moveDirX = -1;
+            if (durY > 0.01f) r.moveDirY = -1;
+            r.moveVelX = velX; r.moveDurationX = durX; r.movePauseX = pauseX;
+            r.moveVelY = velY; r.moveDurationY = durY; r.movePauseY = pauseY;
+        }
+        void PogoNode(float cx, float cy, float respawnSec = 2.5f, float bounceMul = 0.94f) {
+            AddCatalog(InkTid::kPogoNode, cx - 13.0f, cy - 13.0f, 26.0f, 26.0f, respawnSec, bounceMul, 0.0f, false);
+        }
+        void CrumbleWall(float x1, float y1, float x2, float y2, float crumbleSec = 0.55f, float respawnSec = 3.0f) {
+            AddCatalog(InkTid::kCrumbleWall, x1, y1, x2 - x1, y2 - y1, crumbleSec, respawnSec, 0.0f, false);
+        }
+        void UpdraftVent(float x1, float y1, float x2, float y2, float strength = 1.0f, float switchMode = 0.0f) {
+            AddCatalog(InkTid::kUpdraftVent, x1, y1, x2 - x1, y2 - y1, strength, switchMode, 0.0f, false);
+        }
+        void SlashLever(float cx, float cy, float toggleMode = 0.0f) {
+            AddCatalog(InkTid::kSlashLever, cx - 14.0f, cy - 14.0f, 28.0f, 28.0f, toggleMode, 0.0f, 0.0f, false);
+        }
+        void DominoTile(float x1, float y1, float w = 40.0f, float h = 16.0f,
+                        float chainDelay = 0.14f, float collapseSec = 0.28f, float respawnSec = 3.2f) {
+            AddCatalog(InkTid::kDominoTile, x1, y1, w, h, chainDelay, collapseSec, respawnSec, false);
+        }
+        void DominoBridge(float startX, float startY, int count, float tileW = 40.0f, float gap = 4.0f,
+                          float stepY = 0.0f, float chainDelay = 0.14f, float collapseSec = 0.28f, float respawnSec = 3.2f) {
+            for (int i = 0; i < count; ++i) {
+                DominoTile(startX + (float)i * (tileW + gap), startY + (float)i * stepY,
+                           tileW, 16.0f, chainDelay, collapseSec, respawnSec);
+            }
+        }
+        void CeilSpikes(float x1, float y1, float x2, float y2) {
+            RawGameRectData& r = Add(115, x1, y1, x2, y2, 1, 7);
+            r.flipY = 1;
+        }
+        void WallSpikes(float x1, float y1, float x2, float y2, bool faceRight) {
+            RawGameRectData& r = Add(115, x1, y1, x2, y2, 1, 7);
+            r.rotated90 = 1;
+            r.flipX = faceRight ? 1 : 0;
+        }
+        void StageCheckpoint(float cx, float footY) {
+            AddCatalog(InkTid::kCheckpoint, cx - 13.0f, footY - 44.0f);
+        }
+        void OrbitPogoSaw(float cx, float cy, float radius, float orbitSpeed = 34.0f, float phaseRad = 0.0f) {
+            RawGameRectData& r = AddCatalog(InkTid::kPogoSaw, cx - 18.0f, cy - 18.0f);
+            r.orbitRadius = radius;
+            r.orbitSpeed = orbitSpeed;
+            r.orbitPhase = phaseRad;
+        }
+        void RetractSpikes(float x1, float y1, float x2, float y2, float period = 2.2f, float phase01 = 0.0f,
+                           bool flipY = false, bool vertical = false, bool faceRight = false) {
+            RawGameRectData& r = AddCatalog(InkTid::kRetractSpikes, x1, y1, x2 - x1, y2 - y1,
+                                            period, 0.0f, phase01, false);
+            r.flipY = flipY ? 1 : 0;
+            r.rotated90 = vertical ? 1 : 0;
+            r.flipX = faceRight ? 1 : 0;
+        }
+        void DashCrystal(float cx, float cy, float respawnSec = 2.2f) {
+            AddCatalog(InkTid::kDashCrystal, cx - 12.0f, cy - 12.0f, 24.0f, 24.0f, respawnSec, 0.0f, 0.0f, false);
+        }
+        void FlipPlatform(float x1, float y1, float w = 72.0f, float h = 18.0f,
+                          float period = 0.0f, float holdSec = 0.58f, float phase01 = 0.0f) {
+            AddCatalog(InkTid::kFlipPlatform, x1, y1, w, h, period, holdSec, phase01, false);
+        }
+        void RhythmBlock(float x1, float y1, float x2, float y2, float period = 2.6f, int group = 0, float phase01 = 0.0f) {
+            RawGameRectData& r = AddCatalog(InkTid::kRhythmBlock, x1, y1, x2 - x1, y2 - y1,
+                                            period, (float)group, phase01, false);
+            r.isPassable = (group != 0) ? 1 : 0;
+        }
+        void BumperOrb(float cx, float cy, float launchSpd = 420.0f, float upBoost = 90.0f,
+                       float velX = 0.0f, float durX = 0.0f, float pauseX = 0.20f,
+                       float velY = 0.0f, float durY = 0.0f, float pauseY = 0.20f) {
+            RawGameRectData& r = AddCatalog(InkTid::kBumperOrb, cx - 17.0f, cy - 17.0f,
+                                            34.0f, 34.0f, launchSpd, upBoost, 0.0f, false);
+            if (durX > 0.01f) r.moveDirX = -1;
+            if (durY > 0.01f) r.moveDirY = -1;
+            r.moveVelX = velX; r.moveDurationX = durX; r.movePauseX = pauseX;
+            r.moveVelY = velY; r.moveDurationY = durY; r.movePauseY = pauseY;
+        }
+        void OrbitBumperOrb(float cx, float cy, float radius, float orbitSpeed = 34.0f, float phaseRad = 0.0f,
+                            float launchSpd = 420.0f, float upBoost = 90.0f) {
+            RawGameRectData& r = AddCatalog(InkTid::kBumperOrb, cx - 17.0f, cy - 17.0f,
+                                            34.0f, 34.0f, launchSpd, upBoost, phaseRad, false);
+            r.orbitRadius = radius;
+            r.orbitSpeed = orbitSpeed;
+        }
+        void ParryTarget(float cx, float cy, float toggleMode = 0.0f) {
+            AddCatalog(InkTid::kParryTarget, cx - 16.0f, cy - 16.0f, 32.0f, 32.0f, toggleMode, 0.0f, 0.0f, false);
         }
     };
 
@@ -243,9 +390,8 @@ namespace {
         w.Cliff(5142.0f, 4990.0f, 5192.0f, 5018.0f);
         w.SpringPad(5167.0f, 4990.0f);
 
-        // Floating eave roof + breakable screen + Pearl 1 + patrolling Oni
+        // Floating eave roof + Pearl 1 + patrolling Oni
         w.Cliff(5210.0f, 4960.0f, 5360.0f, 4986.0f);
-        w.BreakScreen(5270.0f, 4884.0f, 5294.0f, 4960.0f);
         w.Pearl(5315.0f, 4929.0f);
         w.Oni(5330.0f, 4960.0f, 58.0f, 20.0f);
 
@@ -267,7 +413,6 @@ namespace {
         // Bamboo pavilion cliff guarded by Awakening Ink Crow + Oni
         w.Cliff(5940.0f, 4940.0f, 6110.0f, 5260.0f);
         w.Cliff(5995.0f, 4840.0f, 6070.0f, 4864.0f);
-        w.BreakScreen(6015.0f, 4864.0f, 6039.0f, 4940.0f);
         w.StoneLamp(5965.0f, 4940.0f);
         w.Bamboo(317, 6065.0f, 4940.0f, 44.0f, 98.0f);
         w.Oni(6075.0f, 4940.0f, 65.0f, 26.0f);
@@ -304,7 +449,6 @@ namespace {
         w.FrostSlab(5365.0f, 5040.0f, 74.0f, 22.0f);
         w.Cliff(5439.0f, 5040.0f, 5515.0f, 5280.0f);
         w.StoneLamp(5334.0f, 5040.0f);
-        w.BreakScreen(5445.0f, 4964.0f, 5469.0f, 5040.0f);
         w.Oni(5492.0f, 5040.0f, 58.0f, 18.0f);
         w.Wisp(5494.0f, 4972.0f);
 
@@ -329,9 +473,8 @@ namespace {
         w.Crow(5458.0f, 4735.0f, 94.0f);
         w.Lantern(5510.0f, 4760.0f);
 
-        // Eave 3 + Breakable bamboo screen + Oni
+        // Eave 3 + Oni
         w.Cliff(5555.0f, 4735.0f, 5660.0f, 4757.0f);
-        w.BreakScreen(5555.0f, 4660.0f, 5579.0f, 4735.0f);
         w.Oni(5622.0f, 4735.0f, 54.0f, 26.0f);
         w.StoneLamp(5630.0f, 4735.0f);
 
@@ -401,7 +544,6 @@ namespace {
         w.Cliff(5400.0f, 5020.0f, 5660.0f, 5260.0f);
         w.Cliff(5420.0f, 4946.0f, 5476.0f, 4964.0f);
         w.Cliff(5490.0f, 4892.0f, 5660.0f, 4914.0f);
-        w.BreakScreen(5556.0f, 4812.0f, 5578.0f, 4892.0f);
         w.Pearl(5522.0f, 4858.0f);
         w.Oni(5602.0f, 4892.0f, 50.0f, 16.0f);
         w.SwitchPad(5622.0f, 4892.0f, 30.0f);
@@ -434,9 +576,8 @@ namespace {
         w.Cliff(4890.0f, 4920.0f, 4930.0f, 5260.0f);
         w.StoneLamp(5065.0f, 5020.0f);
 
-        // Right-boost conveyor with breakable screen and overhead saw
+        // Right-boost conveyor with overhead saw
         w.Conveyor(5160.0f, 5020.0f, 260.0f, 135.0f);
-        w.BreakScreen(5290.0f, 4940.0f, 5312.0f, 5020.0f);
         w.Saw(5365.0f, 4952.0f, 58.0f, 1.4f, 0.2f);
 
         // Safe mid-island with periodic flame vent + Pearl 1
@@ -450,10 +591,9 @@ namespace {
         w.Pearl(5745.0f, 4872.0f);
         w.MissileTurret(5835.0f, 4885.0f, 2.2f, 0.6f);
 
-        // Fast right-boost conveyor sprint with staggered flame vents & screen
+        // Fast right-boost conveyor sprint with staggered flame vents
         w.Conveyor(5900.0f, 4980.0f, 280.0f, 145.0f);
         w.FlameVent(5980.0f, 4980.0f, 56.0f, 2.2f, 0.1f);
-        w.BreakScreen(6040.0f, 4900.0f, 6062.0f, 4980.0f);
         w.FlameVent(6115.0f, 4980.0f, 56.0f, 2.2f, 0.55f);
 
         // Final rooftop guarded by Missile Turret + Oni
@@ -555,9 +695,8 @@ namespace {
         w.PurgeWall(4870.0f, 4600.0f, 4906.0f, 5280.0f, 76.0f, 6940.0f);
         w.StoneLamp(5120.0f, 5020.0f);
 
-        // Boost conveyor sprint through breakable screen & Oni
+        // Boost conveyor sprint past Oni
         w.Conveyor(5280.0f, 5020.0f, 200.0f, 140.0f);
-        w.BreakScreen(5380.0f, 4940.0f, 5402.0f, 5020.0f);
         w.Oni(5440.0f, 5020.0f, 56.0f, 18.0f);
 
         // Bounce pad jump over gap to high roof + Pearl 1 + Flame Vent
@@ -581,10 +720,9 @@ namespace {
         w.WarpPortal(6390.0f, 4960.0f, 0);
         w.Oni(6530.0f, 5000.0f, 60.0f, 36.0f);
 
-        // Final conveyor sprint + break screen + Pearl 3 + flame vent
+        // Final conveyor sprint + Pearl 3 + flame vent
         w.Conveyor(6620.0f, 5000.0f, 200.0f, 150.0f);
-        w.BreakScreen(6700.0f, 4920.0f, 6722.0f, 5000.0f);
-        w.Pearl(6720.0f, 4902.0f);
+        w.Pearl(6720.0f, 4940.0f);
         w.FlameVent(6780.0f, 5000.0f, 56.0f, 2.0f, 0.55f);
 
         // Safe sanctuary roof past purge stopX=6940
@@ -611,6 +749,693 @@ namespace {
         w.DormantCrow(4960.0f, 4830.0f, 88.0f);
         w.DormantCrow(5500.0f, 4830.0f, 88.0f);
     }
+
+    void BuildPogoGauntletStage(LevelFileData& out) {
+        StageWriter w(out, kInkStages[10], 5000, 4990);
+        // Spawn platform
+        w.Cliff(4930.0f, 5020.0f, 5130.0f, 5260.0f);
+        w.Cliff(4890.0f, 4900.0f, 4930.0f, 5260.0f);
+        w.StoneLamp(5065.0f, 5020.0f);
+
+        // Section 1: Stationary Pogo Saw chasm chain + Pearl 1
+        w.PogoSaw(5205.0f, 5008.0f);
+        w.PogoSaw(5300.0f, 4992.0f);
+        w.Pearl(5300.0f, 4910.0f);
+        w.PogoSaw(5395.0f, 5008.0f);
+
+        // Mid Rest Cliff
+        w.Cliff(5470.0f, 5000.0f, 5600.0f, 5260.0f);
+        w.StoneLamp(5530.0f, 5000.0f);
+
+        // Section 2: Moving Rail Pogo Saw + Break-on-Pogo Nodes + Pearl 2
+        w.PogoSaw(5655.0f, 4992.0f, 58.0f, 2.75f, 0.25f);
+        w.PogoNode(5880.0f, 4966.0f, 2.5f, 0.94f);
+        w.PogoNode(5990.0f, 4938.0f, 2.5f, 0.94f);
+        w.Pearl(5990.0f, 4872.0f);
+
+        // Rest Cliff
+        w.Cliff(6060.0f, 4970.0f, 6170.0f, 5260.0f);
+        w.StoneLamp(6115.0f, 4970.0f);
+
+        // Section 3: Armored Pogo Drones (horizontal & vertical) + final Pogo Node + Pearl 3
+        w.ArmoredPogoDrone(6255.0f, 4960.0f, 44.0f, 1.6f, 0.20f);
+        w.ArmoredPogoDrone(6405.0f, 4950.0f, 0.0f, 0.0f, 0.0f, 42.0f, 1.6f, 0.20f);
+        w.Pearl(6405.0f, 4858.0f);
+        w.PogoNode(6490.0f, 4910.0f, 2.5f, 0.94f);
+
+        // Exit Cliff
+        w.Cliff(6550.0f, 4950.0f, 6820.0f, 5260.0f);
+        w.Cliff(6820.0f, 4840.0f, 6860.0f, 5260.0f);
+        w.StoneLamp(6610.0f, 4950.0f);
+        w.Gate(6720.0f, 4950.0f);
+    }
+
+    void BuildUpdraftClimbStage(LevelFileData& out) {
+        StageWriter w(out, kInkStages[11], 5000, 4990);
+        // Spawn platform
+        w.Cliff(4930.0f, 5020.0f, 5140.0f, 5260.0f);
+        w.Cliff(4890.0f, 4700.0f, 4930.0f, 5260.0f);
+        w.StoneLamp(5070.0f, 5020.0f);
+
+        // Section 1: Crumble Wall vertical chimney + Pearl 1
+        w.CrumbleWall(5168.0f, 4875.0f, 5190.0f, 5000.0f, 0.55f, 3.0f);
+        w.CrumbleWall(5262.0f, 4815.0f, 5284.0f, 4940.0f, 0.55f, 3.0f);
+        w.Pearl(5226.0f, 4815.0f);
+        w.CrumbleWall(5168.0f, 4745.0f, 5190.0f, 4855.0f, 0.55f, 3.0f);
+        w.Cliff(5270.0f, 4770.0f, 5400.0f, 4796.0f);
+
+        // Section 2: Dual Updraft Vents weaving past horizontal Pulse Lasers + Pearl 2
+        w.Cliff(5430.0f, 5010.0f, 5535.0f, 5260.0f);
+        w.UpdraftVent(5435.0f, 4760.0f, 5525.0f, 5010.0f, 1.05f, 0.0f);
+        w.PulseLaser(5538.0f, 4850.0f, 180.0f, 2.5f, 0.0f);
+
+        w.Cliff(5615.0f, 4960.0f, 5720.0f, 5260.0f);
+        w.UpdraftVent(5620.0f, 4695.0f, 5710.0f, 4960.0f, 1.10f, 0.0f);
+        w.Pearl(5665.0f, 4735.0f);
+        w.PulseLaser(5768.0f, 4790.0f, 180.0f, 2.5f, 0.5f);
+
+        // Mid landing
+        w.Cliff(5770.0f, 4810.0f, 5940.0f, 5260.0f);
+        w.StoneLamp(5845.0f, 4810.0f);
+
+        // Section 3: Crumble Wall + mid-air Slash Lever unlocking switch-gated Updraft over tall wall + Pearl 3
+        w.CrumbleWall(5980.0f, 4700.0f, 6002.0f, 4810.0f, 0.55f, 3.0f);
+        w.SlashLever(6055.0f, 4745.0f, 0.0f);
+        w.Cliff(6090.0f, 4810.0f, 6248.0f, 5260.0f);
+        w.UpdraftVent(6150.0f, 4565.0f, 6234.0f, 4810.0f, 1.25f, 1.0f);
+        w.Cliff(6248.0f, 4620.0f, 6280.0f, 5260.0f);
+        w.PogoNode(6330.0f, 4630.0f, 2.5f, 0.94f);
+        w.Pearl(6330.0f, 4565.0f);
+
+        // Exit Cliff
+        w.Cliff(6385.0f, 4660.0f, 6660.0f, 5260.0f);
+        w.Cliff(6660.0f, 4550.0f, 6700.0f, 5260.0f);
+        w.StoneLamp(6455.0f, 4660.0f);
+        w.Gate(6560.0f, 4660.0f);
+    }
+
+    void BuildDominoSprintStage(LevelFileData& out) {
+        StageWriter w(out, kInkStages[12], 5000, 4990);
+        // Spawn platform
+        w.Cliff(4930.0f, 5020.0f, 5130.0f, 5260.0f);
+        w.Cliff(4890.0f, 4880.0f, 4930.0f, 5260.0f);
+        w.StoneLamp(5060.0f, 5020.0f);
+
+        // Section 1: 10-tile Domino Collapse Bridge with mid Pogo Saw + Pearl 1
+        w.DominoBridge(5136.0f, 5020.0f, 10, 40.0f, 4.0f, 0.0f, 0.14f, 0.28f, 3.2f);
+        w.PogoSaw(5356.0f, 4968.0f);
+        w.Pearl(5356.0f, 4908.0f);
+
+        // Mid Rest Cliff
+        w.Cliff(5596.0f, 5020.0f, 5710.0f, 5260.0f);
+        w.StoneLamp(5650.0f, 5020.0f);
+
+        // Section 2: Crumble Wall -> Armored Pogo Drone -> Pogo Node -> Pogo Saw + Pearl 2
+        w.CrumbleWall(5735.0f, 4895.0f, 5757.0f, 5010.0f, 0.55f, 3.0f);
+        w.ArmoredPogoDrone(5835.0f, 4950.0f, 42.0f, 1.5f, 0.20f);
+        w.PogoNode(5945.0f, 4920.0f, 2.5f, 0.94f);
+        w.Pearl(5945.0f, 4855.0f);
+        w.PogoSaw(6045.0f, 4940.0f);
+
+        // Rest Cliff
+        w.Cliff(6120.0f, 4960.0f, 6235.0f, 5260.0f);
+        w.StoneLamp(6178.0f, 4960.0f);
+
+        // Section 3: 7-tile ascending Domino Stair-Bridge + Updraft Vent + Laser + Pogo Node + Pearl 3
+        w.DominoBridge(6245.0f, 4960.0f, 7, 40.0f, 4.0f, -14.0f, 0.13f, 0.26f, 3.2f);
+        w.Cliff(6560.0f, 4910.0f, 6650.0f, 5260.0f);
+        w.UpdraftVent(6565.0f, 4700.0f, 6645.0f, 4910.0f, 1.15f, 0.0f);
+        w.PulseLaser(6660.0f, 4815.0f, 180.0f, 2.4f, 0.25f);
+        w.PogoNode(6710.0f, 4755.0f, 2.5f, 0.94f);
+        w.Pearl(6710.0f, 4690.0f);
+
+        // Exit Cliff
+        w.Cliff(6760.0f, 4780.0f, 7040.0f, 5260.0f);
+        w.Cliff(7040.0f, 4660.0f, 7080.0f, 5260.0f);
+        w.StoneLamp(6830.0f, 4780.0f);
+        w.Gate(6930.0f, 4780.0f);
+    }
+
+    void BuildSkyPalaceStage(LevelFileData& out) {
+        StageWriter w(out, kInkStages[13], 5000, 4990);
+        // Ivory Sky Palace (~3600px, 2 Stage Checkpoints, zero double-jump cheese)
+        w.Cliff(4930.0f, 5020.0f, 5130.0f, 5260.0f);
+        w.Cliff(4890.0f, 4820.0f, 4930.0f, 5260.0f);
+        w.StoneLamp(5065.0f, 5020.0f);
+
+        // Zone 1: 800px low spiked-ceiling pogo tunnel (no floor)
+        w.Cliff(5140.0f, 4880.0f, 5930.0f, 4912.0f);
+        w.CeilSpikes(5150.0f, 4912.0f, 5920.0f, 4930.0f);
+        w.PogoSaw(5215.0f, 5008.0f);
+        w.PogoNode(5325.0f, 5002.0f, 2.5f, 0.90f);
+        w.PogoSaw(5435.0f, 5008.0f, 48.0f, 1.8f, 0.20f);
+        w.Pearl(5525.0f, 4966.0f);
+        w.PogoNode(5625.0f, 4998.0f, 2.5f, 0.90f);
+        w.ArmoredPogoDrone(5745.0f, 5012.0f, 42.0f, 1.3f, 0.20f);
+        w.PogoSaw(5865.0f, 5006.0f);
+
+        // Checkpoint 1 Sanctuary
+        w.Cliff(5930.0f, 4980.0f, 6100.0f, 5260.0f);
+        w.StageCheckpoint(5985.0f, 4980.0f);
+        w.StoneLamp(6060.0f, 4980.0f);
+
+        // Zone 2: Crumble-Wall laser chimney + spiked-ceiling drone ravine
+        w.CrumbleWall(6145.0f, 4830.0f, 6167.0f, 4960.0f, 0.55f, 3.0f);
+        w.CrumbleWall(6240.0f, 4755.0f, 6262.0f, 4885.0f, 0.55f, 3.0f);
+        w.CrumbleWall(6145.0f, 4680.0f, 6167.0f, 4795.0f, 0.55f, 3.0f);
+        w.PulseLaser(6290.0f, 4830.0f, 180.0f, 2.3f, 0.0f);
+        w.Cliff(6280.0f, 4720.0f, 6420.0f, 4746.0f);
+        w.Cliff(6420.0f, 4790.0f, 6510.0f, 5260.0f);
+        w.UpdraftVent(6425.0f, 4620.0f, 6505.0f, 4790.0f, 1.15f, 0.0f);
+
+        w.Cliff(6520.0f, 4640.0f, 7100.0f, 4670.0f);
+        w.CeilSpikes(6530.0f, 4670.0f, 7090.0f, 4688.0f);
+        w.ArmoredPogoDrone(6610.0f, 4760.0f, 48.0f, 1.5f, 0.20f);
+        w.PogoSaw(6785.0f, 4762.0f);
+        w.PogoNode(6895.0f, 4758.0f, 2.5f, 0.90f);
+        w.Pearl(6895.0f, 4712.0f);
+        w.ArmoredPogoDrone(7005.0f, 4762.0f, 0.0f, 0.0f, 0.0f, 32.0f, 1.3f, 0.20f);
+
+        // Checkpoint 2 Sanctuary
+        w.Cliff(7100.0f, 4740.0f, 7250.0f, 5260.0f);
+        w.StageCheckpoint(7175.0f, 4740.0f);
+
+        // Zone 3: 955px no-floor White Palace pogo/laser finale
+        w.PogoSaw(7335.0f, 4760.0f);
+        w.PogoNode(7445.0f, 4752.0f, 2.5f, 0.94f);
+        w.PulseLaser(7530.0f, 4615.0f, 90.0f, 2.2f, 0.2f);
+        w.PogoSaw(7560.0f, 4758.0f, 56.0f, 2.0f, 0.20f);
+        w.PogoNode(7765.0f, 4745.0f, 2.5f, 0.94f);
+        w.Pearl(7765.0f, 4688.0f);
+        w.ArmoredPogoDrone(7885.0f, 4752.0f, 46.0f, 1.4f, 0.20f);
+        w.PulseLaser(8015.0f, 4615.0f, 90.0f, 2.1f, 0.6f);
+        w.PogoNode(8030.0f, 4742.0f, 2.5f, 0.94f);
+        w.PogoSaw(8135.0f, 4748.0f);
+
+        // Exit Sanctuary
+        w.Cliff(8205.0f, 4730.0f, 8450.0f, 5260.0f);
+        w.Cliff(8450.0f, 4600.0f, 8490.0f, 5260.0f);
+        w.StoneLamp(8265.0f, 4730.0f);
+        w.Gate(8360.0f, 4730.0f);
+    }
+
+    void BuildSakuraGaleStage(LevelFileData& out) {
+        StageWriter w(out, kInkStages[14], 5000, 4990);
+        // Sakura Sunlit Shrine (~3490px, 2 Stage Checkpoints)
+        w.Cliff(4930.0f, 5020.0f, 5130.0f, 5260.0f);
+        w.Cliff(4890.0f, 4800.0f, 4930.0f, 5260.0f);
+        w.StoneLamp(5060.0f, 5020.0f);
+
+        // Zone 1: 3-column Updraft spiked-window laser slalom
+        w.Cliff(5160.0f, 5020.0f, 5255.0f, 5260.0f);
+        w.UpdraftVent(5165.0f, 4750.0f, 5250.0f, 5020.0f, 1.12f, 0.0f);
+        w.Cliff(5295.0f, 4900.0f, 5330.0f, 5260.0f);
+        w.WallSpikes(5277.0f, 4910.0f, 5295.0f, 5240.0f, false);
+        w.WallSpikes(5330.0f, 4910.0f, 5348.0f, 5240.0f, true);
+        w.Cliff(5295.0f, 4660.0f, 5330.0f, 4790.0f);
+
+        w.Cliff(5410.0f, 4980.0f, 5505.0f, 5260.0f);
+        w.UpdraftVent(5415.0f, 4700.0f, 5500.0f, 4980.0f, 1.15f, 0.0f);
+        w.PulseLaser(5550.0f, 4800.0f, 180.0f, 2.2f, 0.0f);
+        w.Cliff(5560.0f, 4860.0f, 5595.0f, 5260.0f);
+        w.WallSpikes(5542.0f, 4870.0f, 5560.0f, 5240.0f, false);
+        w.Cliff(5560.0f, 4620.0f, 5595.0f, 4745.0f);
+
+        w.Cliff(5670.0f, 4940.0f, 5765.0f, 5260.0f);
+        w.UpdraftVent(5675.0f, 4660.0f, 5760.0f, 4940.0f, 1.18f, 0.0f);
+        w.Pearl(5718.0f, 4710.0f);
+        w.PulseLaser(5880.0f, 4760.0f, 180.0f, 2.1f, 0.5f);
+        w.PogoNode(5865.0f, 4790.0f, 2.5f, 0.94f);
+
+        // Checkpoint 1 Sanctuary
+        w.Cliff(5950.0f, 4820.0f, 6110.0f, 5260.0f);
+        w.StageCheckpoint(6025.0f, 4820.0f);
+
+        // Zone 2: Crumble-Wall canyon + mid-air Slash Lever unlocking tall wall Updraft
+        w.CrumbleWall(6160.0f, 4695.0f, 6182.0f, 4815.0f, 0.55f, 3.0f);
+        w.CrumbleWall(6260.0f, 4635.0f, 6282.0f, 4755.0f, 0.55f, 3.0f);
+        w.PogoSaw(6370.0f, 4705.0f);
+        w.CrumbleWall(6460.0f, 4645.0f, 6482.0f, 4765.0f, 0.55f, 3.0f);
+        w.SlashLever(6545.0f, 4695.0f, 0.0f);
+        w.Pearl(6545.0f, 4630.0f);
+        w.Cliff(6590.0f, 4780.0f, 6725.0f, 5260.0f);
+        w.UpdraftVent(6620.0f, 4470.0f, 6715.0f, 4780.0f, 1.32f, 1.0f);
+        w.Cliff(6725.0f, 4500.0f, 6760.0f, 5260.0f);
+        w.PogoNode(6815.0f, 4530.0f, 2.5f, 0.94f);
+        w.PogoSaw(6905.0f, 4580.0f);
+
+        // Checkpoint 2 Sanctuary
+        w.Cliff(6960.0f, 4640.0f, 7110.0f, 5260.0f);
+        w.StageCheckpoint(7035.0f, 4640.0f);
+
+        // Zone 3: low-ceiling Domino Flame bridge + Updraft + Armored Drone finale
+        w.Cliff(7120.0f, 4500.0f, 7660.0f, 4532.0f);
+        w.CeilSpikes(7130.0f, 4532.0f, 7650.0f, 4550.0f);
+        w.DominoBridge(7120.0f, 4640.0f, 12, 40.0f, 4.0f, 0.0f, 0.12f, 0.24f, 3.0f);
+        w.FlameVent(7296.0f, 4640.0f, 56.0f, 2.0f, 0.0f);
+        w.FlameVent(7472.0f, 4640.0f, 56.0f, 2.0f, 0.5f);
+
+        w.Cliff(7680.0f, 4740.0f, 7775.0f, 5260.0f);
+        w.UpdraftVent(7685.0f, 4500.0f, 7770.0f, 4740.0f, 1.15f, 0.0f);
+        w.ArmoredPogoDrone(7865.0f, 4640.0f, 46.0f, 1.4f, 0.20f);
+        w.Pearl(7960.0f, 4565.0f);
+        w.PogoNode(8020.0f, 4620.0f, 2.5f, 0.94f);
+
+        // Exit Sanctuary
+        w.Cliff(8085.0f, 4640.0f, 8340.0f, 5260.0f);
+        w.Cliff(8340.0f, 4520.0f, 8380.0f, 5260.0f);
+        w.StoneLamp(8150.0f, 4640.0f);
+        w.Gate(8245.0f, 4640.0f);
+    }
+
+    void BuildJadeGauntletStage(LevelFileData& out) {
+        StageWriter w(out, kInkStages[15], 5000, 4990);
+        // Emerald Crystal Gorge (~3730px, 2 Stage Checkpoints)
+        w.Cliff(4930.0f, 5020.0f, 5130.0f, 5260.0f);
+        w.Cliff(4890.0f, 4800.0f, 4930.0f, 5260.0f);
+        w.StoneLamp(5060.0f, 5020.0f);
+
+        // Zone 1: 14-tile low-ceiling Domino Pogo Sprint
+        w.Cliff(5140.0f, 4865.0f, 5770.0f, 4895.0f);
+        w.CeilSpikes(5150.0f, 4895.0f, 5760.0f, 4913.0f);
+        w.DominoBridge(5140.0f, 5020.0f, 14, 40.0f, 4.0f, 0.0f, 0.11f, 0.23f, 3.0f);
+        w.PogoSaw(5360.0f, 4990.0f);
+        w.Pearl(5470.0f, 4950.0f);
+        w.PogoSaw(5580.0f, 4990.0f);
+        w.PogoNode(5845.0f, 5000.0f, 2.5f, 0.94f);
+
+        // Checkpoint 1 Sanctuary
+        w.Cliff(5920.0f, 4980.0f, 6080.0f, 5260.0f);
+        w.StageCheckpoint(6000.0f, 4980.0f);
+
+        // Zone 2: Crumble-Wall + mid-air Warp Portal -> spiked-ceiling Armored Drone chasm
+        w.CrumbleWall(6135.0f, 4845.0f, 6157.0f, 4970.0f, 0.55f, 3.0f);
+        w.CrumbleWall(6235.0f, 4780.0f, 6257.0f, 4905.0f, 0.55f, 3.0f);
+        w.WarpPortal(6330.0f, 4800.0f, 0);
+        w.WarpPortal(6460.0f, 4820.0f, 0);
+
+        w.Cliff(6420.0f, 4690.0f, 7090.0f, 4720.0f);
+        w.CeilSpikes(6430.0f, 4720.0f, 7080.0f, 4738.0f);
+        w.ArmoredPogoDrone(6560.0f, 4860.0f, 46.0f, 1.3f, 0.20f);
+        w.PogoNode(6725.0f, 4845.0f, 2.5f, 0.90f);
+        w.Pearl(6725.0f, 4786.0f);
+        w.PogoSaw(6835.0f, 4850.0f, 44.0f, 1.6f, 0.20f);
+        w.ArmoredPogoDrone(7005.0f, 4845.0f, 0.0f, 0.0f, 0.0f, 34.0f, 1.2f, 0.20f);
+
+        // Checkpoint 2 Sanctuary
+        w.Cliff(7100.0f, 4820.0f, 7250.0f, 5260.0f);
+        w.StageCheckpoint(7175.0f, 4820.0f);
+
+        // Zone 3: Ascending Domino Staircase + mid-air Slash Lever Updraft + Triple Pogo sky bridge finale
+        w.DominoBridge(7260.0f, 4820.0f, 8, 40.0f, 4.0f, -14.0f, 0.12f, 0.24f, 3.0f);
+        w.SlashLever(7665.0f, 4680.0f, 0.0f);
+        w.Cliff(7715.0f, 4750.0f, 7820.0f, 5260.0f);
+        w.UpdraftVent(7725.0f, 4480.0f, 7815.0f, 4750.0f, 1.32f, 1.0f);
+        w.Cliff(7820.0f, 4520.0f, 7855.0f, 5260.0f);
+        w.PogoSaw(7945.0f, 4560.0f);
+        w.PogoNode(8055.0f, 4550.0f, 2.5f, 0.94f);
+        w.Pearl(8055.0f, 4488.0f);
+        w.PulseLaser(8120.0f, 4410.0f, 90.0f, 2.2f, 0.35f);
+        w.ArmoredPogoDrone(8175.0f, 4560.0f, 48.0f, 1.4f, 0.20f);
+
+        // Exit Sanctuary
+        w.Cliff(8320.0f, 4580.0f, 8580.0f, 5260.0f);
+        w.Cliff(8580.0f, 4460.0f, 8620.0f, 5260.0f);
+        w.StoneLamp(8385.0f, 4580.0f);
+        w.Gate(8475.0f, 4580.0f);
+    }
+
+    void BuildAuroraSummitStage(LevelFileData& out) {
+        StageWriter w(out, kInkStages[16], 5000, 4990);
+        // Aurora Snow Peak (~8,300 px open-sky wide-span summit, ZERO CeilSpikes, 4 Checkpoints, 3 Pearls)
+        w.Cliff(4930.0f, 5020.0f, 5130.0f, 5280.0f);
+        w.Cliff(4890.0f, 4800.0f, 4930.0f, 5280.0f);
+        w.StoneLamp(5070.0f, 5020.0f);
+
+        // Section 1: Retracting-Spike Pillars & Wide Pogo Chain (Spawn -> CP 1)
+        w.Cliff(5375.0f, 5020.0f, 5431.0f, 5280.0f);
+        w.RetractSpikes(5377.0f, 5004.0f, 5429.0f, 5020.0f, 2.2f, 0.0f);
+        w.PogoSaw(5665.0f, 4995.0f);
+        w.PogoNode(5905.0f, 4970.0f, 2.5f, 0.94f);
+        w.Cliff(6045.0f, 5010.0f, 6101.0f, 5280.0f);
+        w.RetractSpikes(6047.0f, 4994.0f, 6099.0f, 5010.0f, 2.2f, 0.50f);
+
+        // CP 1 Sanctuary
+        w.Cliff(6340.0f, 5010.0f, 6490.0f, 5280.0f);
+        w.StageCheckpoint(6410.0f, 5010.0f);
+        w.StoneLamp(6455.0f, 5010.0f);
+
+        // Section 2: Dual Orbital PogoSaws & Long-Track Gliding Saw (CP 1 -> CP 2)
+        w.OrbitPogoSaw(6735.0f, 4985.0f, 70.0f, 34.0f, 1.5708f);
+        w.OrbitPogoSaw(7065.0f, 4965.0f, 70.0f, 34.0f, 4.7124f);
+        w.Pearl(7065.0f, 4845.0f);
+        w.PogoSaw(7345.0f, 4970.0f, 55.0f, 3.8f, 0.22f);
+        w.PogoNode(7680.0f, 4935.0f, 2.5f, 0.94f);
+
+        // CP 2 Sanctuary
+        w.Cliff(7885.0f, 4960.0f, 8035.0f, 5280.0f);
+        w.StageCheckpoint(7955.0f, 4960.0f);
+        w.StoneLamp(8000.0f, 4960.0f);
+
+        // Section 3: Wide-Span Alpine Updraft Pillars & Mid-Air Lever (CP 2 -> CP 3)
+        w.Cliff(8185.0f, 5020.0f, 8255.0f, 5280.0f);
+        w.UpdraftVent(8190.0f, 4740.0f, 8250.0f, 5020.0f, 1.20f, 0.0f);
+        w.PulseLaser(8382.0f, 4640.0f, 90.0f, 2.3f, 0.0f);
+        w.Cliff(8515.0f, 5000.0f, 8585.0f, 5280.0f);
+        w.UpdraftVent(8520.0f, 4720.0f, 8580.0f, 5000.0f, 1.22f, 0.0f);
+        w.SlashLever(8720.0f, 4785.0f, 0.0f);
+        w.Pearl(8720.0f, 4720.0f);
+        w.PulseLaser(8790.0f, 4620.0f, 90.0f, 2.3f, 0.45f);
+        w.Cliff(8855.0f, 5020.0f, 8935.0f, 5280.0f);
+        w.UpdraftVent(8860.0f, 4630.0f, 8930.0f, 5020.0f, 1.32f, 1.0f);
+        w.PogoNode(9100.0f, 4695.0f, 2.5f, 0.94f);
+
+        // CP 3 Sanctuary
+        w.Cliff(9285.0f, 4740.0f, 9435.0f, 5280.0f);
+        w.StageCheckpoint(9355.0f, 4740.0f);
+        w.StoneLamp(9400.0f, 4740.0f);
+
+        // Section 4: Fractured Domino Relay & Crumble-Wall Vaults (CP 3 -> CP 4)
+        w.DominoBridge(9445.0f, 4740.0f, 5, 40.0f, 4.0f, 0.0f, 0.12f, 0.24f, 3.0f);
+        w.Cliff(9875.0f, 4740.0f, 9931.0f, 5280.0f);
+        w.RetractSpikes(9877.0f, 4724.0f, 9929.0f, 4740.0f, 2.0f, 0.25f);
+        w.DominoBridge(10105.0f, 4740.0f, 5, 40.0f, 4.0f, -10.0f, 0.12f, 0.24f, 3.0f);
+        w.CrumbleWall(10435.0f, 4600.0f, 10457.0f, 4715.0f, 0.55f, 3.0f);
+        w.PogoSaw(10550.0f, 4640.0f);
+        w.CrumbleWall(10655.0f, 4565.0f, 10677.0f, 4685.0f, 0.55f, 3.0f);
+
+        // CP 4 Sanctuary
+        w.Cliff(10845.0f, 4620.0f, 10995.0f, 5280.0f);
+        w.StageCheckpoint(10915.0f, 4620.0f);
+        w.StoneLamp(10960.0f, 4620.0f);
+
+        // Section 5: Endless Sky Finale — Zero Floor to Summit Sanctuary (CP 4 -> Exit Gate)
+        w.CrumbleWall(11135.0f, 4505.0f, 11157.0f, 4630.0f, 0.55f, 3.0f);
+        w.CrumbleWall(11280.0f, 4475.0f, 11302.0f, 4600.0f, 0.55f, 3.0f);
+        w.Cliff(11470.0f, 4560.0f, 11522.0f, 5280.0f);
+        w.RetractSpikes(11472.0f, 4544.0f, 11520.0f, 4560.0f, 2.0f, 0.15f);
+        w.OrbitPogoSaw(11745.0f, 4530.0f, 76.0f, 36.0f, 1.5708f);
+        w.ArmoredPogoDrone(11995.0f, 4535.0f, 60.0f, 2.1f, 0.15f);
+        w.SlashLever(12190.0f, 4460.0f, 1.0f);
+        w.Pearl(12190.0f, 4405.0f);
+        w.Cliff(12245.0f, 4240.0f, 12283.0f, 4375.0f);
+        w.SwitchGate(12253.0f, 4375.0f, 12275.0f, 4535.0f, false);
+        w.Cliff(12285.0f, 4535.0f, 12365.0f, 5280.0f);
+        w.UpdraftVent(12290.0f, 4260.0f, 12360.0f, 4535.0f, 1.25f, 0.0f);
+        w.PogoSaw(12630.0f, 4345.0f, 52.0f, 2.8f, 0.20f);
+        w.PogoNode(12965.0f, 4310.0f, 2.5f, 0.94f);
+
+        // Summit Sanctuary
+        w.Cliff(13170.0f, 4340.0f, 13460.0f, 5280.0f);
+        w.Cliff(13460.0f, 4180.0f, 13500.0f, 5280.0f);
+        w.StoneLamp(13230.0f, 4340.0f);
+        w.StoneLamp(13410.0f, 4340.0f);
+        w.Gate(13315.0f, 4340.0f);
+    }
+
+    void BuildPathOfTrialsStage(LevelFileData& out) {
+        StageWriter w(out, kInkStages[17], 5000, 4990);
+        // Golden Celestial Citadel (~10,345 px, ZERO UpdraftVents, ZERO CeilSpikes, 5 Checkpoints, 3 Pearls)
+        w.Cliff(4930.0f, 5020.0f, 5130.0f, 5280.0f);
+        w.Cliff(4890.0f, 4780.0f, 4930.0f, 5280.0f);
+        w.StoneLamp(5070.0f, 5020.0f);
+
+        // Room 1: Dash-Crystal Open-Sky Chain -> CP 1
+        w.DashCrystal(5320.0f, 4965.0f);
+        w.Cliff(5585.0f, 5020.0f, 5637.0f, 5280.0f);
+        w.RetractSpikes(5587.0f, 5004.0f, 5635.0f, 5020.0f, 2.0f, 0.0f);
+        w.PogoSaw(5865.0f, 4995.0f, 58.0f, 2.6f, 0.20f);
+        w.PulseLaser(6120.0f, 4680.0f, 90.0f, 2.2f, 0.0f);
+        w.DashCrystal(6210.0f, 4930.0f);
+        w.PogoNode(6445.0f, 4950.0f, 2.5f, 0.94f);
+
+        // CP 1 Sanctuary
+        w.Cliff(6655.0f, 4990.0f, 6805.0f, 5280.0f);
+        w.StageCheckpoint(6725.0f, 4990.0f);
+        w.StoneLamp(6770.0f, 4990.0f);
+
+        // Room 2: Cassette Rhythm Blocks & Orbital Saws -> CP 2
+        w.RhythmBlock(6985.0f, 4990.0f, 7041.0f, 5012.0f, 2.6f, 0, 0.0f);
+        w.RhythmBlock(7215.0f, 4955.0f, 7271.0f, 4977.0f, 2.6f, 1, 0.0f);
+        w.OrbitPogoSaw(7515.0f, 4940.0f, 72.0f, 36.0f, 1.5708f);
+        w.Pearl(7515.0f, 4815.0f);
+        w.RhythmBlock(7785.0f, 4815.0f, 7809.0f, 4945.0f, 2.6f, 0, 0.0f);
+        w.RhythmBlock(7935.0f, 4760.0f, 7959.0f, 4890.0f, 2.6f, 1, 0.0f);
+        w.DashCrystal(8115.0f, 4795.0f);
+        w.PogoSaw(8285.0f, 4830.0f, 0.0f, 0.0f, 0.0f, 44.0f, 2.2f, 0.20f);
+
+        // CP 2 Sanctuary
+        w.Cliff(8465.0f, 4870.0f, 8615.0f, 5280.0f);
+        w.StageCheckpoint(8535.0f, 4870.0f);
+        w.StoneLamp(8580.0f, 4870.0f);
+
+        // Room 3: Kinetic Bumpers & Crescent Halberds -> CP 3
+        w.BumperOrb(8815.0f, 4865.0f);
+        w.Pendulum(8975.0f, 4690.0f, 108.0f);
+        w.BumperOrb(9125.0f, 4850.0f, 420.0f, 90.0f, 46.0f, 2.0f, 0.20f);
+        w.ArmoredPogoDrone(9445.0f, 4845.0f, 56.0f, 2.2f, 0.18f);
+        w.OrbitBumperOrb(9785.0f, 4835.0f, 56.0f, 34.0f, 0.0f);
+        w.Pearl(9785.0f, 4710.0f);
+        w.Pendulum(9985.0f, 4670.0f, 112.0f);
+        w.DashCrystal(10060.0f, 4820.0f);
+
+        // CP 3 Sanctuary
+        w.Cliff(10275.0f, 4860.0f, 10425.0f, 5280.0f);
+        w.StageCheckpoint(10345.0f, 4860.0f);
+        w.StoneLamp(10390.0f, 4860.0f);
+
+        // Room 4: Fractured Domino Sprint & Mid-Air Warp Fold -> CP 4
+        w.DominoBridge(10435.0f, 4860.0f, 5, 40.0f, 4.0f, 0.0f, 0.11f, 0.22f, 2.8f);
+        w.Cliff(10865.0f, 4860.0f, 10917.0f, 5280.0f);
+        w.RetractSpikes(10867.0f, 4844.0f, 10915.0f, 4860.0f, 1.9f, 0.15f);
+        w.DominoBridge(11095.0f, 4860.0f, 4, 40.0f, 4.0f, -12.0f, 0.11f, 0.22f, 2.8f);
+        w.WarpPortal(11445.0f, 4790.0f, 0);
+        w.WarpPortal(11625.0f, 4630.0f, 0);
+        w.PogoSaw(11625.0f, 4735.0f);
+        w.CrumbleWall(11775.0f, 4620.0f, 11797.0f, 4745.0f, 0.50f, 2.8f);
+        w.DashCrystal(11935.0f, 4660.0f);
+
+        // CP 4 Sanctuary
+        w.Cliff(12130.0f, 4710.0f, 12280.0f, 5280.0f);
+        w.StageCheckpoint(12200.0f, 4710.0f);
+        w.StoneLamp(12245.0f, 4710.0f);
+
+        // Room 5: Double-Orbit Saw Vortex & Rhythm Wall Ascent -> CP 5
+        w.CrumbleWall(12430.0f, 4595.0f, 12452.0f, 4715.0f, 0.50f, 2.8f);
+        w.RhythmBlock(12590.0f, 4555.0f, 12614.0f, 4685.0f, 2.6f, 1, 0.0f);
+        w.OrbitPogoSaw(12855.0f, 4625.0f, 74.0f, 38.0f, 1.5708f);
+        w.PulseLaser(13015.0f, 4420.0f, 90.0f, 2.2f, 0.35f);
+        w.OrbitPogoSaw(13195.0f, 4605.0f, 74.0f, 38.0f, 4.7124f);
+        w.BumperOrb(13450.0f, 4595.0f);
+        w.RhythmBlock(13605.0f, 4585.0f, 13657.0f, 4607.0f, 2.6f, 0, 0.0f);
+
+        // CP 5 Sanctuary
+        w.Cliff(13815.0f, 4610.0f, 13965.0f, 5280.0f);
+        w.StageCheckpoint(13885.0f, 4610.0f);
+        w.StoneLamp(13930.0f, 4610.0f);
+
+        // Room 6: Path-of-Pain Final Parry-Pogo Trial -> Golden Sanctum
+        w.Cliff(14175.0f, 4610.0f, 14227.0f, 5280.0f);
+        w.RetractSpikes(14177.0f, 4594.0f, 14225.0f, 4610.0f, 1.9f, 0.30f);
+        w.PogoSaw(14415.0f, 4620.0f, 48.0f, 3.0f, 0.25f);
+        w.DashCrystal(14365.0f, 4520.0f);
+        w.DashCrystal(14635.0f, 4520.0f);
+        w.ArmoredPogoDrone(14665.0f, 4615.0f, 0.0f, 0.0f, 0.0f, 36.0f, 1.8f, 0.20f);
+        w.TalismanSpirit(14735.0f, 4495.0f, 1.95f, 20.0f, 1.4f, 3.0f);
+        w.ParryTarget(14845.0f, 4520.0f, 0.0f);
+        w.Pearl(14795.0f, 4435.0f);
+        w.Cliff(14885.0f, 4280.0f, 14925.0f, 4445.0f);
+        w.SwitchGate(14893.0f, 4445.0f, 14917.0f, 4645.0f, true);
+        w.Cliff(14885.0f, 4645.0f, 14925.0f, 5280.0f);
+        w.PogoNode(15035.0f, 4565.0f, 2.5f, 0.94f);
+
+        // Golden Sanctum
+        w.Cliff(15175.0f, 4590.0f, 15490.0f, 5280.0f);
+        w.Cliff(15490.0f, 4420.0f, 15530.0f, 5280.0f);
+        w.StoneLamp(15235.0f, 4590.0f);
+        w.StoneLamp(15435.0f, 4590.0f);
+        w.Gate(15345.0f, 4590.0f);
+    }
+
+    void BuildCrystalSpireStage(LevelFileData& out) {
+        // Hollow Knight-inspired interconnected hub-and-loop Amethyst Crystal Cavern:
+        // Central Atrium (visible locked Sanctum) -> East Flip-Gallery -> North 810px Vertical Chimney
+        // -> West Sky-Bridge -> Breakable Shortcut Wall & Resonance Lever (unlocks Sanctum) -> SE Plunge!
+        // ZERO UpdraftVents, ZERO CeilSpikes, 4 Checkpoints, 3 Pearls.
+        StageWriter w(out, kInkStages[18], 5040, 4988);
+
+        // --- Wing 0: Central Crystal Atrium & Locked Exit Sanctum ---
+        w.Cliff(4880.0f, 4340.0f, 4920.0f, 5360.0f);
+        w.Cliff(4920.0f, 5020.0f, 5360.0f, 5360.0f);
+        w.StoneLamp(4985.0f, 5020.0f);
+        w.StoneLamp(5315.0f, 5020.0f);
+        // Locked Sanctum clearly framed straight ahead from Spawn
+        w.Cliff(5480.0f, 4980.0f, 5710.0f, 5030.0f);
+        w.Cliff(5480.0f, 4790.0f, 5522.0f, 4845.0f);
+        w.SwitchGate(5490.0f, 4845.0f, 5514.0f, 4980.0f, true);
+        w.Cliff(5670.0f, 4790.0f, 5710.0f, 4980.0f);
+        w.Cliff(5480.0f, 4755.0f, 5710.0f, 4790.0f);
+        w.StoneLamp(5545.0f, 4980.0f);
+        w.Gate(5590.0f, 4980.0f);
+        // Forgiving stepping ledge & open lower passage east underneath the Sanctum
+        w.Cliff(5390.0f, 5090.0f, 5450.0f, 5112.0f);
+        w.Cliff(5360.0f, 5160.0f, 5860.0f, 5360.0f);
+
+        // --- Wing 1: Eastward Crystal Flip-Gallery -> CP 1 ---
+        w.Cliff(5860.0f, 5130.0f, 6030.0f, 5360.0f);
+        w.StoneLamp(5930.0f, 5130.0f);
+        // Safe lesson: step-triggered Flip-Slab with generous recovery ledge
+        w.FlipPlatform(6100.0f, 5110.0f, 88.0f, 18.0f, 0.0f, 0.65f, 0.0f);
+        w.Cliff(6260.0f, 5110.0f, 6360.0f, 5360.0f);
+        // Crystal mining belt + high overhead timing laser
+        w.Conveyor(6420.0f, 5100.0f, 150.0f, 130.0f);
+        w.PulseLaser(6495.0f, 4830.0f, 90.0f, 2.5f, 0.0f);
+        // Alternating rhythmic Flip-Slabs + DashCrystal + tracked PogoSaw
+        w.FlipPlatform(6655.0f, 5090.0f, 80.0f, 18.0f, 2.6f, 0.58f, 0.0f);
+        w.DashCrystal(6825.0f, 5015.0f);
+        w.FlipPlatform(6910.0f, 5070.0f, 80.0f, 18.0f, 2.6f, 0.58f, 0.5f);
+        w.PogoSaw(7090.0f, 5055.0f, 0.0f, 0.0f, 0.0f, 44.0f, 2.0f, 0.20f);
+        w.FlipPlatform(7195.0f, 5060.0f, 76.0f, 18.0f, 0.0f, 0.55f, 0.0f);
+
+        // Bench Sanctuary CP 1
+        w.Cliff(7320.0f, 5050.0f, 7580.0f, 5360.0f);
+        w.StageCheckpoint(7430.0f, 5050.0f);
+        w.StoneLamp(7520.0f, 5050.0f);
+
+        // --- Wing 2: Grand Vertical Crystal Chimney (y=5050 -> 4240) -> CP 2 ---
+        w.Cliff(7780.0f, 4050.0f, 7820.0f, 5360.0f);
+        w.Cliff(7300.0f, 4240.0f, 7340.0f, 4910.0f);
+        w.FlipPlatform(7580.0f, 4940.0f, 84.0f, 18.0f, 0.0f, 0.62f, 0.0f);
+        w.CrumbleWall(7342.0f, 4760.0f, 7366.0f, 4885.0f, 0.55f, 2.8f);
+        w.RhythmBlock(7595.0f, 4680.0f, 7621.0f, 4810.0f, 2.8f, 0, 0.0f);
+        w.DashCrystal(7490.0f, 4660.0f);
+        w.RhythmBlock(7370.0f, 4520.0f, 7396.0f, 4650.0f, 2.8f, 1, 0.0f);
+        w.BumperOrb(7545.0f, 4530.0f, 430.0f, 110.0f);
+        // Optional eastern side alcove: Pearl #1
+        w.Cliff(7665.0f, 4445.0f, 7780.0f, 4475.0f);
+        w.Pearl(7725.0f, 4395.0f);
+        w.FlipPlatform(7475.0f, 4380.0f, 80.0f, 18.0f, 2.6f, 0.58f, 0.0f);
+        w.PogoSaw(7405.0f, 4295.0f);
+
+        // Bench Sanctuary CP 2
+        w.Cliff(7340.0f, 4240.0f, 7560.0f, 4270.0f);
+        w.StageCheckpoint(7445.0f, 4240.0f);
+        w.StoneLamp(7515.0f, 4240.0f);
+
+        // --- Wing 3: Crystal Crown Westward Sky-Bridge -> CP 3 ---
+        w.FlipPlatform(7120.0f, 4260.0f, 78.0f, 18.0f, 2.6f, 0.58f, 0.0f);
+        w.OrbitPogoSaw(6945.0f, 4240.0f, 62.0f, 34.0f, 1.5708f);
+        w.Pearl(6945.0f, 4125.0f);
+        w.DashCrystal(6740.0f, 4220.0f);
+        w.PulseLaser(6605.0f, 4010.0f, 90.0f, 2.4f, 0.25f);
+        w.FlipPlatform(6550.0f, 4280.0f, 80.0f, 18.0f, 2.6f, 0.58f, 0.5f);
+        w.ArmoredPogoDrone(6360.0f, 4280.0f, 52.0f, 2.0f, 0.20f);
+        w.Cliff(6185.0f, 4330.0f, 6235.0f, 4440.0f);
+        w.RetractSpikes(6187.0f, 4314.0f, 6233.0f, 4330.0f, 2.0f, 0.15f);
+        w.BumperOrb(6085.0f, 4290.0f, 400.0f, 95.0f);
+
+        // Bench Sanctuary CP 3
+        w.Cliff(5810.0f, 4340.0f, 6010.0f, 4380.0f);
+        w.StageCheckpoint(5905.0f, 4340.0f);
+        w.StoneLamp(5965.0f, 4340.0f);
+
+        // --- Wing 4: Breakable Shortcut Wall & Western Resonance Altar -> CP 4 -> SE Plunge ---
+        w.PogoNode(5680.0f, 4390.0f, 2.5f, 0.94f);
+        w.Cliff(5460.0f, 4460.0f, 5600.0f, 4500.0f);
+        w.Cliff(5340.0f, 4320.0f, 5368.0f, 4470.0f);
+        w.BreakScreen(5340.0f, 4470.0f, 5368.0f, 4560.0f);
+        w.Cliff(5340.0f, 4560.0f, 5460.0f, 4600.0f);
+        w.FlipPlatform(5175.0f, 4580.0f, 80.0f, 18.0f, 0.0f, 0.60f, 0.0f);
+        w.TalismanSpirit(5125.0f, 4470.0f, 2.2f, 22.0f, 1.4f, 3.0f);
+
+        // Western Resonance Altar (permanent lever unlocks Sanctum Gate below!)
+        w.Cliff(4920.0f, 4610.0f, 5110.0f, 4650.0f);
+        w.StoneLamp(4945.0f, 4610.0f);
+        w.SlashLever(4985.0f, 4580.0f, 0.0f);
+        w.Pearl(4985.0f, 4505.0f);
+        w.StageCheckpoint(5055.0f, 4610.0f);
+
+        // SE Plunge back onto Central Atrium Bridge -> unlocked Exit Sanctum
+        w.PulseLaser(5220.0f, 4740.0f, 0.0f, 2.4f, 0.0f);
+        w.BumperOrb(5240.0f, 4860.0f, 360.0f, 80.0f);
+    }
+
+    void BuildFanMasterStage(LevelFileData& out) {
+        StageWriter w(out, kInkStages[19], 5020, 5052);
+        // Clean Sakura shrine arena with tall climbable outer walls
+        w.Cliff(4870.0f, 4720.0f, 4910.0f, 5300.0f);
+        w.Cliff(5530.0f, 4720.0f, 5570.0f, 5300.0f);
+        w.Cliff(4910.0f, 5080.0f, 5530.0f, 5300.0f);
+        w.StoneLamp(4950.0f, 5080.0f);
+        w.StoneLamp(5220.0f, 5080.0f);
+        w.StoneLamp(5490.0f, 5080.0f);
+        w.Bamboo(316, 4915.0f, 5080.0f, 26.0f, 120.0f);
+        w.Bamboo(317, 5495.0f, 5080.0f, 26.0f, 110.0f);
+        w.Boss3(5320.0f, 5080.0f, 4910.0f, 5530.0f);
+    }
+
+    void BuildInkWeaverStage(LevelFileData& out) {
+        StageWriter w(out, kInkStages[20], 5010, 5052);
+        // Deep Crystal Cavern sanctum with two modest floating amethyst side ledges
+        w.Cliff(4860.0f, 4700.0f, 4900.0f, 5300.0f);
+        w.Cliff(5560.0f, 4700.0f, 5600.0f, 5300.0f);
+        w.Cliff(4900.0f, 5080.0f, 5560.0f, 5300.0f);
+        w.Cliff(4920.0f, 4970.0f, 4990.0f, 4990.0f);
+        w.Cliff(5470.0f, 4970.0f, 5540.0f, 4990.0f);
+        w.StoneLamp(4955.0f, 5080.0f);
+        w.StoneLamp(5230.0f, 5080.0f);
+        w.StoneLamp(5505.0f, 5080.0f);
+        w.Boss4(5230.0f, 4950.0f, 4900.0f, 5560.0f, 5080.0f);
+    }
+
+    void BuildAstralShogunStage(LevelFileData& out) {
+        StageWriter w(out, kInkStages[21], 4990, 5052);
+        // Grand Golden Citadel ceremonial summit — wide unobstructed duel terrace
+        w.Cliff(4840.0f, 4680.0f, 4880.0f, 5300.0f);
+        w.Cliff(5580.0f, 4680.0f, 5620.0f, 5300.0f);
+        w.Cliff(4880.0f, 5080.0f, 5580.0f, 5300.0f);
+        w.StoneLamp(4930.0f, 5080.0f);
+        w.StoneLamp(5230.0f, 5080.0f);
+        w.StoneLamp(5530.0f, 5080.0f);
+        w.Boss5(5360.0f, 5080.0f, 4880.0f, 5580.0f);
+    }
+
+    void BuildDiceFiendStage(LevelFileData& out) {
+        StageWriter w(out, kInkStages[22], 4990, 5052);
+        // Neon Blood-Moon casino sanctum with crisp stone lamps & open floor for card parrying
+        w.Cliff(4840.0f, 4680.0f, 4880.0f, 5300.0f);
+        w.Cliff(5580.0f, 4680.0f, 5620.0f, 5300.0f);
+        w.Cliff(4880.0f, 5080.0f, 5580.0f, 5300.0f);
+        w.StoneLamp(4940.0f, 5080.0f);
+        w.StoneLamp(5230.0f, 5080.0f);
+        w.StoneLamp(5520.0f, 5080.0f);
+        w.Boss6(5260.0f, 4956.0f, 4880.0f, 5580.0f, 5080.0f);
+    }
+
+    void BuildIronDrakeStage(LevelFileData& out) {
+        StageWriter w(out, kInkStages[23], 4970, 5052);
+        // Long stormy viaduct railway deck with two modest side platforms for jumping charges
+        w.Cliff(4820.0f, 4660.0f, 4860.0f, 5300.0f);
+        w.Cliff(5600.0f, 4660.0f, 5640.0f, 5300.0f);
+        w.Cliff(4860.0f, 5080.0f, 5600.0f, 5300.0f);
+        w.Cliff(4930.0f, 4965.0f, 5020.0f, 4985.0f);
+        w.Cliff(5440.0f, 4965.0f, 5530.0f, 4985.0f);
+        w.StoneLamp(4910.0f, 5080.0f);
+        w.StoneLamp(5550.0f, 5080.0f);
+        w.Boss7(5360.0f, 5080.0f, 4860.0f, 5600.0f);
+    }
+
+    void BuildOperaMasterStage(LevelFileData& out) {
+        StageWriter w(out, kInkStages[24], 4980, 5052);
+        // Luminous Ivory Sky-Palace amphitheater stage with wide elevated rafters space
+        w.Cliff(4820.0f, 4660.0f, 4860.0f, 5300.0f);
+        w.Cliff(5600.0f, 4660.0f, 5640.0f, 5300.0f);
+        w.Cliff(4860.0f, 5080.0f, 5600.0f, 5300.0f);
+        w.StoneLamp(4920.0f, 5080.0f);
+        w.StoneLamp(5230.0f, 5080.0f);
+        w.StoneLamp(5540.0f, 5080.0f);
+        w.Boss8(5260.0f, 4962.0f, 4860.0f, 5600.0f, 5080.0f);
+    }
 }
 
 int InkStageBuilder::GetStageCount() {
@@ -635,6 +1460,21 @@ bool InkStageBuilder::BuildStage(int idx, LevelFileData& out) {
         case 7: BuildPortalFoldStage(out); return true;
         case 8: BuildPurgeEscapeStage(out); return true;
         case 9: BuildMechaBossStage(out); return true;
+        case 10: BuildPogoGauntletStage(out); return true;
+        case 11: BuildUpdraftClimbStage(out); return true;
+        case 12: BuildDominoSprintStage(out); return true;
+        case 13: BuildSkyPalaceStage(out); return true;
+        case 14: BuildSakuraGaleStage(out); return true;
+        case 15: BuildJadeGauntletStage(out); return true;
+        case 16: BuildAuroraSummitStage(out); return true;
+        case 17: BuildPathOfTrialsStage(out); return true;
+        case 18: BuildCrystalSpireStage(out); return true;
+        case 19: BuildFanMasterStage(out); return true;
+        case 20: BuildInkWeaverStage(out); return true;
+        case 21: BuildAstralShogunStage(out); return true;
+        case 22: BuildDiceFiendStage(out); return true;
+        case 23: BuildIronDrakeStage(out); return true;
+        case 24: BuildOperaMasterStage(out); return true;
         default: return false;
     }
 }

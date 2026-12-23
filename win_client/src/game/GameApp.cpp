@@ -705,6 +705,9 @@ void GameApp::SetScreen(AppScreen s) {
     if (prev == AppScreen::LevelEditor && s != AppScreen::LevelEditor) {
         m_editor.OnFocusLost();
     }
+    if (prev == AppScreen::InkLevelEditor && s != AppScreen::InkLevelEditor) {
+        m_inkEditor.OnFocusLost();
+    }
     if (s != AppScreen::Playing) {
         m_miniJukeboxOpen = false;
         FlushPendingZoomSave();
@@ -720,6 +723,7 @@ void GameApp::SetScreen(AppScreen s) {
         !(s == AppScreen::Jukebox && m_jukeboxReturnScreen == AppScreen::Playing)) {
         AbortWorldRush();
         m_editorPlaytest = false;
+        m_inkEditorPlaytest = false;
         m_inkSession.Exit(m_world);
     }
     SyncTuningProfile(IsInkTuningContext());
@@ -728,7 +732,14 @@ void GameApp::SetScreen(AppScreen s) {
     }
     if (s == AppScreen::LevelEditor) {
         m_editorPlaytest = false;
+        m_inkEditorPlaytest = false;
         m_editor.Init(m_world.GetAtlases(), WinPlatform::FindAssetsRoot());
+    }
+    if (s == AppScreen::InkLevelEditor) {
+        m_editorPlaytest = false;
+        m_inkEditorPlaytest = false;
+        m_world.EnsureInkCyberTexturesLoaded();
+        m_inkEditor.Init(m_world);
     }
     if (s == AppScreen::Jukebox) {
         const auto& bgmList = AudioSystem::GetJukeboxBgmCatalog();
@@ -796,11 +807,11 @@ void GameApp::SyncMusicForCurrentState() {
         m_screen == AppScreen::WorldSelect ||
         m_screen == AppScreen::LevelSelect || m_screen == AppScreen::CharacterShop ||
         m_screen == AppScreen::SecretsGallery || m_screen == AppScreen::MissionsList ||
-        m_screen == AppScreen::LevelEditor) {
+        m_screen == AppScreen::LevelEditor || m_screen == AppScreen::InkLevelEditor) {
         if (tun.bgmOverride >= 0) {
             m_world.GetAudio().PlayMusic(ThemeCatalog::GetBgmTrack(tun.bgmOverride));
             m_world.GetAudio().StopMusicOverlay();
-        } else if (m_screen == AppScreen::InkHub) {
+        } else if (m_screen == AppScreen::InkHub || m_screen == AppScreen::InkLevelEditor) {
             m_world.GetAudio().PlayMusic("ink_bgm_guqin");
             m_world.GetAudio().StopMusicOverlay();
         } else {
@@ -865,6 +876,7 @@ bool GameApp::LoadLevel(int lvl) {
 
 void GameApp::StartLevel(int lvl) {
     m_editorPlaytest = false;
+    m_inkEditorPlaytest = false;
     m_inkSession.Exit(m_world);
     SyncTuningProfile(false);
     m_rushActive = false;
@@ -876,6 +888,7 @@ void GameApp::StartLevel(int lvl) {
 
 void GameApp::StartInkEngineStage(int stageIdx) {
     m_editorPlaytest = false;
+    m_inkEditorPlaytest = false;
     m_rushActive = false;
     m_rushFinished = false;
     SyncTuningProfile(true);
@@ -883,6 +896,34 @@ void GameApp::StartInkEngineStage(int stageIdx) {
                                 m_save.fxJuiceEnabled, m_audioPlaybackAllowed)) {
         m_prevLevelDeaths = 0;
         SetScreen(AppScreen::Playing);
+    }
+}
+
+void GameApp::StartInkEditorPlaytest() {
+    LevelFileData playData = m_inkEditor.GetLevelData();
+    float ovX = 0.0f, ovY = 0.0f;
+    const bool fromCursor = m_inkEditor.ConsumePlaytestSpawnOverride(ovX, ovY);
+    if (fromCursor) {
+        InkLevelEditor::WriteFooterInt(playData.footer, 56, (int)std::round(ovX));
+        InkLevelEditor::WriteFooterInt(playData.footer, 60, (int)std::round(ovY));
+    }
+    m_editorPlaytest = false;
+    m_rushActive = false;
+    m_rushFinished = false;
+    SyncTuningProfile(true);
+    if (m_inkSession.EnterCustomStage(playData, m_inkEditor.GetMood(), m_inkEditor.GetBgIdx(),
+                                      m_inkEditor.GetCurrentLevelDisplayName(), m_world,
+                                      m_audioPlaybackAllowed, m_save.fxJuiceEnabled, m_audioPlaybackAllowed)) {
+        m_inkEditorPlaytest = true;
+        m_prevLevelDeaths = 0;
+        SetScreen(AppScreen::Playing);
+        ShowActionToast(fromCursor
+            ? Loc::L("PLAYTEST FROM CURSOR  -  [F5] EDIT", "光标处试玩  -  按 [F5] 返回编辑")
+            : Loc::L("CYBER-INK PLAYTEST  -  [F5] EDIT", "赛博水墨试玩  -  按 [F5] 返回编辑"),
+            fromCursor ? Color4{0.42f, 0.96f, 1.0f, 1.0f} : Color4{0.42f, 1.0f, 0.64f, 1.0f});
+    } else {
+        m_inkEditorPlaytest = false;
+        ShowActionToast(Loc::L("LEVEL EMPTY - ADD BLOCKS FIRST", "关卡为空，请先放置图块"), {1.0f, 0.45f, 0.35f, 1.0f});
     }
 }
 
@@ -1270,6 +1311,8 @@ void GameApp::UpdateInkHub() {
     const InkHubAction act = m_inkSession.UpdateHub(mx, my, clicked, allowHover, wheel, gp, m_world.GetAudio(), stageToStart);
     if (act == InkHubAction::StartStage) {
         StartInkEngineStage(stageToStart);
+    } else if (act == InkHubAction::OpenEditor) {
+        SetScreen(AppScreen::InkLevelEditor);
     } else if (act == InkHubAction::GoLauncher) {
         SetScreen(AppScreen::Launcher);
     } else if (act == InkHubAction::OpenTuning) {
@@ -1847,7 +1890,7 @@ void GameApp::UpdatePaused() {
             }
         } else if (idx == 2) {
             // Exact NDK helpDialog (0x39fbe): Skip Level for 3 Mushrooms! (Disabled during World Rush, Playtest, or last level)
-            bool canSkip = !m_rushActive && !m_editorPlaytest && !m_inkSession.IsActive() && m_world.HasExitDoor() && !m_world.IsMiniGame() &&
+            bool canSkip = !m_rushActive && !m_editorPlaytest && !m_inkEditorPlaytest && !m_inkSession.IsActive() && m_world.HasExitDoor() && !m_world.IsMiniGame() &&
                            (m_selectedSlot + 1 < (int)ActiveLevelList().size());
             if (canSkip && m_save.totalMushrooms >= 3) {
                 m_save.totalMushrooms -= 3;
@@ -1871,7 +1914,9 @@ void GameApp::UpdatePaused() {
             }
         } else if (idx == 4) {
             m_world.GetAudio().PlaySoundEffect("mouseup");
-            if (m_editorPlaytest) {
+            if (m_inkEditorPlaytest) {
+                SetScreen(AppScreen::InkLevelEditor);
+            } else if (m_editorPlaytest) {
                 SetScreen(AppScreen::LevelEditor);
             } else if (m_inkSession.IsActive()) {
                 SetScreen(AppScreen::InkHub);
@@ -2002,6 +2047,10 @@ void GameApp::UpdatePaused() {
         return;
     }
 
+    if (m_inkEditorPlaytest && WinPlatform::WasKeyPressed(VK_F5)) {
+        SetScreen(AppScreen::InkLevelEditor);
+        return;
+    }
     if (m_editorPlaytest && WinPlatform::WasKeyPressed(VK_F5)) {
         SetScreen(AppScreen::LevelEditor);
         return;
@@ -2042,6 +2091,11 @@ void GameApp::UpdateLevelComplete() {
             return;
         }
         if (idx == 0) {
+            if (m_inkEditorPlaytest) {
+                m_world.ClearLevelComplete();
+                SetScreen(AppScreen::InkLevelEditor);
+                return;
+            }
             if (m_editorPlaytest) {
                 m_world.ClearLevelComplete();
                 SetScreen(AppScreen::LevelEditor);
@@ -2103,6 +2157,11 @@ void GameApp::UpdateLevelComplete() {
         }
     }
 
+    if (m_inkEditorPlaytest && WinPlatform::WasKeyPressed(VK_F5)) {
+        m_world.ClearLevelComplete();
+        SetScreen(AppScreen::InkLevelEditor);
+        return;
+    }
     if (m_editorPlaytest && WinPlatform::WasKeyPressed(VK_F5)) {
         m_world.ClearLevelComplete();
         SetScreen(AppScreen::LevelEditor);
@@ -2121,7 +2180,7 @@ void GameApp::UpdateLevelComplete() {
     } else if (WinPlatform::WasKeyPressed('M')) {
         triggerEnd(2);
     } else if (WinPlatform::WasKeyPressed(VK_ESCAPE) || gp.backPressed) {
-        triggerEnd(m_editorPlaytest ? 0 : 2);
+        triggerEnd((m_editorPlaytest || m_inkEditorPlaytest) ? 0 : 2);
     }
 }
 
@@ -2151,6 +2210,9 @@ void GameApp::Update(float dt) {
         if (m_screen == AppScreen::LevelEditor) {
             m_editor.OnFocusLost();
         }
+        if (m_screen == AppScreen::InkLevelEditor) {
+            m_inkEditor.OnFocusLost();
+        }
         if (m_screen == AppScreen::Playing && m_audioPlaybackAllowed && !m_tuningModalOpen && !m_fontModalOpen) {
             SetScreen(AppScreen::Paused);
             return;
@@ -2161,7 +2223,8 @@ void GameApp::Update(float dt) {
         m_debugOverlay = !m_debugOverlay;
     }
     // Global Debug & Gameplay Tuning Control Panel: F5 (outside Editor/Playtest) or F6 (everywhere)
-    const bool allowF5Tune = (m_screen != AppScreen::LevelEditor && !m_editorPlaytest);
+    const bool allowF5Tune = (m_screen != AppScreen::LevelEditor && m_screen != AppScreen::InkLevelEditor &&
+                              !m_editorPlaytest && !m_inkEditorPlaytest);
     if (WinPlatform::WasKeyPressed(VK_F6) || (allowF5Tune && WinPlatform::WasKeyPressed(VK_F5))) {
         m_world.GetAudio().PlaySoundEffect("mouseup");
         if (m_tuningModalOpen) {
@@ -2247,6 +2310,16 @@ void GameApp::Update(float dt) {
     }
     if (m_screen == AppScreen::Jukebox) {
         UpdateJukebox(dt);
+        return;
+    }
+    if (m_screen == AppScreen::InkLevelEditor) {
+        bool wantPlaytest = false, wantHub = false;
+        m_inkEditor.Update(dt, m_world, wantPlaytest, wantHub);
+        if (wantHub) {
+            SetScreen(AppScreen::InkHub);
+        } else if (wantPlaytest) {
+            StartInkEditorPlaytest();
+        }
         return;
     }
     if (m_screen == AppScreen::LevelEditor) {
@@ -2386,7 +2459,9 @@ void GameApp::Update(float dt) {
             return;
         }
         if (PointInRect(mx, my, mapBtnX, 0.0f, 30.0f, 20.0f)) {
-            if (m_editorPlaytest) {
+            if (m_inkEditorPlaytest) {
+                SetScreen(AppScreen::InkLevelEditor);
+            } else if (m_editorPlaytest) {
                 SetScreen(AppScreen::LevelEditor);
             } else if (m_inkSession.IsActive()) {
                 SetScreen(AppScreen::InkHub);
@@ -2458,6 +2533,10 @@ void GameApp::Update(float dt) {
         }
     }
 
+    if (m_inkEditorPlaytest && WinPlatform::WasKeyPressed(VK_F5)) {
+        SetScreen(AppScreen::InkLevelEditor);
+        return;
+    }
     if (m_editorPlaytest && WinPlatform::WasKeyPressed(VK_F5)) {
         SetScreen(AppScreen::LevelEditor);
         return;
@@ -2477,6 +2556,10 @@ void GameApp::Update(float dt) {
         return;
     }
     if (WinPlatform::WasKeyPressed('M') || WinPlatform::WasKeyPressed(VK_TAB)) {
+        if (m_inkEditorPlaytest) {
+            SetScreen(AppScreen::InkLevelEditor);
+            return;
+        }
         if (m_editorPlaytest) {
             SetScreen(AppScreen::LevelEditor);
             return;
@@ -2529,7 +2612,7 @@ void GameApp::Update(float dt) {
         }
     }
 
-    if (!m_editorPlaytest && !m_rushActive && !m_inkSession.IsActive()) {
+    if (!m_editorPlaytest && !m_inkEditorPlaytest && !m_rushActive && !m_inkSession.IsActive()) {
         if (WinPlatform::WasKeyPressed(VK_OEM_6) || WinPlatform::WasKeyPressed(VK_NEXT)) {
             CycleCuratedLevel(1);
             return;
@@ -2609,7 +2692,7 @@ void GameApp::Update(float dt) {
     int dElec  = m_world.PopElectricDeathsDelta();
     bool shieldUsed = m_world.PopShieldConsumedFlag();
     int foundSecret = m_world.PopNewlyFoundSecret();
-    if (!m_editorPlaytest && !m_inkSession.IsActive() && !m_world.UsedTuningModifiers()) {
+    if (!m_editorPlaytest && !m_inkEditorPlaytest && !m_inkSession.IsActive() && !m_world.UsedTuningModifiers()) {
         if (deltaD > 0) {
             m_save.totalDeaths += deltaD;
             if (m_rushActive) m_rushTotalDeaths += deltaD;
@@ -2648,7 +2731,7 @@ void GameApp::Update(float dt) {
         m_lastWasNewBest = !isUnranked &&
                            (!prevRec || !prevRec->completed || prevRec->bestTime <= 0.01f || m_lastClearTime < prevRec->bestTime);
 
-        if (!isUnranked && !m_editorPlaytest && !m_inkSession.IsActive()) {
+        if (!isUnranked && !m_editorPlaytest && !m_inkEditorPlaytest && !m_inkSession.IsActive()) {
             bool wasWorldAlreadyComplete = !m_world.IsMiniGame();
             if (wasWorldAlreadyComplete) {
                 for (int lv : ActiveLevelList()) {
@@ -3890,7 +3973,7 @@ void GameApp::DrawPausedOverlay() {
     }
 
     char skipLbl[48], sfxLbl[48], bgmLbl[48], zoomLbl[48];
-    bool canSkip = !m_rushActive && !m_editorPlaytest && !inkPaused && m_world.HasExitDoor() && !m_world.IsMiniGame() &&
+    bool canSkip = !m_rushActive && !m_editorPlaytest && !m_inkEditorPlaytest && !inkPaused && m_world.HasExitDoor() && !m_world.IsMiniGame() &&
                    (m_selectedSlot + 1 < (int)ActiveLevelList().size());
     if (!canSkip) {
         std::snprintf(skipLbl, sizeof(skipLbl), "%s", Loc::L("SKIP LEVEL  (N/A)", "跳过本关  (不可用)"));
@@ -3909,7 +3992,7 @@ void GameApp::DrawPausedOverlay() {
         skipLbl,
         inkPaused ? Loc::L("INK WANDERER  (FIXED)", "水墨剑客  (固定角色)")
                   : (m_rushActive ? Loc::L("HERO LOCKED IN RUSH", "连战中锁定角色") : Loc::L("CHARACTERS & SHOP  [Q:SWAP]", "角色与商店  [Q:切换]")),
-        m_rushActive ? Loc::L("ABORT RUSH -> MAP  [M]", "放弃连战 -> 选关  [M]") : (m_editorPlaytest ? Loc::L("BACK TO EDITOR  [F5]", "返回编辑器  [F5]") : (inkPaused ? Loc::L("INK STAGES  [M]", "水墨选关  [M]") : Loc::L("LEVEL / WORLD MAP  [M]", "关卡 / 世界地图  [M]"))),
+        m_rushActive ? Loc::L("ABORT RUSH -> MAP  [M]", "放弃连战 -> 选关  [M]") : ((m_editorPlaytest || m_inkEditorPlaytest) ? Loc::L("BACK TO EDITOR  [F5]", "返回编辑器  [F5]") : (inkPaused ? Loc::L("INK STAGES  [M]", "水墨选关  [M]") : Loc::L("LEVEL / WORLD MAP  [M]", "关卡 / 世界地图  [M]"))),
         sfxLbl,
         bgmLbl,
         zoomLbl,
@@ -4026,10 +4109,11 @@ void GameApp::DrawLevelCompleteOverlay() {
         }
 
         const bool isGoldSeal = (isGoldClear || m_rushFinished || m_world.IsMiniGame());
-        const bool isUnranked = (m_editorPlaytest || m_lastWasPracticeRun || m_lastWasModdedRun);
+        const bool anyEdPlaytest = (m_editorPlaytest || m_inkEditorPlaytest);
+        const bool isUnranked = (anyEdPlaytest || m_lastWasPracticeRun || m_lastWasModdedRun);
         const bool isInkBossClear = m_inkSession.IsActive() && (m_world.GetTotalCollectibles() == 0);
         const char* title = m_rushFinished ? Loc::L("WORLD RUSH COMPLETE!", "世界连战通关!")
-                                           : (m_editorPlaytest ? Loc::L("CUSTOM LEVEL CLEARED!", "自制关卡通关!")
+                                           : (anyEdPlaytest ? Loc::L("CUSTOM LEVEL CLEARED!", "自制关卡通关!")
                                            : (m_world.IsMiniGame() ? Loc::L("MINI-GAME VICTORY!", "小游戏胜利!")
                                            : (m_lastWasPracticeRun ? Loc::L("PRACTICE CLEAR!", "练习模式通关!")
                                            : (m_lastWasModdedRun ? Loc::L("SANDBOX CLEAR!", "沙盒模式通关!")
@@ -4066,7 +4150,9 @@ void GameApp::DrawLevelCompleteOverlay() {
                               m_lastMushrooms, m_world.GetTotalCollectibles(), deaths);
             }
             if (isUnranked) {
-                std::snprintf(s3, sizeof(s3), "%s", Loc::L("UNRANKED", "不计成绩"));
+                std::snprintf(s3, sizeof(s3), "%s",
+                              m_inkEditorPlaytest ? Loc::L("[F5] RETURN EDITOR", "[F5] 返回编辑器")
+                                                  : Loc::L("UNRANKED", "不计成绩"));
             } else {
                 std::snprintf(s3, sizeof(s3), Loc::L("BEST   %.2fs  (GOLD<=%.1f)", "最佳   %.2fs  (金<=%.1f)"),
                               (irec && irec->cleared) ? irec->bestTime : m_lastClearTime, m_world.GetStarTimeGold());
@@ -4139,7 +4225,7 @@ void GameApp::DrawLevelCompleteOverlay() {
 
             // Square stamp label (plain rank only)
             const char* ln1 = isGoldSeal ? Loc::L("GOLD", "金牌")
-                            : (m_editorPlaytest ? Loc::L("CUSTOM", "试玩")
+                            : (anyEdPlaytest ? Loc::L("CUSTOM", "试玩")
                             : (m_lastWasPracticeRun ? Loc::L("PRACTICE", "练习")
                             : (m_lastWasModdedRun ? Loc::L("SANDBOX", "沙盒")
                             : (m_lastEarnedStars == 3 ? Loc::L("3 STARS", "3 星")
@@ -4162,9 +4248,9 @@ void GameApp::DrawLevelCompleteOverlay() {
 
         // Action buttons at EXACT hit-rects matching UpdateLevelComplete()
         const char* btnLabels[3] = {
-            m_rushFinished ? Loc::L("RUSH AGAIN", "再次连战") : (m_editorPlaytest ? Loc::L("EDITOR [F5]", "编辑器 [F5]") : (m_inkSession.IsActive() ? (m_inkSession.HasNextStage() ? Loc::L("NEXT [ENTER]", "下一关 [回车]") : Loc::L("REPLAY [ENTER]", "重玩 [回车]")) : (m_world.IsMiniGame() ? Loc::L("MENU [ENTER]", "主菜单 [回车]") : Loc::L("NEXT [ENTER]", "下一关 [回车]")))),
+            m_rushFinished ? Loc::L("RUSH AGAIN", "再次连战") : (anyEdPlaytest ? Loc::L("EDITOR [F5]", "编辑器 [F5]") : (m_inkSession.IsActive() ? (m_inkSession.HasNextStage() ? Loc::L("NEXT [ENTER]", "下一关 [回车]") : Loc::L("REPLAY [ENTER]", "重玩 [回车]")) : (m_world.IsMiniGame() ? Loc::L("MENU [ENTER]", "主菜单 [回车]") : Loc::L("NEXT [ENTER]", "下一关 [回车]")))),
             m_rushFinished ? Loc::L("RETRY [R]", "重玩 [R]") : Loc::L("REPLAY [R]", "重玩 [R]"),
-            m_inkSession.IsActive() ? Loc::L("STAGES [M]", "选关 [M]") : ((m_world.IsMiniGame() || m_editorPlaytest) ? Loc::L("MENU [M]", "主菜单 [M]") : Loc::L("MAP [M]", "选关 [M]"))
+            m_inkEditorPlaytest ? Loc::L("INK HUB [M]", "水墨选关 [M]") : (m_inkSession.IsActive() ? Loc::L("STAGES [M]", "选关 [M]") : ((m_world.IsMiniGame() || m_editorPlaytest) ? Loc::L("MENU [M]", "主菜单 [M]") : Loc::L("MAP [M]", "选关 [M]")))
         };
         float xs[3] = { ox + 92.0f + shakeX, ox + 194.0f + shakeX, ox + 296.0f + shakeX };
         float byBtn = 210.0f + shakeY;
@@ -4633,7 +4719,7 @@ void GameApp::SyncShaderVfxFromSave() {
 }
 
 bool GameApp::IsInkTuningContext() const {
-    return (m_screen == AppScreen::InkHub) || m_inkSession.IsActive();
+    return (m_screen == AppScreen::InkHub) || (m_screen == AppScreen::InkLevelEditor) || m_inkSession.IsActive();
 }
 
 int GameApp::GetActiveTuningTabCount() const {
@@ -6471,6 +6557,11 @@ void GameApp::Draw() {
         drawFade();
         return;
     }
+    if (m_screen == AppScreen::InkLevelEditor) {
+        m_inkEditor.Draw(m_world, m_world.GetFont());
+        drawFade();
+        return;
+    }
     if (m_screen == AppScreen::LevelEditor) {
         m_editor.Draw(m_world.GetAtlases(), m_world.GetFont());
         drawFade();
@@ -6672,7 +6763,7 @@ void GameApp::Draw() {
     const float musicBtnX = baseW - 88.0f;
     const float pauseBtnX = baseW - 58.0f;
     const float mapBtnX   = baseW - 34.0f;
-    const char* mapLbl    = m_editorPlaytest ? Loc::L("EDIT", "编辑") : (inkStageActive ? Loc::L("STAGES", "选关") : Loc::L("MAP", "地图"));
+    const char* mapLbl    = (m_editorPlaytest || m_inkEditorPlaytest) ? Loc::L("EDIT", "编辑") : (inkStageActive ? Loc::L("STAGES", "选关") : Loc::L("MAP", "地图"));
     const bool mActive    = (m_miniJukeboxOpen || m_inGameBgmTrackIdx >= 0);
     const bool hovMusic   = allowHudHover && PointInRect(hMx, hMy, musicBtnX, 0.0f, 26.0f, 20.0f);
     const bool hovPause   = allowHudHover && PointInRect(hMx, hMy, pauseBtnX, 0.0f, 22.0f, 20.0f);

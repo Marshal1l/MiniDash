@@ -156,7 +156,7 @@ public:
     void Shutdown();
     bool LoadLevel(int levelIndex);
     bool LoadLevelFromData(const LevelFileData& data, int worldThemeLevelIndex, bool isCustomLevel = false);
-    void RestartLevel();
+    void RestartLevel(bool clearStageCheckpoint = true);
 
     void Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bool jumpHeld,
                 bool specialPressed = false, bool attackPressed = false,
@@ -304,6 +304,7 @@ public:
     float GetInkSlashCooldown() const { return m_ink.slashCooldown; }
     int CountActiveInkEnemies() const;
     int CountInkEnemiesByType(int tid) const;
+    int CountActiveByType(int typeId) const;
     bool IsInkBossActive() const { return m_ink.boss.active; }
     int GetInkBossType() const { return m_ink.boss.bossType; }
     int GetInkBossHp() const { return m_ink.boss.hp; }
@@ -312,6 +313,7 @@ public:
     float GetInkBossY() const { return m_ink.boss.y; }
     int GetInkBossState() const { return (int)m_ink.boss.state; }
     int CountActiveInkShockwaves() const;
+    int CountActiveInkBossHazards() const;
     float GetInkKillFlashTimer() const { return m_ink.boss.killFlashTimer; }
     float GetInkCombatIntensity() const { return m_ink.combatIntensity; }
     void DebugSetInkBossHp(int hp);
@@ -320,6 +322,7 @@ public:
     bool IsInkWashMode() const { return m_ink.active || (m_vfxEnabled && m_vfxRetro == 8); }
     const Texture& GetInkCyberBg(int idx) const;
     const Texture& GetInkSprite(int idx) const;
+    void EnsureInkCyberTexturesLoaded();
     size_t GetInkMergedEdgeCount() const { return m_inkRenderer.GetMergedEdgeCount(); }
     bool GetFirstRectCenterByKind(RectKind k, float& outX, float& outY) const;
     size_t GetInkMarkCount() const { return m_inkMarks.size(); }
@@ -375,7 +378,6 @@ private:
     void ApplyInitialTrackPositions();
     void ApplyMiniGameOverrides();
     void ApplyVisualOverrides();
-    void EnsureInkCyberTexturesLoaded();
     void RebuildBuckets();
     void DepenetrateHeroFromSolids(bool avoidHazards);
     void ApplyCharacterStats();
@@ -427,7 +429,7 @@ private:
     HgeFont m_font;
     AudioSystem m_audio;
     Texture m_bgTex{};
-    Texture m_inkCyberBgs[7]{};
+    Texture m_inkCyberBgs[13]{};
     Texture m_inkSprites[4]{};
     bool m_inkCyberBgsLoaded = false;
     int m_bgId = 10;

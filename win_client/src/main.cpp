@@ -4,6 +4,7 @@
 #include "engine/TypeMap.h"
 #include "engine/ThemeCatalog.h"
 #include "game/GameApp.h"
+#include "game/InkMechanismCatalog.h"
 #include <windows.h>
 #include <cstdio>
 #include <cstring>
@@ -2143,7 +2144,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
                             w.IsInkEngineStage() && (w.GetInkMood() == si) &&
                             w.HasExitDoor() && (w.GetTotalCollectibles() >= 3) &&
                             (w.CountByMech(MechType::Balloon) >= 2) &&
-                            (w.CountByMech(MechType::BreakBrick) >= 1) &&
+                            ((si == 0) ? (w.CountByMech(MechType::BreakBrick) == 1) : (w.CountByMech(MechType::BreakBrick) == 0)) &&
                             (w.GetInkMergedEdgeCount() > 20);
                 if (!stOk) stagesOk = false;
             }
@@ -2333,7 +2334,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
             // Stage 4: Blood-Moon Temple Boss (5 HP seals, parry orb damage, Leap Slam shockwaves, Kill Climax)
             bool bossStageOk = false;
             {
-                const bool cntOk = (InkStageBuilder::GetStageCount() == 10);
+                const bool cntOk = (InkStageBuilder::GetStageCount() == 25);
                 app.StartInkEngineStage(3);
                 w.SetHitstopEnabled(true);
                 const bool initOk = w.IsInkBossActive() && (w.GetInkMood() == 3) &&
@@ -2437,6 +2438,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
                 bool spawnSafeOk = true;
                 for (int si = 4; si <= 8; ++si) {
                     app.StartInkEngineStage(si);
+                    if (w.CountByMech(MechType::BreakBrick) != 0) spawnSafeOk = false;
                     for (int i = 0; i < 40; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
                     if (w.GetDeaths() != 0 || w.IsHeroDead()) spawnSafeOk = false;
                 }
@@ -2484,13 +2486,31 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
                 w.GetFirstRectCenterByType(908, elX1, elY1);
                 const bool st7ElevOk = (elY1 < elY0 - 20.0f) && (w.GetHeroY() < hY0 - 20.0f);
 
-                // Stage 8: Paired Warp Portal transfers hero across chasm (>80px)
+                // Stage 8: Paired Warp Portal transfers hero across chasm (>80px), refreshes dash & buffers fall speed
                 app.StartInkEngineStage(7);
                 float px0 = 0.0f, py0 = 0.0f;
                 w.GetFirstRectCenterByType(911, px0, py0);
-                w.DebugTeleportHero(px0, py0);
-                for (int i = 0; i < 4; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
-                const bool st8PortalOk = (std::hypot(w.GetHeroX() - px0, w.GetHeroY() - py0) > 80.0f);
+                w.DebugTeleportHero(px0, py0 - 70.0f);
+                w.Update(1.0f / 60.0f, false, true, false, false, true); // spend dash
+                const bool portalDashSpent = (w.GetInkDashCharges() == 0);
+                for (int i = 0; i < 10; ++i) {
+                    w.DebugTeleportHero(px0, py0 - 70.0f);
+                    w.Update(1.0f / 60.0f, false, false, false, false);
+                }
+                bool warped = false;
+                float exitY = 0.0f;
+                for (int i = 0; i < 40; ++i) {
+                    w.Update(1.0f / 60.0f, false, false, false, false);
+                    if (std::hypot(w.GetHeroX() - px0, w.GetHeroY() - py0) > 80.0f) {
+                        warped = true;
+                        exitY = w.GetHeroY();
+                        break;
+                    }
+                }
+                const bool portalDashRefreshed = warped && (w.GetInkDashCharges() == 1);
+                for (int i = 0; i < 6; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                const bool portalFallBuffered = warped && ((w.GetHeroY() - exitY) <= 30.0f);
+                const bool st8PortalOk = portalDashSpent && portalDashRefreshed && portalFallBuffered;
 
                 // Stage 9: Advancing Purge Wall moves right once hero advances, and resets on RestartLevel
                 app.StartInkEngineStage(8);
@@ -2571,6 +2591,549 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
                 newStagesOk = spawnSafeOk && st5LaserOk && st5SwitchOk && st5GateOpenOk &&
                               st6FireOk && st6ParryOk && st7ElevOk && st8PortalOk && st9PurgeOk &&
                               b2InitOk && b2LaserOk && b2ParryOk && b2FlashOk && b2ClearOk && b2ReplayOk;
+
+                // Stages 20-22: Cyber-Ink Bosses (Gale Fan-Master, Ink Weaver 9HP, Astral Shogun + WarpTelegraph)
+                bool b345Ok = false;
+                {
+                    // Boss 3: Gale Fan-Master (Stage 20, id=19, 7 HP)
+                    app.StartInkEngineStage(19);
+                    bool b3Init = w.IsInkBossActive() && (w.GetInkBossType() == 2) && (w.GetInkBossMaxHp() == 7) && (w.CountByMech(MechType::Balloon) == 0);
+                    w.DebugForceInkBossAttack(0); // FanGustCast
+                    for (int i = 0; i < 42; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b3Gust = (w.CountActiveInkBossHazards() >= 1);
+                    w.DebugSetInkBossHp(4);
+                    w.DebugForceInkBossAttack(1); // FanRicochetCast
+                    for (int i = 0; i < 28; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b3Disc = (w.CountActiveInkBossHazards() >= 2);
+                    w.DebugForceInkBossAttack(2); // FanVaultArc
+                    bool b3Vault = (w.GetInkBossState() == (int)InkBossState::FanVaultArc);
+                    w.DebugSetInkBossHp(1);
+                    w.DebugForceInkBossAttack(0);
+                    w.DebugTeleportHero(w.GetInkBossX() + 24.0f, w.GetInkBossY() - 20.0f);
+                    w.Update(1.0f / 60.0f, false, false, false, false, false, true, 3.14159f, true);
+                    for (int i = 0; i < 36; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b3Clear = w.IsLevelComplete() && !w.IsInkBossActive();
+                    w.RestartLevel();
+                    bool b3Replay = w.IsInkBossActive() && (w.GetInkBossHp() == 7) && (w.CountActiveInkBossHazards() == 0);
+
+                    // Boss 4: Ink Weaver (Stage 21, id=20, 9 HP)
+                    app.StartInkEngineStage(20);
+                    bool b4Init = w.IsInkBossActive() && (w.GetInkBossType() == 3) && (w.GetInkBossMaxHp() == 9);
+                    w.DebugForceInkBossAttack(0); // WebWeave (5+ lines)
+                    bool b4Web = (w.CountActiveInkBossHazards() >= 5);
+                    w.DebugForceInkBossAttack(2); // PillarCast
+                    for (int i = 0; i < 12; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b4Pil = (w.CountActiveInkBossHazards() >= 1);
+                    w.DebugForceInkBossAttack(1); // NeedleTelegraph -> Throw
+                    for (int i = 0; i < 40; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    w.DebugSetInkBossHp(1);
+                    w.DebugTeleportHero(w.GetInkBossX() - 24.0f, w.GetInkBossY());
+                    w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+                    for (int i = 0; i < 36; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b4Clear = w.IsLevelComplete() && !w.IsInkBossActive();
+                    w.RestartLevel();
+                    bool b4Replay = w.IsInkBossActive() && (w.GetInkBossHp() == 9) && (w.CountActiveInkBossHazards() == 0);
+
+                    // Boss 5: Astral Shogun (Stage 22, id=21, 8 HP) + WarpTelegraph beacon safety check
+                    app.StartInkEngineStage(21);
+                    bool b5Init = w.IsInkBossActive() && (w.GetInkBossType() == 4) && (w.GetInkBossMaxHp() == 8);
+                    w.DebugForceInkBossAttack(0); // SwordRainCast
+                    for (int i = 0; i < 10; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b5Rain = (w.CountActiveInkBossHazards() >= 4);
+                    w.DebugForceInkBossAttack(1); // ComboTelegraph
+                    bool b5Combo = (w.GetInkBossState() == (int)InkBossState::ComboTelegraph);
+                    w.DebugSetInkBossHp(4);
+                    w.DebugForceInkBossAttack(2); // WaveCast
+                    for (int i = 0; i < 40; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b5Wave = (w.CountActiveInkBossHazards() >= 1);
+                    // Pre-teleport beacon check: hero standing right on destination takes ZERO damage during WarpTelegraph!
+                    w.DebugForceInkBossAttack(4); // WarpTelegraph -> (5230, 5080 - 148 = 4932)
+                    const bool b5WarpEnter = (w.GetInkBossState() == (int)InkBossState::WarpTelegraph);
+                    w.DebugTeleportHero(5230.0f, 4932.0f - 24.0f);
+                    for (int i = 0; i < 10; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    const bool b5WarpSafe = !w.IsHeroDead() && (w.GetDeaths() == 0);
+                    for (int i = 0; i < 35; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    const bool b5WarpArrived = (std::fabs(w.GetInkBossX() - 5230.0f) < 4.0f) &&
+                                               (w.GetInkBossState() == (int)InkBossState::StarBurstTelegraph ||
+                                                w.GetInkBossState() == (int)InkBossState::StarBurstSlam);
+                    w.DebugSetInkBossHp(1);
+                    w.DebugForceInkBossAttack(0);
+                    w.DebugTeleportHero(w.GetInkBossX() - 24.0f, w.GetInkBossY() - 22.0f);
+                    w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+                    for (int i = 0; i < 36; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b5Clear = w.IsLevelComplete() && !w.IsInkBossActive();
+                    w.RestartLevel();
+                    bool b5Replay = w.IsInkBossActive() && (w.GetInkBossHp() == 8) && (w.CountActiveInkBossHazards() == 0);
+
+                    b345Ok = (InkMechCatalog::SpecCount() >= 33) &&
+                             b3Init && b3Gust && b3Disc && b3Vault && b3Clear && b3Replay &&
+                             b4Init && b4Web && b4Pil && b4Clear && b4Replay &&
+                             b5Init && b5Rain && b5Combo && b5Wave && b5WarpEnter && b5WarpSafe && b5WarpArrived && b5Clear && b5Replay;
+                }
+
+                // Cuphead-inspired Bosses #6-#8 (Stages 23-25)
+                bool b678Ok = false;
+                {
+                    const WorldTuning prevB678Tune = w.GetTuning();
+                    WorldTuning invTune = prevB678Tune;
+                    invTune.invincible = true;
+                    w.SetTuning(invTune);
+
+                    // Boss 6: Roulette Dice-Fiend (Stage 23, id=22, type=5, 9 HP) + zero-teleport + true MagicianClap pair collision!
+                    app.StartInkEngineStage(22);
+                    bool b6Init = w.IsInkBossActive() && (w.GetInkBossType() == 5) && (w.GetInkBossMaxHp() == 9);
+                    float b6MaxStep = 0.0f;
+                    {
+                        float px = w.GetInkBossX(), py = w.GetInkBossY();
+                        for (int i = 0; i < 180; ++i) {
+                            w.Update(1.0f / 60.0f, false, false, false, false);
+                            const float nx = w.GetInkBossX(), ny = w.GetInkBossY();
+                            b6MaxStep = (std::max)(b6MaxStep, std::hypot(nx - px, ny - py));
+                            px = nx; py = ny;
+                        }
+                    }
+                    bool b6Smooth = (b6MaxStep < 14.0f);
+                    w.RestartLevel();
+                    w.DebugForceInkBossAttack(0); // DiceParade -> extended 8-card parade (glides ~62f to edge first!)
+                    for (int i = 0; i < 145; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b6Cards = (w.CountActiveInkBossHazards() >= 4);
+                    w.DebugForceInkBossAttack(1); // SlotRoulette
+                    bool b6Slot = (w.GetInkBossState() == (int)InkBossState::SlotRoulette);
+                    w.DebugTeleportHero(5060.0f, 5052.0f);
+                    w.DebugForceInkBossAttack(2); // MagicianClap (0.46s move + 0.62s telegraph + 0.46s launch -> clash burst!)
+                    for (int i = 0; i < 46; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    const bool b6ClapTele = (w.CountActiveInkBossHazards() >= 2) && (w.GetProjectileCount() == 0);
+                    for (int i = 0; i < 48; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b6Clap = b6ClapTele && (w.GetProjectileCount() >= 3);
+                    w.DebugSetInkBossHp(1);
+                    w.DebugForceInkBossAttack(0);
+                    w.DebugTeleportHero(w.GetInkBossX() - 28.0f, w.GetInkBossY());
+                    w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+                    for (int i = 0; i < 36; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b6Clear = w.IsLevelComplete() && !w.IsInkBossActive();
+                    w.RestartLevel();
+                    bool b6Replay = w.IsInkBossActive() && (w.GetInkBossHp() == 9) && (w.CountActiveInkBossHazards() == 0);
+
+                    // Boss 7: Iron-Drake Express (Stage 24, id=23, type=6, 11 HP; P3 skull at <=5 HP!) + telegraph-before-damage check
+                    app.StartInkEngineStage(23);
+                    bool b7Init = w.IsInkBossActive() && (w.GetInkBossType() == 6) && (w.GetInkBossMaxHp() == 11);
+                    float b7MaxStep = 0.0f;
+                    {
+                        float px = w.GetInkBossX(), py = w.GetInkBossY();
+                        for (int i = 0; i < 180; ++i) {
+                            w.Update(1.0f / 60.0f, false, false, false, false);
+                            const float nx = w.GetInkBossX(), ny = w.GetInkBossY();
+                            b7MaxStep = (std::max)(b7MaxStep, std::hypot(nx - px, ny - py));
+                            px = nx; py = ny;
+                        }
+                        w.DebugSetInkBossHp(5);
+                        w.DebugForceInkBossAttack(3); // P3 DrakeInferno lift-off + figure-8 + swoop telegraph
+                        px = w.GetInkBossX(); py = w.GetInkBossY();
+                        for (int i = 0; i < 120; ++i) {
+                            w.Update(1.0f / 60.0f, false, false, false, false);
+                            const float nx = w.GetInkBossX(), ny = w.GetInkBossY();
+                            b7MaxStep = (std::max)(b7MaxStep, std::hypot(nx - px, ny - py));
+                            px = nx; py = ny;
+                        }
+                    }
+                    bool b7Smooth = (b7MaxStep < 14.0f);
+                    w.RestartLevel();
+                    w.DebugForceInkBossAttack(1); // BoilerMortar -> arcing mortar bombs
+                    for (int i = 0; i < 42; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b7Mortar = (w.CountActiveInkBossHazards() >= 1);
+                    // FurnaceVent telegraph-before-damage safety check with invincibility temporarily OFF
+                    w.RestartLevel();
+                    w.SetTuning(prevB678Tune);
+                    w.DebugSetInkBossHp(7);
+                    w.DebugTeleportHero(5510.0f, 5052.0f); // directly over grate #3
+                    w.DebugForceInkBossAttack(2);
+                    for (int i = 0; i < 42; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    const bool b7VentTelegraph = (w.CountActiveInkBossHazards() >= 4) && !w.IsHeroDead() && (w.GetDeaths() == 0);
+                    w.SetTuning(invTune);
+                    w.DebugSetInkBossHp(5);
+                    w.DebugForceInkBossAttack(3); // P3 DrakeInferno
+                    bool b7P3 = (w.GetInkBossState() == (int)InkBossState::DrakeInferno);
+                    w.DebugSetInkBossHp(1);
+                    w.DebugForceInkBossAttack(3);
+                    w.DebugTeleportHero(w.GetInkBossX() - 32.0f, w.GetInkBossY());
+                    w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+                    for (int i = 0; i < 36; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b7Clear = w.IsLevelComplete() && !w.IsInkBossActive();
+                    w.RestartLevel();
+                    bool b7Replay = w.IsInkBossActive() && (w.GetInkBossHp() == 11) && (w.CountActiveInkBossHazards() == 0);
+
+                    // Boss 8: Puppetmaster Opera (Stage 25, id=24, type=7, 12 HP buffed!)
+                    app.StartInkEngineStage(24);
+                    bool b8Init = w.IsInkBossActive() && (w.GetInkBossType() == 7) && (w.GetInkBossMaxHp() == 12);
+                    w.DebugForceInkBossAttack(1); // MaskCarousel -> 4 orbiting masks + active sweep
+                    for (int i = 0; i < 36; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b8Masks = (w.CountActiveInkBossHazards() >= 4);
+                    // Precision hitbox check: slashing 80px left of masks must NOT pop them! (fixes old 210x210 bug)
+                    w.DebugTeleportHero(5054.0f, 4960.0f);
+                    w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+                    bool b8NoPhantomPop = (w.CountActiveInkBossHazards() >= 4);
+                    // Return hero to safe spawn edge and verify masks persist past old 2.15s cutoff (total 3.1s > 2.15s)
+                    w.DebugTeleportHero(4980.0f, 5052.0f);
+                    for (int i = 0; i < 150; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b8MasksPersist = (w.CountActiveInkBossHazards() >= 4);
+                    w.DebugForceInkBossAttack(2); // CurtainDrop -> 5 bells (3 Bronze + 2 Cyan Jade + shockwaves!)
+                    for (int i = 0; i < 120; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b8Bells = (w.CountActiveInkBossHazards() >= 5) && (w.CountActiveInkShockwaves() >= 1);
+                    w.DebugSetInkBossHp(1);
+                    w.DebugForceInkBossAttack(0);
+                    w.DebugTeleportHero(w.GetInkBossX() - 28.0f, w.GetInkBossY());
+                    w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+                    for (int i = 0; i < 36; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b8Clear = w.IsLevelComplete() && !w.IsInkBossActive();
+                    w.RestartLevel();
+                    bool b8Replay = w.IsInkBossActive() && (w.GetInkBossHp() == 12) && (w.CountActiveInkBossHazards() == 0);
+
+                    b678Ok = b6Init && b6Smooth && b6Cards && b6Slot && b6Clap && b6Clear && b6Replay &&
+                             b7Init && b7Smooth && b7Mortar && b7VentTelegraph && b7P3 && b7Clear && b7Replay &&
+                             b8Init && b8Masks && b8NoPhantomPop && b8MasksPersist && b8Bells && b8Clear && b8Replay;
+                    if (!b678Ok && rf) {
+                        std::fprintf(rf, "FAIL b678: b6=(%d,sm=%.1f,%d,%d,%d[t=%d,p=%zu],%d,%d) b7=(%d,sm=%.1f,%d,vt=%d,%d,%d,%d) b8=(%d,%d,noPh=%d,mPer=%d,%d,%d,%d)\n",
+                                     b6Init ? 1 : 0, b6MaxStep, b6Cards ? 1 : 0, b6Slot ? 1 : 0, b6Clap ? 1 : 0, b6ClapTele ? 1 : 0, w.GetProjectileCount(), b6Clear ? 1 : 0, b6Replay ? 1 : 0,
+                                     b7Init ? 1 : 0, b7MaxStep, b7Mortar ? 1 : 0, b7VentTelegraph ? 1 : 0, b7P3 ? 1 : 0, b7Clear ? 1 : 0, b7Replay ? 1 : 0,
+                                     b8Init ? 1 : 0, b8Masks ? 1 : 0, b8NoPhantomPop ? 1 : 0, b8MasksPersist ? 1 : 0,
+                                     b8Bells ? 1 : 0, b8Clear ? 1 : 0, b8Replay ? 1 : 0);
+                    }
+                    w.SetTuning(prevB678Tune);
+                }
+                newStagesOk = newStagesOk && b345Ok && b678Ok;
+            }
+
+            // Stages 11-13: Modular Precision Parkour Suite (tid 914..920)
+            bool parkourMechOk = false;
+            {
+                const RawGameRectData sampleSaw = InkMechCatalog::MakeRawRect(InkTid::kPogoSaw, 1, 100.0f, 200.0f);
+                const bool catOk = (InkMechCatalog::SpecCount() >= 20) && (sampleSaw.magic == 2096) &&
+                                   (sampleSaw.typeId == InkTid::kPogoSaw) && (sampleSaw.x2 - sampleSaw.x1 > 20.0f);
+
+                bool st11to13SpawnOk = true;
+                for (int si = 10; si <= 12; ++si) {
+                    app.StartInkEngineStage(si);
+                    if (!w.HasExitDoor() || w.GetTotalCollectibles() != 3 || w.CountByMech(MechType::BreakBrick) != 0) {
+                        st11to13SpawnOk = false;
+                    }
+                    for (int i = 0; i < 40; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    if (w.GetDeaths() != 0 || w.IsHeroDead()) st11to13SpawnOk = false;
+                }
+
+                // Stage 11: Pogo Saw, Armored Pogo Drone, Break-on-Pogo Node
+                app.StartInkEngineStage(10);
+                w.SetHitstopEnabled(true);
+                const int sawBefore = w.CountActiveByType(InkTid::kPogoSaw);
+                w.DebugTeleportHero(5205.0f, 4976.0f);
+                w.Update(1.0f / 60.0f, false, false, false, false, false, true, 1.5708f, true);
+                const bool sawPogoOk = (sawBefore >= 4) && (w.CountActiveByType(InkTid::kPogoSaw) == sawBefore) &&
+                                       (w.GetHeroVy() < -200.0f) && (w.GetInkDashCharges() == 1) &&
+                                       (w.GetShakeTimer() <= 0.0001f);
+
+                for (int i = 0; i < 18; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                const int droneBefore = w.CountActiveByType(InkTid::kArmoredPogoDrone);
+                float dx = 0.0f, dy = 0.0f;
+                const bool hasDrone = w.GetFirstRectCenterByType(InkTid::kArmoredPogoDrone, dx, dy);
+                w.DebugTeleportHero(dx - 46.0f, dy);
+                w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+                const bool droneSideImmuneOk = hasDrone && (droneBefore >= 2) &&
+                                               (w.CountActiveByType(InkTid::kArmoredPogoDrone) == droneBefore);
+                for (int i = 0; i < 18; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                w.GetFirstRectCenterByType(InkTid::kArmoredPogoDrone, dx, dy);
+                w.DebugTeleportHero(dx, dy - 34.0f);
+                w.Update(1.0f / 60.0f, false, false, false, false, false, true, 1.5708f, true);
+                const bool dronePogoOk = (w.CountActiveByType(InkTid::kArmoredPogoDrone) == droneBefore) &&
+                                         (w.GetHeroVy() < -200.0f) && (w.GetInkDashCharges() == 1);
+
+                for (int i = 0; i < 18; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                const int nodeBefore = w.CountActiveByType(InkTid::kPogoNode);
+                w.DebugTeleportHero(5880.0f, 4932.0f);
+                w.Update(1.0f / 60.0f, false, false, false, false, false, true, 1.5708f, true);
+                const bool nodeShatterOk = (nodeBefore >= 3) &&
+                                           (w.CountActiveByType(InkTid::kPogoNode) == nodeBefore - 1) &&
+                                           (w.GetHeroVy() < -200.0f);
+                w.DebugTeleportHero(5520.0f, 4980.0f);
+                for (int i = 0; i < 160; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                const bool nodeRespawnOk = (w.CountActiveByType(InkTid::kPogoNode) == nodeBefore);
+                w.SetHitstopEnabled(false);
+
+                // Stage 12: Crumble Wall, Slash Lever & switch-gated Updraft Vent
+                app.StartInkEngineStage(11);
+                const int cwBefore = w.CountActiveByType(InkTid::kCrumbleWall);
+                w.DebugTeleportHero(5158.0f, 4980.0f);
+                for (int i = 0; i < 6; ++i) w.Update(1.0f / 60.0f, false, true, false, false);
+                w.DebugTeleportHero(5040.0f, 4996.0f);
+                for (int i = 0; i < 45; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                const bool cwBreakOk = (cwBefore >= 4) && (w.CountActiveByType(InkTid::kCrumbleWall) == cwBefore - 1);
+                for (int i = 0; i < 195; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                const bool cwRespawnOk = (w.CountActiveByType(InkTid::kCrumbleWall) == cwBefore);
+
+                w.DebugTeleportHero(6030.0f, 4745.0f);
+                w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+                const bool leverOk = w.IsSwitchActivated();
+                w.DebugTeleportHero(6192.0f, 4780.0f);
+                for (int i = 0; i < 35; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                const bool updraftOk = (w.GetHeroY() < 4740.0f);
+
+                // Stage 13: Domino Collapse Bridge cascade & RestartLevel restore
+                app.StartInkEngineStage(12);
+                const int domBefore = w.CountActiveByType(InkTid::kDominoTile);
+                w.DebugTeleportHero(5156.0f, 4996.0f);
+                for (int i = 0; i < 56; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                const bool domCascadeOk = (domBefore >= 17) && (w.CountActiveByType(InkTid::kDominoTile) <= domBefore - 3);
+                w.RestartLevel();
+                const bool domResetOk = (w.CountActiveByType(InkTid::kDominoTile) == domBefore);
+
+                // Moving rail PogoSaw & ArmoredPogoDrone track alignment (Stages 11, 13, 14, 15, 16)
+                app.StartInkEngineStage(10);
+                float rsX = 0.0f, rsY = 0.0f;
+                const bool rsStartOk = w.GetRectCenterByUid(109, rsX, rsY) && (std::fabs(rsX - 5655.0f) < 1.0f);
+                float rsMinX = rsX, rsMaxX = rsX;
+                for (int i = 0; i < 180; ++i) {
+                    w.Update(1.0f / 60.0f, false, false, false, false);
+                    w.GetRectCenterByUid(109, rsX, rsY);
+                    if (rsX < rsMinX) rsMinX = rsX;
+                    if (rsX > rsMaxX) rsMaxX = rsX;
+                }
+                bool trackAlignOk = rsStartOk && (rsMinX >= 5654.0f) && (rsMaxX > 5780.0f) && (rsMaxX <= 5816.5f) &&
+                                    (w.GetMaxLinearTrackOutOfBounds() < 0.5f);
+                for (int si : { 12, 13, 14, 15 }) {
+                    app.StartInkEngineStage(si);
+                    for (int i = 0; i < 90; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    if (w.GetMaxLinearTrackOutOfBounds() >= 0.5f) trackAlignOk = false;
+                }
+
+                parkourMechOk = catOk && st11to13SpawnOk &&
+                                sawPogoOk && droneSideImmuneOk && dronePogoOk && nodeShatterOk && nodeRespawnOk &&
+                                cwBreakOk && cwRespawnOk && leverOk && updraftOk && domCascadeOk && domResetOk &&
+                                trackAlignOk;
+            }
+
+            // Stages 14-16: Bright Nano Banana Worlds (mood 4..6, bgIdx 7..9), Stage Checkpoints (tid=921), Long Hard Parkour
+            // Stage 17: Aurora Snow Peak (mood 7, bgIdx 10), Retracting Spikes (tid=922), Orbital PogoSaws
+            bool hardStagesOk = false;
+            {
+                const bool cpCatOk = (InkMechCatalog::SpecCount() >= 22) &&
+                                     (InkMechCatalog::FindSpec(InkTid::kCheckpoint) != nullptr) &&
+                                     (InkMechCatalog::FindSpec(InkTid::kRetractSpikes) != nullptr);
+                bool inv14to16Ok = true;
+                for (int si = 13; si <= 15; ++si) {
+                    app.StartInkEngineStage(si);
+                    const int expMood = 4 + (si - 13);
+                    const int expBg = 7 + (si - 13);
+                    float gateX = 0.0f, gateY = 0.0f;
+                    const bool hasGate = w.GetFirstRectCenterByKind(RectKind::ExitDoor, gateX, gateY);
+                    if (!hasGate || (gateX - 5000.0f) < 2800.0f ||
+                        w.GetTotalCollectibles() != 3 ||
+                        w.CountActiveByType(InkTid::kCheckpoint) != 2 ||
+                        w.CountByMech(MechType::BreakBrick) != 0 ||
+                        w.GetInkMood() != expMood ||
+                        w.GetInkBgIdx() != expBg) {
+                        inv14to16Ok = false;
+                    }
+                    for (int i = 0; i < 40; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    if (w.GetDeaths() != 0 || w.IsHeroDead()) inv14to16Ok = false;
+                }
+
+                // Stage Checkpoint auto-respawn on death preserves checkpoint & timer; manual RestartLevel resets to start
+                app.StartInkEngineStage(13);
+                w.DebugTeleportHero(5985.0f, 4966.0f);
+                for (int i = 0; i < 20; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                w.DebugKillHero();
+                for (int i = 0; i < 36; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                const bool stageCpRespawnOk = !w.IsHeroDead() &&
+                                         (std::fabs(w.GetHeroX() - 5985.0f) < 30.0f) &&
+                                         (w.GetLevelTime() > 0.1f);
+                w.RestartLevel();
+                const bool cpManualResetOk = (w.GetHeroX() < 5100.0f) && (w.GetLevelTime() < 0.05f);
+
+                // Stage 17 audit: invariants, track bounds, RetractSpikes safe->lethal cycle, Orbital PogoSaw radius
+                app.StartInkEngineStage(16);
+                float st17GateX = 0.0f, st17GateY = 0.0f;
+                const bool st17HasGate = w.GetFirstRectCenterByKind(RectKind::ExitDoor, st17GateX, st17GateY);
+                const bool st17InvOk = st17HasGate && ((st17GateX - 5000.0f) >= 6000.0f) &&
+                                       (w.GetInkMood() == 7) && (w.GetInkBgIdx() == 10) &&
+                                       (w.GetTotalCollectibles() == 3) &&
+                                       (w.CountActiveByType(InkTid::kCheckpoint) == 4) &&
+                                       (w.CountActiveByType(InkTid::kRetractSpikes) == 4) &&
+                                       (w.CountByMech(MechType::BreakBrick) == 0);
+                // Track bounds & Orbital PogoSaw radius check across 180 frames
+                bool st17OrbitOk = true;
+                for (int i = 0; i < 180; ++i) {
+                    w.Update(1.0f / 60.0f, false, false, false, false);
+                    if ((i % 30) == 0) {
+                        float ox = 0.0f, oy = 0.0f;
+                        if (!w.GetRectCenterByUid(112, ox, oy) ||
+                            std::fabs(std::hypot(ox - 6735.0f, oy - 4985.0f) - 70.0f) > 0.5f) {
+                            st17OrbitOk = false;
+                        }
+                    }
+                }
+                const bool st17LinearOk = (w.GetMaxLinearTrackOutOfBounds() < 0.5f);
+                // RetractSpikes periodic safe (t < 0.90s) vs lethal (t >= 1.35s) check on Pillar #1
+                app.StartInkEngineStage(16);
+                w.DebugTeleportHero(5403.0f, 4997.0f);
+                for (int i = 0; i < 20; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                const bool retractSafeOk = (w.GetDeaths() == 0 && !w.IsHeroDead());
+                for (int i = 0; i < 95; ++i) {
+                    w.Update(1.0f / 60.0f, false, false, false, false);
+                    if (w.GetDeaths() >= 1) break;
+                }
+                const bool retractKillOk = (w.GetDeaths() >= 1);
+                const bool stage17Ok = st17InvOk && st17OrbitOk && st17LinearOk && retractSafeOk && retractKillOk;
+
+                // Stage 18: Path of Trials (mood=8, bgIdx=11, 4 new mechanisms 923..926, ZERO UpdraftVents)
+                const bool st18CatOk = (InkMechCatalog::SpecCount() >= 26) &&
+                                       (InkMechCatalog::FindSpec(InkTid::kDashCrystal) != nullptr) &&
+                                       (InkMechCatalog::FindSpec(InkTid::kRhythmBlock) != nullptr) &&
+                                       (InkMechCatalog::FindSpec(InkTid::kBumperOrb) != nullptr) &&
+                                       (InkMechCatalog::FindSpec(InkTid::kParryTarget) != nullptr);
+                app.StartInkEngineStage(17);
+                float st18GateX = 0.0f, st18GateY = 0.0f;
+                const bool st18HasGate = w.GetFirstRectCenterByKind(RectKind::ExitDoor, st18GateX, st18GateY);
+                const bool st18InvOk = st18HasGate && ((st18GateX - 5000.0f) >= 9500.0f) &&
+                                       (w.GetInkMood() == 8) && (w.GetInkBgIdx() == 11) &&
+                                       (w.GetTotalCollectibles() == 3) &&
+                                       (w.CountActiveByType(InkTid::kCheckpoint) == 5) &&
+                                       (w.CountActiveByType(InkTid::kUpdraftVent) == 0) &&
+                                       (w.CountActiveByType(InkTid::kDashCrystal) >= 5) &&
+                                       (w.CountActiveByType(InkTid::kRhythmBlock) >= 5) &&
+                                       (w.CountActiveByType(InkTid::kBumperOrb) >= 4) &&
+                                       (w.CountActiveByType(InkTid::kParryTarget) == 1) &&
+                                       (w.CountByMech(MechType::BreakBrick) == 0);
+                for (int i = 0; i < 180; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                const bool st18LinearOk = (w.GetMaxLinearTrackOutOfBounds() < 0.5f);
+
+                // kDashCrystal test: refreshes spent dash & respawns cleanly
+                app.StartInkEngineStage(17);
+                const int dcBefore = w.CountActiveByType(InkTid::kDashCrystal);
+                w.Update(1.0f / 60.0f, false, true, false, false, true);
+                const bool dcSpent = (w.GetInkDashCharges() == 0);
+                w.DebugTeleportHero(5320.0f, 4965.0f);
+                for (int i = 0; i < 2; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                const bool dcPicked = (w.GetInkDashCharges() == 1) &&
+                                      (w.CountActiveByType(InkTid::kDashCrystal) == dcBefore - 1);
+                w.DebugTeleportHero(5000.0f, 4996.0f);
+                for (int i = 0; i < 145; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                const bool dcOk = dcSpent && dcPicked && (w.CountActiveByType(InkTid::kDashCrystal) == dcBefore);
+
+                // kRhythmBlock test: Group A solid in first half-cycle, ghosted in second
+                app.StartInkEngineStage(17);
+                w.DebugTeleportHero(7013.0f, 4972.0f);
+                for (int i = 0; i < 25; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                const bool rbSolidOk = (w.GetHeroY() < 4985.0f);
+                for (int i = 0; i < 75; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                const bool rbGhostOk = (w.GetHeroY() > 5010.0f);
+                const bool rbOk = rbSolidOk && rbGhostOk;
+
+                // kBumperOrb test: launches hero high & refreshes dash
+                app.StartInkEngineStage(17);
+                w.DebugTeleportHero(8806.0f, 4856.0f);
+                for (int i = 0; i < 10; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                const bool boOk = (w.GetHeroY() < 4820.0f) && (w.GetInkDashCharges() == 1);
+
+                // kParryTarget + Respawning TalismanSpirit test (Room 6)
+                app.StartInkEngineStage(17);
+                bool st18OrbReady = false;
+                for (int i = 0; i < 90; ++i) {
+                    w.DebugTeleportHero(14665.0f, 4565.0f);
+                    w.Update(1.0f / 60.0f, false, false, false, false);
+                    if (w.GetProjectileCount() >= 1) { st18OrbReady = true; break; }
+                }
+                bool ptHitOk = false;
+                if (st18OrbReady) {
+                    float pox = 0.0f, poy = 0.0f;
+                    w.GetFirstProjectilePos(pox, poy);
+                    const float pAng = std::atan2(4520.0f - poy, 14845.0f - pox);
+                    w.DebugTeleportHero(pox - std::cos(pAng) * 20.0f, poy - std::sin(pAng) * 20.0f);
+                    w.Update(1.0f / 60.0f, false, false, false, false, false, true, pAng, true);
+                    w.DebugTeleportHero(5000.0f, 4996.0f);
+                    for (int i = 0; i < 60; ++i) {
+                        w.Update(1.0f / 60.0f, false, false, false, false);
+                        if (w.IsSwitchActivated()) { ptHitOk = true; break; }
+                    }
+                }
+                // Respawning TalismanSpirit (param2 = 3.0s)
+                w.RestartLevel();
+                float sp18x = 0.0f, sp18y = 0.0f;
+                const bool sp18Found = w.GetFirstRectCenterByType(InkTid::kTalismanSpirit, sp18x, sp18y);
+                bool sp18Slain = false, sp18Respawned = false;
+                if (sp18Found) {
+                    w.DebugTeleportHero(sp18x - 24.0f, sp18y);
+                    w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+                    sp18Slain = (w.CountInkEnemiesByType(InkTid::kTalismanSpirit) == 0);
+                    w.DebugTeleportHero(5000.0f, 4996.0f);
+                    for (int i = 0; i < 200; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    sp18Respawned = (w.CountInkEnemiesByType(InkTid::kTalismanSpirit) == 1);
+                }
+                const bool stage18Ok = st18CatOk && st18InvOk && st18LinearOk &&
+                                       dcOk && rbOk && boOk && ptHitOk && sp18Slain && sp18Respawned;
+
+                // Stage 19: Crystal Spire (Hollow Knight hub-and-loop, mood=9, bgIdx=12, kFlipPlatform=927)
+                app.StartInkEngineStage(18);
+                const bool st19MetaOk = (w.GetInkMood() == 9) && (w.GetInkBgIdx() == 12) &&
+                                        (InkMechCatalog::SpecCount() >= 27) &&
+                                        (InkMechCatalog::FindSpec(InkTid::kFlipPlatform) != nullptr);
+                float st19GateX = 0.0f, st19GateY = 0.0f;
+                const bool st19HasGate = w.GetFirstRectCenterByKind(RectKind::ExitDoor, st19GateX, st19GateY);
+                const bool st19InvOk = st19HasGate &&
+                                       (w.CountActiveByType(InkTid::kFlipPlatform) >= 6) &&
+                                       (w.CountActiveByType(InkTid::kUpdraftVent) == 0) &&
+                                       (w.CountActiveByType(InkTid::kCheckpoint) == 4) &&
+                                       (w.GetTotalCollectibles() == 3) &&
+                                       (w.CountSolidByType(InkTid::kSwitchGate) == 1) &&
+                                       (w.CountActiveByType(InkTid::kSlashLever) == 1) &&
+                                       (w.CountActiveByType(15) == 1);
+                // Step-triggered FlipPlatform (first slab at x=6100..6188, y=5110..5128, hold=0.65s)
+                bool fpSafeOk = false, fpFlipOk = false, fpPogoOk = false, fpHazOk = false, fpResetOk = false;
+                w.DebugTeleportHero(6144.0f, 5094.0f);
+                for (int i = 0; i < 6; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                fpSafeOk = !w.IsHeroDead();
+                for (int i = 0; i < 48; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                // Wait out any death timer? No, hero drops slightly once flipped; check cleanly by teleporting safely
+                w.RestartLevel();
+                w.DebugTeleportHero(6144.0f, 5094.0f);
+                for (int i = 0; i < 8; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                w.DebugTeleportHero(5040.0f, 4988.0f); // move away so hero doesn't fall into pit during flip
+                for (int i = 0; i < 48; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                // Now slab is flipped (mechOn=true, isSolid=false): test down-slash pogo bounce & hazard kill!
+                fpFlipOk = !w.IsHeroDead();
+                w.DebugTeleportHero(6144.0f, 5092.0f);
+                w.Update(1.0f / 60.0f, false, false, false, false, false, true, 1.5708f, true);
+                fpPogoOk = !w.IsHeroDead() && (w.GetHeroVy() < -150.0f) && (w.GetInkDashCharges() >= 1);
+                // Now touch flipped crystal spikes directly without slashing -> must kill!
+                w.RestartLevel();
+                w.DebugTeleportHero(6144.0f, 5094.0f);
+                for (int i = 0; i < 8; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                w.DebugTeleportHero(5040.0f, 4988.0f);
+                for (int i = 0; i < 46; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                const int dBefore = w.GetDeaths();
+                w.DebugTeleportHero(6144.0f, 5106.0f);
+                for (int i = 0; i < 4; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                fpHazOk = (w.GetDeaths() > dBefore) || w.IsHeroDead();
+                // Wait 2.1s after flip -> slab resets to safe solid
+                w.RestartLevel();
+                w.DebugTeleportHero(6144.0f, 5094.0f);
+                for (int i = 0; i < 8; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                w.DebugTeleportHero(5040.0f, 4988.0f);
+                for (int i = 0; i < 185; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                w.DebugTeleportHero(6144.0f, 5094.0f);
+                for (int i = 0; i < 4; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                fpResetOk = !w.IsHeroDead();
+                // Slash Western Resonance Lever -> unlocks Atrium Sanctum SwitchGate!
+                w.RestartLevel();
+                const int sgBefore = w.CountSolidByType(InkTid::kSwitchGate);
+                float lv19x = 0.0f, lv19y = 0.0f;
+                bool lv19Found = w.GetFirstRectCenterByType(InkTid::kSlashLever, lv19x, lv19y);
+                bool sgUnlocked = false;
+                if (lv19Found) {
+                    w.DebugTeleportHero(lv19x - 18.0f, lv19y);
+                    w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+                    w.Update(1.0f / 60.0f, false, false, false, false);
+                    sgUnlocked = (sgBefore == 1) && (w.CountSolidByType(InkTid::kSwitchGate) == 0);
+                }
+                const bool stage19Ok = st19MetaOk && st19InvOk && fpSafeOk && fpFlipOk && fpPogoOk && fpHazOk && fpResetOk && sgUnlocked;
+                hardStagesOk = cpCatOk && inv14to16Ok && stageCpRespawnOk && cpManualResetOk && stage17Ok && stage18Ok && stage19Ok;
             }
 
             // Independent ink_save.cfg round-trip (uses temp path and cleans it up)
@@ -2666,7 +3229,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
 
             app.StartInkEngineStage(0);
             bool cyberTexOk = true;
-            for (int ti = 0; ti < 7; ++ti) {
+            for (int ti = 0; ti < 13; ++ti) {
                 if (w.GetInkCyberBg(ti).id == 0) cyberTexOk = false;
             }
             for (int si = 0; si < 4; ++si) {
@@ -2674,7 +3237,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
             }
             bool engActiveOk = launcherOk && hubOk && stagesOk && nightLightsOk &&
                                dashShatterOk && dashConsumed && dashRefreshed && dashCamStableOk &&
-                               inkAudioOk && slashOk && mobTerrainOk && bossStageOk && newStagesOk && inkSaveOk && isoOk &&
+                               inkAudioOk && slashOk && mobTerrainOk && bossStageOk && newStagesOk && parkourMechOk && hardStagesOk && inkSaveOk && isoOk &&
                                tuningSplitOk && cyberTexOk && w.IsInkEngineStage() && w.IsInkWashMode();
             for (int i = 0; i < 22; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
             for (int i = 0; i < 14; ++i) w.Update(1.0f / 60.0f, false, true, (i == 2), (i >= 2 && i < 12));
@@ -2688,10 +3251,218 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
             a16MarksOk = a16MarksOk && engFxOk;
         }
         bool audit16Ok = a16SaveOk && a16InkOk && a16MarksOk && a16WxOk;
-        if (!audit12Ok || !ufoBoardOk || !zoomCfgOk || !rollerRespawnOk || !audit14Ok || !audit15Ok || !audit16Ok) allOk = false;
+
+        // Audit 17: Standalone Cyber-Ink Level Editor (strictly isolated from Classic LevelEditor & saves)
+        bool inkEdStarterOk = false, inkEdPalOk = false, inkEdTmplOk = false, inkEdSceneOk = false;
+        bool inkEdMutOk = false, inkEdParOk = false, inkEdMultiUndoOk = false, inkEdLibOk = false, inkEdPlayOk = false;
+        {
+            app.SetScreen(AppScreen::InkLevelEditor);
+            auto& ied = app.GetInkEditor();
+            ied.InitStarterLevel(w);
+            inkEdStarterOk = ied.IsInitialized() && !ied.GetPreviewRects().empty() && (ied.GetMergedEdgeCount() > 0) &&
+                             (ied.GetMood() == 0) && (ied.GetBgIdx() == 0);
+
+            bool tabsOk = (InkLevelEditor::GetPaletteTabCount() == 5);
+            for (int t = 0; t < 5; ++t) if (InkLevelEditor::GetPaletteItemCount(t) < 10) tabsOk = false;
+            size_t baseCnt = ied.GetLevelData().rects.size();
+            ied.PlacePaletteItemPublic(0, 1, 5200.0f, 4920.0f, w);   // Cliff
+            ied.PlacePaletteItemPublic(1, 1, 5340.0f, 4880.0f, w);   // Orbit Pogo Saw
+            ied.PlacePaletteItemPublic(1, 4, 5420.0f, 4860.0f, w);   // Dash Crystal
+            ied.PlacePaletteItemPublic(2, 4, 5480.0f, 4940.0f, w);   // Retract Spikes
+            ied.PlacePaletteItemPublic(3, 7, 5540.0f, 4900.0f, w);   // Parry Target
+            ied.PlacePaletteItemPublic(4, 0, 5600.0f, 4900.0f, w);   // Ink Oni
+            ied.PlacePaletteItemPublic(4, 3, 5660.0f, 4880.0f, w);   // Ink Crow
+            ied.PlacePaletteItemPublic(4, 4, 5720.0f, 4880.0f, w);   // Boss 1
+            ied.PlacePaletteItemPublic(4, 5, 5780.0f, 4880.0f, w);   // Boss 2
+            ied.PlacePaletteItemPublic(4, 6, 5840.0f, 4880.0f, w);   // Boss 3
+            ied.PlacePaletteItemPublic(4, 7, 5900.0f, 4880.0f, w);   // Boss 4
+            ied.PlacePaletteItemPublic(4, 8, 5960.0f, 4880.0f, w);   // Boss 5
+            ied.PlacePaletteItemPublic(4, 9, 6020.0f, 4880.0f, w);   // Boss 6
+            ied.PlacePaletteItemPublic(4, 10, 6095.0f, 4880.0f, w);  // Boss 7
+            ied.PlacePaletteItemPublic(4, 11, 6165.0f, 4880.0f, w);  // Boss 8
+            bool crowAwakeOk = false, boss1PrevOk = false, boss2PrevOk = false;
+            bool boss3PrevOk = false, boss4PrevOk = false, boss5PrevOk = false;
+            bool boss6PrevOk = false, boss7PrevOk = false, boss8PrevOk = false;
+            for (const auto& pr : ied.GetPreviewRects()) {
+                if (pr.typeId == 195 && pr.chasingAwake) crowAwakeOk = true;
+                if (pr.typeId == InkTid::kBoss1) boss1PrevOk = true;
+                if (pr.typeId == InkTid::kBoss2) boss2PrevOk = true;
+                if (pr.typeId == InkTid::kBoss3) boss3PrevOk = true;
+                if (pr.typeId == InkTid::kBoss4) boss4PrevOk = true;
+                if (pr.typeId == InkTid::kBoss5) boss5PrevOk = true;
+                if (pr.typeId == InkTid::kBoss6) boss6PrevOk = true;
+                if (pr.typeId == InkTid::kBoss7) boss7PrevOk = true;
+                if (pr.typeId == InkTid::kBoss8) boss8PrevOk = true;
+            }
+            const bool spritesOk = (w.GetInkSprite(0).id != 0) && (w.GetInkSprite(1).id != 0) && (w.GetInkSprite(2).id != 0);
+            inkEdPalOk = tabsOk && (ied.GetLevelData().rects.size() == baseCnt + 15) &&
+                         crowAwakeOk && boss1PrevOk && boss2PrevOk &&
+                         boss3PrevOk && boss4PrevOk && boss5PrevOk &&
+                         boss6PrevOk && boss7PrevOk && boss8PrevOk && spritesOk;
+
+            // Verify all 25 official Cyber-Ink stage templates load with matching mood & bgIdx
+            bool allTmpl = true;
+            for (int sid = 0; sid < InkStageBuilder::GetStageCount(); ++sid) {
+                if (!ied.LoadOfficialInkStage(sid, w)) { allTmpl = false; break; }
+                const InkStageMeta& sm = InkStageBuilder::GetStageMeta(sid);
+                if (ied.GetMood() != sm.mood || ied.GetBgIdx() != sm.bgIdx || ied.GetPreviewRects().empty()) {
+                    allTmpl = false; break;
+                }
+            }
+            inkEdTmplOk = allTmpl && (InkStageBuilder::GetStageCount() == 25);
+
+            ied.SetScene(9, 12, w);
+            bool sc0 = (ied.GetMood() == 9 && ied.GetBgIdx() == 12);
+            ied.SetScene(8, 11, w);
+            bool sc1 = (ied.GetMood() == 8 && ied.GetBgIdx() == 11);
+            ied.SetScene(2, 2, w);
+            bool sc2 = (ied.GetMood() == 2 && ied.GetBgIdx() == 2);
+            inkEdSceneOk = sc0 && sc1 && sc2;
+
+            ied.InitStarterLevel(w);
+            ied.PlacePaletteItemPublic(1, 0, 5300.0f, 4900.0f, w); // PogoSaw
+            int sawIdx = (int)ied.GetLevelData().rects.size() - 1;
+            ied.SelectIndexForTest(sawIdx);
+            ied.SetSelectedParamsForTest(300.0f, 0.0f, 0.25f, w);
+            ied.SetSelectedTrackForTest(90.0f, 1.5f, 0.2f, 0.0f, 0.0f, 0.0f, w);
+            ied.SetSelectedOrbitForTest(48.0f, 1.8f, 0.5f, w);
+            ied.SetSelectedVisualForTest(9, true, 64, 240, 255, 220, w);
+            ied.ResizeSelected(10.0f, 10.0f, w);
+            ied.FlipSelected(w);
+            ied.RotateSelected(w);
+            const auto& sr = ied.GetLevelData().rects[(size_t)sawIdx];
+            bool baseMutOk = (std::fabs(sr.param1 - 300.0f) < 0.1f) && (sr.moveDirX == -1) &&
+                             (std::fabs(sr.orbitRadius - 48.0f) < 0.1f) && (sr.layer == 9) && (sr.colorA == 220) &&
+                             (sr.flipX == 1) && (sr.rotated90 == 1);
+
+            // Orbit speed regression test: editor step (+5, not clamped to 8), auto-init from 0, and +34/+68/-34 engine velocities
+            ied.PlacePaletteItemPublic(1, 1, 5200.0f, 4800.0f, w); // Orbit Saw #1 (+34)
+            const int o1Idx = (int)ied.GetLevelData().rects.size() - 1;
+            const int o1Uid = ied.GetLevelData().rects[(size_t)o1Idx].uid;
+            ied.SelectIndexForTest(o1Idx);
+            const float o1DefSpd = ied.GetLevelData().rects[(size_t)o1Idx].orbitSpeed;
+            ied.StepSelectedTrackFieldForTest(7, +1.0f, w);
+            const float o1StepUp = ied.GetLevelData().rects[(size_t)o1Idx].orbitSpeed;
+            ied.StepSelectedTrackFieldForTest(7, -1.0f, w);
+            ied.SetSelectedOrbitForTest(0.0f, 0.0f, 0.0f, w);
+            ied.StepSelectedTrackFieldForTest(6, +1.0f, w); // growing radius from 0 auto-inits speed to 30
+            const float o1AutoSpd = ied.GetLevelData().rects[(size_t)o1Idx].orbitSpeed;
+            ied.SetSelectedOrbitForTest(60.0f, 34.0f, 0.0f, w);
+
+            ied.PlacePaletteItemPublic(1, 1, 5400.0f, 4800.0f, w); // Orbit Saw #2 (+68)
+            const int o2Idx = (int)ied.GetLevelData().rects.size() - 1;
+            const int o2Uid = ied.GetLevelData().rects[(size_t)o2Idx].uid;
+            ied.SelectIndexForTest(o2Idx);
+            ied.SetSelectedOrbitForTest(60.0f, 68.0f, 0.0f, w);
+
+            ied.PlacePaletteItemPublic(1, 1, 5600.0f, 4800.0f, w); // Orbit Saw #3 (-34)
+            const int o3Idx = (int)ied.GetLevelData().rects.size() - 1;
+            const int o3Uid = ied.GetLevelData().rects[(size_t)o3Idx].uid;
+            ied.SelectIndexForTest(o3Idx);
+            ied.SetSelectedOrbitForTest(60.0f, -34.0f, 0.0f, w);
+
+            const LevelFileData orbitData = ied.GetLevelData();
+            w.LoadLevelFromData(orbitData, 0, true);
+            float ox1 = 0, oy1 = 0, ox2 = 0, oy2 = 0, ox3 = 0, oy3 = 0;
+            w.GetRectCenterByUid(o1Uid, ox1, oy1);
+            w.GetRectCenterByUid(o2Uid, ox2, oy2);
+            w.GetRectCenterByUid(o3Uid, ox3, oy3);
+            const float c1x = ox1, c1y = oy1 - 60.0f;
+            const float c2x = ox2, c2y = oy2 - 60.0f;
+            const float c3x = ox3, c3y = oy3 - 60.0f;
+            for (int i = 0; i < 30; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            w.GetRectCenterByUid(o1Uid, ox1, oy1);
+            w.GetRectCenterByUid(o2Uid, ox2, oy2);
+            w.GetRectCenterByUid(o3Uid, ox3, oy3);
+            const float ang1 = std::atan2(ox1 - c1x, oy1 - c1y);
+            const float ang2 = std::atan2(ox2 - c2x, oy2 - c2y);
+            const float ang3 = std::atan2(ox3 - c3x, oy3 - c3y);
+            const bool orbitEdOk = (std::fabs(o1DefSpd - 34.0f) < 0.1f) &&
+                                   (std::fabs(o1StepUp - 39.0f) < 0.1f) &&
+                                   (std::fabs(o1AutoSpd - 30.0f) < 0.1f);
+            const bool orbitEngOk = (ang1 > 0.6f) &&
+                                    (std::fabs(ang2 - ang1 * 2.0f) < 0.15f) &&
+                                    (std::fabs(ang3 + ang1) < 0.15f);
+            if ((!orbitEdOk || !orbitEngOk) && rf) {
+                std::fprintf(rf, "FAIL orbit: def=%.1f up=%.1f auto=%.1f a1=%.3f a2=%.3f a3=%.3f\n",
+                             o1DefSpd, o1StepUp, o1AutoSpd, ang1, ang2, ang3);
+            }
+            inkEdMutOk = baseMutOk && orbitEdOk && orbitEngOk;
+
+            ied.PlacePaletteItemPublic(0, 2, 5380.0f, 4920.0f, w); // parent platform
+            int platIdx = (int)ied.GetLevelData().rects.size() - 1;
+            bool linked = ied.LinkParent(sawIdx, platIdx, w);
+            bool cycBlocked = !ied.LinkParent(platIdx, sawIdx, w) &&
+                              ied.WouldCreateParentCycle(ied.GetLevelData().rects[(size_t)platIdx].uid,
+                                                         ied.GetLevelData().rects[(size_t)sawIdx].uid);
+            ied.SelectIndexForTest(sawIdx);
+            int anc = 0, desc = 0;
+            ied.GetRelatedBindingCountsForTest(anc, desc);
+            bool unlinked = ied.UnlinkParent(sawIdx, w);
+            inkEdParOk = linked && cycBlocked && (anc == 1) && (desc == 0) && unlinked;
+
+            ied.ClearSelection();
+            ied.ToggleSelectionPublic(sawIdx);
+            ied.ToggleSelectionPublic(platIdx);
+            size_t beforeClone = ied.GetLevelData().rects.size();
+            bool sel2 = (ied.GetSelectedCount() == 2);
+            ied.CloneSelected(w);
+            bool cloned = (ied.GetLevelData().rects.size() == beforeClone + 2);
+            ied.DeleteSelected(w);
+            bool deleted = (ied.GetLevelData().rects.size() == beforeClone);
+            ied.UndoPublic(w);
+            bool undone = (ied.GetLevelData().rects.size() == beforeClone + 2);
+            ied.RedoPublic(w);
+            bool redone = (ied.GetLevelData().rects.size() == beforeClone);
+            inkEdMultiUndoOk = sel2 && cloned && deleted && undone && redone;
+
+            char tmpBuf[MAX_PATH]{};
+            GetTempPathA(MAX_PATH, tmpBuf);
+            std::string tmpDir = std::string(tmpBuf) + "minidash_inked_test";
+            WinPlatform::EnsureDirectoryTree(tmpDir);
+            std::string origDir = ied.GetManagedDir();
+            ied.SetManagedDir(tmpDir);
+            ied.SetScene(7, 10, w);
+            bool saved = ied.SaveCurrentToLibrary();
+            bool clonedLib = ied.CloneLibraryEntry(0);
+            bool renamed = ied.RenameLibraryEntry(0, "ink_unit_test");
+            std::string extSrc = tmpDir + "/ext_src.mdink";
+            bool exported = ied.ExportExternalFile(extSrc);
+            std::string importedPath;
+            bool imported = ied.ImportExternalFile(extSrc, w, &importedPath);
+            bool metaKept = (ied.GetMood() == 7 && ied.GetBgIdx() == 10 &&
+                             InkLevelEditor::ReadFooterInt(ied.GetLevelData().footer, InkLevelEditor::kInkFooterMagicOff) == InkLevelEditor::kInkFooterMagic);
+            while (!ied.GetLibrary().empty()) ied.DeleteLibraryEntry(0);
+            DeleteFileA(extSrc.c_str());
+            RemoveDirectoryA(tmpDir.c_str());
+            ied.SetManagedDir(origDir);
+            inkEdLibOk = saved && clonedLib && renamed && exported && imported && metaKept;
+
+            ied.LoadOfficialInkStage(13, w);
+            float ovX = 5240.0f, ovY = 4920.0f;
+            ied.SetPlaytestSpawnOverrideForTest(ovX, ovY);
+            app.StartInkEditorPlaytest();
+            bool entered = (app.GetScreen() == AppScreen::Playing) && app.IsInkEditorPlaytest() &&
+                           w.IsInkEngineStage() && (w.GetInkMood() == ied.GetMood()) && (w.GetInkBgIdx() == ied.GetBgIdx()) &&
+                           (std::fabs(w.GetHeroX() - ovX) < 120.0f);
+            for (int i = 0; i < 30; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            WinPlatform::BeginFrame(0.95f, 0.94f, 0.90f);
+            app.Draw();
+            WinPlatform::EndFrame();
+            app.SetScreen(AppScreen::InkLevelEditor);
+            bool backOk = (app.GetScreen() == AppScreen::InkLevelEditor) && !app.IsInkEditorPlaytest() && !w.IsInkEngineStage();
+            WinPlatform::BeginFrame(0.05f, 0.08f, 0.12f);
+            app.Draw();
+            WinPlatform::EndFrame();
+            app.SetScreen(AppScreen::MainMenu);
+            inkEdPlayOk = entered && backOk;
+        }
+        bool inkEditorOk = inkEdStarterOk && inkEdPalOk && inkEdTmplOk && inkEdSceneOk &&
+                           inkEdMutOk && inkEdParOk && inkEdMultiUndoOk && inkEdLibOk && inkEdPlayOk;
+        if (!audit12Ok || !ufoBoardOk || !zoomCfgOk || !rollerRespawnOk || !audit14Ok || !audit15Ok || !audit16Ok || !inkEditorOk) allOk = false;
 
         if (rf) {
-            std::fprintf(rf, "ogg=%d/%d saveOk=%d gunMaxProj=%zu laserMax=%zu starT3=%.2f starT2=%.2f p68=%d b3=(%d/%d/%d->%d,421=%d) sec1=(%d,%s,ok=%d) hz240JumpH=%.1f(ok=%d) monHz=%d sekira0=%d p105Pairs=%d mini112=(%d,%d) a2=(c=%d,s=%d,i=%d,ch=%d) a3=(sd53=%d,f53=%d,f101=%d,s68=%d,ok=%d) charPhys=(j1=%.1f,tap=%.1f,j2=%.1f,mini=%.0fx%.0f/%.1f,vx4=%.1f,bal=%.1f,wjIn=%.1f,wjOutVx=%.1f,ceilCoyJ=%d,ok=%d) ext=(demon=%.1f,jario=%.1f/%.1f,slick=%.1f,star=%.1f,stick=%.1f,zCeil=%d,pg=%.0fx%.0f/%.1f,sh=%d,slow=%.2f,mg=%.0fx%.0f/%.1f/%.1f/j=%d/s=%d/rv=%d,bgTint=%d,ok=%d) p3=(c191=%.2f/%.2f,c68=%.2f/%.2f,h201=%d,sort=%d,socd=%d,wide=%d,ok=%d) a4=(hc=%d/%d,c121=%d/%.1f/fin=%d,puLk=%d,slkClg=%d,fMul=%d,svSan=%d,ok=%d) a5=(gh=%d,cp=%d,qs=%d,rush=%d,sv=%d,rad=%d,fx=%d/%zu/%zu,ok=%d) a6=(meta=%d,lGold=%d,ed=%d,edLib=%d,paths=%d,font=%d,edB=%d,cpM=%d,ghC=%d,rshR=%d,maxS=%d,ok=%d) a7=(ptC=%d,fSelf=%d,edUT=%d,edScr=%d,edTmpl=%d,edBg=%d,hsJ=%d,ok=%d) a8=(cnt=%zu,ms=%llu,thr=%d,keep=%d,bgt=%zu/%d,ok=%d) a9=(def=%d,jmp=%d,spd=%d,grav=%d,god=%d,cd=%d,mini=%d,giant=%d,gp=%d,rst=%d,ok=%d) a10=(loc=%d,sv=%d,ttW=%.1f,clsW=%.1f,wkW=%.1f,wkNat=%d,ok=%d) a11=(spr=%d,edS=%d,bgN=%d,ctrl=%d,bgm=%d,pal=%d,ok=%d) a12=(d3d=%d,tex=%d,sv=%d,bmp=%d,ok=%d) a13=(ufo=%d,zoom=%d,roller=%d,oob=%.2f) a14=(par=%d,vis=%d,zm=%d,jb=%d,wx=%d,ok=%d) a15=(sv=%d,lt=%d,mjb=%d,sk=%d,ok=%d) a16=(sv=%d,iw=%d,mk=%d,wx=%d,ok=%d) allOk=%d\n",
+            std::fprintf(rf, "ogg=%d/%d saveOk=%d gunMaxProj=%zu laserMax=%zu starT3=%.2f starT2=%.2f p68=%d b3=(%d/%d/%d->%d,421=%d) sec1=(%d,%s,ok=%d) hz240JumpH=%.1f(ok=%d) monHz=%d sekira0=%d p105Pairs=%d mini112=(%d,%d) a2=(c=%d,s=%d,i=%d,ch=%d) a3=(sd53=%d,f53=%d,f101=%d,s68=%d,ok=%d) charPhys=(j1=%.1f,tap=%.1f,j2=%.1f,mini=%.0fx%.0f/%.1f,vx4=%.1f,bal=%.1f,wjIn=%.1f,wjOutVx=%.1f,ceilCoyJ=%d,ok=%d) ext=(demon=%.1f,jario=%.1f/%.1f,slick=%.1f,star=%.1f,stick=%.1f,zCeil=%d,pg=%.0fx%.0f/%.1f,sh=%d,slow=%.2f,mg=%.0fx%.0f/%.1f/%.1f/j=%d/s=%d/rv=%d,bgTint=%d,ok=%d) p3=(c191=%.2f/%.2f,c68=%.2f/%.2f,h201=%d,sort=%d,socd=%d,wide=%d,ok=%d) a4=(hc=%d/%d,c121=%d/%.1f/fin=%d,puLk=%d,slkClg=%d,fMul=%d,svSan=%d,ok=%d) a5=(gh=%d,cp=%d,qs=%d,rush=%d,sv=%d,rad=%d,fx=%d/%zu/%zu,ok=%d) a6=(meta=%d,lGold=%d,ed=%d,edLib=%d,paths=%d,font=%d,edB=%d,cpM=%d,ghC=%d,rshR=%d,maxS=%d,ok=%d) a7=(ptC=%d,fSelf=%d,edUT=%d,edScr=%d,edTmpl=%d,edBg=%d,hsJ=%d,ok=%d) a8=(cnt=%zu,ms=%llu,thr=%d,keep=%d,bgt=%zu/%d,ok=%d) a9=(def=%d,jmp=%d,spd=%d,grav=%d,god=%d,cd=%d,mini=%d,giant=%d,gp=%d,rst=%d,ok=%d) a10=(loc=%d,sv=%d,ttW=%.1f,clsW=%.1f,wkW=%.1f,wkNat=%d,ok=%d) a11=(spr=%d,edS=%d,bgN=%d,ctrl=%d,bgm=%d,pal=%d,ok=%d) a12=(d3d=%d,tex=%d,sv=%d,bmp=%d,ok=%d) a13=(ufo=%d,zoom=%d,roller=%d,oob=%.2f) a14=(par=%d,vis=%d,zm=%d,jb=%d,wx=%d,ok=%d) a15=(sv=%d,lt=%d,mjb=%d,sk=%d,ok=%d) a16=(sv=%d,iw=%d,mk=%d,wx=%d,ok=%d) inkEd=(st=%d,pl=%d,tp=%d,sc=%d,mt=%d,pr=%d,mu=%d,lb=%d,py=%d,ok=%d) allOk=%d\n",
                          oggOk, oggTotal, saveOk ? 1 : 0, maxProj, maxLasers,
                          w.GetStarTime3(), w.GetStarTime2(), portals68,
                          t420, anim420, solid420Start, solid420Later, solid421,
@@ -2726,6 +3497,9 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
                          edParentOk ? 1 : 0, edVisOk ? 1 : 0, edZoomCurOk ? 1 : 0, jukeboxOk ? 1 : 0, weatherFxOk ? 1 : 0, audit14Ok ? 1 : 0,
                          a15SaveOk ? 1 : 0, a15LightsOk ? 1 : 0, a15MiniJbOk ? 1 : 0, a15SkinsOk ? 1 : 0, audit15Ok ? 1 : 0,
                          a16SaveOk ? 1 : 0, a16InkOk ? 1 : 0, a16MarksOk ? 1 : 0, a16WxOk ? 1 : 0, audit16Ok ? 1 : 0,
+                         inkEdStarterOk ? 1 : 0, inkEdPalOk ? 1 : 0, inkEdTmplOk ? 1 : 0, inkEdSceneOk ? 1 : 0,
+                         inkEdMutOk ? 1 : 0, inkEdParOk ? 1 : 0, inkEdMultiUndoOk ? 1 : 0, inkEdLibOk ? 1 : 0,
+                         inkEdPlayOk ? 1 : 0, inkEditorOk ? 1 : 0,
                          allOk ? 1 : 0);
             std::fclose(rf);
         }
@@ -3379,6 +4153,156 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
         } else if (std::strcmp(screenName, "ink_hub_10stages") == 0) {
             app.StartInkEngineStage(9);
             app.SetScreen(AppScreen::InkHub);
+        } else if (std::strcmp(screenName, "ink_hub_editor_btn") == 0) {
+            app.StartInkEngineStage(17);
+            app.SetScreen(AppScreen::InkHub);
+        } else if (std::strcmp(screenName, "ink_editor_main") == 0) {
+            app.SetScreen(AppScreen::InkLevelEditor);
+            app.GetInkEditor().LoadOfficialInkStage(16, app.GetWorld());
+            for (int i = 0; i < (int)app.GetInkEditor().GetLevelData().rects.size(); ++i) {
+                if (app.GetInkEditor().GetLevelData().rects[(size_t)i].typeId == 914) {
+                    app.GetInkEditor().SelectIndexForTest(i);
+                    break;
+                }
+            }
+            app.GetInkEditor().PlacePaletteItemPublic(1, 1, 5240.0f, 4920.0f, app.GetWorld());
+            app.GetInkEditor().SetInspectorTab(0);
+        } else if (std::strcmp(screenName, "ink_editor_tmpl") == 0) {
+            app.SetScreen(AppScreen::InkLevelEditor);
+            app.GetInkEditor().SetTemplateOpen(true);
+            app.GetInkEditor().SelectTemplateForPreview(17);
+        } else if (std::strcmp(screenName, "ink_editor_scene") == 0) {
+            app.SetScreen(AppScreen::InkLevelEditor);
+            app.GetInkEditor().SetScene(8, 11, app.GetWorld());
+            app.GetInkEditor().SetScenePickerOpen(true);
+        } else if (std::strcmp(screenName, "ink_editor_lib") == 0) {
+            app.SetScreen(AppScreen::InkLevelEditor);
+            app.GetInkEditor().SetLibraryOpen(true);
+        } else if (std::strcmp(screenName, "ink_editor_foes") == 0) {
+            app.SetScreen(AppScreen::InkLevelEditor);
+            auto& ied = app.GetInkEditor();
+            ied.InitStarterLevel(app.GetWorld());
+            ied.SetScene(0, 0, app.GetWorld());
+            ied.SetActivePaletteTab(4, 0);
+            ied.PlacePaletteItemPublic(4, 0, 5020.0f, 4990.0f, app.GetWorld()); // Ink Oni (901)
+            ied.PlacePaletteItemPublic(4, 1, 5095.0f, 4960.0f, app.GetWorld()); // Talisman Spirit (902)
+            ied.PlacePaletteItemPublic(4, 2, 5170.0f, 4960.0f, app.GetWorld()); // Shadow Wisp (173)
+            ied.PlacePaletteItemPublic(4, 3, 5265.0f, 4930.0f, app.GetWorld()); // Ink Crow (195)
+            ied.PlacePaletteItemPublic(4, 4, 5355.0f, 4957.0f, app.GetWorld()); // Boss 1 (904)
+            ied.PlacePaletteItemPublic(4, 5, 5455.0f, 4905.0f, app.GetWorld()); // Boss 2 (910)
+            ied.ClearSelection();
+        } else if (std::strcmp(screenName, "ink_editor_boss10") == 0) {
+            app.SetScreen(AppScreen::InkLevelEditor);
+            auto& ied = app.GetInkEditor();
+            ied.LoadOfficialInkStage(9, app.GetWorld());
+            ied.SetActivePaletteTab(4, 0);
+            ied.ClearSelection();
+        }
+        // Reset MSVC else-if nesting depth (C1061 limit: 128); screenName values are mutually exclusive.
+        if (std::strcmp(screenName, "ink_editor_bosses") == 0) {
+            app.SetScreen(AppScreen::InkLevelEditor);
+            auto& ied = app.GetInkEditor();
+            ied.InitStarterLevel(app.GetWorld());
+            ied.SetScene(0, 0, app.GetWorld());
+            ied.SetActivePaletteTab(4, 0);
+            ied.PlacePaletteItemPublic(4, 4, 4980.0f, 4977.0f, app.GetWorld()); // Boss 1
+            ied.PlacePaletteItemPublic(4, 5, 5065.0f, 4920.0f, app.GetWorld()); // Boss 2 (Shrine Archon)
+            ied.PlacePaletteItemPublic(4, 6, 5155.0f, 4975.0f, app.GetWorld()); // Boss 3 (Gale Fan-Master)
+            ied.PlacePaletteItemPublic(4, 7, 5245.0f, 4920.0f, app.GetWorld()); // Boss 4 (Ink Weaver)
+            ied.PlacePaletteItemPublic(4, 8, 5335.0f, 4954.0f, app.GetWorld()); // Boss 5 (Astral Shogun)
+            ied.ClearSelection();
+        } else if (std::strcmp(screenName, "ink_boss2_redesign") == 0) {
+            app.StartInkEngineStage(9);
+            app.GetWorld().DebugTeleportHero(5030.0f, 5052.0f);
+            app.GetWorld().DebugForceInkBossAttack(1); // LaserTelegraph
+            for (int i = 0; i < 12; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugSnapCameraToHero();
+        } else if (std::strcmp(screenName, "ink_boss3_fanmaster") == 0) {
+            app.StartInkEngineStage(19);
+            app.GetWorld().DebugTeleportHero(5050.0f, 5052.0f);
+            app.GetWorld().DebugSetInkBossHp(4);
+            app.GetWorld().DebugForceInkBossAttack(1); // FanRicochetCast + spinning iron-fan discs!
+            for (int i = 0; i < 26; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugSnapCameraToHero();
+        } else if (std::strcmp(screenName, "ink_boss4_weaver") == 0) {
+            app.StartInkEngineStage(20);
+            app.GetWorld().DebugTeleportHero(5060.0f, 5052.0f);
+            app.GetWorld().DebugSetInkBossHp(4);
+            app.GetWorld().DebugForceInkBossAttack(0); // 6-line Silk-Grid + 9 seals!
+            app.GetWorld().DebugSnapCameraToHero();
+        } else if (std::strcmp(screenName, "ink_boss5_warp") == 0) {
+            app.StartInkEngineStage(21);
+            app.GetWorld().DebugTeleportHero(5040.0f, 5052.0f);
+            app.GetWorld().DebugSetInkBossHp(4);
+            app.GetWorld().DebugForceInkBossAttack(4); // Pre-teleport WarpTelegraph beacon!
+            for (int i = 0; i < 14; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugSnapCameraToHero();
+        } else if (std::strcmp(screenName, "ink_boss5_shogun") == 0) {
+            app.StartInkEngineStage(21);
+            app.GetWorld().DebugTeleportHero(5060.0f, 5052.0f);
+            app.GetWorld().DebugSetInkBossHp(4);
+            app.GetWorld().DebugForceInkBossAttack(0); // Sky-Sword Rain Curtain!
+            for (int i = 0; i < 8; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugSnapCameraToHero();
+        }
+        // Independent blocks keep MSVC nesting depth low (C1061 limit: 128).
+        if (std::strcmp(screenName, "ink_boss6_dice") == 0) {
+            app.StartInkEngineStage(22);
+            app.GetWorld().DebugTeleportHero(5020.0f, 5052.0f);
+            app.GetWorld().DebugSetInkBossHp(5); // P2 Slot-Core Mask (9-seal HUD)!
+            app.GetWorld().DebugForceInkBossAttack(0); // Extended 10-card DiceParade!
+            for (int i = 0; i < 120; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugSnapCameraToHero();
+        } else if (std::strcmp(screenName, "ink_boss6_clap") == 0) {
+            app.StartInkEngineStage(22);
+            app.GetWorld().DebugTeleportHero(5160.0f, 5052.0f);
+            app.GetWorld().DebugForceInkBossAttack(2); // MagicianClap symmetric pair telegraph + clash reticle!
+            for (int i = 0; i < 50; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugSnapCameraToHero();
+        } else if (std::strcmp(screenName, "ink_boss7_drake") == 0) {
+            app.StartInkEngineStage(23);
+            app.GetWorld().DebugTeleportHero(5050.0f, 5052.0f);
+            app.GetWorld().DebugSetInkBossHp(7); // P2 Boiler Overdrive (11-seal HUD)!
+            app.GetWorld().DebugForceInkBossAttack(1); // BoilerMortar arcing bombs + landing markers!
+            for (int i = 0; i < 42; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugSnapCameraToHero();
+        } else if (std::strcmp(screenName, "ink_boss7_vent") == 0) {
+            app.StartInkEngineStage(23);
+            app.GetWorld().DebugTeleportHero(5040.0f, 5052.0f);
+            app.GetWorld().DebugSetInkBossHp(7); // P2 Boiler Overdrive (11-seal HUD)!
+            app.GetWorld().DebugForceInkBossAttack(2); // FurnaceVent staggered grate telegraphs + layered steam plumes!
+            for (int i = 0; i < 88; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugSnapCameraToHero();
+        } else if (std::strcmp(screenName, "ink_boss7_charge") == 0) {
+            app.StartInkEngineStage(23);
+            app.GetWorld().DebugTeleportHero(5040.0f, 5052.0f);
+            app.GetWorld().DebugForceInkBossAttack(0); // SteamCharge telegraph with rail track + chevrons!
+            for (int i = 0; i < 16; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugSnapCameraToHero();
+        } else if (std::strcmp(screenName, "ink_boss8_opera") == 0) {
+            app.StartInkEngineStage(24);
+            app.GetWorld().DebugTeleportHero(5050.0f, 5052.0f);
+            app.GetWorld().DebugSetInkBossHp(7); // Act II Emerald Trickster (12-seal HUD!)
+            app.GetWorld().DebugForceInkBossAttack(1); // MaskCarousel 4-mask ring + sweep!
+            for (int i = 0; i < 36; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugSnapCameraToHero();
+        } else if (std::strcmp(screenName, "ink_boss8_bells") == 0) {
+            app.StartInkEngineStage(24);
+            app.GetWorld().DebugTeleportHero(4970.0f, 5052.0f);
+            app.GetWorld().DebugForceInkBossAttack(2); // CurtainDrop: 3 Bronze + 2 Cyan Jade Bells + shockwaves!
+            for (int i = 0; i < 120; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugSnapCameraToHero();
+        } else if (std::strcmp(screenName, "ink_editor_cuphead_bosses") == 0) {
+            app.SetScreen(AppScreen::InkLevelEditor);
+            auto& ied = app.GetInkEditor();
+            ied.InitStarterLevel(app.GetWorld());
+            ied.SetScene(0, 0, app.GetWorld());
+            ied.PlacePaletteItemPublic(4, 9, 5045.0f, 4950.0f, app.GetWorld());  // Boss 6 (Dice-Fiend)
+            ied.PlacePaletteItemPublic(4, 10, 5175.0f, 4970.0f, app.GetWorld()); // Boss 7 (Iron-Drake)
+            ied.PlacePaletteItemPublic(4, 11, 5295.0f, 4945.0f, app.GetWorld()); // Boss 8 (Opera Master)
+            ied.PlacePaletteItemPublic(1, 1, 5120.0f, 4870.0f, app.GetWorld());  // Orbit Saw with live orbit dot
+            ied.SetActivePaletteTab(4, 1); // FOES page 2 showing BOSS 6 / BOSS 7 / BOSS 8 icons!
+            ied.ClearSelection();
         } else if (std::strcmp(screenName, "ink_stage5") == 0) {
             app.StartInkEngineStage(4);
             app.GetWorld().DebugTeleportHero(5455.0f, 4920.0f);
@@ -3427,6 +4351,99 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
             app.GetWorld().DebugForceInkBossAttack(1);
             app.GetWorld().DebugSnapCameraToHero();
             for (int i = 0; i < 14; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "ink_stage11") == 0) {
+            app.StartInkEngineStage(10);
+            app.GetWorld().DebugTeleportHero(5530.0f, 4976.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            for (int i = 0; i < 90; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "ink_stage12") == 0) {
+            app.StartInkEngineStage(11);
+            app.GetWorld().DebugTeleportHero(5845.0f, 4786.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            for (int i = 0; i < 20; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "ink_stage13") == 0) {
+            app.StartInkEngineStage(12);
+            app.GetWorld().DebugTeleportHero(5090.0f, 4996.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            for (int i = 0; i < 16; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "ink_stage14") == 0) {
+            app.StartInkEngineStage(13);
+            app.GetWorld().DebugTeleportHero(5985.0f, 4956.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            for (int i = 0; i < 70; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "ink_stage15") == 0) {
+            app.StartInkEngineStage(14);
+            app.GetWorld().DebugTeleportHero(5090.0f, 4996.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            for (int i = 0; i < 20; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "ink_stage16") == 0) {
+            app.StartInkEngineStage(15);
+            app.GetWorld().DebugTeleportHero(5090.0f, 4996.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            for (int i = 0; i < 20; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "ink_stage17") == 0) {
+            app.StartInkEngineStage(16);
+            app.GetWorld().DebugTeleportHero(5110.0f, 5000.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            for (int i = 0; i < 92; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "ink_stage17_orbit") == 0) {
+            app.StartInkEngineStage(16);
+            app.GetWorld().DebugTeleportHero(6470.0f, 4987.0f);
+            for (int i = 0; i < 28; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugTeleportHero(6900.0f, 4920.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "ink_stage18_rhythm") == 0) {
+            app.StartInkEngineStage(17);
+            app.GetWorld().DebugTeleportHero(7013.0f, 4972.0f);
+            for (int i = 0; i < 12; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugSnapCameraToHero();
+        } else if (std::strcmp(screenName, "ink_stage18_bumper") == 0) {
+            app.StartInkEngineStage(17);
+            app.GetWorld().DebugTeleportHero(8580.0f, 4856.0f);
+            for (int i = 0; i < 25; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugTeleportHero(9300.0f, 4780.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "ink_stage18_parry") == 0) {
+            app.StartInkEngineStage(17);
+            app.GetWorld().DebugTeleportHero(13900.0f, 4596.0f);
+            for (int i = 0; i < 25; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugTeleportHero(14615.0f, 4520.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "ink_stage19_atrium") == 0) {
+            app.StartInkEngineStage(18);
+            app.GetWorld().DebugTeleportHero(5240.0f, 4988.0f);
+            for (int i = 0; i < 20; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugSnapCameraToHero();
+        } else if (std::strcmp(screenName, "ink_stage19_flip") == 0) {
+            app.StartInkEngineStage(18);
+            app.GetWorld().DebugTeleportHero(6800.0f, 5040.0f);
+            for (int i = 0; i < 30; ++i) {
+                app.GetWorld().DebugTeleportHero(6695.0f, 5074.0f);
+                app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            }
+            app.GetWorld().DebugSnapCameraToHero();
+        } else if (std::strcmp(screenName, "ink_stage19_shaft") == 0) {
+            app.StartInkEngineStage(18);
+            app.GetWorld().DebugTeleportHero(7490.0f, 4645.0f);
+            for (int i = 0; i < 10; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugSnapCameraToHero();
+        } else if (std::strcmp(screenName, "ink_pogo_compare_14") == 0) {
+            app.StartInkEngineStage(13);
+            app.GetWorld().DebugTeleportHero(5985.0f, 4966.0f);
+            for (int i = 0; i < 10; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugTeleportHero(5745.0f, 4965.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "ink_pogo_compare_18") == 0) {
+            app.StartInkEngineStage(17);
+            app.GetWorld().DebugTeleportHero(5000.0f, 4996.0f);
+            for (int i = 0; i < 10; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugTeleportHero(6330.0f, 4930.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
         } else if (std::strcmp(screenName, "ink_parry_new") == 0) {
             app.StartInkEngineStage(1);
             app.GetWorld().SetHitstopEnabled(true);

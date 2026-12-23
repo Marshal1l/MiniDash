@@ -3853,9 +3853,9 @@ void LevelEditor::Update(float dt, SpriteAtlasManager& atlases, bool& outPlaytes
             else if (rowHit(7, 111.0f, 22.0f)) applyEdit([&]() { r.movePauseX = r.movePauseY = std::max(0.0f, r.movePauseX - 0.25f); });
             else if (rowHit(7, 137.0f, 22.0f)) applyEdit([&]() { r.movePauseX = r.movePauseY = r.movePauseX + 0.25f; });
             else if (rowHit(8, 111.0f, 22.0f)) applyEdit([&]() { r.orbitRadius = std::max(0.0f, r.orbitRadius - 20.0f); });
-            else if (rowHit(8, 137.0f, 22.0f)) applyEdit([&]() { r.orbitRadius += 20.0f; if (r.orbitSpeed < 0.1f) r.orbitSpeed = 1.0f; });
-            else if (rowHit(9, 111.0f, 22.0f)) applyEdit([&]() { r.orbitSpeed = std::max(0.0f, r.orbitSpeed - 0.5f); });
-            else if (rowHit(9, 137.0f, 22.0f)) applyEdit([&]() { r.orbitSpeed += 0.5f; });
+            else if (rowHit(8, 137.0f, 22.0f)) applyEdit([&]() { r.orbitRadius += 20.0f; if (std::fabs(r.orbitSpeed) < 0.1f) r.orbitSpeed = 30.0f; });
+            else if (rowHit(9, 111.0f, 22.0f)) applyEdit([&]() { float s = WinPlatform::IsKeyDown(VK_SHIFT) ? 20.0f : 5.0f; r.orbitSpeed = std::max(-200.0f, r.orbitSpeed - s); });
+            else if (rowHit(9, 137.0f, 22.0f)) applyEdit([&]() { float s = WinPlatform::IsKeyDown(VK_SHIFT) ? 20.0f : 5.0f; r.orbitSpeed = std::min(200.0f, r.orbitSpeed + s); });
             else if (rowHit(10, 5.0f, 50.0f))  applyEdit([&]() { r.orbitPendulumMode = r.orbitPendulumMode ? 0 : 1; if (r.orbitAmp < 0.1f) r.orbitAmp = 1.0f; });
             else if (rowHit(10, 111.0f, 22.0f)) applyEdit([&]() { r.param1 -= 20.0f; });
             else if (rowHit(10, 137.0f, 22.0f)) applyEdit([&]() { r.param1 += 20.0f; });
@@ -4289,7 +4289,7 @@ void LevelEditor::Draw(SpriteAtlasManager& atlases, const HgeFont& font) {
                 WinPlatform::DrawQuad(ex - 4.0f, ey - 4.0f, 8.0f, 8.0f, {1.0f, 0.92f, 0.28f, 0.92f});
             }
         }
-        if (raw.orbitSpeed > 0.001f && raw.orbitRadius > 0.5f) {
+        if (std::fabs(raw.orbitSpeed) > 0.001f && raw.orbitRadius > 0.5f) {
             float rad = raw.orbitRadius;
             if (cx + rad >= -16.0f && cx - rad <= viewW + 16.0f &&
                 cy + rad >= -16.0f && cy - rad <= viewH + 16.0f) {
@@ -4304,6 +4304,11 @@ void LevelEditor::Draw(SpriteAtlasManager& atlases, const HgeFont& font) {
                     prevX = nx;
                     prevY = ny;
                 }
+                float liveAng = m_animTime * raw.orbitSpeed * 0.05f + raw.orbitPhase;
+                float px = cx + std::sin(liveAng) * rad;
+                float py = cy + std::cos(liveAng) * rad;
+                DrawLineSeg(cx, cy, px, py, 1.2f, {1.0f, 0.85f, 0.35f, 0.70f});
+                WinPlatform::DrawQuad(px - 3.0f, py - 3.0f, 6.0f, 6.0f, {1.0f, 0.92f, 0.30f, 0.96f});
             }
         }
         if (raw.colorA == 0) {

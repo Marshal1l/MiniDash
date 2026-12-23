@@ -23,6 +23,7 @@ cl /nologo /MT /EHsc /O2 /GL /Gy /Gw /fp:precise /MP /std:c++17 /W4 /utf-8 /D_CR
   src\game\InkEdition.cpp ^
   src\game\World.cpp ^
   src\game\LevelEditor.cpp ^
+  src\game\InkLevelEditor.cpp ^
   src\game\GameApp.cpp ^
   /Fe:%OUTEXE% ^
   /Fo:build\obj\ ^

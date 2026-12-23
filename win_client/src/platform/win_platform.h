@@ -181,6 +181,7 @@ namespace WinPlatform {
     std::string GetDefaultSavePath();
     std::string GetGhostsDir();
     std::string GetCustomLevelsDir();
+    std::string GetInkCustomLevelsDir();
     std::string GetCustomFontsDir();
     bool EnsureDirectoryTree(const std::string& dirPath);
     void InitUserDataStorage();

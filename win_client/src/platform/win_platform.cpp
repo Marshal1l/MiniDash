@@ -901,9 +901,16 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
         float dashFlash = saturate(uP7.w);
         float hasInkBg = uP8.x;
         float cyberAmt = saturate(uP8.y);
-        bool isDusk = (inkMood >= 0.5f && inkMood < 1.5f);
-        bool isNight = (inkMood >= 1.5f);
-        bool isBloodMoon = (inkMood >= 2.5f);
+        bool isDusk      = (inkMood >= 0.5f && inkMood < 1.5f);
+        bool isNight     = (inkMood >= 1.5f && inkMood < 3.5f);
+        bool isBloodMoon = (inkMood >= 2.5f && inkMood < 3.5f);
+        bool isSkyPalace = (inkMood >= 3.5f && inkMood < 4.5f);
+        bool isSakuraDay = (inkMood >= 4.5f && inkMood < 5.5f);
+        bool isJadeGorge = (inkMood >= 5.5f && inkMood < 6.5f);
+        bool isAuroraPeak = (inkMood >= 6.5f && inkMood < 7.5f);
+        bool isGoldenCitadel = (inkMood >= 7.5f && inkMood < 8.5f);
+        bool isCrystalCavern = (inkMood >= 8.5f);
+        bool isBrightAlt = (inkMood >= 3.5f);
 
         float fH = ValueNoise2D(uv * float2(18.0f, 160.0f));
         float fD = ValueNoise2D((uv.xy + float2(uv.y * 0.35f, -uv.x * 0.25f)) * float2(60.0f, 18.0f));
@@ -925,13 +932,16 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
                               clamp(0.5f + (uv.y - 0.5f) * 0.94f, 0.015f, 0.985f));
             } else {
                 // Smooth clamped wide-pan parallax (eliminates mirror-wrap seam inside the viewport)
-                float panX = clamp((scrollX - 4860.0f) * 0.000115f, 0.0f, 0.21f);
+                float panRate = isCrystalCavern ? 0.000038f : (isGoldenCitadel ? 0.000019f : (isAuroraPeak ? 0.000025f : (isBrightAlt ? 0.000072f : 0.000115f)));
+                float panX = clamp((scrollX - 4860.0f) * panRate, 0.0f, 0.21f);
                 bgUv = float2(clamp(uv.x * 0.78f + panX + 0.005f, 0.005f, 0.995f),
                               clamp(0.5f + (uv.y - 0.5f) * 0.94f, 0.01f, 0.99f));
             }
             bgCol = gInkBg.Sample(gLinear, bgUv).rgb;
-            bgCol *= lerp(1.0f, paperFiber, 0.55f);
-            if (isBloodMoon) {
+            bgCol *= lerp(1.0f, paperFiber, isBrightAlt ? 0.18f : 0.55f);
+            if (isBrightAlt) {
+                // Keep radiant Nano Banana daylight/crystal backdrops crisp and luminous
+            } else if (isBloodMoon) {
                 bgCol *= 0.88f;
             } else if (isNight) {
                 bgCol *= 0.86f;
@@ -945,14 +955,21 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
             }
             float mistN1 = ValueNoise2D(float2(uv.x * 3.6f - timeSec * 0.042f + scrollX * 0.00016f, uv.y * 9.5f));
             float mistBand = smoothstep(0.46f, 0.68f, uv.y) * smoothstep(0.99f, 0.76f, uv.y);
-            float mistAmt = smoothstep(0.56f, 0.88f, mistN1) * mistBand * (isNight ? 0.12f : 0.20f);
-            float3 mistCol = isBloodMoon ? float3(0.28f, 0.10f, 0.14f)
+            float mistAmt = smoothstep(0.56f, 0.88f, mistN1) * mistBand * (isBrightAlt ? 0.16f : (isNight ? 0.12f : 0.20f));
+            float3 mistCol = isGoldenCitadel ? float3(0.99f, 0.94f, 0.82f)
+                           : (isAuroraPeak ? float3(0.90f, 0.97f, 1.00f)
+                           : (isSkyPalace ? float3(0.98f, 0.96f, 0.90f)
+                           : (isSakuraDay ? float3(0.99f, 0.91f, 0.92f)
+                           : (isJadeGorge ? float3(0.74f, 0.96f, 0.92f)
+                           : (isBloodMoon ? float3(0.28f, 0.10f, 0.14f)
                            : (isNight ? float3(0.10f, 0.22f, 0.30f)
                            : (isDusk ? float3(0.96f, 0.56f, 0.38f)
-                                     : float3(0.88f, 0.94f, 0.93f)));
+                                     : float3(0.88f, 0.94f, 0.93f))))))));
             bgCol = lerp(bgCol, mistCol, mistAmt);
-            float scan = 1.0f - (0.5f + 0.5f * sin(uv.y * uP4.y * 3.1415926f)) * 0.045f * cyberAmt;
-            bgCol *= scan * (1.0f + audioBass * audioReact * 0.055f * cyberAmt);
+            if (!isBrightAlt) {
+                float scan = 1.0f - (0.5f + 0.5f * sin(uv.y * uP4.y * 3.1415926f)) * 0.045f * cyberAmt;
+                bgCol *= scan * (1.0f + audioBass * audioReact * 0.055f * cyberAmt);
+            }
         } else {
             float2 sunCenter;
             if (isBloodMoon) {
@@ -1063,11 +1080,13 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
         float goldExcess = (rawFg.r >= rawFg.g * 0.88f) ? (min(rawFg.r, rawFg.g) - rawFg.b) : 0.0f;
         float cyanExcess = saturate(min(rawFg.g, rawFg.b) - rawFg.r);
         float magExcess = saturate(min(rawFg.r, rawFg.b) - rawFg.g);
+        float greenExcess = saturate(rawFg.g - max(rawFg.r, rawFg.b));
         float cinnabarMask = smoothstep(0.14f, 0.38f, redExcess);
         float goldMask = smoothstep(0.28f, 0.58f, goldExcess) * (1.0f - cinnabarMask * 0.65f);
         float cyanMask = smoothstep(0.18f, 0.44f, cyanExcess) * cyberAmt;
         float magMask = smoothstep(0.18f, 0.44f, magExcess) * cyberAmt;
-        float accentKeep = saturate(cinnabarMask + cyanMask + magMask);
+        float emeraldMask = smoothstep(0.24f, 0.48f, greenExcess) * cyberAmt;
+        float accentKeep = saturate(cinnabarMask + cyanMask + magMask + emeraldMask);
         float celadonExcess = saturate(((rawFg.g + rawFg.b) * 0.5f - rawFg.r) * 2.6f);
         float inkLum = dot(rawFg, float3(0.299f, 0.587f, 0.114f));
         float washT = pow(saturate((inkLum - 0.04f) / 0.88f), 0.68f);
@@ -1094,29 +1113,59 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
         float bristle2 = ValueNoise2D(wUv * float2(30.0f, 88.0f));
         float feibai = smoothstep(0.60f, 0.85f, bristle * 0.72f + bristle2 * 0.28f) * saturate(midDarkBand * 0.85f + inkLine * 0.45f) * (1.0f - accentKeep);
 
-        float3 pineSoot = isBloodMoon ? float3(0.06f, 0.035f, 0.045f)
+        float3 pineSoot = isCrystalCavern ? float3(0.09f, 0.07f, 0.16f)
+                        : (isGoldenCitadel ? float3(0.16f, 0.12f, 0.09f)
+                        : (isAuroraPeak ? float3(0.11f, 0.17f, 0.25f)
+                        : (isSkyPalace ? float3(0.14f, 0.17f, 0.23f)
+                        : (isSakuraDay ? float3(0.18f, 0.12f, 0.14f)
+                        : (isJadeGorge ? float3(0.06f, 0.15f, 0.17f)
+                        : (isBloodMoon ? float3(0.06f, 0.035f, 0.045f)
                         : (isNight ? float3(0.04f, 0.05f, 0.07f)
                         : (isDusk ? lerp(float3(0.11f, 0.075f, 0.08f), float3(0.05f, 0.032f, 0.052f), cyberAmt)
-                                  : lerp(float3(0.085f, 0.088f, 0.082f), float3(0.042f, 0.072f, 0.082f), cyberAmt)));
-        float3 stoneMid = isBloodMoon ? (lerp(float3(0.22f, 0.14f, 0.17f), float3(0.34f, 0.18f, 0.20f), celadonExcess * 0.5f) * paperFiber)
+                                  : lerp(float3(0.085f, 0.088f, 0.082f), float3(0.042f, 0.072f, 0.082f), cyberAmt)))))))));
+        float3 stoneMid = isCrystalCavern ? (float3(0.28f, 0.22f, 0.44f) * paperFiber)
+                        : (isGoldenCitadel ? (float3(0.76f, 0.67f, 0.52f) * paperFiber)
+                        : (isAuroraPeak ? (float3(0.60f, 0.72f, 0.82f) * paperFiber)
+                        : (isSkyPalace ? (float3(0.64f, 0.68f, 0.74f) * paperFiber)
+                        : (isSakuraDay ? (float3(0.62f, 0.52f, 0.50f) * paperFiber)
+                        : (isJadeGorge ? (float3(0.18f, 0.48f, 0.46f) * paperFiber)
+                        : (isBloodMoon ? (lerp(float3(0.22f, 0.14f, 0.17f), float3(0.34f, 0.18f, 0.20f), celadonExcess * 0.5f) * paperFiber)
                         : (isNight ? (lerp(float3(0.16f, 0.21f, 0.26f), float3(0.22f, 0.30f, 0.36f), celadonExcess * 0.6f) * paperFiber)
                         : (isDusk ? (lerp(lerp(float3(0.42f, 0.27f, 0.22f), float3(0.58f, 0.40f, 0.26f), celadonExcess * 0.5f),
                                           float3(0.17f, 0.11f, 0.15f), cyberAmt) * paperFiber)
                                   : (lerp(lerp(float3(0.38f, 0.41f, 0.39f), float3(0.50f, 0.64f, 0.60f), celadonExcess * 0.82f),
-                                          float3(0.13f, 0.21f, 0.23f), cyberAmt) * paperFiber)));
-        float3 stoneLite = isBloodMoon ? (float3(0.42f, 0.28f, 0.29f) * paperFiber)
+                                          float3(0.13f, 0.21f, 0.23f), cyberAmt) * paperFiber)))))))));
+        float3 stoneLite = isCrystalCavern ? (float3(0.56f, 0.46f, 0.74f) * paperFiber)
+                         : (isGoldenCitadel ? (float3(0.95f, 0.91f, 0.80f) * paperFiber)
+                         : (isAuroraPeak ? (float3(0.89f, 0.94f, 0.98f) * paperFiber)
+                         : (isSkyPalace ? (float3(0.93f, 0.92f, 0.88f) * paperFiber)
+                         : (isSakuraDay ? (float3(0.92f, 0.86f, 0.82f) * paperFiber)
+                         : (isJadeGorge ? (float3(0.56f, 0.86f, 0.82f) * paperFiber)
+                         : (isBloodMoon ? (float3(0.42f, 0.28f, 0.29f) * paperFiber)
                          : (isNight ? (float3(0.34f, 0.42f, 0.48f) * paperFiber)
                          : (isDusk ? (lerp(float3(0.84f, 0.68f, 0.48f), float3(0.30f, 0.19f, 0.24f), cyberAmt) * paperFiber)
-                                   : (lerp(float3(0.84f, 0.85f, 0.80f), float3(0.25f, 0.35f, 0.36f), cyberAmt) * paperFiber)));
+                                   : (lerp(float3(0.84f, 0.85f, 0.80f), float3(0.25f, 0.35f, 0.36f), cyberAmt) * paperFiber)))))))));
         float3 fgCol = lerp(pineSoot, stoneMid, smoothstep(0.06f, 0.34f, washT));
         fgCol = lerp(fgCol, stoneLite, smoothstep(0.34f, 0.82f, washT));
-        float3 paperCap = lerp(xuanPaper, isDusk ? (float3(0.38f, 0.24f, 0.28f) * paperFiber) : (float3(0.34f, 0.44f, 0.44f) * paperFiber), cyberAmt * (isNight ? 0.0f : 1.0f));
+        float3 paperCap = isCrystalCavern ? (float3(0.84f, 0.72f, 0.96f) * paperFiber)
+                        : (isGoldenCitadel ? (float3(0.99f, 0.97f, 0.90f) * paperFiber)
+                        : (isAuroraPeak ? (float3(0.96f, 0.99f, 1.00f) * paperFiber)
+                        : (isSkyPalace ? (float3(0.98f, 0.96f, 0.91f) * paperFiber)
+                        : (isSakuraDay ? (float3(0.98f, 0.94f, 0.90f) * paperFiber)
+                        : (isJadeGorge ? (float3(0.82f, 0.96f, 0.94f) * paperFiber)
+                        : lerp(xuanPaper, isDusk ? (float3(0.38f, 0.24f, 0.28f) * paperFiber) : (float3(0.34f, 0.44f, 0.44f) * paperFiber), cyberAmt * (isNight ? 0.0f : 1.0f)))))));
         fgCol = lerp(fgCol, paperCap, smoothstep(0.82f, 1.0f, washT));
 
-        fgCol = lerp(fgCol, xuanPaper * (isNight ? 1.15f : 1.02f), feibai * (isNight ? 0.28f : lerp(0.62f, 0.16f, cyberAmt)));
+        fgCol = lerp(fgCol, xuanPaper * (isNight ? 1.15f : 1.02f), feibai * (isBrightAlt ? 0.14f : (isNight ? 0.28f : lerp(0.62f, 0.16f, cyberAmt))));
         fgCol = lerp(fgCol, isNight ? float3(0.02f, 0.03f, 0.05f) : float3(0.065f, 0.068f, 0.064f), saturate(inkLine * 0.82f + inkHalo * 0.20f));
-        float3 holoRimCol = isBloodMoon ? float3(0.98f, 0.18f, 0.34f)
-                          : (isDusk ? float3(1.0f, 0.28f, 0.56f) : float3(0.12f, 0.94f, 1.0f));
+        float3 holoRimCol = isCrystalCavern ? float3(0.92f, 0.44f, 1.00f)
+                          : (isGoldenCitadel ? float3(1.00f, 0.80f, 0.28f)
+                          : (isAuroraPeak ? float3(0.32f, 0.94f, 1.00f)
+                          : (isSkyPalace ? float3(1.0f, 0.82f, 0.34f)
+                          : (isSakuraDay ? float3(0.98f, 0.46f, 0.60f)
+                          : (isJadeGorge ? float3(0.30f, 1.0f, 0.78f)
+                          : (isBloodMoon ? float3(0.98f, 0.18f, 0.34f)
+                          : (isDusk ? float3(1.0f, 0.28f, 0.56f) : float3(0.12f, 0.94f, 1.0f))))))));
         fgCol += holoRimCol * (inkLine * cyberAmt * 0.12f);
 
         // Vivid Cinnabar Vermilion, Antique Gold-Leaf & Cyber-Ink HDR Neon preservation
@@ -1131,6 +1180,8 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
         float3 neonMag  = float3(1.0f, 0.16f, 0.62f) * (0.95f + 0.45f * saturate(rawFg.r));
         fgCol = lerp(fgCol, neonCyan, cyanMask * 0.92f);
         fgCol = lerp(fgCol, neonMag,  magMask * 0.92f);
+        float3 neonEmerald = float3(0.14f, 0.92f, 0.34f) * (0.86f + 0.36f * saturate(rawFg.g));
+        fgCol = lerp(fgCol, neonEmerald, emeraldMask * 0.92f);
 
         // Composite foreground onto shader Shan-Shui scroll + soft exterior silhouette ink bleed
         float3 composed = lerp(bgCol, fgCol, fgAlpha);
@@ -3504,6 +3555,10 @@ std::string GetCustomLevelsDir() {
     return GetUserDataDir() + "/levels";
 }
 
+std::string GetInkCustomLevelsDir() {
+    return GetUserDataDir() + "/ink_levels";
+}
+
 std::string GetCustomFontsDir() {
     return GetUserDataDir() + "/fonts";
 }
@@ -3602,6 +3657,7 @@ void InitUserDataStorage() {
     EnsureDirectoryTree(GetSavesDir());
     EnsureDirectoryTree(GetGhostsDir());
     EnsureDirectoryTree(GetCustomLevelsDir());
+    EnsureDirectoryTree(GetInkCustomLevelsDir());
     EnsureDirectoryTree(GetCustomFontsDir());
 
     std::string exeDir = GetExeDir();

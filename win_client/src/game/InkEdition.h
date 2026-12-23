@@ -49,6 +49,47 @@ struct InkBurstFx {
     Color4 tint{ 1.0f, 1.0f, 1.0f, 1.0f };
 };
 
+struct InkBossHazardLine {
+    bool active = false;
+    bool lethal = false;
+    float x1 = 0.0f;
+    float y1 = 0.0f;
+    float x2 = 0.0f;
+    float y2 = 0.0f;
+    float timer = 0.0f;
+    float maxTimer = 0.7f;
+};
+
+struct InkBossPillar {
+    bool active = false;
+    bool lethal = false;
+    float x = 0.0f;
+    float halfW = 20.0f;
+    float floorY = 5080.0f;
+    float height = 300.0f;
+    float timer = 0.0f;
+    float maxTimer = 0.5f;
+};
+
+struct InkBossBlade {
+    bool active = false;
+    bool falling = false;
+    bool parryable = false;
+    bool reflected = false;
+    int kind = 0; // 0=sky sword/bell, 1=ricochet iron-fan/coin disc, 2=tethered needle, 3=crescent wave, 4=radial blade, 5=wind crescent, 6=marching card, 7=arcing mortar bomb, 8=orbiting opera mask, 9=magician glove
+    float x = 0.0f;
+    float y = 0.0f;
+    float vx = 0.0f;
+    float vy = 0.0f;
+    float originX = 0.0f;
+    float originY = 0.0f;
+    float angleRad = 0.0f;
+    float radius = 14.0f;
+    float timer = 0.0f;
+    float maxTimer = 1.0f;
+    int rallyCount = 0;
+};
+
 struct InkBossState {
     enum PhaseState {
         Idle = 0,
@@ -66,11 +107,39 @@ struct InkBossState {
         DiveTelegraph,
         DiveSlam,
         DiveStun,
+        FanGustCast,
+        FanRicochetCast,
+        FanVaultArc,
+        FanCycloneCast,
+        WarpTelegraph,
+        WebWeave,
+        NeedleTelegraph,
+        NeedleThrow,
+        PillarCast,
+        CocoonBurst,
+        SwordRainCast,
+        ComboTelegraph,
+        ComboSlash,
+        WaveCast,
+        StarBurstTelegraph,
+        StarBurstSlam,
+        DiceParade,
+        SlotRoulette,
+        MagicianClap,
+        JackpotFrenzy,
+        SteamCharge,
+        BoilerMortar,
+        FurnaceVent,
+        DrakeInferno,
+        PlumeWhip,
+        MaskCarousel,
+        CurtainDrop,
+        MarionetteFinale,
         Dying
     };
 
     bool active = false;
-    int bossType = 0; // 0=Stage 4 Blood-Moon Blade (904), 1=Stage 10 Floating Mecha-Shrine Core (910)
+    int bossType = 0; // 0=Blood-Moon (904), 1=Shrine Archon (910), 2=Gale Fan-Master (928), 3=Ink Weaver (929), 4=Astral Shogun (930), 5=Dice-Fiend (931), 6=Iron-Drake Express (932), 7=Puppetmaster Opera (933)
     int hp = 5;
     int maxHp = 5;
     float x = 0.0f;
@@ -101,7 +170,34 @@ struct InkBossState {
     float killFlashTimer = 0.0f;
     float killHeroX = 0.0f;
     float killHeroY = 0.0f;
+    bool twinActive = false;
+    float twinX = 0.0f;
+    float twinY = 0.0f;
+    float twinVx = 0.0f;
+    float twinVy = 0.0f;
+    float twinStartX = 0.0f;
+    float twinStartY = 0.0f;
+    float twinTargetX = 0.0f;
+    float twinTargetY = 0.0f;
+    bool twinFacingRight = false;
+    int comboStep = 0;
+    int subWaveCount = 0;
+    float subTimer = 0.0f;
+    int pendingMove = 0;
+    float contactGrace = 0.0f;
+    float windPushVx = 0.0f;
+    float warpMaxTimer = 0.56f;
+    int rouletteFace = 1;
+    int bossPhase = 0;
+    float targetX = 0.0f;
+    float targetY = 0.0f;
+    float afterX[3]{};
+    float afterY[3]{};
+    float afterAlpha[3]{};
     InkShockwave waves[4]{};
+    InkBossHazardLine lines[6]{};
+    InkBossPillar pillars[6]{};
+    InkBossBlade blades[10]{};
 
     void ResetToSpawn() {
         hp = maxHp;
@@ -127,7 +223,32 @@ struct InkBossState {
         killFlashTimer = 0.0f;
         killHeroX = 0.0f;
         killHeroY = 0.0f;
+        twinActive = false;
+        twinX = spawnX;
+        twinY = spawnY;
+        twinVx = 0.0f;
+        twinVy = 0.0f;
+        twinStartX = spawnX;
+        twinStartY = spawnY;
+        twinTargetX = spawnX;
+        twinTargetY = spawnY;
+        twinFacingRight = false;
+        comboStep = 0;
+        subWaveCount = 0;
+        subTimer = 0.0f;
+        pendingMove = 0;
+        contactGrace = 0.0f;
+        windPushVx = 0.0f;
+        warpMaxTimer = 0.56f;
+        rouletteFace = 1;
+        bossPhase = 0;
+        targetX = spawnX;
+        targetY = spawnY;
+        for (int i = 0; i < 3; ++i) { afterX[i] = spawnX; afterY[i] = spawnY; afterAlpha[i] = 0.0f; }
         for (int i = 0; i < 4; ++i) waves[i] = InkShockwave{};
+        for (int i = 0; i < 6; ++i) lines[i] = InkBossHazardLine{};
+        for (int i = 0; i < 6; ++i) pillars[i] = InkBossPillar{};
+        for (int i = 0; i < 10; ++i) blades[i] = InkBossBlade{};
     }
 
     void Clear() {
@@ -169,6 +290,23 @@ struct InkGameplayState {
     InkBossState boss;
     std::vector<int> slashHitUids;
     std::vector<InkBurstFx> bursts;
+    bool stageCpActive = false;
+    int stageCpUid = 0;
+    float stageCpX = 0.0f;
+    float stageCpY = 0.0f;
+    bool stageCpSwitch = false;
+    std::vector<int> stageCpCollectedUids;
+    std::vector<int> stageCpActivatedUids;
+
+    void ClearStageCheckpoint() {
+        stageCpActive = false;
+        stageCpUid = 0;
+        stageCpX = 0.0f;
+        stageCpY = 0.0f;
+        stageCpSwitch = false;
+        stageCpCollectedUids.clear();
+        stageCpActivatedUids.clear();
+    }
 
     void ResetCombatState() {
         dashCharges = 1;
@@ -198,6 +336,7 @@ struct InkGameplayState {
         dashDir = 1.0f;
         slashSwingFlip = false;
         boss.Clear();
+        ClearStageCheckpoint();
         ResetCombatState();
     }
 };
@@ -205,6 +344,7 @@ struct InkGameplayState {
 enum class InkHubAction {
     None = 0,
     StartStage,
+    OpenEditor,
     GoLauncher,
     OpenTuning,
     OpenJukebox
@@ -223,6 +363,10 @@ public:
     bool HasNextStage() const { return m_stageIndex + 1 < (int)m_stages.size(); }
 
     bool EnterStage(int stageIdx, World& world, bool allowAudio, bool juiceEnabled, bool hitstopEnabled);
+    bool EnterCustomStage(const LevelFileData& data, int mood, int bgIdx, const std::string& displayName,
+                          World& world, bool allowAudio, bool juiceEnabled, bool hitstopEnabled);
+    bool IsCustomPlaytest() const { return m_customPlaytest; }
+    const std::string& GetCustomDisplayName() const { return m_customDisplayName; }
     void Exit(World& world);
     void RecordClear(float clearTime, int earnedStars, int deaths,
                      int collectedPearls, int totalPearls,
@@ -246,6 +390,8 @@ public:
 
 private:
     bool m_active = false;
+    bool m_customPlaytest = false;
+    std::string m_customDisplayName;
     int m_stageIndex = 0;
     int m_hubScroll = 0;
     std::string m_savePath;

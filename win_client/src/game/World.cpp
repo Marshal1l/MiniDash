@@ -1,4 +1,5 @@
 #include "game/World.h"
+#include "game/InkMechanismCatalog.h"
 #include "engine/Loc.h"
 #include "engine/TypeMap.h"
 #include "engine/ThemeCatalog.h"
@@ -180,6 +181,9 @@ namespace {
     // Exact 0x24c AABB hazard hitbox from ProcessCustom (0x0005afa6..0x0005b094):
     // Horizontal spikes inset +2/-4 X and +9/-9 Y; rotated90 vertical spikes inset +8/-9 X and +6/-5 Y!
     bool HazardAabbHitsHero(const GameRect& r, float hx1, float hy1, float hx2, float hy2) {
+        if (r.typeId == InkTid::kArmoredPogoDrone) {
+            return Overlaps(hx1, hy1, hx2, hy2, r.x1 + 4.0f, r.y1 + 6.0f, r.x2 - 4.0f, r.y2 - 2.0f);
+        }
         float rx1, rx2, ry1, ry2;
         if (!r.rotated90) {
             rx1 = r.x1 + 2.0f;
@@ -253,14 +257,20 @@ bool World::Init(const std::string& assetsRoot) {
 
 void World::EnsureInkCyberTexturesLoaded() {
     if (m_inkCyberBgsLoaded) return;
-    static const char* kPaths[7] = {
+    static const char* kPaths[13] = {
         "backgrounds/ink_cyber_dawn.jpg",
         "backgrounds/ink_cyber_dusk.jpg",
         "backgrounds/ink_cyber_storm.jpg",
         "backgrounds/ink_cyber_bloodmoon.jpg",
         "backgrounds/ink_cyber_hub.jpg",
         "backgrounds/ink_cyber_facility.jpg",
-        "backgrounds/ink_cyber_rooftop.jpg"
+        "backgrounds/ink_cyber_rooftop.jpg",
+        "backgrounds/ink_bg_sky_palace.jpg",
+        "backgrounds/ink_bg_sakura_day.jpg",
+        "backgrounds/ink_bg_jade_crystal.jpg",
+        "backgrounds/ink_bg_aurora_peak.jpg",
+        "backgrounds/ink_bg_golden_citadel.jpg",
+        "backgrounds/ink_bg_crystal_cavern.jpg"
     };
     static const char* kSpritePaths[4] = {
         "backgrounds/ink_sprite_boss2.png",
@@ -269,7 +279,7 @@ void World::EnsureInkCyberTexturesLoaded() {
         "backgrounds/ink_vfx_burst.png"
     };
     bool allOk = true;
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < 13; ++i) {
         if (const Texture* t = m_atlases.LoadStandalone(kPaths[i])) {
             m_inkCyberBgs[i] = *t;
         } else {
@@ -290,7 +300,7 @@ void World::EnsureInkCyberTexturesLoaded() {
 
 const Texture& World::GetInkCyberBg(int idx) const {
     static const Texture kEmpty{};
-    if (idx < 0 || idx >= 7) return kEmpty;
+    if (idx < 0 || idx >= 13) return kEmpty;
     return m_inkCyberBgs[idx];
 }
 
@@ -1388,17 +1398,17 @@ void World::RebuildBuckets() {
         if (r.typeId == 70 || r.typeId == 74 || r.typeId == 258 || r.typeId == 185) {
             m_lightPropIndices.push_back(i);
         }
-        if (r.isSolid || r.origSolid || r.mech == MechType::ToggleBlock || r.typeId == 906) {
+        if (r.isSolid || r.origSolid || r.mech == MechType::ToggleBlock || InkMechCatalog::IsDynamicSolidTid(r.typeId)) {
             m_solidIndices.push_back(i);
         }
         if (r.parentIdx >= 0) {
             m_parentedIndices.push_back(i);
         }
         bool hasTrack = (r.moveDurationX > 0.01f || r.moveDurationY > 0.01f ||
-                         (r.orbitSpeed > 0.001f && std::fabs(r.orbitRadius) > 0.5f));
+                         (std::fabs(r.orbitSpeed) > 0.001f && std::fabs(r.orbitRadius) > 0.5f));
         if (hasTrack || r.mech != MechType::None || r.kind == RectKind::CrumbleBlock ||
             r.kind == RectKind::Portal || r.typeId == 488 ||
-            (r.typeId >= 905 && r.typeId <= 913)) {
+            InkMechCatalog::IsInkEngineMechTid(r.typeId)) {
             m_mechIndices.push_back(i);
         }
         if (r.mech == MechType::Water || r.mech == MechType::Sand) {
@@ -1410,7 +1420,8 @@ void World::RebuildBuckets() {
             r.mech == MechType::ChasingEnemy || r.mech == MechType::Monster ||
             r.kind == RectKind::Hazard || r.kind == RectKind::BouncePad ||
             r.kind == RectKind::Portal || r.kind == RectKind::Collectible ||
-            r.kind == RectKind::SecretItem || r.kind == RectKind::ExitDoor) {
+            r.kind == RectKind::SecretItem || r.kind == RectKind::ExitDoor ||
+            r.typeId == InkTid::kFlipPlatform) {
             m_triggerIndices.push_back(i);
         }
     }
@@ -1555,12 +1566,47 @@ int World::CountInkEnemiesByType(int tid) const {
     return cnt;
 }
 
+int World::CountActiveByType(int typeId) const {
+    return CountInkEnemiesByType(typeId);
+}
+
 size_t World::CountReflectedProjectiles() const {
     size_t cnt = 0;
     for (const auto& p : m_projectiles) {
         if (p.reflected) cnt++;
     }
     return cnt;
+}
+
+static float InkPointToSegDistSq(float px, float py, float x1, float y1, float x2, float y2) {
+    const float dx = x2 - x1;
+    const float dy = y2 - y1;
+    const float lenSq = dx * dx + dy * dy;
+    if (lenSq < 0.001f) {
+        const float ex = px - x1, ey = py - y1;
+        return ex * ex + ey * ey;
+    }
+    const float t = std::max(0.0f, std::min(1.0f, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+    const float cx = x1 + dx * t;
+    const float cy = y1 + dy * t;
+    const float ex = px - cx, ey = py - cy;
+    return ex * ex + ey * ey;
+}
+
+static void GetInkBossHitbox(const InkBossState& b, float& bx1, float& by1, float& bx2, float& by2, float& hitCY) {
+    switch (b.bossType) {
+        case 1:  bx1 = b.x - 32.0f; by1 = b.y - 34.0f; bx2 = b.x + 32.0f; by2 = b.y + 30.0f; hitCY = b.y; break;
+        case 2:  bx1 = b.x - 20.0f; by1 = b.y - 46.0f; bx2 = b.x + 20.0f; by2 = b.y;         hitCY = b.y - 23.0f; break;
+        case 3:  bx1 = b.x - 20.0f; by1 = b.y - 26.0f; bx2 = b.x + 20.0f; by2 = b.y + 26.0f; hitCY = b.y; break;
+        case 4:  bx1 = b.x - 24.0f; by1 = b.y - 52.0f; bx2 = b.x + 24.0f; by2 = b.y;         hitCY = b.y - 26.0f; break;
+        case 5:  bx1 = b.x - 24.0f; by1 = b.y - 28.0f; bx2 = b.x + 24.0f; by2 = b.y + 26.0f; hitCY = b.y;         break;
+        case 6:
+            if (b.hp <= 5) { bx1 = b.x - 28.0f; by1 = b.y - 26.0f; bx2 = b.x + 28.0f; by2 = b.y + 24.0f; hitCY = b.y; }
+            else           { bx1 = b.x - 42.0f; by1 = b.y - 52.0f; bx2 = b.x + 42.0f; by2 = b.y;         hitCY = b.y - 26.0f; }
+            break;
+        case 7:  bx1 = b.x - 22.0f; by1 = b.y - 28.0f; bx2 = b.x + 22.0f; by2 = b.y + 26.0f; hitCY = b.y;         break;
+        default: bx1 = b.x - 20.0f; by1 = b.y - 46.0f; bx2 = b.x + 20.0f; by2 = b.y;         hitCY = b.y - 24.0f; break;
+    }
 }
 
 int World::CountActiveInkShockwaves() const {
@@ -1570,6 +1616,18 @@ int World::CountActiveInkShockwaves() const {
             if (m_ink.boss.waves[i].active) cnt++;
         }
     }
+    return cnt;
+}
+
+int World::CountActiveInkBossHazards() const {
+    int cnt = 0;
+    if (!m_ink.boss.active) return 0;
+    const InkBossState& b = m_ink.boss;
+    for (int i = 0; i < 4; ++i) if (b.waves[i].active) cnt++;
+    for (int i = 0; i < 6; ++i) if (b.lines[i].active) cnt++;
+    for (int i = 0; i < 6; ++i) if (b.pillars[i].active) cnt++;
+    for (int i = 0; i < 10; ++i) if (b.blades[i].active) cnt++;
+    if (b.twinActive) cnt++;
     return cnt;
 }
 
@@ -1586,8 +1644,155 @@ void World::DebugForceInkBossAttack(int attackIdx) {
     b.facingRight = (m_hero.CenterX() >= b.x);
     b.vx = 0.0f;
     b.vy = 0.0f;
+    b.twinVx = 0.0f;
+    b.twinVy = 0.0f;
+    b.twinActive = false;
+    b.windPushVx = 0.0f;
+    b.contactGrace = 0.0f;
     const int phase = b.maxHp - b.hp;
     const float spdMul = 1.0f + (float)std::max(0, phase) * 0.12f;
+    if (b.bossType == 2) {
+        const bool p2 = (b.hp <= 4);
+        const int sel = ((attackIdx % 4) + 4) % 4;
+        const float midX = (b.arenaLeft + b.arenaRight) * 0.5f;
+        for (int i = 0; i < 4; ++i) b.waves[i].active = false;
+        for (int i = 0; i < 10; ++i) b.blades[i].active = false;
+        b.comboStep = 0;
+        b.subWaveCount = 0;
+        b.subTimer = 0.0f;
+        if (sel == 0) {
+            // FanGustCast: glide smoothly to nearer arena edge, windup, then push + 3 wind crescents
+            const bool toLeft = (b.x < midX);
+            b.targetX = toLeft ? (b.arenaLeft + 62.0f) : (b.arenaRight - 62.0f);
+            b.targetY = b.floorY;
+            b.facingRight = toLeft;
+            b.state = InkBossState::FanGustCast;
+            b.stateTimer = 0.50f;
+        } else if (sel == 1) {
+            // FanRicochetCast: smooth parabolic hop up, launch 1 (P1) or 2 (P2) bouncing iron-fan discs
+            b.iaiStartX = b.x;
+            b.targetX = std::max(b.arenaLeft + 110.0f, std::min(b.arenaRight - 110.0f, b.x));
+            b.targetY = b.floorY - 110.0f;
+            b.state = InkBossState::FanRicochetCast;
+            b.stateTimer = 0.38f;
+        } else if (sel == 2) {
+            // FanVaultArc: crouch telegraph, smooth parabolic fan-spinning leap across player (P2 chains return arc!)
+            const float dir = (m_hero.CenterX() >= b.x) ? 1.0f : -1.0f;
+            b.facingRight = (dir > 0.0f);
+            b.iaiStartX = b.x;
+            b.targetX = std::max(b.arenaLeft + 54.0f, std::min(b.arenaRight - 54.0f, m_hero.CenterX() + dir * 70.0f));
+            b.targetY = b.floorY;
+            b.subWaveCount = p2 ? 1 : 0;
+            b.state = InkBossState::FanVaultArc;
+            b.stateTimer = 0.44f;
+        } else {
+            // FanCycloneCast (P2): smooth glide to arena center-low, unleash 2 ground cyclone waves + 4 radial wind orbs
+            b.targetX = midX;
+            b.targetY = b.floorY - 56.0f;
+            b.state = InkBossState::FanCycloneCast;
+            b.stateTimer = 0.48f;
+        }
+        return;
+    }
+    if (b.bossType == 3) {
+        const bool p2 = (b.hp <= 5);
+        const bool p3 = (b.hp <= 2);
+        const int sel = ((attackIdx % 4) + 4) % 4;
+        const float midX = (b.arenaLeft + b.arenaRight) * 0.5f;
+        for (int i = 0; i < 6; ++i) b.lines[i].active = false;
+        for (int i = 0; i < 6; ++i) b.pillars[i].active = false;
+        for (int i = 0; i < 10; ++i) b.blades[i].active = false;
+        b.subWaveCount = 0;
+        b.subTimer = 0.0f;
+        if (sel == 0) {
+            b.x = midX; b.y = b.hoverBaseY - 22.0f;
+            const int cnt = p2 ? 6 : 5;
+            const float span = b.arenaRight - b.arenaLeft;
+            const float maxT = p3 ? 0.54f : (p2 ? 0.60f : 0.68f);
+            for (int k = 0; k < cnt; ++k) {
+                InkBossHazardLine& ln = b.lines[k];
+                ln.active = true; ln.lethal = false;
+                const float frac = (cnt > 1) ? ((float)k / (float)(cnt - 1)) : 0.5f;
+                const float baseX = b.arenaLeft + 40.0f + (span - 80.0f) * frac;
+                const float tilt = ((k & 1) == 0) ? 165.0f : -165.0f;
+                ln.x1 = std::max(b.arenaLeft, std::min(b.arenaRight, baseX));
+                ln.y1 = b.floorY - 265.0f;
+                ln.x2 = std::max(b.arenaLeft, std::min(b.arenaRight, ln.x1 + tilt));
+                ln.y2 = b.floorY;
+                ln.maxTimer = maxT;
+                ln.timer = maxT;
+            }
+            b.subWaveCount = p2 ? 1 : 0; // P2/P3 fires a second crisscrossed wave!
+            b.subTimer = maxT + 0.24f;
+            b.state = InkBossState::WebWeave;
+            b.stateTimer = p2 ? (maxT * 2.0f + 0.54f) : (maxT + 0.30f);
+        } else if (sel == 1) {
+            const bool fromLeft = (m_hero.CenterX() >= midX);
+            b.x = fromLeft ? (b.arenaLeft + 52.0f) : (b.arenaRight - 52.0f);
+            b.y = b.floorY - 40.0f;
+            b.facingRight = fromLeft;
+            b.state = InkBossState::NeedleTelegraph;
+            b.stateTimer = p3 ? 0.30f : (p2 ? 0.35f : 0.42f);
+        } else if (sel == 2) {
+            b.y = b.hoverBaseY - 10.0f;
+            b.subWaveCount = p2 ? 6 : 5;
+            b.subTimer = 0.0f;
+            b.state = InkBossState::PillarCast;
+            b.stateTimer = p2 ? 1.85f : 1.75f;
+        } else {
+            b.x = midX; b.y = b.hoverBaseY + 18.0f;
+            b.subWaveCount = p2 ? 1 : 0; // P2/P3 fires second offset 8-bolt ring
+            b.subTimer = 0.0f;
+            b.comboStep = 0;
+            b.state = InkBossState::CocoonBurst;
+            b.stateTimer = p3 ? 0.36f : (p2 ? 0.42f : 0.48f);
+        }
+        return;
+    }
+    if (b.bossType == 4) {
+        const bool p2 = (b.hp <= 4);
+        const float midX = (b.arenaLeft + b.arenaRight) * 0.5f;
+        for (int i = 0; i < 10; ++i) b.blades[i].active = false;
+        if (attackIdx == 4) {
+            // Explicit pre-teleport beacon preview / test state
+            b.targetX = midX;
+            b.targetY = b.floorY - 148.0f;
+            b.pendingMove = 3;
+            b.warpMaxTimer = 0.56f;
+            b.state = InkBossState::WarpTelegraph;
+            b.stateTimer = b.warpMaxTimer;
+            b.afterX[0] = b.x; b.afterY[0] = b.y; b.afterAlpha[0] = 0.80f;
+            SpawnInkBurstFx(b.x, b.y - 24.0f, 52.0f, { 0.14f, 0.96f, 1.0f, 0.90f });
+            m_audio.PlaySoundEffect("ink_lantern", 0.72f);
+            return;
+        }
+        const int sel = ((attackIdx % 4) + 4) % 4;
+        if (sel == 0) {
+            b.x = midX; b.y = b.floorY;
+            b.subWaveCount = p2 ? 2 : 1;
+            b.subTimer = 0.0f;
+            b.state = InkBossState::SwordRainCast;
+            b.stateTimer = p2 ? 1.85f : 1.35f;
+        } else if (sel == 1) {
+            b.y = b.floorY;
+            b.comboStep = 3;
+            b.facingRight = (m_hero.CenterX() >= b.x);
+            b.state = InkBossState::ComboTelegraph;
+            b.stateTimer = p2 ? 0.36f : 0.46f;
+        } else if (sel == 2) {
+            const bool heroLeft = (m_hero.CenterX() < midX);
+            b.x = heroLeft ? (b.arenaRight - 64.0f) : (b.arenaLeft + 64.0f);
+            b.y = b.floorY;
+            b.facingRight = !heroLeft;
+            b.state = InkBossState::WaveCast;
+            b.stateTimer = p2 ? 0.38f : 0.48f;
+        } else {
+            b.x = midX; b.y = b.floorY - 148.0f;
+            b.state = InkBossState::StarBurstTelegraph;
+            b.stateTimer = p2 ? 0.42f : 0.52f;
+        }
+        return;
+    }
     const int sel = ((attackIdx % 3) + 3) % 3;
     if (b.bossType == 1) {
         if (sel == 0) {
@@ -1609,6 +1814,111 @@ void World::DebugForceInkBossAttack(int attackIdx) {
             b.leapTargetX = std::max(b.arenaLeft + 56.0f, std::min(b.arenaRight - 56.0f, m_hero.CenterX()));
             b.state = InkBossState::DiveTelegraph;
             b.stateTimer = (b.hp <= 3) ? 0.46f : 0.55f;
+        }
+        return;
+    }
+    if (b.bossType == 5) {
+        // Boss #6: Roulette Dice-Fiend (9 HP, DiceParade / SlotRoulette / MagicianClap / P2 JackpotFrenzy)
+        const bool p2 = (b.hp <= 5);
+        const int s = ((attackIdx % 4) + 4) % 4;
+        const float midX = (b.arenaLeft + b.arenaRight) * 0.5f;
+        for (int i = 0; i < 6; ++i) b.lines[i].active = false;
+        for (int i = 0; i < 10; ++i) b.blades[i].active = false;
+        b.comboStep = 0; b.subWaveCount = 0; b.subTimer = 0.0f; b.vx = 0.0f; b.vy = 0.0f;
+        if (s == 0) {
+            const bool toLeft = (b.x < midX);
+            b.targetX = toLeft ? (b.arenaLeft + 70.0f) : (b.arenaRight - 70.0f);
+            b.targetY = b.floorY - 82.0f;
+            b.facingRight = toLeft;
+            b.state = InkBossState::DiceParade;
+            b.stateTimer = 0.52f;
+        } else if (s == 1) {
+            b.targetX = midX;
+            b.targetY = b.floorY - 122.0f;
+            b.state = InkBossState::SlotRoulette;
+            b.stateTimer = 0.72f;
+        } else if (s == 2) {
+            b.targetX = midX;
+            b.targetY = b.floorY - 145.0f;
+            b.state = InkBossState::MagicianClap;
+            b.stateTimer = 0.46f;
+        } else {
+            b.targetX = midX;
+            b.targetY = b.floorY - 115.0f;
+            b.subWaveCount = p2 ? 12 : 8;
+            b.subTimer = 0.12f;
+            b.state = InkBossState::JackpotFrenzy;
+            b.stateTimer = 0.42f;
+        }
+        return;
+    }
+    if (b.bossType == 6) {
+        // Boss #7: Iron-Drake Express (11 HP, P2<=8, P3<=5 unchained skull!)
+        const bool p2 = (b.hp <= 8);
+        const bool p3 = (b.hp <= 5);
+        const int s = p3 ? 3 : (((attackIdx % 4) + 4) % 4);
+        const float midX = (b.arenaLeft + b.arenaRight) * 0.5f;
+        for (int i = 0; i < 6; ++i) b.pillars[i].active = false;
+        for (int i = 0; i < 10; ++i) b.blades[i].active = false;
+        b.comboStep = 0; b.subWaveCount = 0; b.subTimer = 0.0f; b.vx = 0.0f; b.vy = 0.0f;
+        if (s == 0) {
+            const bool goRight = (b.x < midX);
+            b.targetX = goRight ? (b.arenaRight - 64.0f) : (b.arenaLeft + 64.0f);
+            b.facingRight = goRight;
+            b.state = InkBossState::SteamCharge;
+            b.stateTimer = p2 ? 0.56f : 0.66f;
+        } else if (s == 1) {
+            b.targetX = p3 ? midX : b.x;
+            b.targetY = p3 ? b.hoverBaseY : b.floorY;
+            b.state = InkBossState::BoilerMortar;
+            b.stateTimer = 0.56f;
+        } else if (s == 2) {
+            const bool goRight = (b.x < midX);
+            b.targetX = goRight ? (b.arenaRight - 68.0f) : (b.arenaLeft + 68.0f);
+            b.facingRight = goRight;
+            b.state = InkBossState::FurnaceVent;
+            b.stateTimer = 0.58f;
+        } else {
+            b.targetX = midX;
+            b.targetY = b.hoverBaseY;
+            b.state = InkBossState::DrakeInferno;
+            b.stateTimer = 0.65f;
+            b.subWaveCount = 6;
+            b.subTimer = 0.36f;
+        }
+        return;
+    }
+    if (b.bossType == 7) {
+        // Boss #8: Puppetmaster Opera (9 HP, PlumeWhip / MaskCarousel / CurtainDrop / Act3 MarionetteFinale)
+        const bool act3 = (b.hp <= 3);
+        const int s = ((attackIdx % 4) + 4) % 4;
+        const float midX = (b.arenaLeft + b.arenaRight) * 0.5f;
+        for (int i = 0; i < 6; ++i) b.lines[i].active = false;
+        for (int i = 0; i < 10; ++i) b.blades[i].active = false;
+        b.comboStep = 0; b.subWaveCount = 0; b.subTimer = 0.0f;
+        if (s == 0) {
+            const bool toLeft = (b.x >= midX);
+            b.targetX = toLeft ? (b.arenaLeft + 74.0f) : (b.arenaRight - 74.0f);
+            b.targetY = b.floorY - 110.0f;
+            b.state = InkBossState::PlumeWhip;
+            b.stateTimer = 0.52f;
+        } else if (s == 1) {
+            b.targetX = midX;
+            b.targetY = b.floorY - 120.0f;
+            b.state = InkBossState::MaskCarousel;
+            b.stateTimer = 0.44f;
+        } else if (s == 2) {
+            b.targetX = midX;
+            b.targetY = b.floorY - 175.0f;
+            b.state = InkBossState::CurtainDrop;
+            b.stateTimer = 0.52f;
+        } else {
+            b.targetX = midX;
+            b.targetY = b.floorY - 140.0f;
+            b.subWaveCount = act3 ? 2 : 1;
+            b.subTimer = 0.28f;
+            b.state = InkBossState::MarionetteFinale;
+            b.stateTimer = 0.46f;
         }
         return;
     }
@@ -1669,17 +1979,101 @@ void World::InitInkBossFromRects() {
             m_ink.boss.facingRight = (m_hero.CenterX() >= m_ink.boss.x);
             break;
         }
+        if (r.typeId == InkTid::kBoss3) {
+            m_ink.boss.active = true;
+            m_ink.boss.bossType = 2;
+            m_ink.boss.maxHp = 7;
+            m_ink.boss.spawnX = r.CenterX();
+            m_ink.boss.spawnY = r.y2;
+            m_ink.boss.floorY = r.y2;
+            m_ink.boss.hoverBaseY = r.y2 - 110.0f;
+            m_ink.boss.arenaLeft = (r.param1 > 100.0f) ? r.param1 : 4910.0f;
+            m_ink.boss.arenaRight = (r.param2 > 100.0f) ? r.param2 : 5530.0f;
+            m_ink.boss.ResetToSpawn();
+            m_ink.boss.facingRight = (m_hero.CenterX() >= m_ink.boss.x);
+            break;
+        }
+        if (r.typeId == InkTid::kBoss4) {
+            m_ink.boss.active = true;
+            m_ink.boss.bossType = 3;
+            m_ink.boss.maxHp = 9;
+            m_ink.boss.spawnX = r.CenterX();
+            m_ink.boss.spawnY = r.CenterY();
+            m_ink.boss.hoverBaseY = r.CenterY();
+            m_ink.boss.floorY = (r.orbitPhase > 100.0f) ? r.orbitPhase : 5080.0f;
+            m_ink.boss.arenaLeft = (r.param1 > 100.0f) ? r.param1 : 4900.0f;
+            m_ink.boss.arenaRight = (r.param2 > 100.0f) ? r.param2 : 5560.0f;
+            m_ink.boss.ResetToSpawn();
+            m_ink.boss.facingRight = (m_hero.CenterX() >= m_ink.boss.x);
+            break;
+        }
+        if (r.typeId == InkTid::kBoss5) {
+            m_ink.boss.active = true;
+            m_ink.boss.bossType = 4;
+            m_ink.boss.maxHp = 8;
+            m_ink.boss.spawnX = r.CenterX();
+            m_ink.boss.spawnY = r.y2;
+            m_ink.boss.floorY = r.y2;
+            m_ink.boss.hoverBaseY = r.y2 - 135.0f;
+            m_ink.boss.arenaLeft = (r.param1 > 100.0f) ? r.param1 : 4880.0f;
+            m_ink.boss.arenaRight = (r.param2 > 100.0f) ? r.param2 : 5580.0f;
+            m_ink.boss.ResetToSpawn();
+            m_ink.boss.facingRight = (m_hero.CenterX() >= m_ink.boss.x);
+            break;
+        }
+        if (r.typeId == InkTid::kBoss6) {
+            m_ink.boss.active = true;
+            m_ink.boss.bossType = 5;
+            m_ink.boss.maxHp = 9;
+            m_ink.boss.spawnX = r.CenterX();
+            m_ink.boss.spawnY = r.CenterY();
+            m_ink.boss.hoverBaseY = r.CenterY();
+            m_ink.boss.floorY = (r.orbitPhase > 100.0f) ? r.orbitPhase : 5080.0f;
+            m_ink.boss.arenaLeft = (r.param1 > 100.0f) ? r.param1 : 4880.0f;
+            m_ink.boss.arenaRight = (r.param2 > 100.0f) ? r.param2 : 5580.0f;
+            m_ink.boss.ResetToSpawn();
+            m_ink.boss.facingRight = (m_hero.CenterX() >= m_ink.boss.x);
+            break;
+        }
+        if (r.typeId == InkTid::kBoss7) {
+            m_ink.boss.active = true;
+            m_ink.boss.bossType = 6;
+            m_ink.boss.maxHp = 11;
+            m_ink.boss.spawnX = r.CenterX();
+            m_ink.boss.spawnY = r.y2;
+            m_ink.boss.floorY = r.y2;
+            m_ink.boss.hoverBaseY = r.y2 - 125.0f;
+            m_ink.boss.arenaLeft = (r.param1 > 100.0f) ? r.param1 : 4860.0f;
+            m_ink.boss.arenaRight = (r.param2 > 100.0f) ? r.param2 : 5600.0f;
+            m_ink.boss.ResetToSpawn();
+            m_ink.boss.facingRight = (m_hero.CenterX() >= m_ink.boss.x);
+            break;
+        }
+        if (r.typeId == InkTid::kBoss8) {
+            m_ink.boss.active = true;
+            m_ink.boss.bossType = 7;
+            m_ink.boss.maxHp = 12;
+            m_ink.boss.spawnX = r.CenterX();
+            m_ink.boss.spawnY = r.CenterY();
+            m_ink.boss.hoverBaseY = r.CenterY();
+            m_ink.boss.floorY = (r.orbitPhase > 100.0f) ? r.orbitPhase : 5080.0f;
+            m_ink.boss.arenaLeft = (r.param1 > 100.0f) ? r.param1 : 4860.0f;
+            m_ink.boss.arenaRight = (r.param2 > 100.0f) ? r.param2 : 5600.0f;
+            m_ink.boss.ResetToSpawn();
+            m_ink.boss.facingRight = (m_hero.CenterX() >= m_ink.boss.x);
+            break;
+        }
     }
 }
 
 bool World::DamageInkBoss(float hitX, float hitY, bool fromParry) {
     InkBossState& b = m_ink.boss;
-    if (!b.active || b.hp <= 0 || b.state == InkBossState::Dying) return false;
+    if (!b.active || b.hp <= 0 || b.state == InkBossState::Dying || b.state == InkBossState::WarpTelegraph) return false;
     if (!fromParry && b.invulnTimer > 0.0f) return false;
 
     b.hp = std::max(0, b.hp - 1);
     b.hitFlashTimer = 0.22f;
-    b.invulnTimer = fromParry ? 0.16f : 0.42f;
+    b.invulnTimer = fromParry ? 0.16f : ((b.bossType == 7) ? 0.45f : 0.42f);
     m_ink.combatHeat = 1.0f;
     m_ink.dashCharges = 1;
     m_ink.dashCooldown = 0.0f;
@@ -1706,7 +2100,10 @@ bool World::DamageInkBoss(float hitX, float hitY, bool fromParry) {
     SpawnInkBurstFx(hitX, hitY, fromParry ? 68.0f : 50.0f,
                     fromParry ? Color4{ 0.14f, 0.98f, 1.0f, 1.0f } : Color4{ 1.0f, 0.34f, 0.24f, 1.0f });
     if (m_vfxEnabled) {
-        TriggerShockwave(hitX, hitY, 0.34f, 0.26f, { 1.0f, 0.82f, 0.30f, 1.0f });
+        const bool lightPaperMood = (m_ink.mood == 0 || m_ink.mood == 4 || m_ink.mood == 5 || m_ink.mood == 7 || m_ink.mood == 8);
+        if (!lightPaperMood) {
+            TriggerShockwave(hitX, hitY, 0.12f, 0.16f, { 1.0f, 0.82f, 0.30f, 1.0f });
+        }
     }
 
     if (b.hp <= 0) {
@@ -1717,7 +2114,14 @@ bool World::DamageInkBoss(float hitX, float hitY, bool fromParry) {
         b.killHeroY = m_hero.CenterY();
         b.vx = 0.0f;
         b.vy = 0.0f;
+        b.windPushVx = 0.0f;
+        b.contactGrace = 0.0f;
         for (int i = 0; i < 4; ++i) b.waves[i].active = false;
+        for (int i = 0; i < 6; ++i) b.lines[i].active = false;
+        for (int i = 0; i < 6; ++i) b.pillars[i].active = false;
+        for (int i = 0; i < 10; ++i) b.blades[i].active = false;
+        for (int i = 0; i < 3; ++i) b.afterAlpha[i] = 0.0f;
+        b.twinActive = false;
         m_projectiles.clear();
         m_lasers.clear();
         for (auto& r : m_rects) {
@@ -1727,8 +2131,10 @@ bool World::DamageInkBoss(float hitX, float hitY, bool fromParry) {
             }
         }
         m_hitstopTimer = 0.0f;
-        SpawnInkDeathBloom(b.x, (b.bossType == 1) ? b.y : (b.y - 24.0f));
-        SpawnInkBurstFx(b.x, (b.bossType == 1) ? b.y : (b.y - 24.0f), 96.0f, { 1.0f, 0.86f, 0.42f, 1.0f });
+        float bx1 = 0.0f, by1 = 0.0f, bx2 = 0.0f, by2 = 0.0f, dieCY = b.y;
+        GetInkBossHitbox(b, bx1, by1, bx2, by2, dieCY);
+        SpawnInkDeathBloom(b.x, dieCY);
+        SpawnInkBurstFx(b.x, dieCY, 96.0f, { 1.0f, 0.86f, 0.42f, 1.0f });
         m_audio.PlaySoundEffect("ink_parry", 1.0f);
         m_audio.PlaySoundEffect("ink_boss_wave", 0.95f);
     } else {
@@ -1739,6 +2145,66 @@ bool World::DamageInkBoss(float hitX, float hitY, bool fromParry) {
                 b.stateTimer = 0.42f;
                 b.vx = (m_hero.CenterX() < b.x) ? 68.0f : -68.0f;
                 b.vy = 0.0f;
+            }
+        } else if (b.bossType == 2) {
+            if (fromParry) {
+                b.state = InkBossState::Stagger;
+                b.stateTimer = 0.46f;
+                b.vx = (m_hero.CenterX() < b.x) ? 84.0f : -84.0f;
+                b.vy = 0.0f;
+                b.windPushVx = 0.0f;
+                b.twinActive = false;
+            }
+        } else if (b.bossType == 4) {
+            if (fromParry) {
+                b.state = InkBossState::Stagger;
+                b.stateTimer = 0.52f;
+                b.vx = (m_hero.CenterX() < b.x) ? 84.0f : -84.0f;
+                b.vy = 0.0f;
+                b.y = b.floorY;
+                b.twinActive = false;
+            }
+        } else if (b.bossType == 3) {
+            if (fromParry) {
+                b.state = InkBossState::Stagger;
+                b.stateTimer = 0.46f;
+                b.vx = (m_hero.CenterX() < b.x) ? 62.0f : -62.0f;
+                b.vy = 0.0f;
+            } else if (b.state == InkBossState::Recover || b.state == InkBossState::Idle) {
+                // Smooth post-hit evade glide away from hero
+                b.vx = (m_hero.CenterX() < b.x) ? 145.0f : -145.0f;
+            }
+        } else if (b.bossType == 5 || b.bossType == 6 || b.bossType == 7) {
+            // Celebratory phase-transition bursts for Cuphead-inspired trio
+            const bool phaseBurst = (b.bossType == 5 && b.hp == 5) ||
+                                    (b.bossType == 6 && (b.hp == 8 || b.hp == 5)) ||
+                                    (b.bossType == 7 && (b.hp == 8 || b.hp == 4));
+            if (phaseBurst) {
+                b.bossPhase++;
+                SpawnInkBurstFx(b.x, b.y - ((b.bossType == 6 && b.hp > 5) ? 26.0f : 0.0f), 92.0f,
+                                (b.bossType == 5) ? Color4{1.0f, 0.24f, 0.72f, 1.0f}
+                              : (b.bossType == 6) ? Color4{1.0f, 0.54f, 0.16f, 1.0f}
+                                                  : Color4{0.98f, 0.80f, 0.24f, 1.0f});
+                m_audio.PlaySoundEffect("ink_boss_wave", 0.90f);
+                if (b.bossType == 6 && b.hp == 5) {
+                    // Unchain floating Cyber-Drake head with smooth lift-off phase (5 full HP in P3!)
+                    for (int i = 0; i < 6; ++i) b.pillars[i].active = false;
+                    for (int i = 0; i < 10; ++i) b.blades[i].active = false;
+                    b.targetX = (b.arenaLeft + b.arenaRight) * 0.5f;
+                    b.targetY = b.hoverBaseY;
+                    b.vx = 0.0f; b.vy = 0.0f;
+                    b.comboStep = 0; b.subWaveCount = 6; b.subTimer = 0.36f;
+                    b.state = InkBossState::DrakeInferno;
+                    b.stateTimer = 0.65f;
+                }
+            }
+            if (fromParry && !(b.bossType == 6 && b.hp == 5)) {
+                b.state = InkBossState::Stagger;
+                b.stateTimer = (b.bossType == 7) ? 0.30f : 0.42f;
+                b.vx = (m_hero.CenterX() < b.x) ? 60.0f : -60.0f;
+                b.vy = 0.0f;
+            } else if (b.bossType == 7 && (b.state == InkBossState::Recover || b.state == InkBossState::Idle)) {
+                b.vx = (m_hero.CenterX() < b.x) ? 165.0f : -165.0f;
             }
         } else if (fromParry || b.state == InkBossState::IaiDash || b.state == InkBossState::IaiTelegraph) {
             b.state = InkBossState::Stagger;
@@ -1759,6 +2225,7 @@ void World::UpdateInkBoss(float dt) {
 
     if (b.invulnTimer > 0.0f) b.invulnTimer = std::max(0.0f, b.invulnTimer - dt);
     if (b.hitFlashTimer > 0.0f) b.hitFlashTimer = std::max(0.0f, b.hitFlashTimer - dt);
+    if (b.contactGrace > 0.0f) b.contactGrace = std::max(0.0f, b.contactGrace - dt);
 
     // Advance ground ink shockwaves (Ink Dash provides clean i-frames to slice through!)
     for (int i = 0; i < 4; ++i) {
@@ -1770,7 +2237,8 @@ void World::UpdateInkBoss(float dt) {
             sw.active = false;
             continue;
         }
-        if (!m_hero.dead && !m_levelComplete && b.state != InkBossState::Dying &&
+        const float age = 2.6f - sw.life;
+        if (age >= 0.06f && sw.life > 0.16f && !m_hero.dead && !m_levelComplete && b.state != InkBossState::Dying &&
             m_hero.invulnTimer <= 0.0f && m_ink.dashTimer <= 0.0f) {
             if (Overlaps(sw.x - 10.0f, sw.y - 30.0f, sw.x + 10.0f, sw.y,
                          m_hero.x1 + 2.0f, m_hero.y1 + 2.0f, m_hero.x2 - 2.0f, m_hero.y2 - 1.0f)) {
@@ -1780,6 +2248,1842 @@ void World::UpdateInkBoss(float dt) {
     }
 
     if (b.state == InkBossState::Dying || m_levelComplete) return;
+
+    // Decay Shogun phantom afterimages
+    for (int i = 0; i < 3; ++i) {
+        if (b.afterAlpha[i] > 0.0f) b.afterAlpha[i] = std::max(0.0f, b.afterAlpha[i] - dt * 3.2f);
+    }
+
+    const float hcx = m_hero.CenterX();
+    const float hcy = m_hero.CenterY();
+    const bool heroVuln = (!m_hero.dead && !m_levelComplete && m_hero.invulnTimer <= 0.0f && m_ink.dashTimer <= 0.0f);
+
+    // Advance hazard wire/whip lines (brief flash-in + non-lethal taper-out!)
+    for (int i = 0; i < 6; ++i) {
+        InkBossHazardLine& ln = b.lines[i];
+        if (!ln.active) continue;
+        ln.timer -= dt;
+        if (!ln.lethal) {
+            if (ln.timer <= 0.0f) {
+                ln.lethal = true;
+                const float lethalDur = (b.bossType == 7) ? 0.38f : ((b.bossType == 5) ? 0.34f : 0.30f);
+                ln.maxTimer = lethalDur;
+                ln.timer = lethalDur;
+                m_audio.PlaySoundEffect("ink_slash", 0.72f);
+            }
+        } else {
+            const float el = ln.maxTimer - ln.timer;
+            if (el >= 0.03f && ln.timer > 0.10f && heroVuln &&
+                InkPointToSegDistSq(hcx, hcy, ln.x1, ln.y1, ln.x2, ln.y2) <= 36.0f) {
+                KillHero("ink_death", 1);
+            }
+            if (ln.timer <= 0.0f) ln.active = false;
+        }
+    }
+
+    // Advance floor pillars (Ink Spires / FurnaceVent Steam Plumes / BoilerMortar Impact Flames)
+    for (int i = 0; i < 6; ++i) {
+        InkBossPillar& pl = b.pillars[i];
+        if (!pl.active) continue;
+        pl.timer -= dt;
+        if (!pl.lethal) {
+            if (pl.timer <= 0.0f) {
+                pl.lethal = true;
+                const float activeDur = (b.bossType == 6) ? ((pl.height > 120.0f) ? 0.58f : 0.42f) : 0.46f;
+                pl.maxTimer = activeDur;
+                pl.timer = activeDur;
+                const Color4 burstCol = (b.bossType == 6)
+                    ? Color4{ 1.0f, 0.56f, 0.18f, 1.0f }
+                    : Color4{ 0.90f, 0.34f, 1.0f, 1.0f };
+                SpawnInkBurstFx(pl.x, pl.floorY - 12.0f, 52.0f, burstCol);
+                m_audio.PlaySoundEffect("ink_boss_wave", 0.68f);
+            }
+        } else {
+            const float el = pl.maxTimer - pl.timer;
+            const float rise = std::min(1.0f, el / 0.11f);
+            const float curH = pl.height * (1.0f - (1.0f - rise) * (1.0f - rise));
+            if (el >= 0.05f && pl.timer > 0.14f && heroVuln &&
+                Overlaps(pl.x - pl.halfW + 4.0f, pl.floorY - curH, pl.x + pl.halfW - 4.0f, pl.floorY,
+                         m_hero.x1 + 2.0f, m_hero.y1 + 2.0f, m_hero.x2 - 2.0f, m_hero.y2 - 1.0f)) {
+                KillHero("ink_death", 1);
+            }
+            if (pl.timer <= 0.0f) pl.active = false;
+        }
+    }
+
+    // Advance Boss Blades (0=SkySword, 1=RicochetIronFan, 2=TetheredNeedle, 3=CrescentWave, 4=RadialBlade, 5=WindCrescent)
+    for (int i = 0; i < 10; ++i) {
+        InkBossBlade& bl = b.blades[i];
+        if (!bl.active) continue;
+        if (bl.kind == 0) {
+            if (b.bossType == 7 && bl.rallyCount == 1) {
+                // Landed Opera Bell ringing on floor — stays interactive for pogo/parry!
+                bl.timer -= dt;
+                if (heroVuln && Overlaps(bl.x - 10.0f, bl.y - 8.0f, bl.x + 10.0f, bl.y + 15.0f,
+                                         m_hero.x1 + 2.0f, m_hero.y1 + 2.0f, m_hero.x2 - 2.0f, m_hero.y2 - 2.0f)) {
+                    KillHero("ink_death", 1);
+                }
+                if (bl.timer <= 0.0f) {
+                    const Color4 fadeCol = (bl.radius > 10.0f)
+                        ? Color4{ 0.14f, 0.96f, 1.0f, 0.85f }
+                        : Color4{ 0.98f, 0.80f, 0.24f, 0.85f };
+                    SpawnInkBurstFx(bl.x, bl.y, 26.0f, fadeCol);
+                    bl.active = false;
+                }
+            } else if (!bl.falling) {
+                bl.timer -= dt;
+                if (bl.timer <= 0.0f) {
+                    bl.falling = true;
+                    bl.vy = (b.bossType == 7) ? 380.0f : 560.0f;
+                    m_audio.PlaySoundEffect("ink_dash", 0.45f);
+                }
+            } else {
+                bl.y += bl.vy * dt;
+                if (heroVuln && Overlaps(bl.x - 8.0f, bl.y - 26.0f, bl.x + 8.0f, bl.y + 18.0f,
+                                         m_hero.x1 + 2.0f, m_hero.y1 + 2.0f, m_hero.x2 - 2.0f, m_hero.y2 - 1.0f)) {
+                    KillHero("ink_death", 1);
+                }
+                if (b.bossType == 7 && bl.y >= b.floorY - 16.0f) {
+                    bl.y = b.floorY - 16.0f;
+                    bl.vy = 0.0f;
+                    bl.rallyCount = 1;
+                    bl.parryable = true;
+                    bl.maxTimer = 2.6f;
+                    bl.timer = 2.6f;
+                    const bool isJade = (bl.radius > 10.0f);
+                    const Color4 landCol = isJade
+                        ? Color4{ 0.14f, 0.96f, 1.0f, 1.0f }
+                        : Color4{ 0.98f, 0.80f, 0.24f, 1.0f };
+                    SpawnInkBurstFx(bl.x, b.floorY - 8.0f, 52.0f, landCol);
+                    m_audio.PlaySoundEffect("ink_clash", 0.65f);
+                    if (isJade) {
+                        int activeWaves = 0;
+                        for (int wi = 0; wi < 4; ++wi) if (b.waves[wi].active) activeWaves++;
+                        if (activeWaves == 0) {
+                            for (int wd = -1; wd <= 1; wd += 2) {
+                                for (int wi = 0; wi < 4; ++wi) {
+                                    if (b.waves[wi].active) continue;
+                                    b.waves[wi] = InkShockwave{ true, bl.x, b.floorY, (float)wd * 230.0f, 2.6f };
+                                    break;
+                                }
+                            }
+                        } else if (activeWaves < 2) {
+                            const float wd = (m_hero.CenterX() >= bl.x) ? 1.0f : -1.0f;
+                            for (int wi = 0; wi < 4; ++wi) {
+                                if (b.waves[wi].active) continue;
+                                b.waves[wi] = InkShockwave{ true, bl.x, b.floorY, wd * 230.0f, 2.6f };
+                                break;
+                            }
+                        }
+                    }
+                } else if (b.bossType != 7 && bl.y >= b.floorY + 12.0f) {
+                    SpawnInkBurstFx(bl.x, b.floorY - 6.0f, 34.0f, { 1.0f, 0.80f, 0.30f, 1.0f });
+                    bl.active = false;
+                }
+            }
+        } else if (bl.kind == 1) {
+            bl.angleRad += dt * (bl.reflected ? 28.0f : 20.0f);
+            bl.timer -= dt;
+            if (!bl.reflected) {
+                bl.x += bl.vx * dt;
+                bl.y += bl.vy * dt;
+                bool bounced = false;
+                if (bl.x <= b.arenaLeft + 16.0f) { bl.x = b.arenaLeft + 16.0f; bl.vx = std::fabs(bl.vx); bounced = true; }
+                else if (bl.x >= b.arenaRight - 16.0f) { bl.x = b.arenaRight - 16.0f; bl.vx = -std::fabs(bl.vx); bounced = true; }
+                if (bl.y >= b.floorY - 12.0f) { bl.y = b.floorY - 12.0f; bl.vy = -std::fabs(bl.vy); bounced = true; }
+                else if (bl.y <= b.floorY - 245.0f) { bl.y = b.floorY - 245.0f; bl.vy = std::fabs(bl.vy); bounced = true; }
+                if (bounced) {
+                    bl.rallyCount--;
+                    SpawnInkBurstFx(bl.x, bl.y, 26.0f, { 1.0f, 0.44f, 0.68f, 0.90f });
+                    m_audio.PlaySoundEffect("ink_clash", 0.36f);
+                }
+                if (bl.rallyCount < 0 || bl.timer <= 0.0f) { bl.active = false; continue; }
+                if (heroVuln && Overlaps(bl.x - 12.0f, bl.y - 12.0f, bl.x + 12.0f, bl.y + 12.0f,
+                                         m_hero.x1 + 2.0f, m_hero.y1 + 2.0f, m_hero.x2 - 2.0f, m_hero.y2 - 2.0f)) {
+                    KillHero("ink_death", 1);
+                }
+            } else {
+                bl.x += bl.vx * dt;
+                bl.y += bl.vy * dt;
+                if (b.state != InkBossState::WarpTelegraph) {
+                    float bx1 = 0.0f, by1 = 0.0f, bx2 = 0.0f, by2 = 0.0f, hitCY = 0.0f;
+                    GetInkBossHitbox(b, bx1, by1, bx2, by2, hitCY);
+                    if (Overlaps(bl.x - 14.0f, bl.y - 14.0f, bl.x + 14.0f, bl.y + 14.0f, bx1, by1, bx2, by2)) {
+                        bl.active = false;
+                        DamageInkBoss(bl.x, bl.y, true);
+                        if (b.state == InkBossState::Dying) return;
+                        continue;
+                    }
+                }
+                if (bl.timer <= 0.0f || bl.x < b.arenaLeft - 80.0f || bl.x > b.arenaRight + 80.0f ||
+                    bl.y < b.floorY - 320.0f || bl.y > b.floorY + 60.0f) {
+                    bl.active = false;
+                }
+            }
+        } else if (bl.kind == 2) {
+            bl.timer -= dt;
+            if (bl.timer > bl.maxTimer * 0.52f) {
+                bl.x += bl.vx * dt;
+                if (bl.x <= b.arenaLeft + 26.0f) { bl.x = b.arenaLeft + 26.0f; bl.vx = 0.0f; }
+                else if (bl.x >= b.arenaRight - 26.0f) { bl.x = b.arenaRight - 26.0f; bl.vx = 0.0f; }
+            } else if (b.bossType == 3 && b.hp <= 5) {
+                // Phase 2/3 signature Needle-Tether Pull-Dash Zip toward anchored needle!
+                const float dx = bl.x - b.x;
+                const float dy = (bl.y + 6.0f) - b.y;
+                const float dist = std::hypot(dx, dy);
+                if (dist < 28.0f || bl.timer <= 0.0f) {
+                    bl.active = false;
+                    b.vx = 0.0f;
+                    b.vy = 0.0f;
+                    continue;
+                }
+                const float spd = 620.0f;
+                b.x = std::max(b.arenaLeft + 28.0f, std::min(b.arenaRight - 28.0f, b.x + (dx / dist) * spd * dt));
+                b.y = std::min(b.floorY - 26.0f, b.y + (dy / dist) * spd * dt);
+            } else {
+                const float dx = b.x - bl.x;
+                const float dy = (b.y - 6.0f) - bl.y;
+                const float dist = std::hypot(dx, dy);
+                if (dist < 28.0f || bl.timer <= 0.0f) { bl.active = false; continue; }
+                const float spd = 540.0f;
+                bl.x += (dx / dist) * spd * dt;
+                bl.y += (dy / dist) * spd * dt;
+            }
+            if (heroVuln && Overlaps(bl.x - 16.0f, bl.y - 6.0f, bl.x + 16.0f, bl.y + 6.0f,
+                                     m_hero.x1 + 2.0f, m_hero.y1 + 2.0f, m_hero.x2 - 2.0f, m_hero.y2 - 2.0f)) {
+                KillHero("ink_death", 1);
+            }
+        } else if (bl.kind == 3) {
+            bl.timer -= dt;
+            bl.x += bl.vx * dt;
+            if (!bl.reflected) {
+                if (heroVuln && Overlaps(bl.x - 14.0f, bl.y - 44.0f, bl.x + 14.0f, bl.y,
+                                         m_hero.x1 + 2.0f, m_hero.y1 + 2.0f, m_hero.x2 - 2.0f, m_hero.y2 - 1.0f)) {
+                    KillHero("ink_death", 1);
+                }
+            } else if (b.state != InkBossState::WarpTelegraph) {
+                float bx1 = 0.0f, by1 = 0.0f, bx2 = 0.0f, by2 = 0.0f, hitCY = 0.0f;
+                GetInkBossHitbox(b, bx1, by1, bx2, by2, hitCY);
+                if (Overlaps(bl.x - 18.0f, bl.y - 46.0f, bl.x + 18.0f, bl.y, bx1, by1, bx2, by2)) {
+                    if (b.bossType == 4 && b.hp <= 4 && bl.rallyCount == 0) {
+                        // Phase 2 signature Shogun counter-parry rally!
+                        bl.reflected = false;
+                        bl.rallyCount = 1;
+                        bl.vx = -bl.vx * 1.18f;
+                        bl.timer = 2.6f;
+                        SpawnInkBurstFx(bl.x, bl.y - 24.0f, 76.0f, { 1.0f, 0.84f, 0.28f, 1.0f });
+                        if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.045f);
+                        m_audio.PlaySoundEffect("ink_parry", 1.0f);
+                    } else {
+                        bl.active = false;
+                        DamageInkBoss(bl.x, hitCY, true);
+                        if (b.state == InkBossState::Dying) return;
+                        continue;
+                    }
+                }
+            }
+            if (bl.timer <= 0.0f || bl.x < b.arenaLeft - 50.0f || bl.x > b.arenaRight + 50.0f) bl.active = false;
+        } else if (bl.kind == 4) {
+            if (!bl.falling) {
+                bl.timer -= dt;
+                if (bl.timer <= 0.0f) {
+                    bl.falling = true;
+                    bl.timer = 2.0f;
+                }
+            } else {
+                bl.timer -= dt;
+                bl.x += bl.vx * dt;
+                bl.y += bl.vy * dt;
+                if (heroVuln && Overlaps(bl.x - 10.0f, bl.y - 10.0f, bl.x + 10.0f, bl.y + 10.0f,
+                                         m_hero.x1 + 2.0f, m_hero.y1 + 2.0f, m_hero.x2 - 2.0f, m_hero.y2 - 2.0f)) {
+                    KillHero("ink_death", 1);
+                }
+                if (bl.timer <= 0.0f || bl.y > b.floorY + 24.0f || bl.x < b.arenaLeft - 50.0f || bl.x > b.arenaRight + 50.0f) {
+                    bl.active = false;
+                }
+            }
+        } else if (bl.kind == 5) {
+            // Gale Fan-Master Wind Crescent
+            bl.timer -= dt;
+            bl.x += bl.vx * dt;
+            if (!bl.reflected) {
+                if (heroVuln && Overlaps(bl.x - 14.0f, bl.y - 16.0f, bl.x + 14.0f, bl.y + 16.0f,
+                                         m_hero.x1 + 2.0f, m_hero.y1 + 2.0f, m_hero.x2 - 2.0f, m_hero.y2 - 2.0f)) {
+                    KillHero("ink_death", 1);
+                }
+            } else if (b.state != InkBossState::WarpTelegraph) {
+                float bx1 = 0.0f, by1 = 0.0f, bx2 = 0.0f, by2 = 0.0f, hitCY = 0.0f;
+                GetInkBossHitbox(b, bx1, by1, bx2, by2, hitCY);
+                if (Overlaps(bl.x - 16.0f, bl.y - 18.0f, bl.x + 16.0f, bl.y + 18.0f, bx1, by1, bx2, by2)) {
+                    bl.active = false;
+                    DamageInkBoss(bl.x, hitCY, true);
+                    if (b.state == InkBossState::Dying) return;
+                    continue;
+                }
+            }
+            if (bl.timer <= 0.0f || bl.x < b.arenaLeft - 50.0f || bl.x > b.arenaRight + 50.0f) bl.active = false;
+        } else if (bl.kind == 6) {
+            // Marching Playing Card (Boss #6 DiceParade — 0.14s pop-out grace before lethal!)
+            bl.timer -= dt;
+            bl.x += bl.vx * dt;
+            const float age = bl.maxTimer - bl.timer;
+            if (age >= 0.14f && !bl.reflected && heroVuln &&
+                Overlaps(bl.x - 13.0f, bl.y - 54.0f, bl.x + 13.0f, bl.y,
+                         m_hero.x1 + 2.0f, m_hero.y1 + 2.0f, m_hero.x2 - 2.0f, m_hero.y2 - 1.0f)) {
+                KillHero("ink_death", 1);
+            }
+            if (bl.timer <= 0.0f || bl.x < b.arenaLeft - 50.0f || bl.x > b.arenaRight + 50.0f) bl.active = false;
+        } else if (bl.kind == 7) {
+            // Gravity-Arcing Mortar Bomb (Boss #7 BoilerMortar -> telegraphed flame build-up on impact!)
+            bl.timer -= dt;
+            bl.vy += 420.0f * dt;
+            bl.x += bl.vx * dt;
+            bl.y += bl.vy * dt;
+            bl.angleRad += dt * 10.0f;
+            if (heroVuln && Overlaps(bl.x - 11.0f, bl.y - 11.0f, bl.x + 11.0f, bl.y + 11.0f,
+                                     m_hero.x1 + 2.0f, m_hero.y1 + 2.0f, m_hero.x2 - 2.0f, m_hero.y2 - 2.0f)) {
+                KillHero("ink_death", 1);
+            }
+            if (bl.y >= b.floorY - 6.0f || bl.timer <= 0.0f) {
+                SpawnInkBurstFx(bl.x, b.floorY - 10.0f, 52.0f, { 1.0f, 0.45f, 0.16f, 1.0f });
+                m_audio.PlaySoundEffect("ink_break", 0.72f);
+                for (int pi = 0; pi < 6; ++pi) {
+                    if (b.pillars[pi].active) continue;
+                    InkBossPillar& pl = b.pillars[pi];
+                    pl.active = true; pl.lethal = false;
+                    pl.x = std::max(b.arenaLeft + 20.0f, std::min(b.arenaRight - 20.0f, bl.x));
+                    pl.halfW = 18.0f; pl.floorY = b.floorY; pl.height = 82.0f;
+                    pl.maxTimer = 0.16f; pl.timer = 0.16f;
+                    break;
+                }
+                bl.active = false;
+            }
+        } else if (bl.kind == 8) {
+            // Orbiting Opera Mask (Boss #8 MaskCarousel — smooth radial bloom out before lethal!)
+            bl.timer -= dt;
+            bl.angleRad += bl.vx * dt;
+            bl.originX = b.x;
+            bl.originY = b.y;
+            const float age = bl.maxTimer - bl.timer;
+            const float bloom = std::min(1.0f, age / 0.35f);
+            const float curRad = bl.radius * (1.0f - (1.0f - bloom) * (1.0f - bloom));
+            bl.x = bl.originX + std::cos(bl.angleRad) * curRad;
+            bl.y = bl.originY + std::sin(bl.angleRad) * curRad;
+            if (age >= 0.32f && bl.timer > 0.18f && heroVuln &&
+                Overlaps(bl.x - 12.0f, bl.y - 12.0f, bl.x + 12.0f, bl.y + 12.0f,
+                         m_hero.x1 + 2.0f, m_hero.y1 + 2.0f, m_hero.x2 - 2.0f, m_hero.y2 - 2.0f)) {
+                KillHero("ink_death", 1);
+            }
+            if (bl.timer <= 0.0f) bl.active = false;
+        } else if (bl.kind == 9) {
+            // Giant Floating Magician Glove (Boss #6 MagicianClap — 3-phase telegraph, true pair collision, recoil!)
+            if (!bl.falling) {
+                bl.timer -= dt;
+                if (bl.timer <= 0.0f) {
+                    bl.falling = true;
+                    bl.maxTimer = 0.46f;
+                    bl.timer = 0.46f;
+                    if (bl.rallyCount == 1) m_audio.PlaySoundEffect("ink_dash", 0.78f);
+                }
+            } else if (bl.rallyCount < 2) {
+                bl.timer -= dt;
+                bl.x += bl.vx * dt;
+                if (bl.timer < bl.maxTimer - 0.04f && heroVuln &&
+                    Overlaps(bl.x - 18.0f, bl.y - 15.0f, bl.x + 18.0f, bl.y + 15.0f,
+                             m_hero.x1 + 2.0f, m_hero.y1 + 2.0f, m_hero.x2 - 2.0f, m_hero.y2 - 2.0f)) {
+                    KillHero("ink_death", 1);
+                }
+                const bool crossed = (bl.vx > 0.0f && bl.x >= bl.originX) || (bl.vx < 0.0f && bl.x <= bl.originX);
+                if (crossed || bl.timer <= 0.0f) {
+                    const float sideSign = (bl.vx > 0.0f) ? -1.0f : 1.0f;
+                    bl.x = bl.originX + sideSign * 13.0f;
+                    if (bl.rallyCount == 1) {
+                        SpawnInkBurstFx(bl.originX, bl.y, 92.0f, { 1.0f, 0.84f, 0.28f, 1.0f });
+                        m_audio.PlaySoundEffect("ink_clash", 0.92f);
+                        m_audio.PlaySoundEffect("ink_boss_wave", 0.90f);
+                        const float angs[4] = {
+                            -38.0f * 0.0174532925f, -142.0f * 0.0174532925f,
+                            -16.0f * 0.0174532925f, -164.0f * 0.0174532925f
+                        };
+                        for (int k = 0; k < 4 && m_projectiles.size() < 128; ++k) {
+                            Projectile proj;
+                            proj.speed = 175.0f; proj.turnRate = 0.0f; proj.life = 3.8f; proj.radius = 7.0f;
+                            proj.splashRadius = 0.0f; proj.isRocket = false; proj.isBonusRocket = false;
+                            proj.reflected = false; proj.sprite = "ink_orb";
+                            proj.x = bl.originX; proj.y = bl.y;
+                            proj.prevX = proj.x; proj.prevY = proj.y;
+                            proj.vx = std::cos(angs[k]) * proj.speed; proj.vy = std::sin(angs[k]) * proj.speed;
+                            m_projectiles.push_back(proj);
+                        }
+                    }
+                    bl.rallyCount = 2;
+                    bl.maxTimer = 0.22f;
+                    bl.timer = 0.22f;
+                    bl.vx = 0.0f;
+                }
+            } else {
+                bl.timer -= dt;
+                if (bl.timer <= 0.0f) bl.active = false;
+            }
+        }
+    }
+
+    if (b.bossType == 2) {
+        // Stage 20: Gale Fan-Master / 绯扇墨客 (7 HP, smooth physics, wind push, ricochet iron-fan discs, parabolic vault, P2 cyclone)
+        const bool p2 = (b.hp <= 4);
+        const float midX = (b.arenaLeft + b.arenaRight) * 0.5f;
+        b.twinActive = false;
+        auto nextFanMove = [&]() {
+            b.windPushVx = 0.0f;
+            const int mod = p2 ? 4 : 3;
+            const int sel = b.attackIndex % mod;
+            b.attackIndex++;
+            DebugForceInkBossAttack(sel);
+        };
+        switch (b.state) {
+            case InkBossState::Idle:
+                b.windPushVx = 0.0f;
+                b.y += (b.floorY - b.y) * std::min(1.0f, dt * 8.0f);
+                b.facingRight = (hcx >= b.x);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) nextFanMove();
+                break;
+            case InkBossState::FanGustCast:
+                if (b.comboStep == 0) {
+                    const float k = 1.0f - std::exp(-9.0f * dt);
+                    b.x += (b.targetX - b.x) * k;
+                    b.y += (b.floorY - b.y) * k;
+                    b.facingRight = (b.targetX < midX);
+                    b.stateTimer -= dt;
+                    if (b.stateTimer <= 0.0f) {
+                        b.comboStep = 1;
+                        b.stateTimer = 1.35f;
+                        b.subWaveCount = 3;
+                        b.subTimer = 0.05f;
+                        const float dir = b.facingRight ? 1.0f : -1.0f;
+                        b.windPushVx = dir * (p2 ? 96.0f : 78.0f);
+                        m_audio.PlaySoundEffect("ink_boss_wave", 0.72f);
+                    }
+                } else {
+                    const float dir = b.facingRight ? 1.0f : -1.0f;
+                    b.windPushVx = dir * (p2 ? 96.0f : 78.0f);
+                    b.subTimer -= dt;
+                    if (b.subTimer <= 0.0f && b.subWaveCount > 0) {
+                        b.subTimer = 0.42f;
+                        const int shotIdx = 3 - b.subWaveCount;
+                        const float heights[3] = { b.floorY - 18.0f, b.floorY - 58.0f, b.floorY - 22.0f };
+                        for (int s = 0; s < 10; ++s) {
+                            if (b.blades[s].active) continue;
+                            InkBossBlade& bl = b.blades[s];
+                            bl = InkBossBlade{};
+                            bl.active = true; bl.falling = true; bl.parryable = true; bl.kind = 5;
+                            bl.x = b.x + dir * 24.0f;
+                            bl.y = heights[std::max(0, std::min(2, shotIdx))];
+                            bl.vx = dir * (p2 ? 320.0f : 275.0f);
+                            bl.vy = 0.0f;
+                            bl.radius = 15.0f;
+                            bl.maxTimer = 2.4f; bl.timer = 2.4f;
+                            break;
+                        }
+                        b.subWaveCount--;
+                        m_audio.PlaySoundEffect("ink_slash", 0.84f);
+                    }
+                    b.stateTimer -= dt;
+                    if (b.stateTimer <= 0.0f) {
+                        b.windPushVx = 0.0f;
+                        b.state = InkBossState::Recover;
+                        b.stateTimer = p2 ? 0.62f : 0.78f;
+                    }
+                }
+                break;
+            case InkBossState::FanRicochetCast:
+                b.windPushVx = 0.0f;
+                if (b.comboStep == 0) {
+                    const float u = std::max(0.0f, std::min(1.0f, 1.0f - b.stateTimer / 0.38f));
+                    const float ease = 1.0f - (1.0f - u) * (1.0f - u);
+                    b.x = b.iaiStartX + (b.targetX - b.iaiStartX) * ease;
+                    b.y = b.floorY + (b.targetY - b.floorY) * ease;
+                    b.facingRight = (hcx >= b.x);
+                    b.stateTimer -= dt;
+                    if (b.stateTimer <= 0.0f) {
+                        const float dir = (hcx >= b.x) ? 1.0f : -1.0f;
+                        auto spawnDisc = [&](int slot, float dvx, float dvy) {
+                            InkBossBlade& bl = b.blades[slot];
+                            bl = InkBossBlade{};
+                            bl.active = true; bl.falling = true; bl.parryable = true; bl.kind = 1;
+                            bl.x = b.x + dir * 20.0f; bl.y = b.y - 20.0f;
+                            bl.vx = dvx; bl.vy = dvy;
+                            bl.radius = 14.0f;
+                            bl.rallyCount = 3;
+                            bl.maxTimer = 3.2f; bl.timer = 3.2f;
+                        };
+                        spawnDisc(0, dir * 285.0f, 210.0f);
+                        if (p2) spawnDisc(1, dir * 250.0f, -185.0f);
+                        SpawnInkBurstFx(b.x, b.y - 20.0f, 44.0f, { 1.0f, 0.34f, 0.58f, 1.0f });
+                        m_audio.PlaySoundEffect("ink_slash", 0.92f);
+                        b.comboStep = 1;
+                        b.stateTimer = 0.42f;
+                    }
+                } else {
+                    const float k = 1.0f - std::exp(-7.5f * dt);
+                    b.y += (b.floorY - b.y) * k;
+                    b.facingRight = (hcx >= b.x);
+                    b.stateTimer -= dt;
+                    if (b.stateTimer <= 0.0f) {
+                        b.y = b.floorY;
+                        b.state = InkBossState::Recover;
+                        b.stateTimer = p2 ? 0.85f : 1.02f;
+                    }
+                }
+                break;
+            case InkBossState::FanVaultArc:
+                b.windPushVx = 0.0f;
+                if (b.comboStep == 0) {
+                    b.facingRight = (hcx >= b.x);
+                    b.stateTimer -= dt;
+                    if (b.stateTimer <= 0.0f) {
+                        b.comboStep = 1;
+                        b.stateTimer = 0.58f;
+                        m_audio.PlaySoundEffect("ink_jump", 0.88f);
+                    }
+                } else {
+                    b.stateTimer -= dt;
+                    const float u = std::max(0.0f, std::min(1.0f, 1.0f - b.stateTimer / 0.58f));
+                    b.x = b.iaiStartX + (b.targetX - b.iaiStartX) * u;
+                    b.y = b.floorY - 118.0f * 4.0f * u * (1.0f - u);
+                    if (b.stateTimer <= 0.0f) {
+                        b.y = b.floorY;
+                        SpawnInkLandBlot(b.x, b.floorY, true);
+                        m_audio.PlaySoundEffect("ink_boss_wave", 0.68f);
+                        if (p2 && b.subWaveCount > 0) {
+                            b.subWaveCount--;
+                            const float dir = (hcx >= b.x) ? 1.0f : -1.0f;
+                            b.facingRight = (dir > 0.0f);
+                            b.iaiStartX = b.x;
+                            b.targetX = std::max(b.arenaLeft + 54.0f, std::min(b.arenaRight - 54.0f, hcx + dir * 70.0f));
+                            b.comboStep = 0;
+                            b.stateTimer = 0.26f;
+                        } else {
+                            b.state = InkBossState::Recover;
+                            b.stateTimer = p2 ? 0.62f : 0.78f;
+                        }
+                    }
+                }
+                break;
+            case InkBossState::FanCycloneCast:
+                b.windPushVx = 0.0f;
+                if (b.comboStep == 0) {
+                    const float k = 1.0f - std::exp(-8.0f * dt);
+                    b.x += (b.targetX - b.x) * k;
+                    b.y += (b.targetY - b.y) * k;
+                    b.facingRight = (hcx >= b.x);
+                    b.stateTimer -= dt;
+                    if (b.stateTimer <= 0.0f) {
+                        for (int w = 0; w < 2; ++w) {
+                            InkShockwave& sw = b.waves[w];
+                            sw = InkShockwave{};
+                            sw.active = true;
+                            sw.x = b.x + (w == 0 ? -18.0f : 18.0f);
+                            sw.y = b.floorY;
+                            sw.vx = (w == 0 ? -215.0f : 215.0f);
+                            sw.maxLife = 2.0f; sw.life = 2.0f;
+                        }
+                        const float angDegs[4] = { -25.0f, -60.0f, -120.0f, -155.0f };
+                        for (int kOrb = 0; kOrb < 4 && m_projectiles.size() < 128; ++kOrb) {
+                            const float rad = angDegs[kOrb] * 0.0174532925f;
+                            Projectile proj;
+                            proj.speed = 185.0f;
+                            proj.turnRate = 0.0f; proj.life = 3.2f; proj.radius = 7.0f;
+                            proj.splashRadius = 0.0f; proj.isRocket = false; proj.isBonusRocket = false;
+                            proj.reflected = false; proj.sprite = "ink_orb";
+                            proj.x = b.x + std::cos(rad) * 20.0f;
+                            proj.y = (b.y - 22.0f) + std::sin(rad) * 20.0f;
+                            proj.prevX = proj.x; proj.prevY = proj.y;
+                            proj.vx = std::cos(rad) * proj.speed;
+                            proj.vy = std::sin(rad) * proj.speed;
+                            m_projectiles.push_back(proj);
+                        }
+                        SpawnInkBurstFx(b.x, b.y - 22.0f, 72.0f, { 1.0f, 0.34f, 0.58f, 1.0f });
+                        m_audio.PlaySoundEffect("ink_boss_wave", 0.90f);
+                        b.comboStep = 1;
+                        b.stateTimer = 0.38f;
+                    }
+                } else {
+                    const float k = 1.0f - std::exp(-7.5f * dt);
+                    b.y += (b.floorY - b.y) * k;
+                    b.facingRight = (hcx >= b.x);
+                    b.stateTimer -= dt;
+                    if (b.stateTimer <= 0.0f) {
+                        b.y = b.floorY;
+                        b.state = InkBossState::Recover;
+                        b.stateTimer = 0.88f;
+                    }
+                }
+                break;
+            case InkBossState::Recover:
+                b.windPushVx = 0.0f;
+                b.y += (b.floorY - b.y) * std::min(1.0f, dt * 8.0f);
+                b.facingRight = (hcx >= b.x);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) nextFanMove();
+                break;
+            case InkBossState::Stagger:
+                b.windPushVx = 0.0f;
+                b.x = std::max(b.arenaLeft + 26.0f, std::min(b.arenaRight - 26.0f, b.x + b.vx * dt));
+                b.y += (b.floorY - b.y) * std::min(1.0f, dt * 10.0f);
+                b.vx *= std::exp(-7.0f * dt);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) { b.vx = 0.0f; b.y = b.floorY; nextFanMove(); }
+                break;
+            default:
+                b.windPushVx = 0.0f;
+                b.y += (b.floorY - b.y) * std::min(1.0f, dt * 8.0f);
+                b.state = InkBossState::Idle; b.stateTimer = 0.6f;
+                break;
+        }
+        if (heroVuln && b.state != InkBossState::Stagger && b.invulnTimer <= 0.0f) {
+            if (Overlaps(b.x - 16.0f, b.y - 42.0f, b.x + 16.0f, b.y - 2.0f,
+                         m_hero.x1 + 2.0f, m_hero.y1 + 2.0f, m_hero.x2 - 2.0f, m_hero.y2 - 2.0f)) {
+                KillHero("ink_death", 1);
+            }
+        }
+        return;
+    }
+
+    if (b.bossType == 3) {
+        // Stage 21: Ink Weaver / 织墨蛛姬 (9 HP, P2<=5, P3<=2, evade glide, double-wave silk grid, pull-dash needle, 6 spires + orb, dual cocoon rings)
+        const bool p2 = (b.hp <= 5);
+        const bool p3 = (b.hp <= 2);
+        const float midX = (b.arenaLeft + b.arenaRight) * 0.5f;
+        const float recDur = p3 ? 0.28f : (p2 ? 0.38f : 0.56f);
+        auto nextWeaverMove = [&]() {
+            const int sel = b.attackIndex % 4;
+            b.attackIndex++;
+            DebugForceInkBossAttack(sel);
+        };
+        switch (b.state) {
+            case InkBossState::Idle:
+                b.x = std::max(b.arenaLeft + 44.0f, std::min(b.arenaRight - 44.0f, b.x + b.vx * dt));
+                b.vx *= std::exp(-5.0f * dt);
+                b.y += ((b.hoverBaseY + std::sin(m_physTime * 2.5f) * 8.0f) - b.y) * std::min(1.0f, dt * 3.0f);
+                b.facingRight = (hcx >= b.x);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) nextWeaverMove();
+                break;
+            case InkBossState::WebWeave:
+                if (b.subWaveCount > 0) {
+                    b.subTimer -= dt;
+                    if (b.subTimer <= 0.0f) {
+                        b.subWaveCount--;
+                        const float span = b.arenaRight - b.arenaLeft;
+                        const float maxT = p3 ? 0.52f : 0.58f;
+                        for (int k = 0; k < 6; ++k) {
+                            InkBossHazardLine& ln = b.lines[k];
+                            ln.active = true; ln.lethal = false;
+                            const float frac = (float)k / 5.0f;
+                            const float baseX = b.arenaLeft + 36.0f + (span - 72.0f) * frac;
+                            const float tilt = ((k & 1) == 0) ? -170.0f : 170.0f;
+                            ln.x1 = std::max(b.arenaLeft, std::min(b.arenaRight, baseX));
+                            ln.y1 = b.floorY - 265.0f;
+                            ln.x2 = std::max(b.arenaLeft, std::min(b.arenaRight, ln.x1 + tilt));
+                            ln.y2 = b.floorY;
+                            ln.maxTimer = maxT;
+                            ln.timer = maxT;
+                        }
+                        m_audio.PlaySoundEffect("ink_lantern", 0.72f);
+                    }
+                }
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) {
+                    b.state = InkBossState::Recover;
+                    b.stateTimer = recDur;
+                }
+                break;
+            case InkBossState::NeedleTelegraph:
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) {
+                    InkBossBlade& bl = b.blades[0];
+                    bl = InkBossBlade{};
+                    bl.active = true; bl.falling = true; bl.parryable = true; bl.kind = 2;
+                    const float dir = b.facingRight ? 1.0f : -1.0f;
+                    bl.originX = b.x; bl.originY = b.y - 6.0f;
+                    bl.x = b.x + dir * 20.0f; bl.y = b.y - 6.0f;
+                    bl.vx = dir * (p3 ? 600.0f : (p2 ? 540.0f : 500.0f));
+                    bl.vy = 0.0f;
+                    bl.radius = 14.0f;
+                    bl.maxTimer = p2 ? 1.32f : 1.38f;
+                    bl.timer = bl.maxTimer;
+                    b.state = InkBossState::NeedleThrow;
+                    b.stateTimer = 1.45f;
+                    m_audio.PlaySoundEffect("ink_dash", 0.90f);
+                }
+                break;
+            case InkBossState::NeedleThrow:
+                b.stateTimer -= dt;
+                if (!b.blades[0].active || b.stateTimer <= 0.0f) {
+                    b.state = InkBossState::Recover;
+                    b.stateTimer = recDur;
+                }
+                break;
+            case InkBossState::PillarCast:
+                b.x += (midX - b.x) * std::min(1.0f, dt * 2.4f);
+                b.subTimer -= dt;
+                if (b.subTimer <= 0.0f && b.subWaveCount > 0) {
+                    b.subTimer = p3 ? 0.22f : (p2 ? 0.25f : 0.32f);
+                    for (int i = 0; i < 6; ++i) {
+                        if (b.pillars[i].active) continue;
+                        InkBossPillar& pl = b.pillars[i];
+                        pl.active = true; pl.lethal = false;
+                        pl.x = std::max(b.arenaLeft + 26.0f, std::min(b.arenaRight - 26.0f, hcx));
+                        pl.halfW = 20.0f; pl.floorY = b.floorY; pl.height = 310.0f;
+                        pl.maxTimer = p3 ? 0.32f : (p2 ? 0.36f : 0.42f);
+                        pl.timer = pl.maxTimer;
+                        break;
+                    }
+                    if (b.subWaveCount == 3 && m_projectiles.size() < 128) {
+                        const float dx = hcx - b.x;
+                        const float dy = hcy - b.y;
+                        const float d = std::max(1.0f, std::hypot(dx, dy));
+                        Projectile proj;
+                        proj.speed = p3 ? 215.0f : 190.0f;
+                        proj.turnRate = 0.0f; proj.life = 3.2f; proj.radius = 7.0f;
+                        proj.splashRadius = 0.0f; proj.isRocket = false; proj.isBonusRocket = false;
+                        proj.reflected = false; proj.sprite = "ink_orb";
+                        proj.x = b.x; proj.y = b.y;
+                        proj.prevX = proj.x; proj.prevY = proj.y;
+                        proj.vx = (dx / d) * proj.speed; proj.vy = (dy / d) * proj.speed;
+                        m_projectiles.push_back(proj);
+                    }
+                    b.subWaveCount--;
+                    m_audio.PlaySoundEffect("ink_lantern", 0.58f);
+                }
+                b.stateTimer -= dt;
+                if (b.subWaveCount <= 0 && b.stateTimer <= 0.0f) {
+                    b.state = InkBossState::Recover;
+                    b.stateTimer = recDur;
+                }
+                break;
+            case InkBossState::CocoonBurst:
+                if (b.comboStep == 0) {
+                    b.stateTimer -= dt;
+                    if (b.stateTimer <= 0.0f) {
+                        const int cnt = 8;
+                        const float spd = p2 ? 225.0f : 205.0f;
+                        for (int k = 0; k < cnt && m_projectiles.size() < 128; ++k) {
+                            const float ang = ((float)k / (float)cnt) * 6.2831853f;
+                            Projectile proj;
+                            proj.speed = spd;
+                            proj.turnRate = 0.0f; proj.life = 3.2f; proj.radius = 7.0f;
+                            proj.splashRadius = 0.0f; proj.isRocket = false; proj.isBonusRocket = false;
+                            proj.reflected = false; proj.sprite = "ink_orb";
+                            proj.x = b.x + std::cos(ang) * 24.0f; proj.y = b.y + std::sin(ang) * 24.0f;
+                            proj.prevX = proj.x; proj.prevY = proj.y;
+                            proj.vx = std::cos(ang) * proj.speed; proj.vy = std::sin(ang) * proj.speed;
+                            m_projectiles.push_back(proj);
+                        }
+                        SpawnInkBurstFx(b.x, b.y, 76.0f, { 0.90f, 0.38f, 1.0f, 1.0f });
+                        m_audio.PlaySoundEffect("ink_slash", 0.92f);
+                        if (b.subWaveCount > 0) {
+                            b.subWaveCount--;
+                            b.comboStep = 1;
+                            b.subTimer = 0.30f;
+                        } else {
+                            b.state = InkBossState::Recover;
+                            b.stateTimer = recDur + 0.14f;
+                        }
+                    }
+                } else {
+                    b.subTimer -= dt;
+                    if (b.subTimer <= 0.0f) {
+                        const int cnt = 8;
+                        const float spd = 235.0f;
+                        const float offAng = 22.5f * 0.0174532925f;
+                        for (int k = 0; k < cnt && m_projectiles.size() < 128; ++k) {
+                            const float ang = offAng + ((float)k / (float)cnt) * 6.2831853f;
+                            Projectile proj;
+                            proj.speed = spd;
+                            proj.turnRate = 0.0f; proj.life = 3.2f; proj.radius = 7.0f;
+                            proj.splashRadius = 0.0f; proj.isRocket = false; proj.isBonusRocket = false;
+                            proj.reflected = false; proj.sprite = "ink_orb";
+                            proj.x = b.x + std::cos(ang) * 24.0f; proj.y = b.y + std::sin(ang) * 24.0f;
+                            proj.prevX = proj.x; proj.prevY = proj.y;
+                            proj.vx = std::cos(ang) * proj.speed; proj.vy = std::sin(ang) * proj.speed;
+                            m_projectiles.push_back(proj);
+                        }
+                        SpawnInkBurstFx(b.x, b.y, 76.0f, { 0.18f, 0.96f, 1.0f, 1.0f });
+                        m_audio.PlaySoundEffect("ink_slash", 0.95f);
+                        b.state = InkBossState::Recover;
+                        b.stateTimer = recDur + 0.16f;
+                    }
+                }
+                break;
+            case InkBossState::Recover:
+                b.x = std::max(b.arenaLeft + 44.0f, std::min(b.arenaRight - 44.0f, b.x + b.vx * dt));
+                b.vx *= std::exp(-5.0f * dt);
+                b.y += ((b.hoverBaseY + std::sin(m_physTime * 2.5f) * 8.0f) - b.y) * std::min(1.0f, dt * 3.2f);
+                b.facingRight = (hcx >= b.x);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) nextWeaverMove();
+                break;
+            case InkBossState::Stagger:
+                b.x = std::max(b.arenaLeft + 40.0f, std::min(b.arenaRight - 40.0f, b.x + b.vx * dt));
+                b.vx *= std::exp(-6.5f * dt);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) { b.vx = 0.0f; nextWeaverMove(); }
+                break;
+            default:
+                b.state = InkBossState::Idle; b.stateTimer = 0.55f;
+                break;
+        }
+        if (heroVuln && b.state != InkBossState::Stagger && b.invulnTimer <= 0.0f) {
+            if (Overlaps(b.x - 16.0f, b.y - 22.0f, b.x + 16.0f, b.y + 22.0f,
+                         m_hero.x1 + 2.0f, m_hero.y1 + 2.0f, m_hero.x2 - 2.0f, m_hero.y2 - 2.0f)) {
+                KillHero("ink_death", 1);
+            }
+        }
+        return;
+    }
+
+    if (b.bossType == 4) {
+        // Stage 22: Astral Shogun (8 HP, pre-teleport beacon, sky-sword rain curtain, 3-step phantom slash, parryable crescent wave rally, P2 radial starburst)
+        const bool p2 = (b.hp <= 4);
+        const float midX = (b.arenaLeft + b.arenaRight) * 0.5f;
+        auto beginShogunMove = [&](int sel, bool allowWarp) {
+            float destX = b.x;
+            float destY = b.floorY;
+            if (sel == 0)      { destX = midX; destY = b.floorY; }
+            else if (sel == 1) { destX = b.x;  destY = b.floorY; }
+            else if (sel == 2) { destX = (hcx < midX) ? (b.arenaRight - 64.0f) : (b.arenaLeft + 64.0f); destY = b.floorY; }
+            else               { destX = midX; destY = b.floorY - 148.0f; }
+
+            if (allowWarp && sel != 1 && std::hypot(destX - b.x, destY - b.y) > 48.0f) {
+                b.targetX = destX;
+                b.targetY = destY;
+                b.pendingMove = sel;
+                b.warpMaxTimer = p2 ? 0.48f : 0.56f;
+                b.stateTimer = b.warpMaxTimer;
+                b.vx = 0.0f;
+                b.vy = 0.0f;
+                b.state = InkBossState::WarpTelegraph;
+                b.afterX[2] = b.afterX[1]; b.afterY[2] = b.afterY[1]; b.afterAlpha[2] = b.afterAlpha[1] * 0.7f;
+                b.afterX[1] = b.afterX[0]; b.afterY[1] = b.afterY[0]; b.afterAlpha[1] = b.afterAlpha[0] * 0.7f;
+                b.afterX[0] = b.x; b.afterY[0] = b.y; b.afterAlpha[0] = 0.80f;
+                SpawnInkBurstFx(b.x, b.y - 24.0f, 52.0f, { 0.14f, 0.96f, 1.0f, 0.90f });
+                m_audio.PlaySoundEffect("ink_lantern", 0.72f);
+                return;
+            }
+            DebugForceInkBossAttack(sel);
+        };
+        auto nextShogunMove = [&]() {
+            const int mod = p2 ? 4 : 3;
+            const int sel = b.attackIndex % mod;
+            b.attackIndex++;
+            beginShogunMove(sel, true);
+        };
+        switch (b.state) {
+            case InkBossState::Idle:
+                b.facingRight = (hcx >= b.x);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) nextShogunMove();
+                break;
+            case InkBossState::WarpTelegraph:
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) {
+                    b.x = b.targetX;
+                    b.y = b.targetY;
+                    b.facingRight = (hcx >= b.x);
+                    b.contactGrace = 0.16f;
+                    SpawnInkBurstFx(b.x, b.y - 24.0f, 64.0f, { 0.98f, 0.80f, 0.28f, 1.0f });
+                    m_audio.PlaySoundEffect("ink_clash", 0.78f);
+                    beginShogunMove(b.pendingMove, false);
+                }
+                break;
+            case InkBossState::SwordRainCast:
+                b.subTimer -= dt;
+                if (b.subTimer <= 0.0f && b.subWaveCount > 0) {
+                    b.subTimer = 0.72f;
+                    const int gapA = ((b.attackIndex + b.subWaveCount) % 5) + 1;
+                    const int gapB = (gapA + 3) % 7;
+                    const int totalCols = 8;
+                    int slot = 0;
+                    for (int c = 0; c < totalCols && slot < 8; ++c) {
+                        if (c == gapA || c == gapB) continue;
+                        InkBossBlade& bl = b.blades[slot++];
+                        bl = InkBossBlade{};
+                        bl.active = true; bl.falling = false; bl.kind = 0;
+                        bl.x = b.arenaLeft + 44.0f + (b.arenaRight - b.arenaLeft - 88.0f) * ((float)c / (float)(totalCols - 1));
+                        bl.y = b.floorY - 252.0f;
+                        bl.originX = bl.x; bl.originY = bl.y;
+                        bl.maxTimer = p2 ? 0.58f : 0.68f; bl.timer = bl.maxTimer;
+                    }
+                    b.subWaveCount--;
+                    m_audio.PlaySoundEffect("ink_clash", 0.72f);
+                }
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) {
+                    b.state = InkBossState::Recover;
+                    b.stateTimer = p2 ? 0.64f : 0.85f;
+                }
+                break;
+            case InkBossState::ComboTelegraph:
+                b.facingRight = (hcx >= b.x);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) {
+                    // Store afterimage
+                    b.afterX[2] = b.afterX[1]; b.afterY[2] = b.afterY[1]; b.afterAlpha[2] = b.afterAlpha[1] * 0.7f;
+                    b.afterX[1] = b.afterX[0]; b.afterY[1] = b.afterY[0]; b.afterAlpha[1] = b.afterAlpha[0] * 0.7f;
+                    b.afterX[0] = b.x; b.afterY[0] = b.y; b.afterAlpha[0] = 0.82f;
+                    b.state = InkBossState::ComboSlash;
+                    const float dir = b.facingRight ? 1.0f : -1.0f;
+                    b.vx = dir * (p2 ? 640.0f : 560.0f);
+                    b.stateTimer = 0.22f;
+                    m_audio.PlaySoundEffect("ink_dash", 0.94f);
+                }
+                break;
+            case InkBossState::ComboSlash:
+                b.x = std::max(b.arenaLeft + 28.0f, std::min(b.arenaRight - 28.0f, b.x + b.vx * dt));
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) {
+                    b.vx = 0.0f;
+                    b.comboStep--;
+                    if (b.comboStep > 0) {
+                        b.state = InkBossState::ComboTelegraph;
+                        b.stateTimer = p2 ? 0.24f : 0.30f;
+                    } else {
+                        b.state = InkBossState::Recover;
+                        b.stateTimer = p2 ? 0.72f : 0.92f;
+                    }
+                }
+                break;
+            case InkBossState::WaveCast:
+                b.facingRight = (hcx >= b.x);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) {
+                    InkBossBlade& bl = b.blades[0];
+                    bl = InkBossBlade{};
+                    bl.active = true; bl.falling = true; bl.parryable = true; bl.kind = 3;
+                    const float dir = b.facingRight ? 1.0f : -1.0f;
+                    bl.x = b.x + dir * 24.0f; bl.y = b.floorY;
+                    bl.vx = dir * (p2 ? 320.0f : 275.0f);
+                    bl.vy = 0.0f; bl.radius = 22.0f;
+                    bl.maxTimer = 2.6f; bl.timer = 2.6f;
+                    bl.rallyCount = 0;
+                    m_audio.PlaySoundEffect("ink_boss_wave", 0.90f);
+                    b.state = InkBossState::Recover;
+                    b.stateTimer = p2 ? 1.08f : 1.25f;
+                }
+                break;
+            case InkBossState::StarBurstTelegraph:
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) {
+                    for (int k = 0; k < 8; ++k) {
+                        const float ang = ((float)k / 8.0f) * 6.2831853f;
+                        InkBossBlade& bl = b.blades[k];
+                        bl = InkBossBlade{};
+                        bl.active = true; bl.falling = false; bl.kind = 4;
+                        bl.x = b.x + std::cos(ang) * 24.0f;
+                        bl.y = b.y + std::sin(ang) * 24.0f;
+                        bl.angleRad = ang;
+                        bl.vx = std::cos(ang) * 320.0f;
+                        bl.vy = std::sin(ang) * 320.0f;
+                        bl.maxTimer = 0.34f; bl.timer = 0.34f;
+                    }
+                    b.state = InkBossState::StarBurstSlam;
+                    b.vy = 540.0f;
+                    m_audio.PlaySoundEffect("ink_clash", 0.95f);
+                }
+                break;
+            case InkBossState::StarBurstSlam:
+                b.y = std::min(b.floorY, b.y + b.vy * dt);
+                if (b.y >= b.floorY) {
+                    SpawnInkLandBlot(b.x, b.floorY, true);
+                    m_audio.PlaySoundEffect("ink_boss_wave", 0.92f);
+                    b.state = InkBossState::Recover;
+                    b.stateTimer = 0.95f;
+                }
+                break;
+            case InkBossState::Recover:
+                b.facingRight = (hcx >= b.x);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) nextShogunMove();
+                break;
+            case InkBossState::Stagger:
+                b.x = std::max(b.arenaLeft + 28.0f, std::min(b.arenaRight - 28.0f, b.x + b.vx * dt));
+                b.vx *= std::exp(-6.5f * dt);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) { b.vx = 0.0f; nextShogunMove(); }
+                break;
+            default:
+                b.x = midX; b.y = b.floorY;
+                b.state = InkBossState::Idle; b.stateTimer = 0.6f;
+                break;
+        }
+        if (heroVuln && b.state != InkBossState::Stagger && b.state != InkBossState::WarpTelegraph &&
+            b.contactGrace <= 0.0f && b.invulnTimer <= 0.0f) {
+            if (Overlaps(b.x - 18.0f, b.y - 46.0f, b.x + 18.0f, b.y - 2.0f,
+                         m_hero.x1 + 2.0f, m_hero.y1 + 2.0f, m_hero.x2 - 2.0f, m_hero.y2 - 2.0f)) {
+                KillHero("ink_death", 1);
+            }
+        }
+        return;
+    }
+
+    auto moveBossToward = [](float& x, float& y, float tx, float ty, float maxSpeed, float stepDt) -> float {
+        const float dx = tx - x, dy = ty - y;
+        const float dist = std::hypot(dx, dy);
+        const float step = maxSpeed * stepDt;
+        if (dist <= step || dist < 0.001f) { x = tx; y = ty; return 0.0f; }
+        x += (dx / dist) * step;
+        y += (dy / dist) * step;
+        return dist - step;
+    };
+    auto allocBossBlade = [&](int fallbackKind) -> int {
+        for (int idx = 0; idx < 10; ++idx) {
+            if (!b.blades[idx].active) return idx;
+        }
+        int pick = 0;
+        float minT = 1e9f;
+        for (int idx = 0; idx < 10; ++idx) {
+            if (b.blades[idx].kind == fallbackKind && b.blades[idx].timer < minT) {
+                minT = b.blades[idx].timer;
+                pick = idx;
+            }
+        }
+        return pick;
+    };
+
+    if (b.bossType == 5) {
+        // Stage 23: Roulette Dice-Fiend (9 HP, Cuphead King Dice inspired — capped smooth glide, zero snaps!)
+        const bool p2 = (b.hp <= 5);
+        const float midX = (b.arenaLeft + b.arenaRight) * 0.5f;
+        const float glideSpd = p2 ? 285.0f : 240.0f;
+        auto startDiceMove = [&](int s) {
+            b.vx = 0.0f; b.vy = 0.0f;
+            b.comboStep = 0; b.subWaveCount = 0; b.subTimer = 0.0f;
+            if (s == 0) {
+                const bool toLeft = (b.x < midX);
+                b.targetX = toLeft ? (b.arenaLeft + 70.0f) : (b.arenaRight - 70.0f);
+                b.targetY = b.floorY - 82.0f;
+                b.facingRight = toLeft;
+                b.state = InkBossState::DiceParade;
+                b.stateTimer = 0.52f;
+            } else if (s == 1) {
+                b.targetX = midX;
+                b.targetY = b.floorY - 122.0f;
+                b.state = InkBossState::SlotRoulette;
+                b.stateTimer = 0.72f;
+            } else if (s == 2) {
+                b.targetX = midX;
+                b.targetY = b.floorY - 145.0f;
+                b.state = InkBossState::MagicianClap;
+                b.stateTimer = 0.46f;
+            } else {
+                b.targetX = midX;
+                b.targetY = b.floorY - 115.0f;
+                b.subWaveCount = p2 ? 10 : 8;
+                b.subTimer = 0.12f;
+                b.state = InkBossState::JackpotFrenzy;
+                b.stateTimer = 0.42f;
+            }
+        };
+        auto nextDiceMove = [&]() {
+            const int mod = p2 ? 4 : 3;
+            const int sel = b.attackIndex % mod;
+            b.attackIndex++;
+            startDiceMove(sel);
+        };
+        switch (b.state) {
+            case InkBossState::Idle:
+                moveBossToward(b.x, b.y, b.x, b.hoverBaseY + std::sin(m_physTime * 2.6f) * 8.0f, 120.0f, dt);
+                b.facingRight = (hcx >= b.x);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) nextDiceMove();
+                break;
+            case InkBossState::DiceParade:
+                if (b.comboStep == 0) {
+                    const float remDist = moveBossToward(b.x, b.y, b.targetX, b.targetY, glideSpd, dt);
+                    b.facingRight = (b.targetX < midX);
+                    b.stateTimer -= dt;
+                    if ((b.stateTimer <= 0.0f && remDist <= 10.0f) || b.stateTimer <= -2.4f) {
+                        b.comboStep = 1;
+                        b.subWaveCount = p2 ? 10 : 8;
+                        b.subTimer = 0.05f;
+                        b.stateTimer = p2 ? 3.15f : 2.95f;
+                        m_audio.PlaySoundEffect("ink_lantern", 0.72f);
+                    }
+                } else {
+                    const float dir = b.facingRight ? 1.0f : -1.0f;
+                    b.subTimer -= dt;
+                    if (b.subTimer <= 0.0f && b.subWaveCount > 0) {
+                        b.subTimer = p2 ? 0.26f : 0.30f;
+                        const int totalCards = p2 ? 10 : 8;
+                        const int cardIdx = totalCards - b.subWaveCount;
+                        const int s = allocBossBlade(6);
+                        InkBossBlade& bl = b.blades[s];
+                        bl = InkBossBlade{};
+                        bl.active = true; bl.falling = true; bl.kind = 6;
+                        bl.parryable = p2 ? (cardIdx == 1 || cardIdx == 3 || cardIdx == 6 || cardIdx == 8)
+                                          : (cardIdx == 1 || cardIdx == 4 || cardIdx == 6);
+                        bl.x = b.x + dir * 22.0f; bl.y = b.floorY;
+                        bl.vx = dir * (p2 ? 245.0f : 210.0f);
+                        bl.radius = 15.0f;
+                        bl.maxTimer = 3.6f; bl.timer = 3.6f;
+                        b.subWaveCount--;
+                        m_audio.PlaySoundEffect("ink_slash", 0.72f);
+                    }
+                    b.stateTimer -= dt;
+                    if (b.stateTimer <= 0.0f) {
+                        b.state = InkBossState::Recover;
+                        b.stateTimer = p2 ? 0.56f : 0.74f;
+                    }
+                }
+                break;
+            case InkBossState::SlotRoulette: {
+                moveBossToward(b.x, b.y, b.targetX, b.targetY, glideSpd, dt);
+                b.stateTimer -= dt;
+                b.rouletteFace = 1 + ((int)(m_physTime * 16.0f) % 6);
+                if (b.stateTimer <= 0.0f) {
+                    const int outcome = b.attackIndex % 3;
+                    b.rouletteFace = outcome * 2 + 1 + (p2 ? 1 : 0);
+                    if (outcome == 0) {
+                        const int coinCnt = p2 ? 3 : 2;
+                        for (int c = 0; c < coinCnt; ++c) {
+                            const int slot = allocBossBlade(1);
+                            InkBossBlade& bl = b.blades[slot];
+                            bl = InkBossBlade{};
+                            bl.active = true; bl.falling = true; bl.parryable = true; bl.kind = 1;
+                            bl.x = b.x + ((c == 0) ? -24.0f : ((c == 1) ? 24.0f : 0.0f)); bl.y = b.y;
+                            bl.vx = (c == 0) ? -240.0f : ((c == 1) ? 240.0f : 0.0f);
+                            bl.vy = (c == 2) ? -240.0f : 190.0f;
+                            bl.radius = 14.0f; bl.rallyCount = 2; bl.maxTimer = 3.2f; bl.timer = 3.2f;
+                        }
+                    } else if (outcome == 1) {
+                        const int lCnt = p2 ? 5 : 4;
+                        const float lx[5] = { b.arenaLeft + 90.0f, midX - 110.0f, midX, midX + 110.0f, b.arenaRight - 90.0f };
+                        for (int c = 0; c < lCnt; ++c) {
+                            InkBossHazardLine& ln = b.lines[c];
+                            ln.active = true; ln.lethal = false;
+                            ln.x1 = lx[c]; ln.y1 = b.floorY - 260.0f;
+                            ln.x2 = lx[c] + ((c & 1) ? -140.0f : 140.0f); ln.y2 = b.floorY;
+                            ln.maxTimer = 0.66f; ln.timer = 0.66f;
+                        }
+                    } else {
+                        const float dir = (hcx >= b.x) ? 1.0f : -1.0f;
+                        const int oCnt = p2 ? 4 : 3;
+                        const float ys[4] = { b.floorY - 22.0f, b.floorY - 62.0f, b.floorY - 104.0f, b.floorY - 146.0f };
+                        for (int c = 0; c < oCnt && m_projectiles.size() < 128; ++c) {
+                            Projectile proj;
+                            proj.speed = (c == 1) ? 175.0f : ((c == 3) ? 195.0f : 230.0f);
+                            proj.turnRate = 0.0f; proj.life = 3.8f; proj.radius = 7.5f;
+                            proj.splashRadius = 0.0f; proj.isRocket = false; proj.isBonusRocket = false;
+                            proj.reflected = false; proj.sprite = "ink_orb";
+                            proj.x = b.x + dir * 20.0f; proj.y = ys[c];
+                            proj.prevX = proj.x; proj.prevY = proj.y;
+                            proj.vx = dir * proj.speed; proj.vy = 0.0f;
+                            m_projectiles.push_back(proj);
+                        }
+                    }
+                    SpawnInkBurstFx(b.x, b.y, 68.0f, { 1.0f, 0.24f, 0.72f, 1.0f });
+                    m_audio.PlaySoundEffect("ink_clash", 0.90f);
+                    b.state = InkBossState::Recover;
+                    b.stateTimer = p2 ? 0.80f : 1.02f;
+                }
+                break;
+            }
+            case InkBossState::MagicianClap: {
+                moveBossToward(b.x, b.y, b.targetX, b.targetY, glideSpd, dt);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) {
+                    const float clapX = std::max(b.arenaLeft + 150.0f, std::min(b.arenaRight - 150.0f, hcx));
+                    const float clapY = std::max(b.floorY - 110.0f, std::min(b.floorY - 34.0f, hcy));
+                    for (int g = 0; g < 2; ++g) {
+                        const int slot = allocBossBlade(9);
+                        InkBossBlade& bl = b.blades[slot];
+                        bl = InkBossBlade{};
+                        bl.active = true; bl.falling = false; bl.kind = 9;
+                        bl.originX = clapX; bl.originY = clapY;
+                        const float startX = (g == 0)
+                            ? std::max(b.arenaLeft + 46.0f, clapX - 220.0f)
+                            : std::min(b.arenaRight - 46.0f, clapX + 220.0f);
+                        bl.x = startX;
+                        bl.y = clapY;
+                        bl.vx = (clapX - startX) / 0.46f;
+                        bl.rallyCount = (g == 0) ? 1 : 0;
+                        bl.maxTimer = 0.62f; bl.timer = 0.62f;
+                    }
+                    m_audio.PlaySoundEffect("ink_lantern", 0.82f);
+                    b.state = InkBossState::Recover;
+                    b.stateTimer = p2 ? 1.35f : 1.55f;
+                }
+                break;
+            }
+            case InkBossState::JackpotFrenzy: {
+                moveBossToward(b.x, b.y, b.targetX, b.targetY, glideSpd, dt);
+                b.subTimer -= dt;
+                if (b.subTimer <= 0.0f && b.subWaveCount > 0 && m_projectiles.size() < 128) {
+                    b.subTimer = 0.12f;
+                    const float ang = (float)(10 - b.subWaveCount) * (36.0f * 0.0174532925f) + m_physTime * 1.4f;
+                    Projectile proj;
+                    proj.speed = 185.0f; proj.turnRate = 0.0f; proj.life = 3.2f; proj.radius = 7.0f;
+                    proj.splashRadius = 0.0f; proj.isRocket = false; proj.isBonusRocket = false;
+                    proj.reflected = false; proj.sprite = "ink_orb";
+                    proj.x = b.x + std::cos(ang) * 20.0f; proj.y = b.y + std::sin(ang) * 20.0f;
+                    proj.prevX = proj.x; proj.prevY = proj.y;
+                    proj.vx = std::cos(ang) * proj.speed; proj.vy = std::sin(ang) * proj.speed;
+                    m_projectiles.push_back(proj);
+                    b.subWaveCount--;
+                    m_audio.PlaySoundEffect("ink_slash", 0.52f);
+                }
+                if (b.subWaveCount <= 0) {
+                    b.state = InkBossState::Recover;
+                    b.stateTimer = 0.85f;
+                }
+                break;
+            }
+            case InkBossState::Recover:
+                moveBossToward(b.x, b.y, b.x, b.hoverBaseY + std::sin(m_physTime * 2.6f) * 8.0f, 120.0f, dt);
+                b.facingRight = (hcx >= b.x);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) nextDiceMove();
+                break;
+            case InkBossState::Stagger:
+                b.x = std::max(b.arenaLeft + 44.0f, std::min(b.arenaRight - 44.0f, b.x + b.vx * dt));
+                b.vx *= std::exp(-6.5f * dt);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) { b.vx = 0.0f; nextDiceMove(); }
+                break;
+            default:
+                b.state = InkBossState::Idle; b.stateTimer = 0.6f;
+                break;
+        }
+        if (heroVuln && b.state != InkBossState::Stagger && b.invulnTimer <= 0.0f) {
+            if (Overlaps(b.x - 20.0f, b.y - 24.0f, b.x + 20.0f, b.y + 22.0f,
+                         m_hero.x1 + 2.0f, m_hero.y1 + 2.0f, m_hero.x2 - 2.0f, m_hero.y2 - 2.0f)) {
+                KillHero("ink_death", 1);
+            }
+        }
+        return;
+    }
+
+    if (b.bossType == 6) {
+        // Stage 24: Iron-Drake Express (11 HP, P2<=8, P3<=5 unchained skull — zero teleports + clear telegraphs!)
+        const bool p2 = (b.hp <= 8);
+        const bool p3 = (b.hp <= 5);
+        const float midX = (b.arenaLeft + b.arenaRight) * 0.5f;
+        auto startDrakeMove = [&](int s) {
+            b.vx = 0.0f; b.vy = 0.0f;
+            b.comboStep = 0; b.subWaveCount = 0; b.subTimer = 0.0f;
+            if (s == 0) {
+                const bool goRight = (b.x < midX);
+                b.targetX = goRight ? (b.arenaRight - 64.0f) : (b.arenaLeft + 64.0f);
+                b.facingRight = goRight;
+                b.state = InkBossState::SteamCharge;
+                b.stateTimer = p2 ? 0.56f : 0.66f;
+            } else if (s == 1) {
+                b.targetX = p3 ? midX : b.x;
+                b.targetY = p3 ? b.hoverBaseY : b.floorY;
+                b.state = InkBossState::BoilerMortar;
+                b.stateTimer = 0.56f;
+            } else if (s == 2) {
+                const bool goRight = (b.x < midX);
+                b.targetX = goRight ? (b.arenaRight - 68.0f) : (b.arenaLeft + 68.0f);
+                b.facingRight = goRight;
+                b.state = InkBossState::FurnaceVent;
+                b.stateTimer = 0.58f;
+            } else {
+                b.targetX = midX;
+                b.targetY = b.hoverBaseY;
+                b.state = InkBossState::DrakeInferno;
+                b.stateTimer = 0.65f;
+                b.subWaveCount = 6;
+                b.subTimer = 0.36f;
+            }
+        };
+        auto nextDrakeMove = [&]() {
+            if (p3) {
+                startDrakeMove((b.attackIndex++ & 1) == 0 ? 3 : 1);
+                return;
+            }
+            const int mod = p2 ? 3 : 2;
+            const int sel = b.attackIndex % mod;
+            b.attackIndex++;
+            startDrakeMove(sel);
+        };
+        switch (b.state) {
+            case InkBossState::Idle:
+                b.vx = 0.0f;
+                moveBossToward(b.x, b.y, b.x, p3 ? b.hoverBaseY : b.floorY, 200.0f, dt);
+                b.facingRight = (hcx >= b.x);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) nextDrakeMove();
+                break;
+            case InkBossState::SteamCharge:
+                if (b.comboStep == 0) {
+                    b.vx = 0.0f;
+                    b.stateTimer -= dt;
+                    if (b.stateTimer <= 0.0f) {
+                        b.comboStep = 1;
+                        b.subTimer = 0.25f;
+                        b.subWaveCount = 2;
+                        const float dir = (b.targetX >= b.x) ? 1.0f : -1.0f;
+                        b.vx = dir * (p2 ? 430.0f : 370.0f);
+                        b.facingRight = (dir > 0.0f);
+                        b.stateTimer = 2.6f;
+                        m_audio.PlaySoundEffect("ink_boss_wave", 0.88f);
+                    }
+                } else {
+                    b.x += b.vx * dt;
+                    b.subTimer -= dt;
+                    if (b.subTimer <= 0.0f && b.subWaveCount > 0 && m_projectiles.size() < 128) {
+                        b.subTimer = 0.30f;
+                        const float dir = (b.vx >= 0.0f) ? 1.0f : -1.0f;
+                        Projectile proj;
+                        proj.speed = 228.0f; proj.turnRate = 0.0f; proj.life = 2.6f; proj.radius = 7.5f;
+                        proj.splashRadius = 0.0f; proj.isRocket = false; proj.isBonusRocket = false;
+                        proj.reflected = false; proj.sprite = "ink_orb";
+                        proj.x = b.x; proj.y = b.y - 54.0f;
+                        proj.prevX = proj.x; proj.prevY = proj.y;
+                        proj.vx = -dir * 90.0f; proj.vy = -210.0f;
+                        m_projectiles.push_back(proj);
+                        b.subWaveCount--;
+                    }
+                    b.stateTimer -= dt;
+                    const bool done = (b.vx > 0.0f && b.x >= b.targetX) || (b.vx < 0.0f && b.x <= b.targetX) || b.stateTimer <= 0.0f;
+                    if (done) {
+                        b.x = std::max(b.arenaLeft + 56.0f, std::min(b.arenaRight - 56.0f, b.x));
+                        b.vx = 0.0f;
+                        SpawnInkLandBlot(b.x, b.floorY, true);
+                        b.state = InkBossState::Recover;
+                        b.stateTimer = p2 ? 0.60f : 0.78f;
+                    }
+                }
+                break;
+            case InkBossState::BoilerMortar: {
+                if (!p3) {
+                    b.vx = 0.0f;
+                    moveBossToward(b.x, b.y, b.x, b.floorY, 200.0f, dt);
+                } else {
+                    moveBossToward(b.x, b.y, b.targetX, b.hoverBaseY, 220.0f, dt);
+                }
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) {
+                    const float vxs[4] = { -220.0f, -85.0f, 85.0f, 220.0f };
+                    for (int m = 0; m < 4; ++m) {
+                        const int slot = allocBossBlade(7);
+                        InkBossBlade& bl = b.blades[slot];
+                        bl = InkBossBlade{};
+                        bl.active = true; bl.falling = true; bl.kind = 7;
+                        bl.x = b.x; bl.y = p3 ? b.y : (b.y - 52.0f);
+                        bl.vx = vxs[m]; bl.vy = -275.0f;
+                        bl.radius = 11.0f; bl.maxTimer = 3.0f; bl.timer = 3.0f;
+                    }
+                    if (m_projectiles.size() < 128) {
+                        const float dx = hcx - b.x;
+                        const float dy = hcy - (p3 ? b.y : (b.y - 40.0f));
+                        const float d = std::max(1.0f, std::hypot(dx, dy));
+                        Projectile proj;
+                        proj.speed = 135.0f; proj.turnRate = 0.0f; proj.life = 4.0f; proj.radius = 8.0f;
+                        proj.splashRadius = 0.0f; proj.isRocket = false; proj.isBonusRocket = false;
+                        proj.reflected = false; proj.sprite = "ink_orb";
+                        proj.x = b.x; proj.y = p3 ? b.y : (b.y - 40.0f);
+                        proj.prevX = proj.x; proj.prevY = proj.y;
+                        proj.vx = (dx / d) * proj.speed; proj.vy = (dy / d) * proj.speed;
+                        m_projectiles.push_back(proj);
+                    }
+                    SpawnInkBurstFx(b.x, p3 ? b.y : (b.y - 52.0f), 62.0f, { 1.0f, 0.54f, 0.16f, 1.0f });
+                    m_audio.PlaySoundEffect("ink_boss_wave", 0.85f);
+                    b.state = InkBossState::Recover;
+                    b.stateTimer = p2 ? 0.92f : 1.15f;
+                }
+                break;
+            }
+            case InkBossState::FurnaceVent:
+                if (b.comboStep == 0) {
+                    b.vx = 0.0f;
+                    b.stateTimer -= dt;
+                    if (b.stateTimer <= 0.0f) {
+                        b.comboStep = 1;
+                        b.stateTimer = 1.45f;
+                        const float span = b.arenaRight - b.arenaLeft;
+                        for (int pi = 0; pi < 4; ++pi) {
+                            InkBossPillar& pl = b.pillars[pi];
+                            pl.active = true; pl.lethal = false;
+                            pl.x = b.arenaLeft + 90.0f + (span - 180.0f) * ((float)pi / 3.0f);
+                            pl.halfW = 20.0f; pl.floorY = b.floorY; pl.height = 240.0f;
+                            pl.maxTimer = 0.68f + (float)pi * 0.14f; pl.timer = pl.maxTimer;
+                        }
+                        const float dir = (hcx >= b.x) ? 1.0f : -1.0f;
+                        for (int k = 0; k < 3 && m_projectiles.size() < 128; ++k) {
+                            Projectile proj;
+                            proj.speed = 210.0f; proj.turnRate = 0.0f; proj.life = 3.0f; proj.radius = 7.0f;
+                            proj.splashRadius = 0.0f; proj.isRocket = false; proj.isBonusRocket = false;
+                            proj.reflected = false; proj.sprite = "ink_orb";
+                            proj.x = b.x + dir * 32.0f; proj.y = b.floorY - 22.0f - (float)k * 36.0f;
+                            proj.prevX = proj.x; proj.prevY = proj.y;
+                            proj.vx = dir * proj.speed; proj.vy = 0.0f;
+                            m_projectiles.push_back(proj);
+                        }
+                        m_audio.PlaySoundEffect("ink_boss_wave", 0.86f);
+                    }
+                } else {
+                    const float dx = b.targetX - b.x;
+                    const float step = std::min(std::fabs(dx), 210.0f * dt);
+                    const float sgn = (dx >= 0.0f) ? 1.0f : -1.0f;
+                    b.x += sgn * step;
+                    b.vx = (step > 0.01f) ? (sgn * 210.0f) : 0.0f;
+                    b.facingRight = (dx >= 0.0f);
+                    b.stateTimer -= dt;
+                    if (b.stateTimer <= 0.0f) {
+                        b.vx = 0.0f;
+                        b.state = InkBossState::Recover;
+                        b.stateTimer = 0.72f;
+                    }
+                }
+                break;
+            case InkBossState::DrakeInferno:
+                if (b.comboStep == 0) {
+                    // Smooth lift-off anchor before figure-8 flight (prevents teleport on P3 transition!)
+                    const float remDist = moveBossToward(b.x, b.y, midX, b.hoverBaseY, 240.0f, dt);
+                    b.stateTimer -= dt;
+                    if ((b.stateTimer <= 0.0f && remDist <= 16.0f) || b.stateTimer <= -1.6f) {
+                        b.comboStep = 1;
+                        b.stateTimer = 2.4f;
+                        b.subWaveCount = 6;
+                        b.subTimer = 0.36f;
+                    }
+                } else if (b.comboStep == 1) {
+                    const float t = std::max(0.0f, 2.4f - b.stateTimer);
+                    const float destX = midX + std::sin(t * 2.1f) * 200.0f;
+                    const float destY = b.hoverBaseY + std::sin(t * 4.2f) * 42.0f;
+                    b.facingRight = (destX >= b.x);
+                    moveBossToward(b.x, b.y, destX, destY, 290.0f, dt);
+                    b.subTimer -= dt;
+                    if (b.subTimer <= 0.0f && b.subWaveCount > 0 && m_projectiles.size() < 128) {
+                        b.subTimer = 0.36f;
+                        const float dx = hcx - b.x, dy = hcy - b.y;
+                        const float d = std::max(1.0f, std::hypot(dx, dy));
+                        Projectile proj;
+                        proj.speed = 185.0f; proj.turnRate = 0.0f; proj.life = 3.2f; proj.radius = 7.5f;
+                        proj.splashRadius = 0.0f; proj.isRocket = false; proj.isBonusRocket = false;
+                        proj.reflected = false; proj.sprite = "ink_orb";
+                        proj.x = b.x; proj.y = b.y;
+                        proj.prevX = proj.x; proj.prevY = proj.y;
+                        proj.vx = (dx / d) * proj.speed; proj.vy = (dy / d) * proj.speed;
+                        m_projectiles.push_back(proj);
+                        b.subWaveCount--;
+                        m_audio.PlaySoundEffect("ink_slash", 0.65f);
+                    }
+                    b.stateTimer -= dt;
+                    if (b.stateTimer <= 0.0f) {
+                        b.comboStep = 2;
+                        b.stateTimer = 0.62f;
+                        b.iaiStartX = b.x;
+                        b.targetY = b.y;
+                        b.targetX = std::max(b.arenaLeft + 60.0f, std::min(b.arenaRight - 60.0f, hcx));
+                        b.facingRight = (b.targetX >= b.x);
+                    }
+                } else if (b.comboStep == 2) {
+                    // Explicit dive telegraph hover (arc & reticle drawn in InkEngineRenderer.cpp)
+                    b.facingRight = (b.targetX >= b.x);
+                    b.stateTimer -= dt;
+                    if (b.stateTimer <= 0.0f) {
+                        b.comboStep = 3;
+                        b.stateTimer = 0.85f;
+                        m_audio.PlaySoundEffect("ink_dash", 0.90f);
+                    }
+                } else {
+                    b.stateTimer -= dt;
+                    const float u = std::max(0.0f, std::min(1.0f, 1.0f - b.stateTimer / 0.85f));
+                    b.x = b.iaiStartX + (b.targetX - b.iaiStartX) * u;
+                    const float baseY = b.targetY + (b.hoverBaseY - b.targetY) * u;
+                    b.y = baseY + (b.floorY - 38.0f - baseY) * 4.0f * u * (1.0f - u);
+                    if (b.stateTimer <= 0.0f) {
+                        b.state = InkBossState::Recover;
+                        b.stateTimer = 0.52f;
+                    }
+                }
+                break;
+            case InkBossState::Recover:
+                b.vx = 0.0f;
+                moveBossToward(b.x, b.y, b.x, p3 ? b.hoverBaseY : b.floorY, 200.0f, dt);
+                b.facingRight = (hcx >= b.x);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) nextDrakeMove();
+                break;
+            case InkBossState::Stagger:
+                b.x = std::max(b.arenaLeft + 52.0f, std::min(b.arenaRight - 52.0f, b.x + b.vx * dt));
+                b.vx *= std::exp(-6.5f * dt);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) { b.vx = 0.0f; nextDrakeMove(); }
+                break;
+            default:
+                b.state = InkBossState::Idle; b.stateTimer = 0.6f;
+                break;
+        }
+        if (heroVuln && b.state != InkBossState::Stagger && b.invulnTimer <= 0.0f) {
+            float bx1 = 0.0f, by1 = 0.0f, bx2 = 0.0f, by2 = 0.0f, hitCY = 0.0f;
+            GetInkBossHitbox(b, bx1, by1, bx2, by2, hitCY);
+            if (Overlaps(bx1 + 6.0f, by1 + 6.0f, bx2 - 6.0f, by2 - 4.0f,
+                         m_hero.x1 + 2.0f, m_hero.y1 + 2.0f, m_hero.x2 - 2.0f, m_hero.y2 - 2.0f)) {
+                KillHero("ink_death", 1);
+            }
+        }
+        return;
+    }
+
+    if (b.bossType == 7) {
+        // Stage 25: Puppetmaster Opera (12 HP, buffed multi-layered 3-Act theatre — fair pogo/parry + real pressure!)
+        const bool act2 = (b.hp <= 8);
+        const bool act3 = (b.hp <= 4);
+        const float midX = (b.arenaLeft + b.arenaRight) * 0.5f;
+        const float glideSpd = act2 ? 320.0f : 270.0f;
+        auto startOperaMove = [&](int s) {
+            b.vx = 0.0f;
+            b.vy = 0.0f;
+            b.comboStep = 0;
+            b.subWaveCount = 0;
+            b.subTimer = 0.0f;
+            if (s == 0) {
+                const bool toLeft = (b.x >= midX);
+                b.targetX = toLeft ? (b.arenaLeft + 74.0f) : (b.arenaRight - 74.0f);
+                b.targetY = b.floorY - 110.0f;
+                b.state = InkBossState::PlumeWhip;
+                b.stateTimer = 0.52f;
+            } else if (s == 1) {
+                b.targetX = midX;
+                b.targetY = b.floorY - 120.0f;
+                b.state = InkBossState::MaskCarousel;
+                b.stateTimer = 0.44f;
+            } else if (s == 2) {
+                b.targetX = midX;
+                b.targetY = b.floorY - 175.0f;
+                b.state = InkBossState::CurtainDrop;
+                b.stateTimer = 0.52f;
+            } else {
+                b.targetX = midX;
+                b.targetY = b.floorY - 140.0f;
+                b.subWaveCount = act3 ? 2 : 1;
+                b.subTimer = 0.28f;
+                b.state = InkBossState::MarionetteFinale;
+                b.stateTimer = 0.46f;
+            }
+        };
+        auto nextOperaMove = [&]() {
+            const int sel = b.attackIndex % 4;
+            b.attackIndex++;
+            startOperaMove(sel);
+        };
+        switch (b.state) {
+            case InkBossState::Idle:
+                moveBossToward(b.x, b.y, b.x, b.hoverBaseY + std::sin(m_physTime * 2.4f) * 8.0f, 120.0f, dt);
+                b.facingRight = (hcx >= b.x);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) nextOperaMove();
+                break;
+            case InkBossState::PlumeWhip: {
+                if (b.comboStep == 0) {
+                    moveBossToward(b.x, b.y, b.targetX, b.targetY, glideSpd, dt);
+                    b.stateTimer -= dt;
+                    if (b.stateTimer <= 0.0f) {
+                        const float span = b.arenaRight - b.arenaLeft;
+                        for (int c = 0; c < 4; ++c) {
+                            InkBossHazardLine& ln = b.lines[c];
+                            ln.active = true; ln.lethal = false;
+                            ln.x1 = b.arenaLeft + 70.0f + (span - 140.0f) * ((float)c / 3.0f);
+                            ln.y1 = b.floorY - 260.0f;
+                            ln.x2 = b.arenaLeft + 70.0f + (span - 140.0f) * ((float)(3 - c) / 3.0f);
+                            ln.y2 = b.floorY;
+                            ln.maxTimer = 0.58f; ln.timer = 0.58f;
+                        }
+                        // 3 fanned orbs (downward slope clamped + 1 horizontal lane orb)
+                        for (int o = 0; o < 2 && m_projectiles.size() < 128; ++o) {
+                            const float dx = hcx - b.x + (o == 0 ? -42.0f : 42.0f);
+                            const float dy = std::min(hcy - b.y, 40.0f);
+                            const float d = std::max(1.0f, std::hypot(dx, dy));
+                            Projectile proj;
+                            proj.speed = 175.0f; proj.turnRate = 0.0f; proj.life = 4.2f; proj.radius = 7.0f;
+                            proj.splashRadius = 0.0f; proj.isRocket = false; proj.isBonusRocket = false;
+                            proj.reflected = false; proj.sprite = "ink_orb";
+                            proj.x = b.x; proj.y = b.y;
+                            proj.prevX = proj.x; proj.prevY = proj.y;
+                            proj.vx = (dx / d) * proj.speed; proj.vy = (dy / d) * proj.speed;
+                            m_projectiles.push_back(proj);
+                        }
+                        if (m_projectiles.size() < 128) {
+                            const float hDir = (hcx >= b.x) ? 1.0f : -1.0f;
+                            Projectile proj;
+                            proj.speed = 175.0f; proj.turnRate = 0.0f; proj.life = 4.2f; proj.radius = 7.5f;
+                            proj.splashRadius = 0.0f; proj.isRocket = false; proj.isBonusRocket = false;
+                            proj.reflected = false; proj.sprite = "ink_orb";
+                            proj.x = b.x + hDir * 20.0f; proj.y = b.floorY - 46.0f;
+                            proj.prevX = proj.x; proj.prevY = proj.y;
+                            proj.vx = hDir * proj.speed; proj.vy = 0.0f;
+                            m_projectiles.push_back(proj);
+                        }
+                        m_audio.PlaySoundEffect("ink_slash", 0.85f);
+                        if (act2) {
+                            b.comboStep = 1;
+                            b.stateTimer = 0.55f;
+                        } else {
+                            b.state = InkBossState::Recover;
+                            b.stateTimer = 1.15f;
+                        }
+                    }
+                } else {
+                    b.stateTimer -= dt;
+                    if (b.stateTimer <= 0.0f) {
+                        // Act II/III Wave 2: 2 shifted crisscross whips + twin ground shockwaves!
+                        const float span = b.arenaRight - b.arenaLeft;
+                        for (int c = 0; c < 2; ++c) {
+                            InkBossHazardLine& ln = b.lines[4 + c];
+                            ln.active = true; ln.lethal = false;
+                            ln.x1 = b.arenaLeft + 150.0f + (span - 300.0f) * (float)c;
+                            ln.y1 = b.floorY - 255.0f;
+                            ln.x2 = b.arenaLeft + 150.0f + (span - 300.0f) * (float)(1 - c);
+                            ln.y2 = b.floorY;
+                            ln.maxTimer = 0.56f; ln.timer = 0.56f;
+                        }
+                        for (int wd = -1; wd <= 1; wd += 2) {
+                            for (int wi = 0; wi < 4; ++wi) {
+                                if (b.waves[wi].active) continue;
+                                b.waves[wi] = InkShockwave{ true, b.x, b.floorY, (float)wd * 225.0f, 2.6f };
+                                break;
+                            }
+                        }
+                        m_audio.PlaySoundEffect("ink_boss_wave", 0.84f);
+                        b.state = InkBossState::Recover;
+                        b.stateTimer = act3 ? 0.85f : 1.00f;
+                    }
+                }
+                break;
+            }
+            case InkBossState::MaskCarousel: {
+                if (b.comboStep == 0) {
+                    moveBossToward(b.x, b.y, b.targetX, b.targetY, glideSpd, dt);
+                    b.stateTimer -= dt;
+                    if (b.stateTimer <= 0.0f) {
+                        for (int m = 0; m < 4; ++m) {
+                            const int slot = allocBossBlade(8);
+                            InkBossBlade& bl = b.blades[slot];
+                            bl = InkBossBlade{};
+                            bl.active = true; bl.falling = true; bl.kind = 8;
+                            bl.parryable = (m == 1 || m == 3);
+                            bl.originX = b.x; bl.originY = b.y;
+                            bl.angleRad = (float)m * 1.5707963f;
+                            bl.radius = 96.0f;
+                            bl.vx = act3 ? 2.05f : (act2 ? 1.85f : 1.65f);
+                            bl.x = b.x + std::cos(bl.angleRad) * bl.radius;
+                            bl.y = b.y + std::sin(bl.angleRad) * bl.radius;
+                            bl.maxTimer = 5.0f; bl.timer = 5.0f;
+                        }
+                        SpawnInkBurstFx(b.x, b.y, 70.0f, { 0.24f, 0.96f, 0.68f, 1.0f });
+                        m_audio.PlaySoundEffect("ink_lantern", 0.86f);
+                        b.comboStep = 1;
+                        b.stateTimer = act2 ? 2.40f : 2.20f;
+                        b.subTimer = 0.72f;
+                        b.targetX = (hcx >= midX) ? (b.arenaRight - 125.0f) : (b.arenaLeft + 125.0f);
+                    }
+                } else {
+                    // Active stage sweep + rhythmic 3-orb spreads while masks stay alive!
+                    const float rem = moveBossToward(b.x, b.y, b.targetX, b.floorY - 120.0f, 165.0f, dt);
+                    if (rem <= 6.0f) {
+                        b.targetX = (b.targetX < midX) ? (b.arenaRight - 125.0f) : (b.arenaLeft + 125.0f);
+                    }
+                    b.facingRight = (hcx >= b.x);
+                    b.subTimer -= dt;
+                    if (b.subTimer <= 0.0f) {
+                        b.subTimer = 0.95f;
+                        const float dx = hcx - b.x;
+                        const float dy = std::min(hcy - b.y, 38.0f);
+                        const float baseAng = std::atan2(dy, dx);
+                        const float offs[3] = { -0.28f, 0.0f, 0.28f };
+                        for (int k = 0; k < 3 && m_projectiles.size() < 128; ++k) {
+                            const float ang = baseAng + offs[k];
+                            Projectile proj;
+                            proj.speed = 165.0f; proj.turnRate = 0.0f; proj.life = 4.0f; proj.radius = 7.0f;
+                            proj.splashRadius = 0.0f; proj.isRocket = false; proj.isBonusRocket = false;
+                            proj.reflected = false; proj.sprite = "ink_orb";
+                            proj.x = b.x; proj.y = b.y;
+                            proj.prevX = proj.x; proj.prevY = proj.y;
+                            proj.vx = std::cos(ang) * proj.speed; proj.vy = std::sin(ang) * proj.speed;
+                            m_projectiles.push_back(proj);
+                        }
+                        m_audio.PlaySoundEffect("ink_slash", 0.65f);
+                    }
+                    b.stateTimer -= dt;
+                    if (b.stateTimer <= 0.0f) {
+                        b.state = InkBossState::Recover;
+                        b.stateTimer = act3 ? 0.75f : 0.95f;
+                    }
+                }
+                break;
+            }
+            case InkBossState::CurtainDrop: {
+                moveBossToward(b.x, b.y, b.targetX, b.targetY, glideSpd, dt);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) {
+                    const int gapA = (b.attackIndex % 5) + 1;
+                    const int gapB = (gapA + 3) % 7;
+                    const int totalCols = 7;
+                    int spawnedIdx = 0;
+                    for (int c = 0; c < totalCols && spawnedIdx < 5; ++c) {
+                        if (c == gapA || c == gapB) continue;
+                        const int slot = allocBossBlade(0);
+                        InkBossBlade& bl = b.blades[slot];
+                        bl = InkBossBlade{};
+                        bl.active = true; bl.falling = false; bl.kind = 0;
+                        const bool isJade = (spawnedIdx == 1 || spawnedIdx == 3);
+                        bl.parryable = isJade;
+                        bl.radius = isJade ? 16.0f : 0.0f;
+                        bl.rallyCount = 0;
+                        bl.x = b.arenaLeft + 52.0f + (b.arenaRight - b.arenaLeft - 104.0f) * ((float)c / (float)(totalCols - 1));
+                        bl.y = b.floorY - 248.0f;
+                        bl.originX = bl.x; bl.originY = bl.y;
+                        bl.maxTimer = act3 ? 0.68f : 0.78f; bl.timer = bl.maxTimer;
+                        spawnedIdx++;
+                    }
+                    if (act2) {
+                        // Queue 2 horizontal crimson plume whips while bells ring on stage floor!
+                        const float ys[2] = { b.floorY - 82.0f, b.floorY - 152.0f };
+                        for (int li = 0; li < 2; ++li) {
+                            InkBossHazardLine& ln = b.lines[li];
+                            ln.active = true; ln.lethal = false;
+                            ln.x1 = b.arenaLeft; ln.y1 = ys[li];
+                            ln.x2 = b.arenaRight; ln.y2 = ys[li];
+                            ln.maxTimer = 1.45f; ln.timer = 1.45f;
+                        }
+                    }
+                    m_audio.PlaySoundEffect("ink_clash", 0.82f);
+                    b.state = InkBossState::Recover;
+                    b.stateTimer = act3 ? 1.25f : 1.50f;
+                }
+                break;
+            }
+            case InkBossState::MarionetteFinale: {
+                if (b.comboStep <= 1) {
+                    moveBossToward(b.x, b.y, b.targetX, b.targetY, glideSpd, dt);
+                    b.stateTimer -= dt;
+                    if (b.stateTimer <= 0.0f) {
+                        if (b.comboStep == 0) {
+                            const float dir = (hcx >= b.x) ? 1.0f : -1.0f;
+                            const float ys[4] = { b.floorY - 22.0f, b.floorY - 62.0f, b.floorY - 104.0f, b.floorY - 146.0f };
+                            const float spds[4] = { 155.0f, 180.0f, 205.0f, 225.0f };
+                            for (int c = 0; c < 4 && m_projectiles.size() < 128; ++c) {
+                                Projectile proj;
+                                proj.speed = spds[c];
+                                proj.turnRate = 0.0f; proj.life = 4.2f; proj.radius = 7.5f;
+                                proj.splashRadius = 0.0f; proj.isRocket = false; proj.isBonusRocket = false;
+                                proj.reflected = false; proj.sprite = "ink_orb";
+                                proj.x = b.x + dir * 24.0f; proj.y = ys[c];
+                                proj.prevX = proj.x; proj.prevY = proj.y;
+                                proj.vx = dir * proj.speed; proj.vy = 0.0f;
+                                m_projectiles.push_back(proj);
+                            }
+                            m_audio.PlaySoundEffect("ink_slash", 0.82f);
+                            b.comboStep = 1;
+                            b.stateTimer = 0.52f;
+                        } else {
+                            const int ringCount = act3 ? 10 : 8;
+                            for (int kOrb = 0; kOrb < ringCount && m_projectiles.size() < 128; ++kOrb) {
+                                const float ang = ((float)kOrb / (float)ringCount) * 6.2831853f + m_physTime;
+                                Projectile proj;
+                                proj.speed = 165.0f; proj.turnRate = 0.0f; proj.life = 4.2f; proj.radius = 7.5f;
+                                proj.splashRadius = 0.0f; proj.isRocket = false; proj.isBonusRocket = false;
+                                proj.reflected = false; proj.sprite = "ink_orb";
+                                proj.x = b.x + std::cos(ang) * 24.0f; proj.y = b.y + std::sin(ang) * 24.0f;
+                                proj.prevX = proj.x; proj.prevY = proj.y;
+                                proj.vx = std::cos(ang) * proj.speed; proj.vy = std::sin(ang) * proj.speed;
+                                m_projectiles.push_back(proj);
+                            }
+                            // 2 outer-corner diagonal crimson plume whips
+                            for (int li = 0; li < 2; ++li) {
+                                InkBossHazardLine& ln = b.lines[li];
+                                ln.active = true; ln.lethal = false;
+                                ln.x1 = (li == 0) ? (b.arenaLeft + 40.0f) : (b.arenaRight - 40.0f);
+                                ln.y1 = b.floorY - 260.0f;
+                                ln.x2 = midX + ((li == 0) ? 110.0f : -110.0f);
+                                ln.y2 = b.floorY;
+                                ln.maxTimer = 0.62f; ln.timer = 0.62f;
+                            }
+                            SpawnInkBurstFx(b.x, b.y, 76.0f, { 0.98f, 0.80f, 0.24f, 1.0f });
+                            m_audio.PlaySoundEffect("ink_boss_wave", 0.88f);
+                            if (act2) {
+                                b.comboStep = 2;
+                                b.stateTimer = 0.56f;
+                                b.iaiStartX = b.x;
+                                b.targetY = b.y;
+                                b.targetX = std::max(b.arenaLeft + 70.0f, std::min(b.arenaRight - 70.0f, hcx));
+                                b.facingRight = (b.targetX >= b.x);
+                            } else {
+                                b.state = InkBossState::Recover;
+                                b.stateTimer = 1.05f;
+                            }
+                        }
+                    }
+                } else if (b.comboStep == 2) {
+                    // Pendulum swoop telegraph hover (arc & reticle drawn in InkEngineRenderer.cpp)
+                    b.facingRight = (b.targetX >= b.x);
+                    b.stateTimer -= dt;
+                    if (b.stateTimer <= 0.0f) {
+                        b.comboStep = 3;
+                        b.stateTimer = 0.78f;
+                        b.subWaveCount = 1;
+                        m_audio.PlaySoundEffect("ink_dash", 0.88f);
+                    }
+                } else {
+                    b.stateTimer -= dt;
+                    const float u = std::max(0.0f, std::min(1.0f, 1.0f - b.stateTimer / 0.78f));
+                    b.x = b.iaiStartX + (b.targetX - b.iaiStartX) * u;
+                    const float baseY = b.targetY + (b.hoverBaseY - b.targetY) * u;
+                    b.y = baseY + (b.floorY - 40.0f - baseY) * 4.0f * u * (1.0f - u);
+                    if (u >= 0.5f && b.subWaveCount > 0) {
+                        b.subWaveCount = 0;
+                        const float angs[2] = { -55.0f * 0.0174532925f, -125.0f * 0.0174532925f };
+                        for (int k = 0; k < 2 && m_projectiles.size() < 128; ++k) {
+                            Projectile proj;
+                            proj.speed = 175.0f; proj.turnRate = 0.0f; proj.life = 3.8f; proj.radius = 7.5f;
+                            proj.splashRadius = 0.0f; proj.isRocket = false; proj.isBonusRocket = false;
+                            proj.reflected = false; proj.sprite = "ink_orb";
+                            proj.x = b.x; proj.y = b.y;
+                            proj.prevX = proj.x; proj.prevY = proj.y;
+                            proj.vx = std::cos(angs[k]) * proj.speed; proj.vy = std::sin(angs[k]) * proj.speed;
+                            m_projectiles.push_back(proj);
+                        }
+                        m_audio.PlaySoundEffect("ink_lantern", 0.80f);
+                    }
+                    if (b.stateTimer <= 0.0f) {
+                        b.state = InkBossState::Recover;
+                        b.stateTimer = act3 ? 0.80f : 0.95f;
+                    }
+                }
+                break;
+            }
+            case InkBossState::Recover:
+                b.x = std::max(b.arenaLeft + 52.0f, std::min(b.arenaRight - 52.0f, b.x + (b.vx + std::sin(m_physTime * 1.6f) * 44.0f) * dt));
+                b.vx *= std::exp(-5.0f * dt);
+                moveBossToward(b.x, b.y, b.x, b.hoverBaseY + std::sin(m_physTime * 2.4f) * 8.0f, 140.0f, dt);
+                b.facingRight = (hcx >= b.x);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) nextOperaMove();
+                break;
+            case InkBossState::Stagger:
+                b.x = std::max(b.arenaLeft + 44.0f, std::min(b.arenaRight - 44.0f, b.x + b.vx * dt));
+                b.vx *= std::exp(-6.5f * dt);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) { b.vx = 0.0f; nextOperaMove(); }
+                break;
+            default:
+                b.state = InkBossState::Idle; b.stateTimer = 0.6f;
+                break;
+        }
+        if (heroVuln && b.state != InkBossState::Stagger && b.invulnTimer <= 0.0f) {
+            if (Overlaps(b.x - 18.0f, b.y - 24.0f, b.x + 18.0f, b.y + 22.0f,
+                         m_hero.x1 + 2.0f, m_hero.y1 + 2.0f, m_hero.x2 - 2.0f, m_hero.y2 - 2.0f)) {
+                KillHero("ink_death", 1);
+            }
+        }
+        return;
+    }
 
     if (b.bossType == 1) {
         // Stage 10 Floating Mecha-Shrine Boss #2 (6 HP, 3 attacks + Phase-2 lone Crow summon)
@@ -2330,7 +4634,7 @@ void World::ApplyInitialTrackPositions() {
     // 1. Place orbiting rects at exact t=0 orbit angle (0x00054518..0x000547b0)
     for (auto& r : m_rects) {
         if (r.parentIdx >= 0) continue;
-        if (r.orbitSpeed > 0.001f && std::fabs(r.orbitRadius) > 0.5f) {
+        if (std::fabs(r.orbitSpeed) > 0.001f && std::fabs(r.orbitRadius) > 0.5f) {
             float ang = r.orbitPhase;
             r.SetRawPos1(r.baseX1 + std::sin(ang) * r.orbitRadius,
                          r.baseY1 + std::cos(ang) * r.orbitRadius);
@@ -2613,6 +4917,7 @@ bool World::LoadLevelFromData(const LevelFileData& data, int worldThemeLevelInde
     m_shakeTimer = 0.0f;
     m_shakeMag = 0.0f;
     m_hitFlashTimer = 0.0f;
+    m_ink.ClearStageCheckpoint();
     m_ink.ResetCombatState();
     m_prevEffectiveZoom = GetEffectiveZoom();
     m_shockTimer = 0.0f;
@@ -2684,12 +4989,12 @@ bool World::LoadLevelFromData(const LevelFileData& data, int worldThemeLevelInde
 }
 
 void World::SetInkStageMood(int mood) {
-    m_ink.mood = std::max(0, std::min(3, mood));
+    m_ink.mood = std::max(0, std::min(9, mood));
     m_inkRenderer.SetMood(m_ink.mood);
 }
 
 void World::SetInkStageBgIdx(int idx) {
-    m_ink.bgIdx = std::max(0, std::min(6, idx));
+    m_ink.bgIdx = std::max(0, std::min(12, idx));
 }
 
 void World::SetInkEngineStage(bool enabled) {
@@ -2770,7 +5075,12 @@ void World::ApplyMiniGameOverrides() {
     }
 }
 
-void World::RestartLevel() {
+void World::RestartLevel(bool clearStageCheckpoint) {
+    if (clearStageCheckpoint) {
+        m_ink.ClearStageCheckpoint();
+    }
+    const bool useStageCp = (!m_cpActive && m_ink.active && m_ink.stageCpActive);
+    const float savedLevelTime = m_levelTime;
     for (auto& r : m_rects) {
         r.ResetMechanicState();
     }
@@ -2780,11 +5090,13 @@ void World::RestartLevel() {
             GameRect& r = m_rects[i];
             const RectCpState& st = m_cpRectStates[i];
             bool hasTrack = (r.moveDurationX > 0.01f || r.moveDurationY > 0.01f ||
-                             (r.orbitSpeed > 0.001f && std::fabs(r.orbitRadius) > 0.5f));
+                             (std::fabs(r.orbitSpeed) > 0.001f && std::fabs(r.orbitRadius) > 0.5f));
             if (r.mech == MechType::BreakBrick || r.mech == MechType::ToggleBlock ||
                 r.mech == MechType::SwitchButton || r.kind == RectKind::CrumbleBlock ||
                 r.mech == MechType::Monster || r.mech == MechType::ChasingEnemy ||
-                r.typeId == 488 || r.typeId == 173 || hasTrack) {
+                r.typeId == 488 || r.typeId == 173 ||
+                (InkMechCatalog::IsInkEngineMechTid(r.typeId) && !InkMechCatalog::IsRespawningInkTid(r.typeId)) ||
+                hasTrack) {
                 r.active = st.active;
                 r.visible = st.visible;
                 r.isSolid = st.isSolid;
@@ -2858,12 +5170,12 @@ void World::RestartLevel() {
     m_hero.isMini = (cpSz < 0);
     m_overlapSizePortalIdx = -1;
     m_sizePortalCooldown = 0.0f;
-    m_hero.x1 = m_cpActive ? m_cpX : m_rawSpawnX;
-    m_hero.y1 = m_cpActive ? m_cpY : m_rawSpawnY;
+    m_hero.x1 = m_cpActive ? m_cpX : (useStageCp ? m_ink.stageCpX : m_rawSpawnX);
+    m_hero.y1 = m_cpActive ? m_cpY : (useStageCp ? m_ink.stageCpY : m_rawSpawnY);
     m_hero.x2 = m_hero.x1 + heroW;
     m_hero.y2 = m_hero.y1 + heroH;
-    DepenetrateHeroFromSolids(!m_cpActive);
-    if (!m_cpActive) {
+    DepenetrateHeroFromSolids(!m_cpActive && !useStageCp);
+    if (!m_cpActive && !useStageCp) {
         m_hero.spawnX1 = m_hero.x1;
         m_hero.spawnY1 = m_hero.y1;
         m_hero.spawnX2 = m_hero.x2;
@@ -2979,10 +5291,23 @@ void World::RestartLevel() {
     m_standingRectIdx = -1;
     m_ceilingRectIdx = -1;
     m_wallRectIdx = -1;
-    m_switchActivated = m_cpActive ? m_cpSwitchActivated : false;
+    m_switchActivated = m_cpActive ? m_cpSwitchActivated : (useStageCp ? m_ink.stageCpSwitch : false);
     m_prevInUfoBeam = false;
     m_collected = 0;
-    m_levelTime = 0.0f;
+    if (useStageCp) {
+        for (auto& r : m_rects) {
+            if (r.kind == RectKind::Collectible &&
+                std::find(m_ink.stageCpCollectedUids.begin(), m_ink.stageCpCollectedUids.end(), r.uid) != m_ink.stageCpCollectedUids.end()) {
+                r.collected = true;
+                m_collected++;
+            }
+            if (r.typeId == InkTid::kCheckpoint &&
+                std::find(m_ink.stageCpActivatedUids.begin(), m_ink.stageCpActivatedUids.end(), r.uid) != m_ink.stageCpActivatedUids.end()) {
+                r.buttonPressed = true;
+            }
+        }
+    }
+    m_levelTime = useStageCp ? savedLevelTime : 0.0f;
     m_levelComplete = false;
     m_completeTimer = 0.0f;
     RecordGhostSample();
@@ -3690,7 +6015,7 @@ void World::Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bo
         m_hero.deadTimer -= dt;
         m_hero.deathAnimFrame += 30.0f * dt;
         if (m_hero.deadTimer <= 0.0f) {
-            RestartLevel();
+            RestartLevel(false);
         }
         return;
     }
@@ -3856,6 +6181,11 @@ void World::Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bo
     float lookY = std::max(-48.0f, std::min(48.0f, m_hero.vy * 0.10f));
     float targetCamX = interpCX + lookX - viewW * 0.5f;
     float targetCamY = interpCY + lookY - viewH * 0.5f;
+    if (m_ink.active && m_ink.boss.active && m_ink.boss.state != InkBossState::Dying) {
+        lookX = std::max(-24.0f, std::min(24.0f, m_hero.vx * 0.08f + (m_hero.facingRight ? 6.0f : -6.0f)));
+        const float arenaMidX = (m_ink.boss.arenaLeft + m_ink.boss.arenaRight) * 0.5f;
+        targetCamX = (interpCX * 0.65f + arenaMidX * 0.35f) + lookX - viewW * 0.5f;
+    }
     float lerp = 1.0f - std::exp(-7.5f * dt);
     m_camX += (targetCamX - m_camX) * lerp;
     m_camY += (targetCamY - m_camY) * lerp;
@@ -3911,7 +6241,7 @@ void World::UpdateMechanics(float dt) {
         r.prevX1 = r.x1;
         r.prevY1 = r.y1;
 
-        // Respawn inactive Balloon & Bubble timers
+        // Respawn inactive Balloon, Bubble, and Cyber-Ink respawning parkour nodes/walls/tiles
         if (!r.active) {
             if (r.mech == MechType::Balloon || r.mech == MechType::Bubble) {
                 r.respawnTimer -= dt;
@@ -3922,6 +6252,35 @@ void World::UpdateMechanics(float dt) {
                     r.renderPrevX1 = r.x1;
                     r.renderPrevY1 = r.y1;
                     SpawnBurst(r.CenterX(), r.CenterY(), 4, false);
+                }
+            } else if (InkMechCatalog::IsRespawningInkTid(r.typeId)) {
+                r.respawnTimer -= dt;
+                if (r.respawnTimer <= 0.0f) {
+                    if (r.typeId == InkTid::kPogoNode || r.typeId == InkTid::kDashCrystal) {
+                        r.active = true;
+                        r.visible = true;
+                        r.respawnTimer = 0.0f;
+                        const Color4 burstCol = (r.typeId == InkTid::kDashCrystal || r.typeId == InkTid::kPogoNode)
+                                              ? Color4{ 0.18f, 0.98f, 0.36f, 0.82f }
+                                              : Color4{ 0.14f, 0.98f, 1.0f, 0.72f };
+                        SpawnInkBurstFx(r.CenterX(), r.CenterY(), 26.0f, burstCol);
+                    } else if (!Overlaps(m_hero.x1, m_hero.y1, m_hero.x2, m_hero.y2, r.x1, r.y1, r.x2, r.y2)) {
+                        r.active = true;
+                        r.isSolid = true;
+                        r.visible = true;
+                        r.crumbleTimer = -1.0f;
+                        r.buttonPressed = false;
+                        r.respawnTimer = 0.0f;
+                    }
+                }
+            } else if (r.typeId == InkTid::kTalismanSpirit && r.param2 > 0.5f) {
+                r.respawnTimer -= dt;
+                if (r.respawnTimer <= 0.0f) {
+                    r.active = true;
+                    r.visible = true;
+                    r.respawnTimer = 0.0f;
+                    r.mechTimer = 0.9f;
+                    SpawnInkBurstFx(r.CenterX(), r.CenterY(), 34.0f, { 0.98f, 0.28f, 0.16f, 0.88f });
                 }
             }
             continue;
@@ -3989,7 +6348,7 @@ void World::UpdateMechanics(float dt) {
                     }
                 }
 
-                if (r.orbitSpeed > 0.001f && std::fabs(r.orbitRadius) > 0.5f) {
+                if (std::fabs(r.orbitSpeed) > 0.001f && std::fabs(r.orbitRadius) > 0.5f) {
                     r.orbitTime += dt;
                     float ang = r.orbitPendulumMode
                         ? (std::sin(r.orbitTime * r.orbitSpeed * 0.1f) * r.orbitAmp + r.orbitPhase)
@@ -4257,8 +6616,261 @@ void World::UpdateMechanics(float dt) {
         }
 
         if (r.mech != MechType::Gun && r.mech != MechType::RocketLauncher &&
-            r.typeId != 902 && r.typeId != 907 && r.typeId != 912 && r.typeId != 913) {
+            r.typeId != 902 && r.typeId != 907 && r.typeId != 912 && r.typeId != 913 &&
+            !(r.typeId >= InkTid::kPogoSaw && r.typeId <= InkTid::kFlipPlatform)) {
             r.mechTimer += dt;
+        }
+
+        // Cyber-Ink Stage Checkpoint Beacon (tid=921)
+        if (r.typeId == InkTid::kCheckpoint) {
+            if (!r.buttonPressed && !m_hero.dead &&
+                Overlaps(m_hero.x1, m_hero.y1, m_hero.x2, m_hero.y2,
+                         r.x1 - 6.0f, r.y1 - 8.0f, r.x2 + 6.0f, r.y2 + 4.0f)) {
+                r.buttonPressed = true;
+                m_ink.stageCpActive = true;
+                m_ink.stageCpUid = r.uid;
+                m_ink.stageCpX = r.CenterX() - m_hero.Width() * 0.5f;
+                m_ink.stageCpY = r.y2 - m_hero.Height();
+                m_ink.stageCpSwitch = m_switchActivated;
+                m_ink.stageCpCollectedUids.clear();
+                m_ink.stageCpActivatedUids.clear();
+                for (const auto& cr : m_rects) {
+                    if (cr.kind == RectKind::Collectible && cr.collected) {
+                        m_ink.stageCpCollectedUids.push_back(cr.uid);
+                    }
+                    if (cr.typeId == InkTid::kCheckpoint && cr.buttonPressed) {
+                        m_ink.stageCpActivatedUids.push_back(cr.uid);
+                    }
+                }
+                SpawnInkBurstFx(r.CenterX(), r.y1 + 12.0f, 52.0f, { 1.0f, 0.86f, 0.32f, 1.0f });
+                if (m_vfxEnabled) {
+                    TriggerShockwave(r.CenterX(), r.y1 + 12.0f, 0.30f, 0.24f, { 1.0f, 0.86f, 0.32f, 1.0f });
+                }
+                m_audio.PlaySoundEffect("ink_parry", 0.88f);
+            }
+            continue;
+        }
+        if (r.typeId == InkTid::kRetractSpikes) {
+            const float period = (r.param1 > 0.4f) ? r.param1 : 2.2f;
+            float phase = std::fmod(m_physTime / period + r.orbitPhase, 1.0f);
+            if (phase < 0.0f) phase += 1.0f;
+            // 0.00..0.41 safe retracted (~0.90s), 0.41..0.61 glowing telegraph (~0.44s), 0.61..1.00 extended lethal (~0.86s)
+            r.mechOn = (phase >= 0.61f);
+            r.mechTimer = phase;
+            continue;
+        }
+        if (r.typeId == InkTid::kDashCrystal) {
+            if (!m_hero.dead &&
+                Overlaps(m_hero.x1, m_hero.y1, m_hero.x2, m_hero.y2,
+                         r.x1 - 4.0f, r.y1 - 4.0f, r.x2 + 4.0f, r.y2 + 4.0f) &&
+                (!m_hero.onGround || m_ink.dashCharges < 1 || m_hero.jumpsRemaining < GetMaxAirJumps())) {
+                m_ink.dashCharges = 1;
+                m_ink.dashCooldown = 0.0f;
+                m_hero.jumpsRemaining = GetMaxAirJumps();
+                m_hero.didDoubleJump = false;
+                r.active = false;
+                r.visible = true;
+                r.respawnTimer = (r.param1 > 0.2f) ? r.param1 : 2.2f;
+                SpawnInkBurstFx(r.CenterX(), r.CenterY(), 40.0f, { 0.18f, 0.98f, 0.36f, 1.0f });
+                if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.022f);
+                m_audio.PlaySoundEffect("ink_lantern", 0.78f);
+                m_audio.PlaySoundEffect("ink_parry", 0.48f);
+            }
+            continue;
+        }
+        if (r.typeId == InkTid::kRhythmBlock) {
+            const float period = (r.param1 > 0.4f) ? r.param1 : 2.6f;
+            float phase = std::fmod(m_physTime / period + r.orbitPhase, 1.0f);
+            if (phase < 0.0f) phase += 1.0f;
+            const bool isGroupB = (r.param2 >= 0.5f);
+            const bool wantSolid = isGroupB ? (phase >= 0.5f) : (phase < 0.5f);
+            if (wantSolid && !r.isSolid) {
+                // Celeste-style anti-crush: defer solidification until hero exits interior
+                if (!Overlaps(m_hero.x1 + 1.0f, m_hero.y1 + 1.0f, m_hero.x2 - 1.0f, m_hero.y2 - 1.0f,
+                              r.x1, r.y1, r.x2, r.y2)) {
+                    r.isSolid = true;
+                    r.mechOn = true;
+                    SpawnInkBurstFx(r.CenterX(), r.CenterY(), 28.0f,
+                                    isGroupB ? Color4{ 1.0f, 0.28f, 0.66f, 0.55f } : Color4{ 0.14f, 0.94f, 1.0f, 0.55f });
+                }
+            } else if (!wantSolid && r.isSolid) {
+                r.isSolid = false;
+                r.mechOn = false;
+                if (m_standingRectIdx == (int)i) m_standingRectIdx = -1;
+                if (m_wallRectIdx == (int)i) m_wallRectIdx = -1;
+            }
+            r.mechTimer = isGroupB ? std::fmod(phase + 0.5f, 1.0f) : phase;
+            continue;
+        }
+        if (r.typeId == InkTid::kFlipPlatform) {
+            if (r.param1 > 0.1f) {
+                const float period = std::max(1.2f, r.param1);
+                float phase = std::fmod(m_physTime / period + r.orbitPhase, 1.0f);
+                if (phase < 0.0f) phase += 1.0f;
+                const bool wantFlipped = (phase >= 0.58f);
+                r.mechTimer = phase;
+                if (wantFlipped) {
+                    if (!r.mechOn) {
+                        r.mechOn = true;
+                        r.isSolid = false;
+                        if (m_standingRectIdx == (int)i) m_standingRectIdx = -1;
+                        if (m_wallRectIdx == (int)i) m_wallRectIdx = -1;
+                        m_audio.PlaySoundEffect("ink_clash", 0.42f);
+                    }
+                } else {
+                    r.mechOn = false;
+                    if (!r.isSolid && !Overlaps(m_hero.x1 + 1.0f, m_hero.y1 + 1.0f, m_hero.x2 - 1.0f, m_hero.y2 - 1.0f,
+                                                r.x1, r.y1, r.x2, r.y2)) {
+                        r.isSolid = true;
+                    }
+                }
+            } else {
+                const float holdDur = (r.param2 > 0.15f) ? r.param2 : 0.58f;
+                if (!r.mechOn && r.crumbleTimer > 0.0f) {
+                    r.crumbleTimer -= dt;
+                    r.mechTimer = std::max(0.0f, std::min(1.0f, 1.0f - (r.crumbleTimer / holdDur)));
+                    if (r.crumbleTimer <= 0.0f) {
+                        r.mechOn = true;
+                        r.isSolid = false;
+                        r.crumbleTimer = -1.0f;
+                        r.respawnTimer = 1.85f;
+                        r.mechTimer = 1.0f;
+                        if (m_standingRectIdx == (int)i) m_standingRectIdx = -1;
+                        if (m_wallRectIdx == (int)i) m_wallRectIdx = -1;
+                        m_audio.PlaySoundEffect("ink_clash", 0.55f);
+                        SpawnInkBurstFx(r.CenterX(), r.CenterY(), 28.0f, { 0.88f, 0.36f, 1.0f, 0.90f });
+                    }
+                } else if (r.mechOn) {
+                    r.respawnTimer -= dt;
+                    if (r.respawnTimer <= 0.0f) {
+                        r.mechOn = false;
+                        r.respawnTimer = 0.0f;
+                        r.mechTimer = 0.0f;
+                        if (!Overlaps(m_hero.x1 + 1.0f, m_hero.y1 + 1.0f, m_hero.x2 - 1.0f, m_hero.y2 - 1.0f,
+                                      r.x1, r.y1, r.x2, r.y2)) {
+                            r.isSolid = true;
+                        }
+                    }
+                } else if (!r.isSolid) {
+                    if (!Overlaps(m_hero.x1 + 1.0f, m_hero.y1 + 1.0f, m_hero.x2 - 1.0f, m_hero.y2 - 1.0f,
+                                  r.x1, r.y1, r.x2, r.y2)) {
+                        r.isSolid = true;
+                    }
+                }
+            }
+            continue;
+        }
+        if (r.typeId == InkTid::kBumperOrb) {
+            if (r.mechTimer > 0.0f) r.mechTimer = std::max(0.0f, r.mechTimer - dt);
+            if (!m_hero.dead && r.portalCooldown <= 0.0f) {
+                const float dx = m_hero.CenterX() - r.centerX;
+                const float dy = m_hero.CenterY() - r.centerY;
+                const float trigR = std::min(r.Width(), r.Height()) * 0.5f + 11.0f;
+                if (dx * dx + dy * dy <= trigR * trigR) {
+                    const float dist = std::hypot(dx, dy);
+                    const float nx = (dist > 0.1f) ? (dx / dist) : 0.0f;
+                    const float ny = (dist > 0.1f) ? (dy / dist) : -1.0f;
+                    const float spd = (r.param1 > 100.0f) ? r.param1 : 420.0f;
+                    const float upBias = r.param2;
+                    m_hero.vx = nx * spd;
+                    m_hero.vy = std::min(ny * spd - upBias, -180.0f);
+                    m_hero.jumpHoldTimer = -1.0f;
+                    m_hero.forcedJumpTimer = 0.0f;
+                    m_hero.onGround = false;
+                    m_hero.onGroundSubsteps = 0;
+                    m_hero.didDoubleJump = false;
+                    m_hero.saltoRemaining = 0.0f;
+                    m_hero.jumpsRemaining = GetMaxAirJumps();
+                    m_ink.dashCharges = 1;
+                    m_ink.dashCooldown = 0.0f;
+                    m_ink.dashTimer = 0.0f;
+                    m_hero.invulnTimer = std::max(m_hero.invulnTimer, 0.10f);
+                    r.portalCooldown = 0.24f;
+                    r.mechTimer = 0.22f;
+                    TriggerSquash(1.26f, 0.78f);
+                    SpawnInkBurstFx(r.CenterX(), r.CenterY(), 50.0f, { 1.0f, 0.72f, 0.20f, 1.0f });
+                    if (m_vfxEnabled) {
+                        TriggerShockwave(r.CenterX(), r.CenterY(), 0.28f, 0.22f, { 1.0f, 0.72f, 0.20f, 1.0f });
+                    }
+                    if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.022f);
+                    m_audio.PlaySoundEffect("ink_parry", 0.85f);
+                    m_audio.PlaySoundEffect("ink_jump", 0.90f);
+                }
+            }
+            continue;
+        }
+        if (r.typeId == InkTid::kParryTarget) {
+            if (r.mechTimer > 0.0f) r.mechTimer = std::max(0.0f, r.mechTimer - dt);
+            continue;
+        }
+
+        // Cyber-Ink Precision Parkour Mechanisms (tid 914..920)
+        if (r.typeId == InkTid::kPogoSaw || r.typeId == InkTid::kPogoNode || r.typeId == InkTid::kSlashLever) {
+            continue;
+        }
+        if (r.typeId == InkTid::kArmoredPogoDrone) {
+            if (r.mechTimer > 0.0f) r.mechTimer = std::max(0.0f, r.mechTimer - dt);
+            continue;
+        }
+        if (r.typeId == InkTid::kCrumbleWall) {
+            if (r.crumbleTimer > 0.0f) {
+                r.crumbleTimer -= dt;
+                if (r.crumbleTimer <= 0.0f) {
+                    r.active = false;
+                    r.isSolid = false;
+                    r.visible = true;
+                    r.crumbleTimer = -1.0f;
+                    r.respawnTimer = (r.param2 > 0.2f) ? r.param2 : 3.0f;
+                    if (m_wallRectIdx == (int)i) {
+                        m_wallRectIdx = -1;
+                        m_hero.onWallLeft = false;
+                        m_hero.onWallRight = false;
+                        m_hero.onWallSlideSubsteps = 0;
+                    }
+                    SpawnBrickDebris(r);
+                    SpawnInkBurstFx(r.CenterX(), r.CenterY(), 42.0f, { 0.24f, 0.96f, 1.0f, 0.92f });
+                    m_audio.PlaySoundEffect("ink_break", 0.74f);
+                }
+            }
+            continue;
+        }
+        if (r.typeId == InkTid::kUpdraftVent) {
+            r.mechOn = (std::fabs(r.param2) < 0.5f) ? true
+                     : ((r.param2 > 0.0f) ? m_switchActivated : !m_switchActivated);
+            continue;
+        }
+        if (r.typeId == InkTid::kDominoTile) {
+            if (r.crumbleTimer > 0.0f) {
+                r.crumbleTimer -= dt;
+                if (!r.buttonPressed) {
+                    r.mechTimer -= dt;
+                    if (r.mechTimer <= 0.0f) {
+                        r.buttonPressed = true;
+                        for (size_t nbIdx : m_mechIndices) {
+                            if (nbIdx == i) continue;
+                            auto& nb = m_rects[nbIdx];
+                            if (nb.typeId != InkTid::kDominoTile || !nb.active || nb.crumbleTimer >= 0.0f) continue;
+                            if (Overlaps(r.x1 - 16.0f, r.y1 - 26.0f, r.x2 + 16.0f, r.y2 + 26.0f,
+                                         nb.x1, nb.y1, nb.x2, nb.y2)) {
+                                nb.crumbleTimer = (nb.param2 > 0.05f) ? nb.param2 : 0.26f;
+                                nb.mechTimer = (nb.param1 > 0.02f) ? nb.param1 : 0.15f;
+                                nb.buttonPressed = false;
+                            }
+                        }
+                    }
+                }
+                if (r.crumbleTimer <= 0.0f) {
+                    r.active = false;
+                    r.isSolid = false;
+                    r.visible = true;
+                    r.crumbleTimer = -1.0f;
+                    r.respawnTimer = (r.orbitPhase > 0.2f) ? r.orbitPhase : 3.2f;
+                    if (m_standingRectIdx == (int)i) m_standingRectIdx = -1;
+                    SpawnBrickDebris(r);
+                    m_audio.PlaySoundEffect("ink_break", 0.45f);
+                }
+            }
+            continue;
         }
 
         // Cyber-Ink Stage Mechanisms (tid 906..913, isolated from Classic tid < 900)
@@ -4532,7 +7144,7 @@ void World::UpdateMechanics(float dt) {
         }
         // 7. Patrol Monster (if it doesn't already have an authored movement track)
         else if (r.mech == MechType::Monster && r.typeId != 901 && r.typeId != 902 &&
-                 r.moveDurationX <= 0.01f && r.moveDurationY <= 0.01f && r.orbitSpeed <= 0.001f) {
+                 r.moveDurationX <= 0.01f && r.moveDurationY <= 0.01f && std::fabs(r.orbitSpeed) <= 0.001f) {
             float w = r.Width();
             float step = r.patrolDir * 55.0f * dt;
             float nx1 = r.x1 + step;
@@ -4864,19 +7476,47 @@ void World::UpdateProjectiles(float dt) {
         bool exploded = false;
         if (p.reflected) {
             // Deflected golden-cinnabar blade orb hits Boss, Ink Enemies & BreakBricks (NEVER hurts hero!)
-            if (!remove && m_ink.boss.active && m_ink.boss.hp > 0 && m_ink.boss.state != InkBossState::Dying) {
+            if (!remove && m_ink.boss.active && m_ink.boss.hp > 0 &&
+                m_ink.boss.state != InkBossState::Dying && m_ink.boss.state != InkBossState::WarpTelegraph) {
                 const InkBossState& b = m_ink.boss;
                 const float pr = p.radius + 4.0f;
                 const float hitX = p.x;
                 const float hitY = p.y;
-                const float bx1 = (b.bossType == 1) ? (b.x - 34.0f) : (b.x - 20.0f);
-                const float by1 = (b.bossType == 1) ? (b.y - 34.0f) : (b.y - 46.0f);
-                const float bx2 = (b.bossType == 1) ? (b.x + 34.0f) : (b.x + 20.0f);
-                const float by2 = (b.bossType == 1) ? (b.y + 34.0f) : b.y;
-                if (Overlaps(hitX - pr, hitY - pr, hitX + pr, hitY + pr, bx1, by1, bx2, by2)) {
+                float bx1 = 0.0f, by1 = 0.0f, bx2 = 0.0f, by2 = 0.0f, hitCY = 0.0f;
+                GetInkBossHitbox(b, bx1, by1, bx2, by2, hitCY);
+                bool hitB = Overlaps(hitX - pr, hitY - pr, hitX + pr, hitY + pr, bx1, by1, bx2, by2);
+                if (hitB) {
                     DamageInkBoss(hitX, hitY, true);
                     if (i >= m_projectiles.size()) break; // Kill climax clears m_projectiles and invalidates p!
                     remove = true;
+                }
+            }
+            if (!remove) {
+                const float pr = p.radius + 5.0f;
+                for (size_t idx : m_mechIndices) {
+                    auto& r = m_rects[idx];
+                    if (!r.active || r.typeId != InkTid::kParryTarget) continue;
+                    if (r.param1 < 0.5f && r.buttonPressed) continue;
+                    if (Overlaps(p.x - pr, p.y - pr, p.x + pr, p.y + pr,
+                                 r.x1 - 3.0f, r.y1 - 3.0f, r.x2 + 3.0f, r.y2 + 3.0f)) {
+                        if (r.param1 >= 0.5f) {
+                            r.buttonPressed = !r.buttonPressed;
+                            m_switchActivated = !m_switchActivated;
+                        } else {
+                            r.buttonPressed = true;
+                            m_switchActivated = true;
+                        }
+                        r.mechTimer = 0.35f;
+                        SpawnInkBurstFx(r.CenterX(), r.CenterY(), 68.0f, { 1.0f, 0.84f, 0.28f, 1.0f });
+                        if (m_vfxEnabled) {
+                            TriggerShockwave(r.CenterX(), r.CenterY(), 0.38f, 0.28f, { 1.0f, 0.84f, 0.28f, 1.0f });
+                        }
+                        if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.032f);
+                        m_audio.PlaySoundEffect("ink_parry", 0.96f);
+                        m_audio.PlaySoundEffect("ink_break", 0.86f);
+                        remove = true;
+                        break;
+                    }
                 }
             }
             if (!remove) {
@@ -4911,6 +7551,9 @@ void World::UpdateProjectiles(float dt) {
                     if (Overlaps(p.x - pr, p.y - pr, p.x + pr, p.y + pr, tx1, ty1, tx2, ty2)) {
                         r.active = false;
                         r.visible = false;
+                        if (r.typeId == InkTid::kTalismanSpirit && r.param2 > 0.5f) {
+                            r.respawnTimer = r.param2;
+                        }
                         m_ink.combatHeat = 1.0f;
                         SpawnInkDeathBloom(r.CenterX(), r.CenterY());
                         for (int k = 0; k < 6; ++k) {
@@ -5772,6 +8415,30 @@ void World::UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jump
         m_hero.vy += g * m_hero.gravityDir * dt;
     }
 
+    // Updraft Vent (tid=918): lift / slow fall smoothly inside active vertical wind column
+    if (!m_hero.dead && m_ink.dashTimer <= 0.0f &&
+        m_hero.inCannonRectIdx < 0 && m_hero.inBubbleRectIdx < 0 && m_hero.inUfoRectIdx < 0) {
+        bool inUpdraft = false;
+        float updraftStr = 1.0f;
+        for (size_t idx : m_mechIndices) {
+            const GameRect& r = m_rects[idx];
+            if (r.typeId != InkTid::kUpdraftVent || !r.active || !r.mechOn) continue;
+            if (Overlaps(m_hero.x1, m_hero.y1, m_hero.x2, m_hero.y2, r.x1, r.y1, r.x2, r.y2)) {
+                inUpdraft = true;
+                updraftStr = std::max(updraftStr, (r.param1 > 0.1f) ? r.param1 : 1.0f);
+            }
+        }
+        if (inUpdraft) {
+            const float targetVy = (jumpHeld || m_hero.jumpHoldTimer > 0.0f)
+                ? (-255.0f * updraftStr)
+                : (-82.0f * updraftStr);
+            const float accel = (m_hero.vy > 0.0f) ? (3400.0f * updraftStr) : (2150.0f * updraftStr);
+            if (m_hero.vy > targetVy) {
+                m_hero.vy = std::max(targetVy, m_hero.vy - accel * dt);
+            }
+        }
+    }
+
     // Mr. Jario passive hover (NDK 0x5c9e0..0x5cbbc): while holding Jump & descending, clamp vy <= 100!
     if (!m_isMiniGame && m_selectedCharacter == 2 && jumpHeld &&
         m_hero.jarioFloatTimer > 0.0f && !m_hero.onGround && !m_hero.onCeiling && m_hero.vy > 100.0f) {
@@ -5907,6 +8574,9 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
             markHit(r.uid);
             r.active = false;
             r.visible = false;
+            if (r.typeId == InkTid::kTalismanSpirit && r.param2 > 0.5f) {
+                r.respawnTimer = r.param2;
+            }
             m_ink.dashCharges = 1;
             m_ink.dashCooldown = 0.0f;
             m_ink.combatHeat = 1.0f;
@@ -5975,6 +8645,123 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
         m_audio.PlaySoundEffect("ink_break", 0.90f);
     }
 
+    // Hit Loop 2c: Cyber-Ink Precision Parkour interactables (PogoSaw, ArmoredPogoDrone, PogoNode, SlashLever)
+    auto applyPogoBounce = [&](float velMul, float invulnSec, bool forceExactVy) {
+        if (forceExactVy) m_hero.vy = heroJumpVel * velMul;
+        else              m_hero.vy = std::min(m_hero.vy, heroJumpVel * velMul);
+        m_hero.jumpHoldTimer = -1.0f;
+        m_hero.forcedJumpTimer = 0.0f;
+        m_hero.onGround = false;
+        m_hero.onGroundSubsteps = 0;
+        m_hero.didDoubleJump = false;
+        m_hero.saltoRemaining = 0.0f;
+        m_hero.jumpsRemaining = GetMaxAirJumps();
+        m_ink.dashCharges = 1;
+        m_ink.dashCooldown = 0.0f;
+        m_ink.dashTimer = 0.0f;
+        if (invulnSec > 0.0f) m_hero.invulnTimer = std::max(m_hero.invulnTimer, invulnSec);
+        TriggerSquash(0.79f, 1.24f);
+    };
+    for (size_t idx : m_mechIndices) {
+        auto& r = m_rects[idx];
+        if (!r.active || alreadyHit(r.uid)) continue;
+        if (r.typeId == InkTid::kPogoSaw) {
+            const float rad = r.hazardRadius + 4.0f;
+            if (!circleHitsBox(r.centerX - rad, r.centerY - rad, r.centerX + rad, r.centerY + rad)) continue;
+            markHit(r.uid);
+            if (dirY > 0.20f || (!m_hero.onGround && hcy <= r.centerY + 4.0f)) {
+                applyPogoBounce(0.92f, 0.14f, false);
+                spawnSlashSparks(r.centerX, r.centerY - r.hazardRadius * 0.65f, 7, true);
+                SpawnInkBurstFx(r.centerX, r.centerY, 38.0f, { 0.14f, 0.98f, 1.0f, 0.95f });
+                if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.022f);
+                m_audio.PlaySoundEffect("ink_parry", 0.78f);
+                m_audio.PlaySoundEffect("ink_clash", 0.52f);
+            } else {
+                spawnSlashSparks(r.centerX, r.centerY, 4, true);
+                m_audio.PlaySoundEffect("ink_clash", 0.58f);
+            }
+        } else if (r.typeId == InkTid::kArmoredPogoDrone) {
+            if (!circleHitsBox(r.x1 - 3.0f, r.y1 - 4.0f, r.x2 + 3.0f, r.y2 + 2.0f)) continue;
+            markHit(r.uid);
+            if (dirY > 0.20f && hcy <= r.centerY + 8.0f) {
+                const float bMul = (r.param1 > 0.2f) ? r.param1 : 1.0f;
+                applyPogoBounce(0.98f * bMul, 0.16f, false);
+                r.mechTimer = 0.18f;
+                spawnSlashSparks(r.centerX, r.y1, 7, true);
+                SpawnInkBurstFx(r.centerX, r.y1 + 2.0f, 40.0f, { 0.12f, 0.98f, 1.0f, 1.0f });
+                if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.022f);
+                m_audio.PlaySoundEffect("ink_parry", 0.82f);
+                m_audio.PlaySoundEffect("ink_clash", 0.55f);
+            } else {
+                spawnSlashSparks(r.centerX, r.centerY, 4, false);
+                m_audio.PlaySoundEffect("ink_clash", 0.60f);
+            }
+        } else if (r.typeId == InkTid::kPogoNode) {
+            if (!circleHitsBox(r.x1 - 3.0f, r.y1 - 3.0f, r.x2 + 3.0f, r.y2 + 3.0f)) continue;
+            markHit(r.uid);
+            r.active = false;
+            r.visible = true;
+            r.respawnTimer = (r.param1 > 0.2f) ? r.param1 : 2.5f;
+            const float bMul = (r.param2 > 0.2f) ? r.param2 : 0.94f;
+            applyPogoBounce(bMul, 0.0f, true);
+            spawnSlashSparks(r.centerX, r.centerY, 6, true);
+            SpawnInkBurstFx(r.centerX, r.centerY, 42.0f, { 0.18f, 0.98f, 0.36f, 1.0f });
+            if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.020f);
+            m_audio.PlaySoundEffect("ink_lantern", 0.82f);
+            m_audio.PlaySoundEffect("ink_parry", 0.55f);
+        } else if (r.typeId == InkTid::kFlipPlatform && r.mechOn) {
+            if (!circleHitsBox(r.x1 - 4.0f, r.y1 - 8.0f, r.x2 + 4.0f, r.y2 + 2.0f)) continue;
+            markHit(r.uid);
+            if (dirY > 0.18f || (!m_hero.onGround && hcy <= r.centerY + 8.0f)) {
+                applyPogoBounce(0.95f, 0.0f, true);
+                spawnSlashSparks(r.centerX, r.y1, 7, true);
+                SpawnInkBurstFx(r.centerX, r.y1, 38.0f, { 0.86f, 0.36f, 1.0f, 0.96f });
+                if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.020f);
+                m_audio.PlaySoundEffect("ink_parry", 0.78f);
+                m_audio.PlaySoundEffect("ink_clash", 0.50f);
+            }
+        } else if (r.typeId == InkTid::kDashCrystal) {
+            if (!circleHitsBox(r.x1 - 4.0f, r.y1 - 4.0f, r.x2 + 4.0f, r.y2 + 4.0f)) continue;
+            markHit(r.uid);
+            r.active = false;
+            r.visible = true;
+            r.respawnTimer = (r.param1 > 0.2f) ? r.param1 : 2.2f;
+            m_ink.dashCharges = 1;
+            m_ink.dashCooldown = 0.0f;
+            m_hero.jumpsRemaining = GetMaxAirJumps();
+            m_hero.didDoubleJump = false;
+            spawnSlashSparks(r.centerX, r.centerY, 5, true);
+            SpawnInkBurstFx(r.centerX, r.centerY, 40.0f, { 0.18f, 0.98f, 0.36f, 1.0f });
+            if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.022f);
+            m_audio.PlaySoundEffect("ink_lantern", 0.78f);
+            m_audio.PlaySoundEffect("ink_parry", 0.48f);
+        } else if (r.typeId == InkTid::kParryTarget) {
+            if (!circleHitsBox(r.x1 - 3.0f, r.y1 - 3.0f, r.x2 + 3.0f, r.y2 + 3.0f)) continue;
+            markHit(r.uid);
+            spawnSlashSparks(r.centerX, r.centerY, 4, false);
+            m_audio.PlaySoundEffect("ink_clash", 0.62f);
+        } else if (r.typeId == InkTid::kSlashLever && r.portalCooldown <= 0.0f) {
+            if (!circleHitsBox(r.x1 - 4.0f, r.y1 - 4.0f, r.x2 + 4.0f, r.y2 + 4.0f)) continue;
+            markHit(r.uid);
+            if (r.param1 > 0.5f) {
+                r.buttonPressed = !r.buttonPressed;
+                m_switchActivated = !m_switchActivated;
+                r.portalCooldown = 0.35f;
+            } else if (!r.buttonPressed) {
+                r.buttonPressed = true;
+                m_switchActivated = true;
+                r.portalCooldown = 0.35f;
+            }
+            m_ink.dashCharges = 1;
+            m_ink.dashCooldown = 0.0f;
+            spawnSlashSparks(r.centerX, r.centerY, 6, true);
+            SpawnInkBurstFx(r.centerX, r.centerY, 44.0f, { 0.14f, 0.98f, 1.0f, 1.0f });
+            if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.022f);
+            m_audio.PlaySoundEffect("ink_parry", 0.84f);
+            m_audio.PlaySoundEffect("ink_clash", 0.55f);
+        }
+    }
+
     // Hit Loop 3: Flush perched swallows into flight
     for (size_t idx : m_mechIndices) {
         auto& r = m_rects[idx];
@@ -6007,8 +8794,11 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
                     aimY = ny;
                 }
             };
-            if (m_ink.boss.active && m_ink.boss.hp > 0 && m_ink.boss.state != InkBossState::Dying) {
-                tryAssist(m_ink.boss.x, (m_ink.boss.bossType == 1) ? m_ink.boss.y : (m_ink.boss.y - 23.0f));
+            if (m_ink.boss.active && m_ink.boss.hp > 0 &&
+                m_ink.boss.state != InkBossState::Dying && m_ink.boss.state != InkBossState::WarpTelegraph) {
+                float bx1 = 0.0f, by1 = 0.0f, bx2 = 0.0f, by2 = 0.0f, hitCY = 0.0f;
+                GetInkBossHitbox(m_ink.boss, bx1, by1, bx2, by2, hitCY);
+                tryAssist(m_ink.boss.x, hitCY);
             }
             for (size_t idx : m_mechIndices) {
                 const GameRect& r = m_rects[idx];
@@ -6043,19 +8833,163 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
         }
     }
 
-    // Hit Loop 5: Direct slash / aerial pogo-parry against active Ink Bosses (#1 & #2)
-    if (m_ink.boss.active && m_ink.boss.hp > 0 && m_ink.boss.state != InkBossState::Dying && !alreadyHit(-904)) {
+    // Hit Loop 4b: Parry / pogo Boss blades (Ricochet iron-fan disc, Tethered needle, Shogun crescent wave, Wind crescent)
+    if (m_ink.boss.active && m_ink.boss.hp > 0 && m_ink.boss.state != InkBossState::Dying) {
+        InkBossState& b = m_ink.boss;
+        for (int bi = 0; bi < 10; ++bi) {
+            InkBossBlade& bl = b.blades[bi];
+            if (!bl.active || !bl.parryable || bl.reflected) continue;
+            float bw = bl.radius;
+            float yTop = bl.y - bl.radius;
+            float yBot = bl.y + bl.radius;
+            if (bl.kind == 0) {
+                bw = 20.0f; yTop = bl.y - 22.0f; yBot = bl.y + 18.0f;
+            } else if (bl.kind == 3) {
+                bw = 18.0f; yTop = bl.y - 46.0f; yBot = bl.y;
+            } else if (bl.kind == 5) {
+                bw = bl.radius; yTop = bl.y - 16.0f; yBot = bl.y + 16.0f;
+            } else if (bl.kind == 6) {
+                bw = 18.0f; yTop = bl.y - 56.0f; yBot = bl.y + 4.0f;
+            } else if (bl.kind == 8) {
+                // Orbiting Opera Mask stores orbit radius (96px) in bl.radius — use mask hitbox size!
+                bw = 22.0f; yTop = bl.y - 22.0f; yBot = bl.y + 22.0f;
+            }
+            if (!circleHitsBox(bl.x - bw, yTop, bl.x + bw, yBot)) continue;
+            if (bl.kind == 1) {
+                float tx = (b.state == InkBossState::WarpTelegraph) ? b.targetX : b.x;
+                float ty = ((b.state == InkBossState::WarpTelegraph) ? b.targetY : b.y) - 23.0f;
+                const float dx = tx - bl.x, dy = ty - bl.y;
+                const float d = std::max(1.0f, std::hypot(dx, dy));
+                bl.reflected = true;
+                bl.vx = (dx / d) * 460.0f;
+                bl.vy = (dy / d) * 460.0f;
+                bl.timer = 2.0f;
+                m_ink.dashCharges = 1; m_ink.dashCooldown = 0.0f;
+                if (!m_hero.onGround && dirY > 0.35f) {
+                    m_hero.vy = std::min(m_hero.vy, heroJumpVel * 0.88f);
+                    m_hero.jumpHoldTimer = -1.0f;
+                    m_hero.didDoubleJump = false;
+                    m_hero.jumpsRemaining = GetMaxAirJumps();
+                }
+                if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.036f);
+                SpawnInkBurstFx(bl.x, bl.y, 48.0f, { 0.14f, 0.98f, 1.0f, 1.0f });
+                m_audio.PlaySoundEffect("ink_parry", 0.98f);
+            } else if (bl.kind == 2) {
+                m_hero.vy = std::min(m_hero.vy, heroJumpVel * 0.88f);
+                m_hero.jumpHoldTimer = -1.0f;
+                m_hero.didDoubleJump = false;
+                m_hero.jumpsRemaining = GetMaxAirJumps();
+                m_ink.dashCharges = 1; m_ink.dashCooldown = 0.0f;
+                m_hero.invulnTimer = std::max(m_hero.invulnTimer, 0.24f);
+                SpawnInkBurstFx(bl.x, bl.y, 40.0f, { 0.88f, 0.48f, 1.0f, 1.0f });
+                m_audio.PlaySoundEffect("ink_parry", 0.90f);
+            } else if (bl.kind == 3) {
+                bl.reflected = true;
+                bl.vx = (b.x >= bl.x ? 1.0f : -1.0f) * std::max(360.0f, std::fabs(bl.vx) * 1.15f);
+                bl.timer = 2.6f;
+                m_ink.dashCharges = 1; m_ink.dashCooldown = 0.0f;
+                m_hero.invulnTimer = std::max(m_hero.invulnTimer, 0.22f);
+                if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.040f);
+                SpawnInkBurstFx(bl.x, bl.y - 22.0f, 64.0f, { 0.14f, 0.98f, 1.0f, 1.0f });
+                m_audio.PlaySoundEffect("ink_parry", 1.0f);
+            } else if (bl.kind == 5) {
+                bl.reflected = true;
+                bl.vx = (b.x >= bl.x ? 1.0f : -1.0f) * 420.0f;
+                bl.timer = 2.4f;
+                m_ink.dashCharges = 1; m_ink.dashCooldown = 0.0f;
+                m_hero.invulnTimer = std::max(m_hero.invulnTimer, 0.20f);
+                if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.036f);
+                SpawnInkBurstFx(bl.x, bl.y, 50.0f, { 0.14f, 0.98f, 1.0f, 1.0f });
+                m_audio.PlaySoundEffect("ink_parry", 0.98f);
+            } else if (bl.kind == 0 && b.bossType == 7) {
+                // Boss #8 Opera Bells: Jade Chime Bell shatters + fires homing counter bolt; landed Bronze Bell acts as reusable pogo stone!
+                if (alreadyHit(-800 - bi)) continue;
+                markHit(-800 - bi);
+                if (bl.radius > 10.0f) {
+                    const float px = bl.x, py = bl.y;
+                    bl.active = false;
+                    m_hero.vy = std::min(m_hero.vy, heroJumpVel * 0.94f);
+                    m_hero.jumpHoldTimer = -1.0f;
+                    m_hero.didDoubleJump = false;
+                    m_hero.jumpsRemaining = GetMaxAirJumps();
+                    m_ink.dashCharges = 1; m_ink.dashCooldown = 0.0f;
+                    m_hero.invulnTimer = std::max(m_hero.invulnTimer, 0.24f);
+                    if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.042f);
+                    if (m_projectiles.size() < 128) {
+                        const float dx = b.x - px;
+                        const float dy = b.y - py;
+                        const float d = std::max(1.0f, std::hypot(dx, dy));
+                        Projectile proj;
+                        proj.speed = 380.0f; proj.turnRate = 0.0f; proj.life = 2.6f; proj.radius = 8.0f;
+                        proj.splashRadius = 0.0f; proj.isRocket = false; proj.isBonusRocket = false;
+                        proj.reflected = true; proj.sprite = "ink_orb";
+                        proj.x = px; proj.y = py; proj.prevX = px; proj.prevY = py;
+                        proj.vx = (dx / d) * proj.speed; proj.vy = (dy / d) * proj.speed;
+                        m_projectiles.push_back(proj);
+                    }
+                    SpawnInkBurstFx(px, py, 60.0f, { 0.14f, 0.98f, 1.0f, 1.0f });
+                    m_audio.PlaySoundEffect("ink_parry", 1.0f);
+                    m_audio.PlaySoundEffect("ink_clash", 0.72f);
+                } else if (bl.rallyCount == 1) {
+                    m_hero.vy = std::min(m_hero.vy, heroJumpVel * 0.94f);
+                    m_hero.jumpHoldTimer = -1.0f;
+                    m_hero.didDoubleJump = false;
+                    m_hero.jumpsRemaining = GetMaxAirJumps();
+                    m_ink.dashCharges = 1; m_ink.dashCooldown = 0.0f;
+                    m_hero.invulnTimer = std::max(m_hero.invulnTimer, 0.20f);
+                    if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.024f);
+                    SpawnInkBurstFx(bl.x, bl.y - 8.0f, 44.0f, { 0.98f, 0.80f, 0.24f, 1.0f });
+                    m_audio.PlaySoundEffect("ink_parry", 0.92f);
+                    m_audio.PlaySoundEffect("ink_clash", 0.80f);
+                }
+            } else if (bl.kind == 6 || bl.kind == 8) {
+                // Cuphead-style Parry! Shatter parryable Playing Card / Opera Mask -> pogo + homing golden-cyan bolt at Boss!
+                const float px = bl.x;
+                const float py = (bl.kind == 6) ? (bl.y - 26.0f) : bl.y;
+                bl.active = false;
+                m_hero.vy = std::min(m_hero.vy, heroJumpVel * 0.94f);
+                m_hero.jumpHoldTimer = -1.0f;
+                m_hero.didDoubleJump = false;
+                m_hero.jumpsRemaining = GetMaxAirJumps();
+                m_ink.dashCharges = 1; m_ink.dashCooldown = 0.0f;
+                m_hero.invulnTimer = std::max(m_hero.invulnTimer, 0.26f);
+                if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.042f);
+                if (m_projectiles.size() < 128) {
+                    const float dx = b.x - px;
+                    const float dy = b.y - py;
+                    const float d = std::max(1.0f, std::hypot(dx, dy));
+                    Projectile proj;
+                    proj.speed = (bl.kind == 8) ? 380.0f : 360.0f;
+                    proj.turnRate = 0.0f; proj.life = 2.6f; proj.radius = 8.0f;
+                    proj.splashRadius = 0.0f; proj.isRocket = false; proj.isBonusRocket = false;
+                    proj.reflected = true; proj.sprite = "ink_orb";
+                    proj.x = px; proj.y = py; proj.prevX = px; proj.prevY = py;
+                    proj.vx = (dx / d) * proj.speed; proj.vy = (dy / d) * proj.speed;
+                    m_projectiles.push_back(proj);
+                }
+                SpawnInkBurstFx(px, py, 60.0f, { 0.14f, 0.98f, 1.0f, 1.0f });
+                m_audio.PlaySoundEffect("ink_parry", 1.0f);
+            }
+        }
+    }
+
+    // Hit Loop 5: Direct slash / aerial pogo-parry against active Ink Bosses (#1..#5)
+    if (m_ink.boss.active && m_ink.boss.hp > 0 &&
+        m_ink.boss.state != InkBossState::Dying && m_ink.boss.state != InkBossState::WarpTelegraph &&
+        !alreadyHit(-904)) {
         const InkBossState& b = m_ink.boss;
-        const float bx1 = (b.bossType == 1) ? (b.x - 34.0f) : (b.x - 20.0f);
-        const float by1 = (b.bossType == 1) ? (b.y - 34.0f) : (b.y - 46.0f);
-        const float bx2 = (b.bossType == 1) ? (b.x + 34.0f) : (b.x + 20.0f);
-        const float by2 = (b.bossType == 1) ? (b.y + 34.0f) : b.y;
-        const float hitCY = (b.bossType == 1) ? b.y : (b.y - 24.0f);
-        if (circleHitsBox(bx1, by1, bx2, by2)) {
+        float bx1 = 0.0f, by1 = 0.0f, bx2 = 0.0f, by2 = 0.0f, hitCY = 0.0f;
+        GetInkBossHitbox(b, bx1, by1, bx2, by2, hitCY);
+        bool hitBoss = circleHitsBox(bx1, by1, bx2, by2);
+        float hitX = b.x;
+        if (hitBoss) {
             markHit(-904);
-            const bool isIaiParry = (b.bossType == 0) &&
-                                    (b.state == InkBossState::IaiDash || b.state == InkBossState::IaiTelegraph);
-            if (DamageInkBoss(b.x, hitCY, isIaiParry)) {
+            const bool isIaiParry = ((b.bossType == 0) &&
+                                     (b.state == InkBossState::IaiDash || b.state == InkBossState::IaiTelegraph)) ||
+                                    ((b.bossType == 2) &&
+                                     (b.state == InkBossState::FanVaultArc && b.comboStep == 1)) ||
+                                    ((b.bossType == 4) && (b.state == InkBossState::ComboSlash));
+            if (DamageInkBoss(hitX, hitCY, isIaiParry)) {
                 m_ink.dashCharges = 1;
                 m_ink.dashCooldown = 0.0f;
                 if ((!m_hero.onGround && dirY > 0.35f) || isIaiParry) {
@@ -6083,6 +9017,12 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
     // Exact Collide (0x56c4c): solidity is strictly r.isSolid (raw.isPassable == 0)!
     auto isSolidRect = [](const GameRect& r) {
         return r.active && r.isSolid;
+    };
+    auto triggerCrumbleWall = [&](GameRect& r) {
+        if (r.typeId == InkTid::kCrumbleWall && r.crumbleTimer < 0.0f) {
+            r.crumbleTimer = (r.param1 > 0.1f) ? r.param1 : 0.55f;
+            m_audio.PlaySoundEffect("ink_wall", 0.72f);
+        }
     };
     auto smashBreakBrickIfGiant = [&](GameRect& r) -> bool {
         if ((m_hero.sizeState > 0 || (m_ink.active && m_ink.dashTimer > 0.0f)) &&
@@ -6112,6 +9052,10 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
 
     // 1. Horizontal move & collision FIRST (exact gameRect::Process 0x0005c8d4..0x0005c938 + Ice Collide 0x56db8..0x56fe4)
     float totalVx = m_hero.vx + m_hero.dashVx;
+    if (m_ink.active && m_ink.boss.active && m_ink.boss.state != InkBossState::Dying &&
+        std::fabs(m_ink.boss.windPushVx) > 1.0f && m_ink.dashTimer <= 0.0f) {
+        totalVx += m_ink.boss.windPushVx;
+    }
     if (m_hero.iceSubsteps > 0 && wasGrounded) {
         float slideSpd = (std::fabs(m_hero.vx) > 149.0f) ? std::fabs(m_hero.vx) : 150.0f;
         totalVx += slideSpd * 0.8f * (m_hero.facingRight ? 1.0f : -1.0f);
@@ -6137,6 +9081,7 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
                 if (smashBreakBrickIfGiant(r)) continue;
                 if (r.mech == MechType::BreakBrick) r.brickBreaking = true;
                 if (r.kind == RectKind::CrumbleBlock) r.fallenTouchFrames = 2;
+                triggerCrumbleWall(r);
                 if (totalVx > 0.0f && dLeft <= dRight + 2.0f) {
                     m_hero.x2 = r.x1;
                     m_hero.x1 = m_hero.x2 - hw;
@@ -6210,6 +9155,7 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
                     if (smashBreakBrickIfGiant(r)) continue;
                     if (r.mech == MechType::BreakBrick) r.brickBreaking = true;
                     if (r.kind == RectKind::CrumbleBlock) r.fallenTouchFrames = 2;
+                    triggerCrumbleWall(r);
                     m_hero.onWallRight = true;
                     m_hero.onWallJumpSubsteps = 13;
                     m_hero.onWallSlideSubsteps = 3;
@@ -6233,6 +9179,7 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
                     if (smashBreakBrickIfGiant(r)) continue;
                     if (r.mech == MechType::BreakBrick) r.brickBreaking = true;
                     if (r.kind == RectKind::CrumbleBlock) r.fallenTouchFrames = 2;
+                    triggerCrumbleWall(r);
                     m_hero.onWallLeft = true;
                     m_hero.onWallJumpSubsteps = 13;
                     m_hero.onWallSlideSubsteps = 3;
@@ -6335,6 +9282,17 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
                 }
                 if (r.mech == MechType::IceBlock) {
                     m_hero.iceSubsteps = 10; // Exact ProcessCustom (0x5945a): hero[0xd8]=1, +9>=0 -> 10 substeps
+                }
+                triggerCrumbleWall(r);
+                if (r.typeId == InkTid::kDominoTile && r.crumbleTimer < 0.0f) {
+                    r.crumbleTimer = (r.param2 > 0.05f) ? r.param2 : 0.26f;
+                    r.mechTimer = (r.param1 > 0.02f) ? r.param1 : 0.15f;
+                    r.buttonPressed = false;
+                    m_audio.PlaySoundEffect("ink_wall", 0.55f);
+                }
+                if (r.typeId == InkTid::kFlipPlatform && r.param1 <= 0.1f && !r.mechOn && r.crumbleTimer < 0.0f) {
+                    r.crumbleTimer = (r.param2 > 0.15f) ? r.param2 : 0.58f;
+                    m_audio.PlaySoundEffect("ink_wall", 0.60f);
                 }
                 if (r.mech == MechType::SwitchButton && !r.buttonPressed) {
                     r.buttonPressed = true;
@@ -6554,8 +9512,16 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
             if (m_hero.dead) return;
             continue;
         }
+        if (r.typeId == InkTid::kFlipPlatform) {
+            if (r.mechOn && Overlaps(m_hero.x1, m_hero.y1, m_hero.x2, m_hero.y2,
+                                     r.x1 + 3.0f, r.y1 - 4.0f, r.x2 - 3.0f, r.y2 - 2.0f)) {
+                KillHero("death1", 1);
+                if (m_hero.dead) return;
+            }
+            continue;
+        }
         if (r.kind == RectKind::Hazard) {
-            if (r.typeId == 913 && !r.mechOn) continue;
+            if ((r.typeId == 913 || r.typeId == InkTid::kRetractSpikes) && !r.mechOn) continue;
             if (r.mech == MechType::PendulumAxe && m_levelTime < 0.75f) continue;
             if (r.typeId != 909 && !HazardAabbHitsHero(r, m_hero.x1, m_hero.y1, m_hero.x2, m_hero.y2)) continue;
             const char* sfx = "death1";
@@ -6619,6 +9585,39 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
                 m_portalCooldown = (r.typeId == 911) ? 0.28f : 0.15f;
                 m_deltaPortals++;
                 if (r.typeId == 911) {
+                    // Cyber-Ink Warp Portal exit feel: clamp incoming fall/rise speed, cancel dash & surface states,
+                    // refresh aerial jump/dash resources, add brief grace/hitstop, and snap camera partway toward exit.
+                    m_hero.vy = std::max(-240.0f, std::min(m_hero.vy, -95.0f));
+                    m_hero.vx *= 0.45f;
+                    m_ink.dashTimer = 0.0f;
+                    m_hero.jumpHoldTimer = -1.0f;
+                    m_hero.forcedJumpTimer = 0.0f;
+                    m_hero.onGround = false;
+                    m_hero.onGroundSubsteps = 0;
+                    m_hero.onCeiling = false;
+                    m_hero.onCeilingSubsteps = 0;
+                    m_hero.onWallSlideSubsteps = 0;
+                    m_hero.onWallLeft = false;
+                    m_hero.onWallRight = false;
+                    m_standingRectIdx = -1;
+                    m_ceilingRectIdx = -1;
+                    m_wallRectIdx = -1;
+                    m_hero.jumpsRemaining = GetMaxAirJumps();
+                    m_hero.didDoubleJump = false;
+                    m_hero.saltoRemaining = 0.0f;
+                    m_ink.dashCharges = 1;
+                    m_ink.dashCooldown = 0.0f;
+                    m_hero.invulnTimer = std::max(m_hero.invulnTimer, 0.12f);
+                    if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.040f);
+                    const float effZ = GetEffectiveZoom();
+                    const float viewW = WinPlatform::GetBaseVirtualWidth() / effZ;
+                    const float viewH = WinPlatform::GetBaseVirtualHeight() / effZ;
+                    const float tgtX = dstCX - viewW * 0.5f;
+                    const float tgtY = dstCY - viewH * 0.5f;
+                    if (std::hypot(tgtX - m_camX, tgtY - m_camY) > 140.0f) {
+                        m_camX += (tgtX - m_camX) * 0.55f;
+                        m_camY += (tgtY - m_camY) * 0.55f;
+                    }
                     static const Color4 kPairCols[4] = {
                         { 0.18f, 0.98f, 1.0f, 1.0f },
                         { 1.0f, 0.24f, 0.72f, 1.0f },
@@ -6857,7 +9856,49 @@ void World::UpdateWeather(float dt) {
                 wp.len = RandRange(0.0f, 6.283f); // phase
                 wp.scale = RandRange(2.2f, 3.6f);
                 wp.life = RandRange(6.5f, 10.0f);
-                if (mood == 3) {
+                if (mood == 9) {
+                    // Crystal Spire: rising luminous amethyst & rose crystal dust motes
+                    wp.vx = RandRange(-14.0f, 16.0f);
+                    wp.vy = RandRange(-22.0f, -6.0f);
+                    wp.scale = RandRange(1.8f, 3.3f);
+                    wp.color = (std::rand() & 1) ? Color4{0.92f, 0.44f, 1.0f, 0.52f}
+                                                 : Color4{0.72f, 0.64f, 1.0f, 0.44f};
+                } else if (mood == 8) {
+                    // Golden Celestial Citadel: warm sunlit rising golden motes
+                    wp.vx = RandRange(-14.0f, 14.0f);
+                    wp.vy = RandRange(-20.0f, -6.0f);
+                    wp.scale = RandRange(1.8f, 3.2f);
+                    wp.color = (std::rand() & 1) ? Color4{1.0f, 0.90f, 0.54f, 0.52f}
+                                                 : Color4{1.0f, 0.98f, 0.86f, 0.44f};
+                } else if (mood == 7) {
+                    // Aurora Snow Peak: crisp sunlit snow crystals & ice-aurora motes
+                    wp.vx = RandRange(-38.0f, -14.0f);
+                    wp.vy = RandRange(16.0f, 36.0f);
+                    wp.scale = RandRange(1.8f, 3.2f);
+                    wp.color = (std::rand() & 1) ? Color4{0.94f, 0.99f, 1.0f, 0.64f}
+                                                 : Color4{0.76f, 0.96f, 1.0f, 0.52f};
+                } else if (mood == 6) {
+                    // Jade Gorge: gently rising bioluminescent emerald-aqua crystal spores
+                    wp.vx = RandRange(-12.0f, 12.0f);
+                    wp.vy = RandRange(-34.0f, -14.0f);
+                    wp.scale = RandRange(2.0f, 3.4f);
+                    wp.color = (std::rand() & 1) ? Color4{0.32f, 1.0f, 0.82f, 0.46f}
+                                                 : Color4{0.76f, 1.0f, 0.96f, 0.40f};
+                } else if (mood == 5) {
+                    // Sakura Day: pastel pink cherry blossom petals
+                    wp.vx = RandRange(-30.0f, -10.0f);
+                    wp.vy = RandRange(16.0f, 32.0f);
+                    wp.scale = RandRange(2.4f, 3.8f);
+                    wp.color = (std::rand() & 1) ? Color4{0.99f, 0.72f, 0.82f, 0.56f}
+                                                 : Color4{1.0f, 0.90f, 0.94f, 0.48f};
+                } else if (mood == 4) {
+                    // Sky Palace: luminous golden-ivory feather motes
+                    wp.vx = RandRange(-16.0f, 10.0f);
+                    wp.vy = RandRange(-10.0f, 18.0f);
+                    wp.scale = RandRange(2.0f, 3.4f);
+                    wp.color = (std::rand() & 1) ? Color4{1.0f, 0.94f, 0.72f, 0.44f}
+                                                 : Color4{0.98f, 0.99f, 1.0f, 0.42f};
+                } else if (mood == 3) {
                     wp.color = (std::rand() & 1) ? Color4{0.78f, 0.80f, 0.86f, 0.36f}
                                                  : Color4{0.64f, 0.68f, 0.76f, 0.28f};
                 } else if (mood == 2) {
@@ -6904,12 +9945,16 @@ void World::UpdateWeather(float dt) {
         if (m_weatherSpawnTimer <= 0.0f && m_weather.size() < 44) {
             m_weatherSpawnTimer = 0.095f;
             int roll = std::rand() % 10;
-            int kind = (m_ink.active && m_ink.mood == 3)
-                ? ((roll < 7) ? 4 : 5)
+            const int mood = m_ink.active ? m_ink.mood : 0;
+            int kind = (m_ink.active && (mood == 3 || mood == 4 || mood == 5 || mood == 6 || mood == 7 || mood == 8 || mood == 9))
+                ? ((mood == 4 || mood == 5 || mood == 6 || mood == 7 || mood == 8 || mood == 9) ? 4 : ((roll < 7) ? 4 : 5))
                 : ((roll < 5) ? 4 : ((roll < 8) ? 5 : 6));
+            const float spawnY = (m_ink.active && (mood == 6 || mood == 8 || mood == 9))
+                ? (m_camY + viewH + RandRange(8.0f, 22.0f))
+                : (m_camY - RandRange(10.0f, 38.0f));
             makePoetic(kind,
                        m_camX + RandRange(-40.0f, viewW + 100.0f),
-                       m_camY - RandRange(10.0f, 38.0f));
+                       spawnY);
         }
         return;
     }
@@ -7294,12 +10339,46 @@ void World::Draw(bool debugOverlay) {
                 const bool p2 = (m_ink.boss.hp <= 3);
                 pushLight(m_ink.boss.x, m_ink.boss.y, 240.0f, 1.42f,
                           p2 ? 1.48f : 0.28f, p2 ? 0.26f : 1.24f, p2 ? 0.42f : 1.45f);
+            } else if (m_ink.boss.bossType == 2) {
+                pushLight(m_ink.boss.x, m_ink.boss.y - 23.0f, 195.0f, 1.28f, 1.44f, 0.40f, 0.68f);
+            } else if (m_ink.boss.bossType == 3) {
+                pushLight(m_ink.boss.x, m_ink.boss.y, 235.0f, 1.38f, 1.15f, 0.42f, 1.48f);
+                for (int pi = 0; pi < 6 && fx.lightCount < 16; ++pi) {
+                    if (m_ink.boss.pillars[pi].active && m_ink.boss.pillars[pi].lethal) {
+                        pushLight(m_ink.boss.pillars[pi].x, m_ink.boss.pillars[pi].floorY - 90.0f, 140.0f, 1.28f, 1.45f, 0.24f, 0.96f);
+                    }
+                }
+            } else if (m_ink.boss.bossType == 4) {
+                if (m_ink.boss.state == InkBossState::WarpTelegraph) {
+                    pushLight(m_ink.boss.targetX, m_ink.boss.targetY - 26.0f, 240.0f, 1.44f, 0.36f, 1.26f, 1.48f);
+                } else {
+                    pushLight(m_ink.boss.x, m_ink.boss.y - 26.0f, 245.0f, 1.40f, 1.48f, 1.18f, 0.36f);
+                }
+            } else if (m_ink.boss.bossType == 5) {
+                pushLight(m_ink.boss.x, m_ink.boss.y, 240.0f, 1.42f, 1.48f, 0.34f, 0.96f);
+            } else if (m_ink.boss.bossType == 6) {
+                pushLight(m_ink.boss.x, m_ink.boss.y - 28.0f, 260.0f, 1.44f, 1.48f, 0.56f, 0.20f);
+            } else if (m_ink.boss.bossType == 7) {
+                pushLight(m_ink.boss.x, m_ink.boss.y, 245.0f, 1.40f, 0.36f, 1.38f, 0.88f);
             } else {
                 pushLight(m_ink.boss.x, m_ink.boss.y - 24.0f, 215.0f, 1.38f, 1.48f, 0.30f, 0.18f);
             }
             for (int wi = 0; wi < 4 && fx.lightCount < 16; ++wi) {
                 if (m_ink.boss.waves[wi].active) {
                     pushLight(m_ink.boss.waves[wi].x, m_ink.boss.waves[wi].y - 12.0f, 108.0f, 1.15f, 1.40f, 0.32f, 0.18f);
+                }
+            }
+            for (int bi = 0; bi < 10 && fx.lightCount < 16; ++bi) {
+                const auto& bl = m_ink.boss.blades[bi];
+                const bool isOperaBell = (m_ink.boss.bossType == 7 && bl.kind == 0 && (bl.radius > 10.0f || bl.rallyCount == 1));
+                if (bl.active && (isOperaBell || bl.kind == 1 || bl.kind == 2 || bl.kind == 3 || bl.kind == 5 ||
+                                  bl.kind == 6 || bl.kind == 7 || bl.kind == 8 || bl.kind == 9)) {
+                    const bool isJadeBell = (isOperaBell && bl.radius > 10.0f);
+                    const bool isGoldBell = (isOperaBell && bl.radius <= 10.0f);
+                    pushLight(bl.x, bl.y, 120.0f, 1.15f,
+                              (bl.reflected || bl.parryable) && !isGoldBell ? 0.22f : (isGoldBell ? 1.44f : 1.44f),
+                              (bl.reflected || bl.parryable) && !isGoldBell ? 1.32f : (isGoldBell ? 1.08f : 0.42f),
+                              isJadeBell ? 1.48f : (isGoldBell ? 0.28f : ((bl.reflected || bl.parryable) ? 1.48f : 0.62f)));
                 }
             }
         }
@@ -7382,7 +10461,7 @@ void World::Draw(bool debugOverlay) {
         fx.darkLightMode = 1; // Night lighting runs inside retroMode == 7 post-composite!
         fx.inkMood = m_ink.mood;
         fx.inkDashFlash = m_ink.dashFlash;
-        const int bgIdx = std::max(0, std::min(6, m_ink.bgIdx));
+        const int bgIdx = std::max(0, std::min(12, m_ink.bgIdx));
         fx.inkBgTexId = m_inkCyberBgs[bgIdx].id;
         fx.inkCyberAmount = 1.0f;
     } else {

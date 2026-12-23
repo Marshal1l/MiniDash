@@ -1,4 +1,5 @@
 #include "game/GameRect.h"
+#include "game/InkMechanismCatalog.h"
 #include "engine/TypeMap.h"
 #include "engine/ThemeCatalog.h"
 #include <algorithm>
@@ -323,7 +324,9 @@ void GameRect::InitFromRaw(const RawGameRectData& raw, int worldId, SpriteAtlasM
     vy = 0.0f;
     collected = false;
     active = true;
-    visible = (typeId != 199 && typeId != 904 && typeId != 910);
+    visible = (typeId != 199 && typeId != 904 && typeId != 910 &&
+               typeId != 928 && typeId != 929 && typeId != 930 &&
+               typeId != 931 && typeId != 932 && typeId != 933);
     crumbleTimer = -1.0f;
 
     SetupSpriteAndKind(worldId, atlases);
@@ -384,6 +387,10 @@ void GameRect::InitFromRaw(const RawGameRectData& raw, int worldId, SpriteAtlasM
         case 633: isCircularHazard = true; hazardRadius = 20.0f; break; // r^2=400  w3_circular_40x40
         case 634: isCircularHazard = true; hazardRadius = 32.0f; break; // r^2=1024 w3_circular_70x70
         case 902: isCircularHazard = true; hazardRadius = 13.0f; break; // Ink Talisman Spirit
+        case InkTid::kPogoSaw:
+            isCircularHazard = true;
+            hazardRadius = std::max(10.0f, std::min(Width(), Height()) * 0.43f);
+            break;
         default:
             if (ContainsCI(spriteName, "circular_") && !ContainsCI(spriteName, "circular_block")) {
                 isCircularHazard = true;
@@ -436,7 +443,9 @@ void GameRect::ResetMechanicState() {
     flipX = origFlipX;
     collected = false;
     active = true;
-    visible = (typeId != 199 && typeId != 904 && typeId != 910);
+    visible = (typeId != 199 && typeId != 904 && typeId != 910 &&
+               typeId != 928 && typeId != 929 && typeId != 930 &&
+               typeId != 931 && typeId != 932 && typeId != 933);
     crumbleTimer = -1.0f;
     rawX1 = spawnRawX1; rawY1 = spawnRawY1;
     rawX2 = spawnRawX2; rawY2 = spawnRawY2;
@@ -470,7 +479,20 @@ void GameRect::ResetMechanicState() {
 
     mechPhase = (float)(PosMod(uid, 7) * 0.45f);
     mechTimer = mechPhase;
-    mechOn = (typeId != 907 && typeId != 908 && typeId != 909 && typeId != 913);
+    mechOn = (typeId == InkTid::kUpdraftVent)
+        ? ((std::fabs(param2) < 0.5f) || (param2 < -0.5f))
+        : (typeId == InkTid::kRhythmBlock)
+        ? (param2 < 0.5f)
+        : (typeId != 907 && typeId != 908 && typeId != 909 && typeId != 913 &&
+           typeId != InkTid::kRetractSpikes && typeId != InkTid::kFlipPlatform);
+    if (typeId == InkTid::kRhythmBlock) isSolid = mechOn;
+    if (typeId == InkTid::kFlipPlatform) {
+        isSolid = true;
+        origSolid = true;
+        mechOn = false;
+        crumbleTimer = -1.0f;
+        respawnTimer = 0.0f;
+    }
     respawnTimer = 0.0f;
     patrolDir = flipX ? -1.0f : 1.0f;
     buttonPressed = false;
@@ -515,7 +537,17 @@ void GameRect::ResetMechanicState() {
         mechTimer = 5.0f - param2 / 10.0f;
     } else if (typeId == 912) {
         mechTimer = (param2 > 0.01f) ? param2 : 0.7f;
-    } else if (typeId == 907 || typeId == 913) {
+    } else if (typeId == 907 || typeId == 913 ||
+               typeId == InkTid::kArmoredPogoDrone ||
+               typeId == InkTid::kSlashLever ||
+               typeId == InkTid::kDominoTile ||
+               typeId == InkTid::kCheckpoint ||
+               typeId == InkTid::kRetractSpikes ||
+               typeId == InkTid::kDashCrystal ||
+               typeId == InkTid::kRhythmBlock ||
+               typeId == InkTid::kBumperOrb ||
+               typeId == InkTid::kParryTarget ||
+               typeId == InkTid::kFlipPlatform) {
         mechTimer = 0.0f;
     } else if (mech == MechType::ToggleBlock) {
         // Exact UpdateParametersAfterLoad (0x000566e2) & ProcessCustom (0x000591da..0x00059210):
@@ -661,8 +693,9 @@ void GameRect::SetupSpriteAndKind(int worldId, SpriteAtlasManager& atlases) {
         mechOn = false;
         return;
     }
-    if (typeId == 910) {
-        // Cyber-Ink Stage Mechanism: Floating Mecha-Shrine Boss #2 Anchor (hidden; drives World::m_ink.boss)
+    if (typeId == 910 || typeId == 928 || typeId == 929 || typeId == 930 ||
+        typeId == 931 || typeId == 932 || typeId == 933) {
+        // Cyber-Ink Stage Mechanism: Boss Spawn Anchor (hidden; drives World::m_ink.boss)
         mech = MechType::None;
         kind = RectKind::Decor;
         isSolid = false;
@@ -694,6 +727,119 @@ void GameRect::SetupSpriteAndKind(int worldId, SpriteAtlasManager& atlases) {
         isSolid = false;
         origSolid = false;
         mechOn = false;
+        return;
+    }
+    if (typeId == InkTid::kPogoSaw) {
+        mech = MechType::None;
+        kind = RectKind::Hazard;
+        isSolid = false;
+        origSolid = false;
+        return;
+    }
+    if (typeId == InkTid::kArmoredPogoDrone) {
+        mech = MechType::None;
+        kind = RectKind::Hazard;
+        isSolid = false;
+        origSolid = false;
+        mechTimer = 0.0f;
+        return;
+    }
+    if (typeId == InkTid::kPogoNode) {
+        mech = MechType::None;
+        kind = RectKind::Decor;
+        isSolid = false;
+        origSolid = false;
+        return;
+    }
+    if (typeId == InkTid::kCrumbleWall) {
+        mech = MechType::None;
+        kind = RectKind::Solid;
+        isSolid = true;
+        origSolid = true;
+        return;
+    }
+    if (typeId == InkTid::kUpdraftVent) {
+        mech = MechType::None;
+        kind = RectKind::Decor;
+        isSolid = false;
+        origSolid = false;
+        mechOn = (std::fabs(param2) < 0.5f) || (param2 < -0.5f);
+        return;
+    }
+    if (typeId == InkTid::kSlashLever) {
+        mech = MechType::None;
+        kind = RectKind::Decor;
+        isSolid = false;
+        origSolid = false;
+        mechTimer = 0.0f;
+        return;
+    }
+    if (typeId == InkTid::kDominoTile) {
+        mech = MechType::None;
+        kind = RectKind::Solid;
+        isSolid = true;
+        origSolid = true;
+        mechTimer = 0.0f;
+        return;
+    }
+    if (typeId == InkTid::kCheckpoint) {
+        mech = MechType::None;
+        kind = RectKind::Decor;
+        isSolid = false;
+        origSolid = false;
+        mechTimer = 0.0f;
+        return;
+    }
+    if (typeId == InkTid::kRetractSpikes) {
+        mech = MechType::None;
+        kind = RectKind::Hazard;
+        isSolid = false;
+        origSolid = false;
+        mechOn = false;
+        mechTimer = 0.0f;
+        return;
+    }
+    if (typeId == InkTid::kDashCrystal) {
+        mech = MechType::None;
+        kind = RectKind::Decor;
+        isSolid = false;
+        origSolid = false;
+        return;
+    }
+    if (typeId == InkTid::kRhythmBlock) {
+        mech = MechType::None;
+        kind = RectKind::Solid;
+        isSolid = (param2 < 0.5f);
+        origSolid = isSolid;
+        mechOn = isSolid;
+        mechTimer = 0.0f;
+        return;
+    }
+    if (typeId == InkTid::kBumperOrb) {
+        mech = MechType::None;
+        kind = RectKind::Decor;
+        isSolid = false;
+        origSolid = false;
+        mechTimer = 0.0f;
+        return;
+    }
+    if (typeId == InkTid::kParryTarget) {
+        mech = MechType::None;
+        kind = RectKind::Decor;
+        isSolid = false;
+        origSolid = false;
+        mechTimer = 0.0f;
+        return;
+    }
+    if (typeId == InkTid::kFlipPlatform) {
+        mech = MechType::None;
+        kind = RectKind::Solid;
+        isSolid = true;
+        origSolid = true;
+        mechOn = false;
+        crumbleTimer = -1.0f;
+        respawnTimer = 0.0f;
+        mechTimer = 0.0f;
         return;
     }
 
