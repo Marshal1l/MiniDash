@@ -255,6 +255,9 @@ namespace ThemeCatalog {
         if (levelId >= 181 && levelId <= 189) return 6;
         if (levelId >= 191 && levelId <= 199) return 7;
         if (levelId >= 201 && levelId <= 209) return 8;
+        if (levelId == 251) return 0;
+        if (levelId == 252) return 1;
+        if (levelId == 253) return 2;
         return 0;
     }
 

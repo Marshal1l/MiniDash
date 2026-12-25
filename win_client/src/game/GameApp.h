@@ -49,6 +49,7 @@ public:
     void StartInkEditorPlaytest();
     bool IsInkStageMode() const { return m_inkSession.IsActive(); }
     int GetInkStageIndex() const { return m_inkSession.GetStageIndex(); }
+    void SetInkHubFilterForTest(int filter) { m_inkSession.SetHubFilter(filter); }
     AppScreen GetScreen() const { return m_screen; }
     void SetScreen(AppScreen s);
     void SelectWorld(int packIdx, bool hardcore = false);
@@ -64,6 +65,10 @@ public:
     bool IsFontModalOpen() const { return m_fontModalOpen; }
     void ToggleLanguage();
     void SetUiSkin(int skinIdx);
+    void SetLauncherUiSkin(int skinIdx);
+    void SetInkUiSkin(int skinIdx);
+    int GetActiveUiSkin() const;
+    void SyncActiveUiSkin();
     void SetMiniJukeboxOpen(bool open);
     bool IsMiniJukeboxOpen() const { return m_miniJukeboxOpen; }
     void SetInGameBgmTrack(int trackIdx);

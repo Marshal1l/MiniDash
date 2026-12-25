@@ -103,14 +103,16 @@ struct Projectile {
     bool isRocket = false;
     bool isBonusRocket = false;
     bool reflected = false;
+    float portalCooldown = 0.0f;
     std::string sprite;
 };
 
 struct LaserBeam {
     float x1 = 0, y1 = 0;
     float x2 = 0, y2 = 0;
-    bool active = false;   // lethal beam
-    bool warning = false;  // thin telegraph line
+    bool active = false;        // live beam
+    bool warning = false;       // thin telegraph line
+    bool puzzleOptical = false; // steady cyan-gold puzzle light beam (non-lethal, interactive!)
 };
 
 struct GhostFrame {
@@ -209,6 +211,7 @@ public:
     int CountSolidByType(int typeId) const;
     bool GetFirstRectCenterByType(int typeId, float& outX, float& outY) const;
     bool HasExitDoor() const;
+    const std::vector<GameRect>& GetRects() const { return m_rects; }
     void GetBonus3ToggleStats(int& outTotal420, int& outAnim420, int& outSolid420, int& outSolid421) const;
     bool GetFirstRectColorByType(int typeId, Color4& outCol) const;
     bool AreRectsSortedByLayer() const;
@@ -303,6 +306,11 @@ public:
     bool IsInkSlashing() const { return m_ink.slashTimer > 0.0f; }
     float GetInkSlashAngle() const { return m_ink.slashAngle; }
     float GetInkSlashCooldown() const { return m_ink.slashCooldown; }
+    int GetInkYinYangPhase() const { return m_ink.yinYangPhase; }
+    bool IsInkPuzzleChannelOn(int ch) const { return (ch >= 1 && ch < 16) ? m_ink.puzzleChannels[ch] : false; }
+    bool IsInkGravityInverted() const { return m_ink.active && m_ink.gravityInverted; }
+    float GetInkBossBeatClock() const { return m_ink.boss.beatClock; }
+    float GetInkBossBeatPulse() const { return m_ink.boss.beatPulse; }
     int CountActiveInkEnemies() const;
     int CountInkEnemiesByType(int tid) const;
     int CountActiveByType(int typeId) const;
@@ -310,6 +318,10 @@ public:
     int GetInkBossType() const { return m_ink.boss.bossType; }
     int GetInkBossHp() const { return m_ink.boss.hp; }
     int GetInkBossMaxHp() const { return m_ink.boss.maxHp; }
+    int GetInkBossMainHp() const { return m_ink.boss.mainHp; }
+    int GetInkBossMainMaxHp() const { return m_ink.boss.mainMaxHp; }
+    int GetInkBossTwinHp() const { return m_ink.boss.twinHp; }
+    int GetInkBossTwinMaxHp() const { return m_ink.boss.twinMaxHp; }
     float GetInkBossX() const { return m_ink.boss.x; }
     float GetInkBossY() const { return m_ink.boss.y; }
     int GetInkBossState() const { return (int)m_ink.boss.state; }
@@ -393,7 +405,7 @@ private:
     void InitInkBossFromRects();
     void UpdateInkBoss(float dt);
     void StartInkBossMove(int attackIdx, bool clearHazards);
-    bool DamageInkBoss(float hitX, float hitY, bool fromParry);
+    bool DamageInkBoss(float hitX, float hitY, bool fromParry, int targetTwin = 0);
     void UpdateInkCombatIntensity(float dt);
     void ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jumpHeld);
     void UpdateHeroAnimation(float dt);
@@ -423,6 +435,8 @@ private:
     void RecordGhostSample();
     void DrawGhost(float drawCamX, float drawCamY);
     void CastLaserRay(float ox, float oy, float dx, float dy, float maxDist, float& outX, float& outY) const;
+    void TracePuzzleLaser(float ox, float oy, float dx, float dy, float maxDist, bool firing, bool warning, bool puzzleOptical = false);
+    void ResolveInkPuzzleChannels();
     bool SegmentHitsBox(float x1, float y1, float x2, float y2,
                         float bx1, float by1, float bx2, float by2) const;
 

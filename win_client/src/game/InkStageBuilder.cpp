@@ -5,33 +5,46 @@
 
 namespace {
     constexpr InkStageMeta kInkStages[] = {
-        { 0,  0, 0, "STAGE 1",  "关卡 1",  "NEON PEAKS",     "霓虹孤峰",   14.5f, 21.0f, 32.0f },
-        { 1,  1, 1, "STAGE 2",  "关卡 2",  "CYBER BAMBOO",   "赤霓竹林",   17.5f, 25.0f, 38.0f },
-        { 2,  2, 2, "STAGE 3",  "关卡 3",  "STORM PAGODA",   "雨夜霓塔",   20.5f, 29.0f, 44.0f },
-        { 3,  3, 3, "STAGE 4",  "关卡 4",  "BLOOD SANCTUM",  "血月霓殿",   35.0f, 55.0f, 80.0f },
-        { 4,  2, 5, "STAGE 5",  "关卡 5",  "LASER SWITCH",   "激光开关",   21.0f, 30.0f, 45.0f },
-        { 5,  1, 5, "STAGE 6",  "关卡 6",  "CONVEYOR BLITZ", "传送带突进", 22.0f, 32.0f, 48.0f },
-        { 6,  2, 5, "STAGE 7",  "关卡 7",  "ELEVATOR SHAFT", "升降竖井",   24.0f, 35.0f, 52.0f },
-        { 7,  2, 6, "STAGE 8",  "关卡 8",  "PORTAL FOLD",    "传送门折叠", 23.0f, 33.0f, 50.0f },
-        { 8,  3, 6, "STAGE 9",  "关卡 9",  "PURGE ESCAPE",   "光墙追逐",   20.0f, 29.0f, 42.0f },
-        { 9,  3, 6, "STAGE 10", "关卡 10", "SHRINE ARCHON",  "悬殿墨傀",   42.0f, 65.0f, 95.0f },
-        { 10, 2, 5, "STAGE 11", "关卡 11", "POGO GAUNTLET",  "下劈试炼",   21.0f, 30.0f, 45.0f },
-        { 11, 1, 6, "STAGE 12", "关卡 12", "UPDRAFT CLIMB",  "气流脆壁",   22.0f, 32.0f, 48.0f },
-        { 12, 3, 6, "STAGE 13", "关卡 13", "DOMINO SPRINT",  "崩桥疾跑",   20.0f, 29.0f, 42.0f },
-        { 13, 4, 7, "STAGE 14", "关卡 14", "SKY PALACE",     "白玉云宫",   42.0f, 62.0f, 90.0f },
-        { 14, 5, 8, "STAGE 15", "关卡 15", "SAKURA GALE",    "樱风绝壁",   44.0f, 65.0f, 95.0f },
-        { 15, 6, 9, "STAGE 16", "关卡 16", "JADE GAUNTLET",  "翡翠绝渊",   48.0f, 72.0f, 105.0f },
-        { 16, 7, 10, "STAGE 17", "关卡 17", "AURORA SUMMIT", "极光雪巅",   78.0f, 110.0f, 155.0f },
-        { 17, 8, 11, "STAGE 18", "关卡 18", "PATH OF TRIALS", "苦痛圣殿",  105.0f, 150.0f, 215.0f },
-        { 18, 9, 12, "STAGE 19", "关卡 19", "CRYSTAL SPIRE", "紫晶鸣渊",   68.0f, 102.0f, 150.0f },
-        { 19, 5, 8,  "STAGE 20", "关卡 20", "GALE FAN-MASTER", "绯扇墨客",   40.0f, 62.0f, 92.0f },
-        { 20, 9, 12, "STAGE 21", "关卡 21", "INK WEAVER",    "织墨蛛姬",   44.0f, 68.0f, 100.0f },
-        { 21, 8, 11, "STAGE 22", "关卡 22", "ASTRAL SHOGUN", "苍穹天尊",   48.0f, 74.0f, 110.0f },
-        { 22, 3, 6,  "STAGE 23", "关卡 23", "DICE-FIEND",    "骰机墨魔",   45.0f, 68.0f, 100.0f },
-        { 23, 2, 5,  "STAGE 24", "关卡 24", "IRON-DRAKE",    "墨铁龙辇",   50.0f, 76.0f, 112.0f },
-        { 24, 4, 7,  "STAGE 25", "关卡 25", "OPERA MASTER",  "梨园傀师",   50.0f, 76.0f, 112.0f },
-        { 25, 6, 9,  "STAGE 26", "关卡 26", "BLOOM LOTUS",   "狂绽毒莲",   48.0f, 72.0f, 108.0f },
-        { 26, 2, 2,  "STAGE 27", "关卡 27", "ABYSSAL GALLEON","沧溟妖舰",  52.0f, 78.0f, 115.0f }
+        { 0,  0, 0,  "STAGE 1",  "关卡 1",  "PEAKS",   "孤峰",  14.5f, 21.0f, 32.0f },
+        { 1,  1, 1,  "STAGE 2",  "关卡 2",  "BAMBOO",  "竹林",  17.5f, 25.0f, 38.0f },
+        { 2,  2, 2,  "STAGE 3",  "关卡 3",  "PAGODA",  "雨塔",  20.5f, 29.0f, 44.0f },
+        { 3,  3, 3,  "STAGE 4",  "关卡 4",  "BLOOD",   "血月",  35.0f, 55.0f, 80.0f },
+        { 4,  2, 5,  "STAGE 5",  "关卡 5",  "LASER",   "激光",  21.0f, 30.0f, 45.0f },
+        { 5,  1, 5,  "STAGE 6",  "关卡 6",  "BELT",    "滑带",  22.0f, 32.0f, 48.0f },
+        { 6,  2, 5,  "STAGE 7",  "关卡 7",  "SHAFT",   "竖井",  24.0f, 35.0f, 52.0f },
+        { 7,  2, 6,  "STAGE 8",  "关卡 8",  "PORTAL",  "门扉",  23.0f, 33.0f, 50.0f },
+        { 8,  3, 6,  "STAGE 9",  "关卡 9",  "ESCAPE",  "逃亡",  20.0f, 29.0f, 42.0f },
+        { 9,  3, 6,  "STAGE 10", "关卡 10", "ARCHON",  "墨傀",  42.0f, 65.0f, 95.0f },
+        { 10, 2, 5,  "STAGE 11", "关卡 11", "POGO",    "刃跳",  21.0f, 30.0f, 45.0f },
+        { 11, 1, 6,  "STAGE 12", "关卡 12", "UPDRAFT", "逆风",  22.0f, 32.0f, 48.0f },
+        { 12, 3, 6,  "STAGE 13", "关卡 13", "BRIDGE",  "崩桥",  20.0f, 29.0f, 42.0f },
+        { 13, 4, 7,  "STAGE 14", "关卡 14", "PALACE",  "云宫",  42.0f, 62.0f, 90.0f },
+        { 14, 5, 8,  "STAGE 15", "关卡 15", "SAKURA",  "樱风",  44.0f, 65.0f, 95.0f },
+        { 15, 6, 9,  "STAGE 16", "关卡 16", "JADE",    "翡翠",  48.0f, 72.0f, 105.0f },
+        { 16, 7, 10, "STAGE 17", "关卡 17", "AURORA",  "雪巅",  78.0f, 110.0f, 155.0f },
+        { 17, 8, 11, "STAGE 18", "关卡 18", "TRIALS",  "苦痛", 105.0f, 150.0f, 215.0f },
+        { 18, 9, 12, "STAGE 19", "关卡 19", "SPIRE",   "紫晶",  68.0f, 102.0f, 150.0f },
+        { 19, 5, 8,  "STAGE 20", "关卡 20", "FAN",     "扇客",  40.0f, 62.0f, 92.0f },
+        { 20, 9, 12, "STAGE 21", "关卡 21", "WEAVER",  "蛛姬",  44.0f, 68.0f, 100.0f },
+        { 21, 8, 11, "STAGE 22", "关卡 22", "SHOGUN",  "天尊",  48.0f, 74.0f, 110.0f },
+        { 22, 3, 6,  "STAGE 23", "关卡 23", "DICE",    "骰魔",  45.0f, 68.0f, 100.0f },
+        { 23, 2, 5,  "STAGE 24", "关卡 24", "DRAKE",   "龙辇",  50.0f, 76.0f, 112.0f },
+        { 24, 4, 7,  "STAGE 25", "关卡 25", "OPERA",   "傀师",  50.0f, 76.0f, 112.0f },
+        { 25, 6, 9,  "STAGE 26", "关卡 26", "LOTUS",   "毒莲",  48.0f, 72.0f, 108.0f },
+        { 26, 2, 2,  "STAGE 27", "关卡 27", "GALLEON", "妖舰",  52.0f, 78.0f, 115.0f },
+        { 27, 1, 1,  "STAGE 28", "关卡 28", "TWINS",   "双煞",  50.0f, 76.0f, 112.0f },
+        { 28, 4, 7,  "STAGE 29", "关卡 29", "PRISM",   "折光",  32.0f, 50.0f, 80.0f },
+        { 29, 6, 9,  "STAGE 30", "关卡 30", "BLOCK",   "移石",  36.0f, 56.0f, 90.0f },
+        { 30, 9, 12, "STAGE 31", "关卡 31", "YINYANG", "阴阳",  36.0f, 56.0f, 90.0f },
+        { 31, 8, 11, "STAGE 32", "关卡 32", "VAULT",   "玄机",  48.0f, 75.0f, 120.0f },
+        { 32, 7, 10, "STAGE 33", "关卡 33", "DUAL",    "双相",  46.0f, 70.0f, 105.0f },
+        { 33, 2, 2,  "STAGE 34", "关卡 34", "REFRACT", "刃折",  50.0f, 75.0f, 112.0f },
+        { 34, 3, 3,  "STAGE 35", "关卡 35", "PARADOX", "逆相",  52.0f, 78.0f, 118.0f },
+        { 35, 9, 12, "STAGE 36", "关卡 36", "ENIGMA",  "天机",  62.0f, 92.0f, 138.0f },
+        { 36, 4, 7,  "STAGE 37", "关卡 37", "INVERT",  "逆穹",  52.0f, 78.0f, 118.0f },
+        { 37, 3, 3,  "STAGE 38", "关卡 38", "DRUM",    "鼓魔",  48.0f, 72.0f, 108.0f },
+        { 38, 2, 2,  "STAGE 39", "关卡 39", "TIDE",    "墨潮",  32.0f, 48.0f, 72.0f },
+        { 39, 8, 11, "STAGE 40", "关卡 40", "SURGE",   "狂澜",  26.0f, 40.0f, 60.0f }
     };
 
     void WriteFooterInt32(uint8_t footer[540], size_t offset, int32_t val) {
@@ -164,13 +177,60 @@ namespace {
         void SwitchPad(float x1, float footY, float w = 30.0f) {
             Add(905, x1, footY - 12.0f, x1 + w, footY, 0, 6);
         }
-        void SwitchGate(float x1, float y1, float x2, float y2, bool startSolid) {
+        void SwitchGate(float x1, float y1, float x2, float y2, bool startSolid, int channel = 0) {
             Add(906, x1, y1, x2, y2, startSolid ? 0 : 1, 6,
-                1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, startSolid ? 1.0f : -1.0f, 0.0f);
+                1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, startSolid ? 1.0f : -1.0f, (float)channel);
         }
         void PulseLaser(float cx, float cy, float angleDeg, float period = 2.6f, float phase01 = 0.0f) {
             Add(907, cx - 14.0f, cy - 14.0f, cx + 14.0f, cy + 14.0f, 1, 8,
                 1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, angleDeg, period, 0, phase01);
+        }
+        void SteadyLaser(float cx, float cy, float angleDeg) {
+            PulseLaser(cx, cy, angleDeg, -1.0f, 0.0f);
+        }
+        void PrismMirror(float cx, float cy, int angleIdx) {
+            Add(InkTid::kPrismMirror, cx - 16.0f, cy - 16.0f, cx + 16.0f, cy + 16.0f, 1, 8,
+                1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, (float)(angleIdx & 3), 0.0f);
+        }
+        void LaserReceiver(float cx, float cy, int channel, bool latch = false) {
+            Add(InkTid::kLaserReceiver, cx - 15.0f, cy - 15.0f, cx + 15.0f, cy + 15.0f, 1, 8,
+                1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, (float)channel, latch ? 1.0f : 0.0f);
+        }
+        void PushBlock(float x1, float y1) {
+            Add(InkTid::kPushBlock, x1, y1, x1 + 30.0f, y1 + 30.0f, 0, 7);
+        }
+        void WeightPlate(float cx, float footY, int channel, float w = 38.0f, bool ceiling = false) {
+            RawGameRectData& r = Add(InkTid::kWeightPlate, cx - w * 0.5f, ceiling ? footY : (footY - 10.0f),
+                                     cx + w * 0.5f, ceiling ? (footY + 10.0f) : footY, 0, 6,
+                                     1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, (float)channel, 0.0f);
+            r.flipY = ceiling ? 1 : 0;
+        }
+        void GravityField(float x1, float y1, float x2, float y2, int channel = 0) {
+            Add(InkTid::kGravityField, x1, y1, x2, y2, 1, 4,
+                1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, (float)channel, 0.0f);
+        }
+        void Boss12(float cx, float cy, float arenaLeft, float arenaRight, float floorY) {
+            Add(InkTid::kBoss12, cx - 27.0f, cy - 29.0f, cx + 27.0f, cy + 29.0f, 1, 8,
+                1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, arenaLeft, arenaRight, 0, floorY);
+        }
+        void InkTide(float x1, float y1, float x2, float y2, bool horizontal, float speed, float stopCoord) {
+            Add(InkTid::kInkTide, x1, y1, x2, y2, 1, 9,
+                1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, horizontal ? 1.0f : 0.0f, speed, 0, stopCoord);
+        }
+        void YinYangStele(float cx, float footY) {
+            Add(InkTid::kYinYangStele, cx - 13.0f, footY - 44.0f, cx + 13.0f, footY, 1, 7);
+        }
+        void MeltChain(float cx, float y1, float y2, int channel = 0) {
+            Add(InkTid::kMeltChain, cx - 7.0f, y1, cx + 7.0f, y2, 1, 7,
+                1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, (float)channel, 0.0f);
+        }
+        void YinYangBlock(float x1, float y1, float x2, float y2, int phase) {
+            Add(InkTid::kYinYangBlock, x1, y1, x2, y2, (phase == 0) ? 0 : 1, 6,
+                1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, (float)(phase ? 1 : 0), 0.0f);
+        }
+        void HiddenBridge(float x1, float y1, float x2, float y2, int channel, bool invert = false) {
+            Add(InkTid::kHiddenBridge, x1, y1, x2, y2, invert ? 0 : 1, 6,
+                1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, (float)channel, invert ? 1.0f : 0.0f);
         }
         void Elevator(float x1, float y1, float w, float upSpeed, float stopY) {
             Add(908, x1, y1, x1 + w, y1 + 18.0f, 0, 6,
@@ -214,6 +274,10 @@ namespace {
         }
         void Boss10(float cx, float footY, float arenaLeft, float arenaRight) {
             Add(InkTid::kBoss10, cx - 48.0f, footY - 112.0f, cx + 48.0f, footY, 1, 8,
+                1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, arenaLeft, arenaRight);
+        }
+        void Boss11(float cx, float footY, float arenaLeft, float arenaRight) {
+            Add(InkTid::kBoss11, cx - 22.0f, footY - 48.0f, cx + 22.0f, footY, 1, 8,
                 1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, arenaLeft, arenaRight);
         }
         void DormantCrow(float cx, float cy, float speed = 88.0f) {
@@ -1472,6 +1536,574 @@ namespace {
         w.StoneLamp(5250.0f, 5080.0f);
         w.Boss10(5475.0f, 5080.0f, 4860.0f, 5600.0f);
     }
+
+    void BuildConcertTwinsStage(LevelFileData& out) {
+        StageWriter w(out, kInkStages[27], 5230, 5052);
+        // Dusk Bamboo wide open dueling courtyard (740px wide, 2 crisp optional high perches, zero clutter!)
+        w.Cliff(4820.0f, 4660.0f, 4860.0f, 5300.0f);
+        w.Cliff(5600.0f, 4660.0f, 5640.0f, 5300.0f);
+        w.Cliff(4860.0f, 5080.0f, 5600.0f, 5300.0f);
+        w.Cliff(4925.0f, 4972.0f, 5005.0f, 4990.0f);
+        w.Cliff(5455.0f, 4972.0f, 5535.0f, 4990.0f);
+        w.StoneLamp(4895.0f, 5080.0f);
+        w.StoneLamp(5565.0f, 5080.0f);
+        w.Boss11(5460.0f, 5080.0f, 4860.0f, 5600.0f);
+    }
+
+    // =========================================================================
+    // PUZZLE CHAPTERS (Stages 29..32) — Portal 2 / Animal Well / Yin-Yang
+    // Zero new hero abilities: strictly Jump, Wall-Climb, Dash, Directional Slash!
+    // =========================================================================
+    void BuildPrismPuzzleStage(LevelFileData& out) {
+        // Stage 29 · 折光 (PRISM, Mood 4 Sky Palace): 1-Mirror Warmup + 2-Mirror Portal Optics
+        StageWriter w(out, kInkStages[28], 4896, 5048);
+        // Outer sanctum walls & Chamber 1 floor
+        w.Cliff(4780.0f, 4740.0f, 4820.0f, 5320.0f);
+        w.Cliff(4820.0f, 5080.0f, 5280.0f, 5320.0f);
+        w.Cliff(4820.0f, 4830.0f, 5280.0f, 4870.0f);
+        w.StoneLamp(4854.0f, 5080.0f);
+
+        // Chamber 1: Steady Right Laser -> Mirror #1 (slash 0->1 '\') -> Down to Receiver #1 (ch=1)
+        w.SteadyLaser(4840.0f, 4980.0f, 0.0f);
+        w.Cliff(4990.0f, 5022.0f, 5074.0f, 5038.0f); // Stepping ledge to slash Mirror #1 (leaves shaft x=5120 open!)
+        w.PrismMirror(5120.0f, 4980.0f, 0);
+        w.LaserReceiver(5120.0f, 5062.0f, 1, false);
+        w.Pearl(5032.0f, 4996.0f);
+
+        // Ch=1 unlocks Gate #1 + Cloud Bridge over chasm 5280..5420
+        w.Cliff(5244.0f, 4870.0f, 5280.0f, 4966.0f);
+        w.SwitchGate(5252.0f, 4966.0f, 5272.0f, 5080.0f, true, 1);
+        w.HiddenBridge(5290.0f, 5080.0f, 5410.0f, 5096.0f, 1);
+
+        // Chamber 2: Ceiling Down Laser -> Mirror #2 (slash 0->1 '\') -> Portal A -> Portal B -> Mirror #3 (slash 0->1 '\') -> Receiver #2 (ch=2)
+        w.Cliff(5420.0f, 5080.0f, 6190.0f, 5320.0f);
+        w.Cliff(5420.0f, 4830.0f, 6190.0f, 4870.0f);
+        w.Cliff(6190.0f, 4740.0f, 6230.0f, 5320.0f);
+        w.StoneLamp(5456.0f, 5080.0f);
+
+        w.SteadyLaser(5520.0f, 4888.0f, 90.0f);
+        w.PrismMirror(5520.0f, 5000.0f, 0);
+        w.WarpPortal(5670.0f, 5000.0f, 0);
+        w.WarpPortal(5755.0f, 4918.0f, 0);
+        w.Cliff(5795.0f, 4992.0f, 5882.0f, 5008.0f); // Stepping ledge to slash Mirror #3 (leaves x=5925 open!)
+        w.PrismMirror(5925.0f, 4918.0f, 0);
+        w.LaserReceiver(5925.0f, 5062.0f, 2, false);
+        w.Pearl(5610.0f, 4930.0f);
+        w.Pearl(5838.0f, 4964.0f);
+
+        // Ch=2 unlocks Final Gate #2 -> Exit Gate
+        w.Cliff(6004.0f, 4870.0f, 6040.0f, 4966.0f);
+        w.SwitchGate(6012.0f, 4966.0f, 6032.0f, 5080.0f, true, 2);
+        w.StoneLamp(6070.0f, 5080.0f);
+        w.Gate(6115.0f, 5080.0f);
+    }
+
+    void BuildBlockPuzzleStage(LevelFileData& out) {
+        // Stage 30 · 移石 (BLOCK, Mood 6 Jade Gorge): Iron Seal Block + Laser-Melted Chain + Portal Weight Plate
+        StageWriter w(out, kInkStages[29], 4896, 5048);
+        w.Cliff(4780.0f, 4740.0f, 4820.0f, 5320.0f);
+        w.Cliff(4820.0f, 5080.0f, 5350.0f, 5320.0f);
+        w.Cliff(4820.0f, 4820.0f, 5350.0f, 4860.0f);
+        w.StoneLamp(4850.0f, 5080.0f);
+
+        // Chamber 1: Slash Iron Seal Block onto Weight Plate #1 (ch=1) -> Opens Gate #1 + Cloud Bridge
+        w.PushBlock(5015.0f, 5050.0f);
+        w.WeightPlate(5205.0f, 5080.0f, 1);
+        w.Pearl(5110.0f, 5000.0f);
+        w.Cliff(5306.0f, 4860.0f, 5342.0f, 4966.0f);
+        w.SwitchGate(5314.0f, 4966.0f, 5334.0f, 5080.0f, true, 1);
+        w.HiddenBridge(5360.0f, 5080.0f, 5470.0f, 5096.0f, 1);
+
+        // Chamber 2: Redirect Laser upward via Mirror #1 -> Mirror #2 -> Melt Chain -> Drop Block #2 -> Push through Portal onto Upper Weight Plate #2!
+        w.Cliff(5480.0f, 5080.0f, 6220.0f, 5320.0f);
+        w.Cliff(5480.0f, 4820.0f, 6220.0f, 4860.0f);
+        w.Cliff(6220.0f, 4740.0f, 6260.0f, 5320.0f);
+        w.StoneLamp(5510.0f, 5080.0f);
+
+        w.SteadyLaser(5502.0f, 4982.0f, 0.0f);
+        w.PrismMirror(5608.0f, 4982.0f, 2); // Start vertical '|'; slash once -> 3 '/' reflects UP!
+        w.PrismMirror(5608.0f, 4892.0f, 3); // Pre-angled '/'; bounces UP beam RIGHT across Melt Chain!
+        w.MeltChain(5720.0f, 4860.0f, 4916.0f, 0);
+        w.PushBlock(5705.0f, 4914.0f);      // Suspended by Melt Chain until melted, then drops to floor!
+        w.Pearl(5720.0f, 5016.0f);
+
+        // Floor Portal A warps Block #2 into sealed upper alcove Portal B directly above Weight Plate #2 (ch=2)
+        w.WarpPortal(5842.0f, 5054.0f, 0);
+        w.Cliff(5898.0f, 4860.0f, 5914.0f, 4990.0f); // Alcove left glass-stone wall
+        w.Cliff(5914.0f, 4974.0f, 6014.0f, 4990.0f); // Alcove floor shelf
+        w.WarpPortal(5964.0f, 4908.0f, 0);
+        w.WeightPlate(5964.0f, 4974.0f, 2);
+        w.Pearl(5964.0f, 5032.0f);
+
+        // Ch=2 unlocks Final Gate #2 -> Exit Gate
+        w.Cliff(6028.0f, 4860.0f, 6064.0f, 4966.0f);
+        w.SwitchGate(6036.0f, 4966.0f, 6056.0f, 5080.0f, true, 2);
+        w.StoneLamp(6092.0f, 5080.0f);
+        w.Gate(6136.0f, 5080.0f);
+    }
+
+    void BuildYinYangPuzzleStage(LevelFileData& out) {
+        // Stage 31 · 阴阳 (YINYANG, Mood 9 Crystal Cavern): Active Yin-Yang Phase Steles + Remote Parried Orb Receiver
+        StageWriter w(out, kInkStages[30], 4896, 5048);
+        w.Cliff(4780.0f, 4740.0f, 4820.0f, 5320.0f);
+        w.Cliff(4820.0f, 5080.0f, 5060.0f, 5320.0f);
+        w.Cliff(4820.0f, 4820.0f, 6180.0f, 4860.0f);
+        w.StoneLamp(4850.0f, 5080.0f);
+
+        // Chamber 1: Yin-Yang Stele rhythm crossing (Phase 0 Blue solid <-> Phase 1 Red solid)
+        w.YinYangStele(4990.0f, 5080.0f);
+        w.YinYangBlock(5090.0f, 5058.0f, 5172.0f, 5080.0f, 0); // Blue (solid initially)
+        w.YinYangStele(5194.0f, 5036.0f);                       // Slash to flip -> Red!
+        w.YinYangBlock(5226.0f, 5036.0f, 5310.0f, 5058.0f, 1); // Red
+        w.Pearl(5268.0f, 5004.0f);
+        w.YinYangStele(5334.0f, 5016.0f);                       // Slash to flip -> Blue!
+        w.YinYangBlock(5368.0f, 5054.0f, 5454.0f, 5076.0f, 0); // Blue
+
+        // Chamber 2: Phase Barrier + Talisman Spirit Blue-Orb Parry into Remote Receiver (ch=1)
+        w.Cliff(5480.0f, 5080.0f, 5830.0f, 5320.0f);
+        w.StoneLamp(5502.0f, 5080.0f);
+        w.YinYangStele(5546.0f, 5080.0f);
+        w.Cliff(5588.0f, 4860.0f, 5616.0f, 4966.0f);
+        w.YinYangBlock(5592.0f, 4966.0f, 5614.0f, 5080.0f, 0); // Dissolves when Phase 1 (Red)!
+
+        // Respawning Talisman Spirit positioned above parry line with clear sightline to Receiver (ch=1, latch)
+        w.TalismanSpirit(5776.0f, 4932.0f, 1.60f, 12.0f, 1.0f, 1.6f);
+        w.LaserReceiver(5900.0f, 4968.0f, 1, true);
+        w.Pearl(5720.0f, 4970.0f);
+
+        // Ch=1 materializes Cloud Bridge over chasm 5830..5960 & opens Final Gate
+        w.HiddenBridge(5840.0f, 5080.0f, 5952.0f, 5096.0f, 1);
+        w.Cliff(5960.0f, 5080.0f, 6180.0f, 5320.0f);
+        w.Cliff(6180.0f, 4740.0f, 6220.0f, 5320.0f);
+        w.Cliff(5986.0f, 4860.0f, 6018.0f, 4966.0f);
+        w.SwitchGate(5992.0f, 4966.0f, 6012.0f, 5080.0f, true, 1);
+        w.Pearl(5896.0f, 5032.0f);
+        w.StoneLamp(6042.0f, 5080.0f);
+        w.Gate(6092.0f, 5080.0f);
+    }
+
+    void BuildGrandVaultPuzzleStage(LevelFileData& out) {
+        // Stage 32 · 玄机 (VAULT, Mood 8 Golden Citadel): Grand 3-Circuit Finale (Prism+Portal -> MeltChain+Block -> Updraft+YinYang+Parry)
+        StageWriter w(out, kInkStages[31], 4896, 5048);
+        w.Cliff(4780.0f, 4720.0f, 4820.0f, 5320.0f);
+        w.Cliff(4820.0f, 5080.0f, 6290.0f, 5320.0f);
+        w.Cliff(4820.0f, 4800.0f, 6290.0f, 4840.0f);
+        w.Cliff(6290.0f, 4720.0f, 6330.0f, 5320.0f);
+        w.StoneLamp(4850.0f, 5080.0f);
+
+        // Circuit 1: Terrace Laser -> Mirror #1 (slash 0->1 '\') -> Portal A -> Portal B (around optical divider wall!) -> Melts Chain (ch=1) & Drops Block!
+        w.Cliff(4940.0f, 4994.0f, 5036.0f, 5010.0f);
+        w.Cliff(5156.0f, 4840.0f, 5182.0f, 4988.0f); // Optical divider wall: blocks unreflected horizontal beam so Portal A->B is required!
+        w.SteadyLaser(4840.0f, 4932.0f, 0.0f);
+        w.PrismMirror(5082.0f, 4932.0f, 0);
+        w.WarpPortal(5082.0f, 5034.0f, 0);
+        w.WarpPortal(5258.0f, 4872.0f, 0);
+        w.MeltChain(5258.0f, 4908.0f, 4956.0f, 1); // Melting drops Iron Block AND energizes ch=1 to open Gate #1!
+        w.PushBlock(5243.0f, 4954.0f);             // Drops cleanly to floor when chain melts!
+        w.Pearl(4988.0f, 4964.0f);
+
+        // Ch=1 opens Vault Gate #1
+        w.Cliff(5364.0f, 4840.0f, 5400.0f, 4966.0f);
+        w.SwitchGate(5372.0f, 4966.0f, 5392.0f, 5080.0f, true, 1);
+
+        // Circuit 2: Push fallen Iron Block through Gate #1 onto Weight Plate (ch=2) -> Opens Gate #2 & Powers Updraft!
+        w.WeightPlate(5506.0f, 5080.0f, 2);
+        w.Cliff(5604.0f, 4840.0f, 5640.0f, 4966.0f);
+        w.SwitchGate(5612.0f, 4966.0f, 5632.0f, 5080.0f, true, 2);
+        w.UpdraftVent(5662.0f, 4872.0f, 5734.0f, 5080.0f, 1.18f, 2.0f); // Driven by ch=2!
+        w.Pearl(5698.0f, 4940.0f);
+
+        // Circuit 3: Ride Updraft -> Upper Sanctum -> Yin-Yang Stele dissolves Blue Shield & solidifies Red Step -> Parry Blue Orb into Receiver #3 (ch=3) -> Cloud Bridge to Exit!
+        w.Cliff(5756.0f, 4942.0f, 5884.0f, 4960.0f);
+        w.YinYangStele(5816.0f, 4942.0f);
+        w.YinYangBlock(5908.0f, 4932.0f, 5990.0f, 4952.0f, 1);  // Red platform (solid when Phase 1)
+        w.YinYangBlock(6072.0f, 4856.0f, 6090.0f, 4936.0f, 0);  // Blue shield protecting Receiver #3 (dissolves when Phase 1!)
+        w.TalismanSpirit(6020.0f, 4882.0f, 1.60f, 14.0f, 1.0f, 1.6f);
+        w.LaserReceiver(6124.0f, 4906.0f, 3, true);
+        w.HiddenBridge(6012.0f, 4944.0f, 6156.0f, 4960.0f, 3);
+        w.Pearl(5948.0f, 4898.0f);
+
+        // Golden Exit Sanctum
+        w.Cliff(6164.0f, 4944.0f, 6290.0f, 5080.0f);
+        w.StoneLamp(6178.0f, 4944.0f);
+        w.Gate(6218.0f, 4944.0f);
+    }
+
+    void BuildDualPhasePuzzleStage(LevelFileData& out) {
+        // Stage 33 · 双相 (DUAL, Mood 7 Aurora Snow Peak): Aerial Yin-Yang Rhythm + Portal-Warped Parried Orb Vault
+        StageWriter w(out, kInkStages[32], 4896, 5048);
+        w.Cliff(4780.0f, 4740.0f, 4820.0f, 5320.0f);
+        w.Cliff(4820.0f, 5080.0f, 5050.0f, 5320.0f);
+        w.Cliff(4820.0f, 4800.0f, 6320.0f, 4840.0f);
+        w.StoneLamp(4850.0f, 5080.0f);
+
+        // Section 1: Ascending Yin-Yang Stele + Dash Crystal + Phase-Barrier Dash Gauntlet (x=5050..5640)
+        w.YinYangStele(4992.0f, 5080.0f);
+        w.YinYangBlock(5086.0f, 5052.0f, 5156.0f, 5072.0f, 0); // Blue (solid at start)
+        w.YinYangStele(5186.0f, 5022.0f);                       // Slash mid-air -> Red!
+        w.DashCrystal(5186.0f, 4964.0f);
+        w.YinYangBlock(5224.0f, 5016.0f, 5296.0f, 5036.0f, 1); // Red
+        w.YinYangBlock(5322.0f, 4928.0f, 5342.0f, 5026.0f, 0); // Blue Barrier Wall (dissolved in Red Phase 1 -> dash straight through!)
+        w.Pearl(5332.0f, 4968.0f);
+        w.YinYangStele(5378.0f, 4992.0f);                       // Slash mid-air -> Blue!
+        w.DashCrystal(5378.0f, 4940.0f);
+        w.YinYangBlock(5416.0f, 5004.0f, 5488.0f, 5024.0f, 0); // Blue
+        w.YinYangStele(5516.0f, 4980.0f);                       // Slash mid-air -> Red!
+        w.YinYangBlock(5544.0f, 5040.0f, 5612.0f, 5060.0f, 1); // Red
+
+        // Section 2: Sealed Optical Vault — Flip to Red (dissolve Blue Shield), then Parry Blue Orb through Portal A -> Portal B -> Receiver #1!
+        w.Cliff(5640.0f, 5080.0f, 6080.0f, 5320.0f);
+        w.StageCheckpoint(5682.0f, 5080.0f);
+        w.YinYangStele(5748.0f, 5080.0f);
+        w.TalismanSpirit(5850.0f, 5006.0f, 1.85f, 18.0f, 1.2f, 2.6f);
+        w.WarpPortal(5818.0f, 4920.0f, 0); // Portal A: parry orb UP-LEFT into here!
+        w.Pearl(5782.0f, 4970.0f);
+
+        // Sealed upper-right stone vault housing Portal B -> Blue Shield -> Receiver #1 (ch=1)
+        w.Cliff(5926.0f, 4840.0f, 5948.0f, 4972.0f);
+        w.Cliff(5926.0f, 4972.0f, 6086.0f, 4990.0f);
+        w.WarpPortal(5982.0f, 4920.0f, 0);                     // Portal B exits horizontally right
+        w.YinYangBlock(6016.0f, 4862.0f, 6034.0f, 4972.0f, 0); // Blue Shield (must flip Stele to Red!)
+        w.LaserReceiver(6064.0f, 4920.0f, 1, true);            // Latches ch=1!
+
+        // Ch=1 opens Vault Gate & materializes Cloud Bridge to Exit Sanctum
+        w.SwitchGate(6044.0f, 4990.0f, 6064.0f, 5080.0f, true, 1);
+        w.HiddenBridge(6090.0f, 5080.0f, 6186.0f, 5096.0f, 1);
+        w.Pearl(6138.0f, 5032.0f);
+        w.Cliff(6194.0f, 5080.0f, 6320.0f, 5320.0f);
+        w.Cliff(6320.0f, 4740.0f, 6360.0f, 5320.0f);
+        w.StoneLamp(6208.0f, 5080.0f);
+        w.Gate(6248.0f, 5080.0f);
+    }
+
+    void BuildRefractPogoPuzzleStage(LevelFileData& out) {
+        // Stage 34 · 刃折 (REFRACT, Mood 2 Storm Night Pagoda): Pogo-Saw Aerial Mirror Tuning + Yin-Yang Shutter + Pogo-Parry Melt Chain
+        StageWriter w(out, kInkStages[33], 4896, 5048);
+        w.Cliff(4780.0f, 4740.0f, 4820.0f, 5320.0f);
+        w.Cliff(4820.0f, 5080.0f, 5040.0f, 5320.0f);
+        w.Cliff(4820.0f, 4810.0f, 6300.0f, 4850.0f);
+        w.StoneLamp(4850.0f, 5080.0f);
+
+        // Section 1: Pogo off Saws to rotate 2 Aerial Mirrors (2->3 '/') + Flip Mid-Abyss Stele to dissolve Blue Shutter -> Receiver #1 (ch=1)
+        w.SteadyLaser(4842.0f, 5016.0f, 0.0f);
+        w.PogoSaw(5108.0f, 5060.0f);
+        w.PrismMirror(5164.0f, 5016.0f, 2); // Start '|'; slash once -> 3 '/' shoots UP!
+        w.DashCrystal(5108.0f, 4954.0f);
+        w.PogoSaw(5222.0f, 4966.0f);
+        w.PrismMirror(5164.0f, 4910.0f, 2); // Start '|'; slash once -> 3 '/' shoots RIGHT along y=4910!
+        w.Pearl(5164.0f, 4960.0f);
+
+        // Mid-abyss shrine island with Yin-Yang Stele (flips Blue Shutter at x=5346!)
+        w.Cliff(5250.0f, 5048.0f, 5334.0f, 5074.0f);
+        w.YinYangStele(5292.0f, 5048.0f);
+        w.YinYangBlock(5346.0f, 4878.0f, 5366.0f, 4944.0f, 0); // Blue Shutter blocking laser until Red Phase 1!
+        w.LaserReceiver(5446.0f, 4910.0f, 1, true);            // Latches ch=1!
+        w.HiddenBridge(5344.0f, 5080.0f, 5490.0f, 5096.0f, 1);
+
+        // Section 2: Pagoda Checkpoint -> Spike Moat Pogo-Parry through Arrow-Slit -> Melts Chain -> Iron Block drops onto Weight Plate #2 (ch=2)
+        w.Cliff(5500.0f, 5080.0f, 6300.0f, 5320.0f);
+        w.Cliff(6300.0f, 4740.0f, 6340.0f, 5320.0f);
+        w.Cliff(5528.0f, 4850.0f, 5564.0f, 4968.0f);
+        w.SwitchGate(5536.0f, 4968.0f, 5556.0f, 5080.0f, true, 1);
+        w.StageCheckpoint(5598.0f, 5080.0f);
+        w.StoneLamp(5656.0f, 5080.0f);
+
+        // Spike moat (x=5704..6000) with 3 Pogo Saws + Overhead Talisman Spirit
+        w.Spikes(5704.0f, 5064.0f, 6000.0f, 5080.0f);
+        w.PogoSaw(5756.0f, 5024.0f);
+        w.PogoSaw(5850.0f, 5012.0f);
+        w.PogoSaw(5944.0f, 5024.0f);
+        w.TalismanSpirit(5850.0f, 4910.0f, 1.85f, 16.0f, 1.1f, 2.6f);
+        w.Pearl(5850.0f, 4968.0f);
+
+        // Sealed Block-Drop Chamber (open arrow-slit y=4850..4926 for parried orb to melt chain!)
+        w.Cliff(6004.0f, 4936.0f, 6022.0f, 5080.0f);
+        w.MeltChain(6070.0f, 4850.0f, 4916.0f, 0);
+        w.PushBlock(6055.0f, 4914.0f);          // Drops cleanly onto Weight Plate #2 when chain melts!
+        w.WeightPlate(6070.0f, 5080.0f, 2);
+        w.Pearl(6070.0f, 5018.0f);
+
+        // Ch=2 opens Final Pagoda Gate -> Exit Gate
+        w.Cliff(6136.0f, 4850.0f, 6172.0f, 4968.0f);
+        w.SwitchGate(6144.0f, 4968.0f, 6164.0f, 5080.0f, true, 2);
+        w.StoneLamp(6196.0f, 5080.0f);
+        w.Gate(6234.0f, 5080.0f);
+    }
+
+    void BuildParadoxPhasePuzzleStage(LevelFileData& out) {
+        // Stage 35 · 逆相 (PARADOX, Mood 3 Blood-Moon Temple): Phase-Trapdoor Block Drop + Optical Shutter Chasm + Phase-Wall Parry Finale
+        StageWriter w(out, kInkStages[34], 4896, 5048);
+        w.Cliff(4780.0f, 4740.0f, 4820.0f, 5320.0f);
+        w.Cliff(4820.0f, 5080.0f, 5560.0f, 5320.0f);
+        w.Cliff(4820.0f, 4800.0f, 6330.0f, 4840.0f);
+        w.StoneLamp(4850.0f, 5080.0f);
+
+        // Section 1: Phase-Trapdoor Iron Block Puzzle (Flip 0->1 drops Block from Blue Shelf onto Red Catcher -> Slash right into Portal A -> Portal B -> Weight Plate #1!)
+        w.YinYangStele(4982.0f, 5080.0f);
+        w.Cliff(5040.0f, 5020.0f, 5120.0f, 5036.0f);           // Stepping stone to climb up to Red Catcher
+        w.YinYangBlock(5154.0f, 4946.0f, 5226.0f, 4966.0f, 0); // Blue Shelf holding Iron Block initially!
+        w.PushBlock(5175.0f, 4916.0f);
+        w.YinYangBlock(5154.0f, 5014.0f, 5286.0f, 5034.0f, 1); // Red Catcher catching block in Phase 1!
+        w.WarpPortal(5264.0f, 4990.0f, 0);                     // Portal A on right end of Red Catcher
+        // Zero-softlock safety loop: Portal C on floor directly below returns block to top Portal D if dropped!
+        w.WarpPortal(5190.0f, 5056.0f, 1);
+        w.WarpPortal(5190.0f, 4886.0f, 1);
+
+        // Locked Weight Plate chamber on right (Portal B drops block cleanly onto Weight Plate #1, ch=1)
+        w.Cliff(5316.0f, 4840.0f, 5334.0f, 5080.0f);
+        w.WarpPortal(5368.0f, 4912.0f, 0);
+        w.WeightPlate(5368.0f, 5080.0f, 1, 52.0f);
+        w.Pearl(5220.0f, 4980.0f);
+
+        // Ch=1 opens Gate #1 -> Checkpoint
+        w.Cliff(5410.0f, 4840.0f, 5446.0f, 4968.0f);
+        w.SwitchGate(5418.0f, 4968.0f, 5438.0f, 5080.0f, true, 1);
+        w.StageCheckpoint(5494.0f, 5080.0f);
+
+        // Section 2: Mid-Air Yin-Yang Chasm triggers Optical Shutter -> Auto-Bounce Mirror -> Receiver #2 (ch=2)
+        w.SteadyLaser(5510.0f, 4896.0f, 0.0f);
+        w.YinYangBlock(5630.0f, 4868.0f, 5650.0f, 4930.0f, 0); // Blue Shutter: dissolves when you slash Stele #2 to Red!
+        w.PrismMirror(5900.0f, 4896.0f, 1);                    // Pre-angled '\': bounces beam straight DOWN into Receiver #2!
+        w.LaserReceiver(5900.0f, 5042.0f, 2, true);            // Latches ch=2!
+
+        w.YinYangBlock(5588.0f, 5054.0f, 5658.0f, 5074.0f, 0); // Blue step
+        w.YinYangStele(5686.0f, 5020.0f);                       // Slash mid-air -> Red (dissolves Shutter + solidifies next step!)
+        w.YinYangBlock(5720.0f, 5028.0f, 5796.0f, 5048.0f, 1); // Red step
+        w.DashCrystal(5758.0f, 4972.0f);
+        w.Pearl(5758.0f, 4932.0f);
+        w.YinYangStele(5832.0f, 5008.0f);                       // Slash mid-air -> Blue!
+        w.HiddenBridge(5844.0f, 5080.0f, 5954.0f, 5096.0f, 2);
+
+        // Section 3: Final Blood-Moon Sanctum — Flip to Blue (dissolve Red Wall) -> Parry Orb into Receiver #3 (ch=3) -> Exit!
+        w.Cliff(5960.0f, 5080.0f, 6330.0f, 5320.0f);
+        w.Cliff(6330.0f, 4740.0f, 6370.0f, 5320.0f);
+        w.YinYangStele(6004.0f, 5080.0f);
+        w.TalismanSpirit(6076.0f, 4992.0f, 1.60f, 14.0f, 1.0f, 1.6f);
+        w.YinYangBlock(6126.0f, 4862.0f, 6146.0f, 4968.0f, 1); // Red Wall blocking Receiver #3 (flip to Blue!)
+        w.LaserReceiver(6166.0f, 4920.0f, 3, true);            // Flush in front of cliff wall, latches ch=3!
+        w.Pearl(6076.0f, 4928.0f);
+
+        w.Cliff(6182.0f, 4840.0f, 6218.0f, 4968.0f);
+        w.SwitchGate(6190.0f, 4968.0f, 6210.0f, 5080.0f, true, 3);
+        w.StoneLamp(6234.0f, 5080.0f);
+        w.Gate(6268.0f, 5080.0f);
+    }
+
+    void BuildEnigmaGrandPuzzleStage(LevelFileData& out) {
+        // Stage 36 · 天机 (ENIGMA, Mood 9 Crystal Cavern): Grandmaster 3-Chamber Action-Puzzle Finale
+        StageWriter w(out, kInkStages[35], 4896, 5048);
+        w.Cliff(4780.0f, 4720.0f, 4820.0f, 5320.0f);
+        w.Cliff(4820.0f, 5080.0f, 5040.0f, 5320.0f);
+        w.Cliff(4820.0f, 4790.0f, 6680.0f, 4830.0f);
+        w.StoneLamp(4850.0f, 5080.0f);
+
+        // Chamber 1: Aerial Yin-Yang + Pogo Saw + Mid-Air Ceiling Laser Mirror (x=5040..5620)
+        w.YinYangBlock(5076.0f, 5052.0f, 5146.0f, 5072.0f, 0); // Blue
+        w.PogoSaw(5186.0f, 5032.0f);
+        w.YinYangStele(5216.0f, 4994.0f);                       // Flip -> Red!
+        w.YinYangBlock(5256.0f, 5024.0f, 5328.0f, 5044.0f, 1); // Red
+        w.DashCrystal(5368.0f, 4974.0f);
+        w.PogoSaw(5416.0f, 5010.0f);
+        w.SteadyLaser(5416.0f, 4850.0f, 90.0f);                 // Downward beam through Mirror #1
+        w.PrismMirror(5416.0f, 4932.0f, 0);                     // Start '—'; pogo Saw #2 & slash once -> 1 '\' reflects RIGHT!
+        w.LaserReceiver(5540.0f, 4932.0f, 1, true);             // Latches ch=1!
+        w.Pearl(5292.0f, 4986.0f);
+        w.HiddenBridge(5446.0f, 5080.0f, 5556.0f, 5096.0f, 1);
+
+        // Chamber 2: Checkpoint -> Portal-Parry Melt Chain -> Iron Block onto Weight Plate #2 -> Updraft Vent (x=5560..6160)
+        w.Cliff(5560.0f, 5080.0f, 6680.0f, 5320.0f);
+        w.Cliff(6680.0f, 4720.0f, 6720.0f, 5320.0f);
+        w.Cliff(5586.0f, 4830.0f, 5622.0f, 4968.0f);
+        w.SwitchGate(5594.0f, 4968.0f, 5614.0f, 5080.0f, true, 1);
+        w.StageCheckpoint(5652.0f, 5080.0f);
+
+        w.TalismanSpirit(5758.0f, 5000.0f, 1.85f, 18.0f, 1.2f, 2.6f);
+        w.WarpPortal(5744.0f, 4912.0f, 0);                     // Portal A: parry orb UP into here!
+        w.Cliff(5834.0f, 4830.0f, 5852.0f, 5080.0f);           // Divider wall sealing Chamber 2 drop bay
+        w.WarpPortal(5888.0f, 4912.0f, 0);                     // Portal B aims straight right at Melt Chain!
+        w.MeltChain(5958.0f, 4830.0f, 4936.0f, 0);
+        w.PushBlock(5943.0f, 4934.0f);                         // Drops cleanly onto Weight Plate #2!
+        w.WeightPlate(5958.0f, 5080.0f, 2);
+        w.Pearl(5758.0f, 4954.0f);
+
+        // Ch=2 opens Gate #2 & activates Updraft Vent!
+        w.Cliff(5996.0f, 4830.0f, 6014.0f, 4968.0f);
+        w.SwitchGate(6000.0f, 4968.0f, 6014.0f, 5080.0f, true, 2);
+        w.UpdraftVent(6024.0f, 4858.0f, 6098.0f, 5080.0f, 1.22f, 2.0f);
+
+        // Chamber 3: Upper Crystal Gallery — Flip to Red -> Step on Red Slab -> Slash Mirror #2 -> Bounce off Mirror #3 past dissolved Blue Shutter -> Receiver #3 (ch=3) -> Cloud Bridge to Grand Exit!
+        w.Cliff(6106.0f, 4944.0f, 6226.0f, 4962.0f);
+        w.YinYangStele(6166.0f, 4944.0f);
+        w.SteadyLaser(6124.0f, 4880.0f, 0.0f);
+        w.YinYangBlock(6252.0f, 4944.0f, 6332.0f, 4964.0f, 1); // Red step (solid when Phase 1!)
+        w.PrismMirror(6306.0f, 4880.0f, 0);                     // Start '—'; slash once -> 1 '\' reflects DOWN!
+        w.PrismMirror(6306.0f, 5024.0f, 1);                     // Pre-angled '\': bounces DOWN beam RIGHT along y=5024!
+        w.YinYangBlock(6396.0f, 4994.0f, 6416.0f, 5054.0f, 0); // Blue Shutter (dissolved in Phase 1!)
+        w.LaserReceiver(6476.0f, 5024.0f, 3, true);             // Latches ch=3!
+        w.Pearl(6362.0f, 4906.0f);
+
+        // Ch=3 materializes Final Cloud Bridge to Grand Exit Sanctum
+        w.HiddenBridge(6350.0f, 4944.0f, 6514.0f, 4960.0f, 3);
+        w.Cliff(6522.0f, 4944.0f, 6680.0f, 5080.0f);
+        w.StoneLamp(6540.0f, 4944.0f);
+        w.Gate(6590.0f, 4944.0f);
+    }
+
+    void BuildGravityInvertPuzzleStage(LevelFileData& out) {
+        // Stage 37 · 逆穹 (INVERT, Mood 4 Sky Palace): Anti-Gravity Field + Upward-Falling Iron Block onto Ceiling Weight Plate + Dual-Gravity Optics
+        StageWriter w(out, kInkStages[36], 4896, 5048);
+        w.Cliff(4780.0f, 4740.0f, 4820.0f, 5320.0f);
+        w.Cliff(4820.0f, 5080.0f, 5420.0f, 5320.0f);
+        w.Cliff(4820.0f, 4810.0f, 6320.0f, 4850.0f); // Continuous Sky Palace ceiling (y2 = 4850)
+        w.StoneLamp(4850.0f, 5080.0f);
+
+        // Chamber 1: Slash Iron Block right into Anti-Gravity Field -> it falls UPWARD to ceiling -> walk upside-down on ceiling & push onto Inverted Weight Plate #1 (ch=1)!
+        w.PushBlock(5006.0f, 5050.0f);
+        w.GravityField(5082.0f, 4850.0f, 5326.0f, 5080.0f, 0);
+        w.WeightPlate(5226.0f, 4850.0f, 1, 48.0f, true); // Ceiling-mounted inverted plate!
+        w.Pearl(5140.0f, 4960.0f);
+
+        // Ch=1 opens Gate #1 & Cloud Bridge over chasm 5420..5540
+        w.Cliff(5356.0f, 4850.0f, 5392.0f, 4968.0f);
+        w.SwitchGate(5364.0f, 4968.0f, 5384.0f, 5080.0f, true, 1);
+        w.HiddenBridge(5428.0f, 5080.0f, 5534.0f, 5096.0f, 1);
+
+        // Chamber 2: Checkpoint -> Gravity-Flip Spike Crossing + Ceiling Yin-Yang Stele + Inverted Aerial Mirror Optics!
+        w.Cliff(5542.0f, 5080.0f, 6320.0f, 5320.0f);
+        w.Cliff(6320.0f, 4740.0f, 6360.0f, 5320.0f);
+        w.StageCheckpoint(5584.0f, 5080.0f);
+        w.Spikes(5640.0f, 5064.0f, 5940.0f, 5080.0f);
+        w.GravityField(5648.0f, 4850.0f, 5816.0f, 5080.0f, 0);
+        w.YinYangStele(5742.0f, 4894.0f);                      // Ceiling-reachable Stele!
+        w.YinYangBlock(5832.0f, 5026.0f, 5916.0f, 5046.0f, 1); // Red safe stepping slab above spikes!
+        w.Pearl(5742.0f, 4960.0f);
+
+        // Gravity Field #3 lifts hero to ceiling to slash Mirror #1 (0->1 '\') -> bounces beam DOWN into Receiver #2 (ch=2)
+        w.GravityField(5944.0f, 4850.0f, 6080.0f, 5080.0f, 0);
+        w.SteadyLaser(5832.0f, 4916.0f, 0.0f);
+        w.PrismMirror(6012.0f, 4916.0f, 0);
+        w.LaserReceiver(6012.0f, 5062.0f, 2, true);
+        w.Pearl(6012.0f, 4990.0f);
+
+        // Ch=2 opens Final Gate #2 -> Exit Gate
+        w.Cliff(6118.0f, 4850.0f, 6154.0f, 4968.0f);
+        w.SwitchGate(6126.0f, 4968.0f, 6146.0f, 5080.0f, true, 2);
+        w.StoneLamp(6182.0f, 5080.0f);
+        w.Gate(6226.0f, 5080.0f);
+    }
+
+    void BuildRhythmDrumBossStage(LevelFileData& out) {
+        // Stage 38 · 鼓魔 (DRUM, Boss #12, 120 BPM Rhythm Arena, Mood 3 Blood-Moon Temple)
+        StageWriter w(out, kInkStages[37], 4940, 5048);
+        w.Cliff(4820.0f, 4660.0f, 4860.0f, 5300.0f);
+        w.Cliff(5600.0f, 4660.0f, 5640.0f, 5300.0f);
+        w.Cliff(4860.0f, 5080.0f, 5600.0f, 5300.0f);
+        w.StoneLamp(4896.0f, 5080.0f);
+        w.StoneLamp(5564.0f, 5080.0f);
+        // 4 Beat-Synced Rhythm Platforms (period = 4.0s = exact 8 beats @ 120 BPM, flipping every 4 beats!)
+        w.RhythmBlock(4952.0f, 4986.0f, 5044.0f, 5004.0f, 4.0f, 0, 0.0f);
+        w.RhythmBlock(5124.0f, 4956.0f, 5216.0f, 4974.0f, 4.0f, 1, 0.0f);
+        w.RhythmBlock(5244.0f, 4956.0f, 5336.0f, 4974.0f, 4.0f, 1, 0.0f);
+        w.RhythmBlock(5416.0f, 4986.0f, 5508.0f, 5004.0f, 4.0f, 0, 0.0f);
+        w.Boss12(5460.0f, 4958.0f, 4860.0f, 5600.0f, 5080.0f);
+    }
+
+    void BuildVerticalTideEscapeStage(LevelFileData& out) {
+        // Stage 39 · 墨潮 (TIDE, Ori Ginso-Tree Vertical Escape, Mood 2 Storm Night Pagoda)
+        StageWriter w(out, kInkStages[38], 4960, 5048);
+        // Tall vertical pagoda shaft (x=4860..5320, y=3840..5320)
+        w.Cliff(4810.0f, 3840.0f, 4860.0f, 5360.0f);
+        w.Cliff(5320.0f, 3840.0f, 5370.0f, 5360.0f);
+        w.Cliff(4810.0f, 3800.0f, 5370.0f, 3840.0f);
+        w.Cliff(4860.0f, 5080.0f, 5140.0f, 5110.0f); // Start floor
+        w.StoneLamp(4886.0f, 5080.0f);
+
+        // Boiling Vertical Cyber-Ink Flood rising steadily from below!
+        w.InkTide(4860.0f, 5116.0f, 5320.0f, 5480.0f, false, 52.0f, 4010.0f);
+
+        // Tier 1 (5080 -> 4920): Right Updraft shaft (5150..5320 open!) launches onto Left balcony (4860..5120)
+        w.UpdraftVent(5158.0f, 4840.0f, 5254.0f, 5100.0f, 1.28f, 0.0f);
+        w.Cliff(4860.0f, 4920.0f, 5120.0f, 4942.0f);
+
+        // Tier 2 (4920 -> 4730): Right Crumble Wall + Pogo Node + Dash Crystal -> Left balcony (4860..5108)
+        w.CrumbleWall(5298.0f, 4746.0f, 5320.0f, 4896.0f, 0.55f, 2.5f);
+        w.PogoNode(5212.0f, 4820.0f, 2.0f, 0.96f);
+        w.DashCrystal(5144.0f, 4764.0f, 1.8f);
+        w.Pearl(5212.0f, 4764.0f);
+        w.Cliff(4860.0f, 4730.0f, 5108.0f, 4752.0f);
+
+        // Tier 3 (4730 -> 4540): Yin-Yang Stele mid-climb phase switch!
+        w.YinYangStele(5064.0f, 4730.0f);
+        w.YinYangBlock(5136.0f, 4656.0f, 5232.0f, 4676.0f, 0); // Blue
+        w.YinYangStele(5182.0f, 4602.0f);                       // Slash mid-climb -> Red!
+        w.YinYangBlock(4976.0f, 4552.0f, 5082.0f, 4572.0f, 1); // Red
+
+        // Tier 4 (4540 -> 4340): Twin Pogo Saws + Dash Crystal -> Right pagoda eaves (5076..5320)
+        w.PogoSaw(4940.0f, 4490.0f);
+        w.PogoSaw(5044.0f, 4432.0f);
+        w.DashCrystal(5022.0f, 4364.0f, 1.8f);
+        w.Pearl(4940.0f, 4424.0f);
+        w.Cliff(5076.0f, 4340.0f, 5320.0f, 4362.0f);
+
+        // Tier 5 (4340 -> 4140): Left Updraft shaft (4860..4986 open!) launches onto Right balcony (4992..5320)
+        w.UpdraftVent(4876.0f, 4076.0f, 4968.0f, 4340.0f, 1.28f, 0.0f);
+        w.PogoNode(5046.0f, 4224.0f, 2.0f, 0.96f);
+        w.Cliff(4992.0f, 4140.0f, 5320.0f, 4162.0f);
+
+        // Tier 6 Summit (4140 -> 3974): Left Crumble Wall + Pogo Node + Dash Crystal -> Summit Sanctuary & Exit Gate!
+        w.CrumbleWall(4860.0f, 3988.0f, 4882.0f, 4132.0f, 0.55f, 2.5f);
+        w.PogoNode(4948.0f, 4072.0f, 2.0f, 0.96f);
+        w.DashCrystal(4962.0f, 4008.0f, 1.8f);
+        w.Pearl(4948.0f, 4020.0f);
+        w.Cliff(5004.0f, 3974.0f, 5320.0f, 3996.0f);
+        w.StoneLamp(5040.0f, 3974.0f);
+        w.Gate(5196.0f, 3974.0f);
+    }
+
+    void BuildHorizontalSurgeEscapeStage(LevelFileData& out) {
+        // Stage 40 · 狂澜 (SURGE, High-Speed Horizontal Escape, Mood 8 Golden Citadel)
+        StageWriter w(out, kInkStages[39], 4920, 5048);
+        w.Cliff(4780.0f, 4700.0f, 4820.0f, 5320.0f);
+        w.Cliff(4820.0f, 5080.0f, 5240.0f, 5320.0f);
+        w.StoneLamp(4862.0f, 5080.0f);
+
+        // Boiling Horizontal Crimson-Gold Ink Surge advancing from left!
+        w.InkTide(4540.0f, 4720.0f, 4812.0f, 5240.0f, true, 152.0f, 7180.0f);
+
+        // Segment 1 (5240..5580): Domino Collapse Bridge + Dash Crystal sprint!
+        w.DominoBridge(5248.0f, 5080.0f, 6, 40.0f, 4.0f, 0.0f, 0.14f, 0.30f, 3.0f);
+        w.DashCrystal(5536.0f, 5026.0f, 1.8f);
+        w.Pearl(5388.0f, 5030.0f);
+
+        // Segment 2 (5580..5960): Yin-Yang Stele on-the-run slash dissolves Blue Barrier -> Dash onto Red Slab!
+        w.Cliff(5580.0f, 5080.0f, 5776.0f, 5320.0f);
+        w.YinYangStele(5660.0f, 5080.0f);
+        w.Cliff(5720.0f, 4830.0f, 5752.0f, 4966.0f);
+        w.YinYangBlock(5726.0f, 4966.0f, 5746.0f, 5080.0f, 0); // Blue Barrier: slash Stele on the run!
+        w.YinYangBlock(5812.0f, 5048.0f, 5928.0f, 5068.0f, 1); // Red stepping slab!
+
+        // Segment 3 (5960..6360): Pogo Saws + Pogo Node + Dash Crystal aerial gauntlet!
+        w.PogoSaw(6016.0f, 5042.0f);
+        w.PogoNode(6106.0f, 4994.0f, 2.0f, 0.96f);
+        w.PogoSaw(6192.0f, 5026.0f);
+        w.DashCrystal(6278.0f, 4992.0f, 1.8f);
+        w.Pearl(6106.0f, 4944.0f);
+
+        // Segment 4 (6340..7160): Golden Aqueduct -> Warp Portal Surge-Skip -> Upper Domino Bridge!
+        w.Cliff(6340.0f, 5080.0f, 6720.0f, 5320.0f);
+        w.Spikes(6460.0f, 5064.0f, 6540.0f, 5080.0f);
+        w.WarpPortal(6680.0f, 5044.0f, 0);
+        w.Cliff(6756.0f, 4960.0f, 6960.0f, 4986.0f);
+        w.WarpPortal(6796.0f, 4928.0f, 0);
+        w.DominoBridge(6968.0f, 4960.0f, 4, 42.0f, 4.0f, 0.0f, 0.14f, 0.30f, 3.0f);
+        w.Pearl(7052.0f, 4910.0f);
+
+        // Finale Sanctuary (7160..7360)
+        w.Cliff(7160.0f, 4960.0f, 7360.0f, 5320.0f);
+        w.Cliff(7360.0f, 4700.0f, 7400.0f, 5320.0f);
+        w.StoneLamp(7196.0f, 4960.0f);
+        w.Gate(7266.0f, 4960.0f);
+    }
 }
 
 int InkStageBuilder::GetStageCount() {
@@ -1513,6 +2145,19 @@ bool InkStageBuilder::BuildStage(int idx, LevelFileData& out) {
         case 24: BuildOperaMasterStage(out); return true;
         case 25: BuildBloomLotusStage(out); return true;
         case 26: BuildAbyssalGalleonStage(out); return true;
+        case 27: BuildConcertTwinsStage(out); return true;
+        case 28: BuildPrismPuzzleStage(out); return true;
+        case 29: BuildBlockPuzzleStage(out); return true;
+        case 30: BuildYinYangPuzzleStage(out); return true;
+        case 31: BuildGrandVaultPuzzleStage(out); return true;
+        case 32: BuildDualPhasePuzzleStage(out); return true;
+        case 33: BuildRefractPogoPuzzleStage(out); return true;
+        case 34: BuildParadoxPhasePuzzleStage(out); return true;
+        case 35: BuildEnigmaGrandPuzzleStage(out); return true;
+        case 36: BuildGravityInvertPuzzleStage(out); return true;
+        case 37: BuildRhythmDrumBossStage(out); return true;
+        case 38: BuildVerticalTideEscapeStage(out); return true;
+        case 39: BuildHorizontalSurgeEscapeStage(out); return true;
         default: return false;
     }
 }

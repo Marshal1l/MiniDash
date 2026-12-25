@@ -8,6 +8,9 @@ if not exist build\obj mkdir build\obj
 set OUTEXE=build\MiniDash.exe
 if not "%~1"=="" set OUTEXE=build\%~1
 
+rc /nologo /fo build\obj\minidash.res res\minidash.rc
+if errorlevel 1 exit /b 1
+
 cl /nologo /MT /EHsc /O2 /GL /Gy /Gw /fp:precise /MP /std:c++17 /W4 /utf-8 /D_CRT_SECURE_NO_WARNINGS ^
   /Isrc ^
   src\main.cpp ^
@@ -18,6 +21,7 @@ cl /nologo /MT /EHsc /O2 /GL /Gy /Gw /fp:precise /MP /std:c++17 /W4 /utf-8 /D_CR
   src\engine\AudioSystem.cpp ^
   src\engine\SaveSystem.cpp ^
   src\game\GameRect.cpp ^
+  src\game\ClassicHybridBuilder.cpp ^
   src\game\InkEngineRenderer.cpp ^
   src\game\InkStageBuilder.cpp ^
   src\game\InkEdition.cpp ^
@@ -25,6 +29,7 @@ cl /nologo /MT /EHsc /O2 /GL /Gy /Gw /fp:precise /MP /std:c++17 /W4 /utf-8 /D_CR
   src\game\LevelEditor.cpp ^
   src\game\InkLevelEditor.cpp ^
   src\game\GameApp.cpp ^
+  build\obj\minidash.res ^
   /Fe:%OUTEXE% ^
   /Fo:build\obj\ ^
   user32.lib gdi32.lib d3d11.lib dxgi.lib d3dcompiler.lib gdiplus.lib winmm.lib ole32.lib comdlg32.lib ^

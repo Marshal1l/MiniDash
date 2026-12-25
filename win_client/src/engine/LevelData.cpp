@@ -1,4 +1,5 @@
 #include "engine/LevelData.h"
+#include "game/ClassicHybridBuilder.h"
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -39,6 +40,9 @@ bool LevelLoader::LoadLevelFromPath(const std::string& fullPath, int levelIndexH
 }
 
 bool LevelLoader::LoadLevel(const std::string& assetsRoot, int levelIndex, LevelFileData& out) {
+    if (ClassicHybridBuilder::IsHybridLevel(levelIndex)) {
+        return ClassicHybridBuilder::BuildLevel(levelIndex, out);
+    }
     std::string path = assetsRoot + "/levels/level" + std::to_string(levelIndex) + ".txt";
     return LoadLevelFromPath(path, levelIndex, out);
 }
@@ -68,6 +72,9 @@ bool LevelLoader::SaveLevelToPath(const std::string& fullPath, const LevelFileDa
 }
 
 bool LevelLoader::ReadLevelMeta(const std::string& assetsRoot, int levelIndex, LevelMeta& out) {
+    if (ClassicHybridBuilder::IsHybridLevel(levelIndex)) {
+        return ClassicHybridBuilder::ReadLevelMeta(levelIndex, out);
+    }
     out = LevelMeta{};
     std::string path = assetsRoot + "/levels/level" + std::to_string(levelIndex) + ".txt";
     FILE* f = std::fopen(path.c_str(), "rb");

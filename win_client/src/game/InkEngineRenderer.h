@@ -5,6 +5,44 @@
 
 struct InkBossState;
 
+struct InkPointLightInfo {
+    float wx = 0.0f;
+    float wy = 0.0f;
+    float radius = 140.0f;
+    float intensity = 1.0f;
+    float r = 1.0f;
+    float g = 1.0f;
+    float b = 1.0f;
+    bool isHeroSelf = false;
+};
+
+struct InkWindImpulse {
+    float wx = 0.0f;
+    float wy = 0.0f;
+    float dirX = 0.0f;     // directional push (-1..+1 or signed velocity)
+    float radius = 85.0f;
+    float strength = 1.0f;
+};
+
+struct InkFrameContext {
+    bool heroAlive = false;
+    float heroX = 0.0f;
+    float heroY = 0.0f;
+    float heroW = 16.0f;
+    float heroH = 26.0f;
+    float heroVx = 0.0f;
+    float heroVy = 0.0f;
+    bool heroFacingRight = true;
+    bool heroDashing = false;
+    bool heroSlashing = false;
+    float heroSlashAngle = 0.0f;
+    const InkBossState* boss = nullptr;
+    int lightCount = 0;
+    InkPointLightInfo lights[16]{};
+    int windCount = 0;
+    InkWindImpulse winds[8]{};
+};
+
 class InkEngineRenderer {
 public:
     struct ExposedEdge {
@@ -64,6 +102,8 @@ public:
     void Clear();
     void SetMood(int mood) { m_mood = (mood < 0) ? 0 : (mood > 9 ? 9 : mood); }
     int GetMood() const { return m_mood; }
+    void SetFrameContext(const InkFrameContext& ctx) { m_ctx = ctx; }
+    void ClearFrameContext() { m_ctx = InkFrameContext{}; }
     void SetCustomSprites(uint32_t boss2Tex, uint32_t turretTex, uint32_t portalTex, uint32_t burstTex) {
         m_boss2Tex = boss2Tex;
         m_turretTex = turretTex;
@@ -80,6 +120,9 @@ public:
     void DrawMidgroundScenery(float camX, float camY, float viewW, float viewH,
                               float globalTime, float lightningFlash) const;
 
+    void DrawMidgroundArchitecture(float camX, float camY, float viewW, float viewH,
+                                   float globalTime) const;
+
     void DrawMergedCliffs(const std::vector<GameRect>& rects,
                           float camX, float camY, float viewW, float viewH,
                           float globalTime) const;
@@ -87,6 +130,8 @@ public:
     void DrawPostAtmosphere(const std::vector<GameRect>& rects,
                             float camX, float camY, float viewW, float viewH,
                             float globalTime, float alpha) const;
+
+    void DrawUnifiedPaperFinish(float viewW, float viewH, float globalTime) const;
 
     void DrawForegroundParallax(float camX, float camY, float viewW, float viewH,
                                 float globalTime) const;
@@ -115,6 +160,7 @@ public:
                            float globalTime, float camX, float camY, bool reflected = false) const;
     void DrawInkBoss(const InkBossState& boss, float globalTime, float camX, float camY) const;
     void DrawInkBossPost(const InkBossState& boss, float globalTime, float camX, float camY) const;
+    void DrawDynamicRimHighlights(float camX, float camY, float globalTime) const;
     void DrawInkBossKillFlash(const InkBossState& boss, float camX, float camY, float viewW, float viewH) const;
     void DrawInkBurst(float x, float y, float size, float angleDeg, float alpha,
                       const Color4& tint, float camX, float camY) const;
@@ -125,6 +171,7 @@ private:
     uint32_t m_turretTex = 0;
     uint32_t m_portalTex = 0;
     uint32_t m_burstTex = 0;
+    mutable uint32_t m_grainTex = 0;
     std::vector<size_t> m_staticSolidIndices;
     std::vector<ExposedEdge> m_topEdges;
     std::vector<ExposedEdge> m_botEdges;
@@ -135,4 +182,7 @@ private:
     std::vector<CliffFacet> m_facets;
     std::vector<CliffVine> m_vines;
     std::vector<CliffEave> m_eaves;
+    InkFrameContext m_ctx;
+    bool FindFloorBelow(float wx, float footY, float maxDist, float& outFloorY, float* outEdgeA = nullptr, float* outEdgeB = nullptr) const;
+    bool ComputeRimLight(float wx, float wy, bool skipHeroSelf, float& outDirX, float& outDirY, Color4& outCol, float& outStrength) const;
 };

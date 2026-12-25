@@ -9,6 +9,7 @@ enum WorldId {
     WORLD_3 = 3,
     WORLD_TUTORIAL = 4,
     WORLD_BONUS = 5,
+    WORLD_HYBRID = 6,
 };
 
 struct TypeInfo {
@@ -23,6 +24,7 @@ inline WorldId GetWorldIdForLevel(int levelIndex) {
     if ((levelIndex >= 1 && levelIndex <= 50) || levelIndex == 92) return WORLD_1;
     if (levelIndex >= 51 && levelIndex <= 99) return WORLD_2;
     if (levelIndex >= 101 && levelIndex <= 150) return WORLD_3;
+    if (levelIndex >= 251 && levelIndex <= 259) return WORLD_HYBRID;
     return WORLD_BONUS;
 }
 

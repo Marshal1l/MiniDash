@@ -326,7 +326,9 @@ void GameRect::InitFromRaw(const RawGameRectData& raw, int worldId, SpriteAtlasM
     active = true;
     visible = (typeId != 199 && typeId != 904 && typeId != 910 &&
                typeId != 928 && typeId != 929 && typeId != 930 &&
-               typeId != 931 && typeId != 932 && typeId != 933);
+               typeId != 931 && typeId != 932 && typeId != 933 &&
+               typeId != 934 && typeId != 935 && typeId != 936 &&
+               typeId != InkTid::kBoss12);
     crumbleTimer = -1.0f;
 
     SetupSpriteAndKind(worldId, atlases);
@@ -445,7 +447,9 @@ void GameRect::ResetMechanicState() {
     active = true;
     visible = (typeId != 199 && typeId != 904 && typeId != 910 &&
                typeId != 928 && typeId != 929 && typeId != 930 &&
-               typeId != 931 && typeId != 932 && typeId != 933);
+               typeId != 931 && typeId != 932 && typeId != 933 &&
+               typeId != 934 && typeId != 935 && typeId != 936 &&
+               typeId != InkTid::kBoss12);
     crumbleTimer = -1.0f;
     rawX1 = spawnRawX1; rawY1 = spawnRawY1;
     rawX2 = spawnRawX2; rawY2 = spawnRawY2;
@@ -483,9 +487,23 @@ void GameRect::ResetMechanicState() {
         ? ((std::fabs(param2) < 0.5f) || (param2 < -0.5f))
         : (typeId == InkTid::kRhythmBlock)
         ? (param2 < 0.5f)
+        : (typeId == InkTid::kYinYangBlock)
+        ? (param1 < 0.5f)
+        : (typeId == InkTid::kHiddenBridge)
+        ? (param2 >= 0.5f)
+        : (typeId == InkTid::kGravityField)
+        ? (param1 < 0.5f)
         : (typeId != 907 && typeId != 908 && typeId != 909 && typeId != 913 &&
-           typeId != InkTid::kRetractSpikes && typeId != InkTid::kFlipPlatform);
-    if (typeId == InkTid::kRhythmBlock) isSolid = mechOn;
+           typeId != InkTid::kRetractSpikes && typeId != InkTid::kFlipPlatform &&
+           typeId != InkTid::kLaserReceiver && typeId != InkTid::kWeightPlate &&
+           typeId != InkTid::kMeltChain && typeId != InkTid::kInkTide);
+    if (typeId == InkTid::kRhythmBlock || typeId == InkTid::kYinYangBlock || typeId == InkTid::kHiddenBridge) {
+        isSolid = mechOn;
+    }
+    if (typeId == InkTid::kPrismMirror) {
+        param1 = aimAngle;
+        mechTimer = 0.0f;
+    }
     if (typeId == InkTid::kFlipPlatform) {
         isSolid = true;
         origSolid = true;
@@ -547,7 +565,17 @@ void GameRect::ResetMechanicState() {
                typeId == InkTid::kRhythmBlock ||
                typeId == InkTid::kBumperOrb ||
                typeId == InkTid::kParryTarget ||
-               typeId == InkTid::kFlipPlatform) {
+               typeId == InkTid::kFlipPlatform ||
+               typeId == InkTid::kPrismMirror ||
+               typeId == InkTid::kLaserReceiver ||
+               typeId == InkTid::kPushBlock ||
+               typeId == InkTid::kWeightPlate ||
+               typeId == InkTid::kYinYangStele ||
+               typeId == InkTid::kMeltChain ||
+               typeId == InkTid::kYinYangBlock ||
+               typeId == InkTid::kHiddenBridge ||
+               typeId == InkTid::kGravityField ||
+               typeId == InkTid::kInkTide) {
         mechTimer = 0.0f;
     } else if (mech == MechType::ToggleBlock) {
         // Exact UpdateParametersAfterLoad (0x000566e2) & ProcessCustom (0x000591da..0x00059210):
@@ -839,6 +867,108 @@ void GameRect::SetupSpriteAndKind(int worldId, SpriteAtlasManager& atlases) {
         mechOn = false;
         crumbleTimer = -1.0f;
         respawnTimer = 0.0f;
+        mechTimer = 0.0f;
+        return;
+    }
+    if (typeId == InkTid::kPrismMirror) {
+        mech = MechType::None;
+        kind = RectKind::Decor;
+        isSolid = false;
+        origSolid = false;
+        // Preserve initial angle index in aimAngle/curAimAngle so ResetMechanicState restores it!
+        aimAngle = param1;
+        curAimAngle = param1;
+        mechTimer = 0.0f;
+        return;
+    }
+    if (typeId == InkTid::kLaserReceiver) {
+        mech = MechType::None;
+        kind = RectKind::Decor;
+        isSolid = false;
+        origSolid = false;
+        mechOn = false;
+        buttonPressed = false;
+        mechTimer = 0.0f;
+        return;
+    }
+    if (typeId == InkTid::kPushBlock) {
+        mech = MechType::None;
+        kind = RectKind::Solid;
+        isSolid = true;
+        origSolid = true;
+        mechTimer = 0.0f;
+        return;
+    }
+    if (typeId == InkTid::kWeightPlate) {
+        mech = MechType::None;
+        kind = RectKind::Solid;
+        isSolid = true;
+        origSolid = true;
+        mechOn = false;
+        buttonPressed = false;
+        mechTimer = 0.0f;
+        return;
+    }
+    if (typeId == InkTid::kYinYangStele) {
+        mech = MechType::None;
+        kind = RectKind::Decor;
+        isSolid = false;
+        origSolid = false;
+        mechTimer = 0.0f;
+        return;
+    }
+    if (typeId == InkTid::kMeltChain) {
+        mech = MechType::None;
+        kind = RectKind::Decor;
+        isSolid = false;
+        origSolid = false;
+        mechOn = false;
+        buttonPressed = false;
+        mechTimer = 0.0f;
+        return;
+    }
+    if (typeId == InkTid::kYinYangBlock) {
+        mech = MechType::None;
+        kind = RectKind::Solid;
+        mechOn = (param1 < 0.5f);
+        isSolid = mechOn;
+        origSolid = mechOn;
+        mechTimer = 0.0f;
+        return;
+    }
+    if (typeId == InkTid::kHiddenBridge) {
+        mech = MechType::None;
+        kind = RectKind::Solid;
+        mechOn = (param2 >= 0.5f);
+        isSolid = mechOn;
+        origSolid = mechOn;
+        mechTimer = 0.0f;
+        return;
+    }
+    if (typeId == InkTid::kGravityField) {
+        mech = MechType::None;
+        kind = RectKind::Decor;
+        isSolid = false;
+        origSolid = false;
+        mechOn = (param1 < 0.5f);
+        mechTimer = 0.0f;
+        return;
+    }
+    if (typeId == InkTid::kBoss12) {
+        mech = MechType::None;
+        kind = RectKind::Decor;
+        isSolid = false;
+        origSolid = false;
+        visible = false;
+        mechTimer = 0.0f;
+        return;
+    }
+    if (typeId == InkTid::kInkTide) {
+        mech = MechType::None;
+        kind = RectKind::Decor;
+        isSolid = false;
+        origSolid = false;
+        mechOn = false;
         mechTimer = 0.0f;
         return;
     }

@@ -13,6 +13,7 @@ add_executable(MiniDash WIN32
     src/engine/AudioSystem.cpp
     src/engine/SaveSystem.cpp
     src/game/GameRect.cpp
+    src/game/ClassicHybridBuilder.cpp
     src/game/InkEngineRenderer.cpp
     src/game/InkStageBuilder.cpp
     src/game/InkEdition.cpp

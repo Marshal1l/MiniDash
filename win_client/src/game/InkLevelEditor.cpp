@@ -4,6 +4,7 @@
 #include "game/InkEdition.h"
 #include "game/World.h"
 #include "engine/Loc.h"
+#include "engine/UiTheme.h"
 #include "platform/win_platform.h"
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -39,13 +40,19 @@ namespace {
     constexpr Color4 kSelCrimsonFill  { 0.78f, 0.08f, 0.12f, 0.18f };
     constexpr Color4 kSelCrimsonInner { 1.00f, 0.36f, 0.38f, 0.92f };
 
-    constexpr Color4 kUiBorder        { 0.12f, 0.92f, 1.00f, 0.68f };
-    constexpr Color4 kUiBgTop         { 0.05f, 0.08f, 0.13f, 0.94f };
-    constexpr Color4 kUiBgBot         { 0.03f, 0.05f, 0.09f, 0.96f };
-    constexpr Color4 kUiBtnTop        { 0.09f, 0.14f, 0.21f, 0.96f };
-    constexpr Color4 kUiBtnBot        { 0.05f, 0.08f, 0.14f, 0.98f };
-    constexpr Color4 kUiBtnActTop     { 0.12f, 0.36f, 0.44f, 0.98f };
-    constexpr Color4 kUiBtnActBot     { 0.07f, 0.22f, 0.28f, 0.98f };
+    // Dynamic palette mapped to Cyber-Ink's independent UI skin (UiTheme::GetPalette())
+    #define kUiBorder    (UiTheme::GetPalette().border)
+    #define kUiBgTop     (UiTheme::GetPalette().panelTop)
+    #define kUiBgBot     (UiTheme::GetPalette().panelBot)
+    #define kUiBtnTop    (UiTheme::GetPalette().btnTop)
+    #define kUiBtnBot    (UiTheme::GetPalette().btnBot)
+    #define kUiBtnActTop (UiTheme::GetPalette().primary)
+    #define kUiBtnActBot (UiTheme::GetPalette().primaryBot)
+    #define kInkDark     (UiTheme::GetPalette().text)
+    #define kInkSub      (UiTheme::GetPalette().sub)
+    #define kJade        (UiTheme::GetPalette().accent)
+    #define kCinnabar    (UiTheme::GetPalette().primary)
+    #define kBronze      (UiTheme::GetPalette().gold)
 
     struct InkMoodInfo {
         const char* shortEn;
@@ -57,16 +64,16 @@ namespace {
     };
 
     constexpr InkMoodInfo kMoods[InkLevelEditor::kMoodCount] = {
-        { "DAWN",   "晨雾", "Dawn Celadon",   "青绿晨雾", 0,  { 0.24f, 0.96f, 0.84f, 1.0f } },
-        { "DUSK",   "赤霓", "Cyber Dusk",     "赤霓残阳", 1,  { 1.00f, 0.36f, 0.62f, 1.0f } },
-        { "STORM",  "夜雨", "Storm Night",    "暗夜骤雨", 2,  { 0.14f, 0.94f, 1.00f, 1.0f } },
-        { "BLOOD",  "血月", "Blood Sanctum",  "血月古殿", 3,  { 1.00f, 0.20f, 0.36f, 1.0f } },
-        { "PALACE", "云宫", "Sky Palace",     "白玉云宫", 7,  { 1.00f, 0.84f, 0.34f, 1.0f } },
-        { "SAKURA", "樱风", "Sakura Gale",    "樱风绝壁", 8,  { 1.00f, 0.56f, 0.72f, 1.0f } },
-        { "JADE",   "翡翠", "Jade Gorge",     "翡翠绝渊", 9,  { 0.24f, 1.00f, 0.74f, 1.0f } },
-        { "AURORA",  "极光", "Aurora Summit",  "极光雪巅", 10, { 0.48f, 0.96f, 1.00f, 1.0f } },
-        { "GOLDEN",  "金殿", "Golden Citadel", "苦痛圣殿", 11, { 1.00f, 0.82f, 0.28f, 1.0f } },
-        { "CRYSTAL", "紫晶", "Crystal Spire",  "紫晶鸣渊", 12, { 0.90f, 0.48f, 1.00f, 1.0f } }
+        { "DAWN",    "晨雾", "Dawn",    "晨雾", 0,  { 0.24f, 0.96f, 0.84f, 1.0f } },
+        { "DUSK",    "残阳", "Dusk",    "残阳", 1,  { 1.00f, 0.36f, 0.62f, 1.0f } },
+        { "STORM",   "夜雨", "Storm",   "夜雨", 2,  { 0.14f, 0.94f, 1.00f, 1.0f } },
+        { "BLOOD",   "血月", "Blood",   "血月", 3,  { 1.00f, 0.20f, 0.36f, 1.0f } },
+        { "PALACE",  "云宫", "Palace",  "云宫", 7,  { 1.00f, 0.84f, 0.34f, 1.0f } },
+        { "SAKURA",  "樱风", "Sakura",  "樱风", 8,  { 1.00f, 0.56f, 0.72f, 1.0f } },
+        { "JADE",    "翡翠", "Jade",    "翡翠", 9,  { 0.24f, 1.00f, 0.74f, 1.0f } },
+        { "AURORA",  "极光", "Aurora",  "极光", 10, { 0.48f, 0.96f, 1.00f, 1.0f } },
+        { "GOLDEN",  "金殿", "Citadel", "金殿", 11, { 1.00f, 0.82f, 0.28f, 1.0f } },
+        { "CRYSTAL", "紫晶", "Crystal", "紫晶", 12, { 0.90f, 0.48f, 1.00f, 1.0f } }
     };
 
     struct InkBgInfo {
@@ -76,19 +83,19 @@ namespace {
     };
 
     constexpr InkBgInfo kBgs[InkLevelEditor::kBgCount] = {
-        { "Dawn Peaks",     "晨雾孤峰", 0 },
-        { "Cyber Bamboo",   "赤霓竹林", 1 },
-        { "Storm Pagoda",   "雨夜霓塔", 2 },
-        { "Blood Sanctum",  "血月霓殿", 3 },
-        { "Cyber Hub",      "霓虹枢纽", 2 },
-        { "Cyber Facility", "赛博设施", 2 },
-        { "Neon Rooftop",   "霓虹屋顶", 1 },
-        { "Sky Palace",     "白玉云宫", 4 },
-        { "Sakura Shrine",  "樱日古社", 5 },
-        { "Jade Crystal",   "翡翠晶渊", 6 },
-        { "Aurora Peak",    "极光雪巅", 7 },
-        { "Golden Citadel", "金辉圣殿", 8 },
-        { "Crystal Cavern", "紫晶鸣渊", 9 }
+        { "Peaks",    "孤峰", 0 },
+        { "Bamboo",   "竹林", 1 },
+        { "Pagoda",   "雨塔", 2 },
+        { "Blood",    "血月", 3 },
+        { "Hub",      "枢纽", 2 },
+        { "Facility", "设施", 2 },
+        { "Rooftop",  "屋顶", 1 },
+        { "Palace",   "云宫", 4 },
+        { "Sakura",   "樱社", 5 },
+        { "Jade",     "翡翠", 6 },
+        { "Aurora",   "雪巅", 7 },
+        { "Citadel",  "金殿", 8 },
+        { "Crystal",  "紫晶", 9 }
     };
 
     const char* kTabEn[kTabCount] = { "TERRAIN", "PARKOUR", "HAZARDS", "GIZMOS", "FOES" };
@@ -138,7 +145,9 @@ namespace {
         { "FLAME",     "喷火口",   913, 30.0f,  58.0f, 1, 7, false, false, false, 0, false, 2.4f },
         { "PENDULUM",  "墨刃摆",   182, 20.0f,  110.0f,1, 8, false, false, false, 1 },
         { "TURRET",    "导弹炮",   912, 32.0f,  32.0f, 1, 8, false, false, false, 0, false, 2.4f, 0.7f },
-        { "PURGE W",   "光墙",     909, 36.0f,  320.0f,1, 9, false, false, false, 0, false, 76.0f, 6400.0f }
+        { "PURGE W",   "光墙",     909, 36.0f,  320.0f,1, 9, false, false, false, 0, false, 76.0f, 6400.0f },
+        { "TIDE UP",   "升墨潮",   947, 420.0f, 96.0f, 1, 9, false, false, false, 0, false, 0.0f, 52.0f, 4100.0f },
+        { "TIDE R",    "横墨浪",   947, 160.0f, 360.0f,1, 9, false, false, false, 0, false, 1.0f, 152.0f, 7000.0f }
     };
 
     const InkEditorPaletteItem kTab3[] = {
@@ -152,7 +161,18 @@ namespace {
         { "PARRY TGT", "弹反靶",   926, 32.0f,  32.0f, 1, 8, false, false, false, 0, false, 0.0f },
         { "PORTAL 0",  "传送门0",  911, 44.0f,  44.0f, 1, 7, false, false, false, 0, false, 0.0f },
         { "PORTAL 1",  "传送门1",  911, 44.0f,  44.0f, 1, 7, false, false, false, 0, false, 1.0f },
-        { "ELEVATOR",  "升降梯",   908, 120.0f, 18.0f, 0, 6, false, false, false, 0, false, 46.0f, 4600.0f }
+        { "ELEVATOR",  "升降梯",   908, 120.0f, 18.0f, 0, 6, false, false, false, 0, false, 46.0f, 4600.0f },
+        { "ST. LASER", "常亮激光", 907, 28.0f,  28.0f, 1, 8, false, false, false, 0, false, 0.0f, -1.0f },
+        { "MIRROR",    "折射晶镜", 937, 32.0f,  32.0f, 1, 8, false, false, false, 0, false, 1.0f },
+        { "RECEIVER",  "受光靶",   938, 30.0f,  30.0f, 1, 8, false, false, false, 0, false, 1.0f, 0.0f },
+        { "SEAL BLK",  "玄铁印块", 939, 30.0f,  30.0f, 0, 7 },
+        { "WT PLATE",  "持续压板", 940, 38.0f,  10.0f, 0, 6, false, false, false, 0, false, 1.0f },
+        { "YY STELE",  "阴阳碑",   941, 26.0f,  44.0f, 1, 7 },
+        { "MELT CHN",  "传火锁链", 942, 14.0f,  42.0f, 1, 7, false, false, false, 0, false, 0.0f },
+        { "YY BLUE",   "阳蓝虚砖", 943, 48.0f,  22.0f, 0, 6, false, false, false, 0, false, 0.0f },
+        { "YY RED",    "阴红虚砖", 943, 48.0f,  22.0f, 1, 6, false, false, false, 0, false, 1.0f },
+        { "CLD BRDG",  "显影云阶", 944, 72.0f,  16.0f, 1, 6, false, false, false, 0, false, 1.0f, 0.0f },
+        { "GRAV FLD",  "逆穹力场", 945, 120.0f, 150.0f,1, 4, false, false, false, 0, false, 0.0f }
     };
 
     const InkEditorPaletteItem kTab4[] = {
@@ -160,16 +180,18 @@ namespace {
         { "SPIRIT",    "朱砂符妖", 902, 28.0f,  28.0f, 1, 8, false, false, false, 0, false, 2.35f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 24.0f, 1.4f, 0.15f },
         { "WISP",      "墨煞幽火", 173, 30.0f,  30.0f, 1, 8 },
         { "INK CROW",  "墨鸦",     195, 34.0f,  34.0f, 1, 8, false, false, false, 0, false, 92.0f },
-        { "BOSS 1",    "血月剑魔", 904, 38.0f,  46.0f, 1, 8, false, false, false, 0, false, 4800.0f, 5400.0f },
-        { "BOSS 2",    "悬殿墨傀", 910, 64.0f,  64.0f, 1, 8, false, false, false, 0, false, 4800.0f, 5400.0f, 5080.0f },
-        { "BOSS 3",    "绯扇墨客", 928, 40.0f,  46.0f, 1, 8, false, false, false, 0, false, 4910.0f, 5530.0f },
-        { "BOSS 4",    "织墨蛛姬", 929, 40.0f,  48.0f, 1, 8, false, false, false, 0, false, 4900.0f, 5560.0f, 5080.0f },
-        { "BOSS 5",    "苍穹天尊", 930, 44.0f,  52.0f, 1, 8, false, false, false, 0, false, 4880.0f, 5580.0f },
-        { "BOSS 6",    "骰机墨魔", 931, 48.0f,  54.0f, 1, 8, false, false, false, 0, false, 4880.0f, 5580.0f, 5080.0f },
-        { "BOSS 7",    "墨铁龙辇", 932, 84.0f,  56.0f, 1, 8, false, false, false, 0, false, 4860.0f, 5600.0f },
-        { "BOSS 8",    "梨园傀师", 933, 46.0f,  54.0f, 1, 8, false, false, false, 0, false, 4860.0f, 5600.0f, 5080.0f },
-        { "BOSS 9",    "狂绽毒莲", 934, 76.0f, 118.0f, 1, 8, false, false, false, 0, false, 4860.0f, 5600.0f },
-        { "BOSS 10",   "沧溟妖舰", 935, 96.0f, 112.0f, 1, 8, false, false, false, 0, false, 4860.0f, 5600.0f },
+        { "BLADE",     "剑魔",     904, 38.0f,  46.0f, 1, 8, false, false, false, 0, false, 4800.0f, 5400.0f },
+        { "ARCHON",    "墨傀",     910, 64.0f,  64.0f, 1, 8, false, false, false, 0, false, 4800.0f, 5400.0f, 5080.0f },
+        { "FAN",       "扇客",     928, 40.0f,  46.0f, 1, 8, false, false, false, 0, false, 4910.0f, 5530.0f },
+        { "WEAVER",    "蛛姬",     929, 40.0f,  48.0f, 1, 8, false, false, false, 0, false, 4900.0f, 5560.0f, 5080.0f },
+        { "SHOGUN",    "天尊",     930, 44.0f,  52.0f, 1, 8, false, false, false, 0, false, 4880.0f, 5580.0f },
+        { "DICE",      "骰魔",     931, 48.0f,  54.0f, 1, 8, false, false, false, 0, false, 4880.0f, 5580.0f, 5080.0f },
+        { "DRAKE",     "龙辇",     932, 84.0f,  56.0f, 1, 8, false, false, false, 0, false, 4860.0f, 5600.0f },
+        { "OPERA",     "傀师",     933, 46.0f,  54.0f, 1, 8, false, false, false, 0, false, 4860.0f, 5600.0f, 5080.0f },
+        { "LOTUS",     "毒莲",     934, 76.0f, 118.0f, 1, 8, false, false, false, 0, false, 4860.0f, 5600.0f },
+        { "GALLEON",   "妖舰",     935, 96.0f, 112.0f, 1, 8, false, false, false, 0, false, 4860.0f, 5600.0f },
+        { "TWINS",     "双煞",     936, 44.0f,  48.0f, 1, 8, false, false, false, 0, false, 4860.0f, 5600.0f },
+        { "DRUM",      "鼓魔",     946, 54.0f,  58.0f, 1, 8, false, false, false, 0, false, 4860.0f, 5600.0f, 5080.0f },
         { "LAMP",      "石灯笼",   185, 24.0f,  48.0f, 1, 4 },
         { "BAMBOO L",  "高竹",     316, 22.0f,  130.0f,1, 4 },
         { "BAMBOO M",  "中竹",     317, 20.0f,  92.0f, 1, 4 },
@@ -245,11 +267,18 @@ namespace {
 
     void DrawCyberBtn(float x, float y, float w, float h, bool active, bool hovered,
                       const Color4& borderAccent = kUiBorder) {
-        Color4 br = active ? Color4{1.0f, 0.24f, 0.44f, 0.98f} : (hovered ? Color4{0.44f, 1.0f, 1.0f, 0.98f} : borderAccent);
-        Color4 bt = active ? kUiBtnActTop : (hovered ? Color4{0.14f, 0.22f, 0.31f, 0.98f} : kUiBtnTop);
-        Color4 bb = active ? kUiBtnActBot : (hovered ? Color4{0.08f, 0.14f, 0.22f, 0.98f} : kUiBtnBot);
+        const auto& pal = UiTheme::GetPalette();
+        const float d = pal.isLight ? -0.05f : 0.05f;
+        Color4 hTop{ UiTheme::Clamp01(pal.btnTop.r + d), UiTheme::Clamp01(pal.btnTop.g + d), UiTheme::Clamp01(pal.btnTop.b + d), pal.btnTop.a };
+        Color4 hBot{ UiTheme::Clamp01(pal.btnBot.r + d), UiTheme::Clamp01(pal.btnBot.g + d), UiTheme::Clamp01(pal.btnBot.b + d), pal.btnBot.a };
+        Color4 br = active ? pal.primary : (hovered ? Color4{pal.accent.r, pal.accent.g, pal.accent.b, 0.80f} : borderAccent);
+        Color4 bt = active ? pal.primary : (hovered ? hTop : pal.btnTop);
+        Color4 bb = active ? pal.primaryBot : (hovered ? hBot : pal.btnBot);
         WinPlatform::DrawQuad(x, y, w, h, br);
-        WinPlatform::DrawGradientQuad(x + 1.0f, y + 1.0f, std::max(0.0f, w - 2.0f), std::max(0.0f, h - 2.0f), bt, bb);
+        const float iw = std::max(0.0f, w - 2.0f);
+        const float ih = std::max(0.0f, h - 2.0f);
+        WinPlatform::DrawGradientQuad(x + 1.0f, y + 1.0f, iw, ih, bt, bb);
+        if (active) WinPlatform::DrawQuad(x + 1.0f, y + 1.0f, iw, 1.0f, {1.0f, 1.0f, 1.0f, pal.isLight ? 0.25f : 0.42f});
     }
 
     void DrawCyberColorBtn(float x, float y, float w, float h,
@@ -282,7 +311,7 @@ namespace {
         return tid == InkTid::kBoss1 || tid == InkTid::kBoss2 || tid == InkTid::kBoss3 ||
                tid == InkTid::kBoss4 || tid == InkTid::kBoss5 || tid == InkTid::kBoss6 ||
                tid == InkTid::kBoss7 || tid == InkTid::kBoss8 || tid == InkTid::kBoss9 ||
-               tid == InkTid::kBoss10;
+               tid == InkTid::kBoss10 || tid == InkTid::kBoss11 || tid == InkTid::kBoss12;
     }
 
     InkBossState MakePreviewBoss(const GameRect& r) {
@@ -297,6 +326,8 @@ namespace {
         else if (r.typeId == InkTid::kBoss8)  { b.bossType = 7; b.maxHp = 12; }
         else if (r.typeId == InkTid::kBoss9)  { b.bossType = 8; b.maxHp = 10; }
         else if (r.typeId == InkTid::kBoss10) { b.bossType = 9; b.maxHp = 13; }
+        else if (r.typeId == InkTid::kBoss11) { b.bossType = 10; b.maxHp = 12; b.mainMaxHp = 6; b.twinMaxHp = 6; b.mainHp = 6; b.twinHp = 6; }
+        else if (r.typeId == InkTid::kBoss12) { b.bossType = 11; b.maxHp = 10; }
         else                                  { b.bossType = 0; b.maxHp = 5; }
         b.hp = b.maxHp;
         const bool isHover = (b.bossType == 1 || b.bossType == 3 || b.bossType == 5 || b.bossType == 7);
@@ -307,6 +338,12 @@ namespace {
         b.x = b.spawnX;
         b.y = b.spawnY;
         b.facingRight = !r.flipX;
+        if (b.bossType == 10) {
+            b.twinActive = true;
+            b.twinX = b.x - 42.0f;
+            b.twinY = b.y - 42.0f;
+            b.twinFacingRight = true;
+        }
         b.state = InkBossState::Idle;
         return b;
     }
@@ -361,10 +398,18 @@ namespace {
                 else if (tid == InkTid::kCrumbleWall) { outStep = 0.1f; outMin = 0.15f; outMax = 5.0f; }
                 else if (tid == InkTid::kFlipPlatform) { outStep = 0.2f; outMin = 0.0f; outMax = 10.0f; }
                 else if (tid == InkTid::kUpdraftVent) { outStep = 0.1f; outMin = 0.2f; outMax = 3.0f; }
+                else if (tid == InkTid::kPrismMirror) { outStep = 1.0f; outMin = 0.0f; outMax = 3.0f; }
+                else if (tid == InkTid::kLaserReceiver || tid == InkTid::kWeightPlate || tid == InkTid::kHiddenBridge) { outStep = 1.0f; outMin = 1.0f; outMax = 8.0f; }
+                else if (tid == InkTid::kMeltChain || tid == InkTid::kGravityField) { outStep = 1.0f; outMin = 0.0f; outMax = 8.0f; }
+                else if (tid == InkTid::kYinYangBlock || tid == InkTid::kInkTide) { outStep = 1.0f; outMin = 0.0f; outMax = 1.0f; }
                 else { outStep = 0.2f; outMin = 0.2f; outMax = 20.0f; }
             } else if (which == 1) {
                 outLabel = Loc::L(spec->param2LabelEn, spec->param2LabelZh);
-                if (tid == InkTid::kRhythmBlock || tid == InkTid::kUpdraftVent) { outStep = 1.0f; outMin = 0.0f; outMax = 1.0f; }
+                if (tid == InkTid::kRhythmBlock || tid == InkTid::kLaserReceiver || tid == InkTid::kHiddenBridge) { outStep = 1.0f; outMin = 0.0f; outMax = 1.0f; }
+                else if (tid == InkTid::kInkTide) { outStep = 10.0f; outMin = 20.0f; outMax = 360.0f; }
+                else if (tid == InkTid::kUpdraftVent) { outStep = 1.0f; outMin = -1.0f; outMax = 8.0f; }
+                else if (tid == InkTid::kSwitchGate) { outLabel = Loc::L("Channel (0..8)", "通道(0..8)"); outStep = 1.0f; outMin = 0.0f; outMax = 8.0f; }
+                else if (tid == InkTid::kPulseLaser) { outStep = 0.5f; outMin = -1.0f; outMax = 10.0f; }
                 else if (tid == InkTid::kFlipPlatform) { outStep = 0.05f; outMin = 0.2f; outMax = 3.0f; }
                 else if (tid == InkTid::kOni) { outStep = 20.0f; outMin = 10.0f; outMax = 800.0f; }
                 else if (tid == InkTid::kBumperOrb || tid == InkTid::kElevator || tid == InkTid::kPurgeWall ||
@@ -374,7 +419,8 @@ namespace {
                 else { outStep = 0.2f; outMin = 0.0f; outMax = 20.0f; }
             } else {
                 outLabel = Loc::L(spec->orbitPhaseLabelEn, spec->orbitPhaseLabelZh);
-                if (tid == InkTid::kBoss2 || tid == InkTid::kBoss4 || tid == InkTid::kBoss6 || tid == InkTid::kBoss8) { outStep = 20.0f; }
+                if (tid == InkTid::kBoss2 || tid == InkTid::kBoss4 || tid == InkTid::kBoss6 || tid == InkTid::kBoss8 ||
+                    tid == InkTid::kBoss12 || tid == InkTid::kInkTide) { outStep = 20.0f; }
                 else if (tid == InkTid::kDominoTile) { outStep = 0.2f; outMin = 0.5f; outMax = 15.0f; }
                 else { outStep = 0.1f; outMin = 0.0f; outMax = 1.0f; }
             }
@@ -2155,6 +2201,56 @@ void InkLevelEditor::DrawPaletteItemIcon(const World& world, const InkEditorPale
             DrawBoxBorder(cx - 8.0f, cy - 4.0f, 16.0f, 8.0f, 1.2f, c);
             break;
         }
+        case InkTid::kPrismMirror:
+            WinPlatform::DrawRotatedQuad(cx, cy, 13.0f, 3.6f, 45.0f, {0.18f, 0.84f, 1.0f, 0.98f});
+            WinPlatform::DrawRotatedQuad(cx, cy, 4.5f, 4.5f, 45.0f, {0.96f, 0.82f, 0.30f, 0.98f});
+            break;
+        case InkTid::kLaserReceiver:
+            WinPlatform::DrawQuad(cx - 6.0f, cy - 6.0f, 12.0f, 12.0f, {0.18f, 0.20f, 0.26f, 0.98f});
+            WinPlatform::DrawRotatedQuad(cx, cy, 7.5f, 7.5f, 45.0f, {0.90f, 0.58f, 0.16f, 0.98f});
+            break;
+        case InkTid::kPushBlock:
+            WinPlatform::DrawQuad(cx - 6.5f, cy - 6.5f, 13.0f, 13.0f, {0.20f, 0.24f, 0.30f, 0.98f});
+            DrawBoxBorder(cx - 6.5f, cy - 6.5f, 13.0f, 13.0f, 1.2f, {0.90f, 0.74f, 0.30f, 0.98f});
+            WinPlatform::DrawRotatedQuad(cx, cy, 5.2f, 5.2f, 45.0f, {0.20f, 0.86f, 1.0f, 0.98f});
+            break;
+        case InkTid::kWeightPlate:
+            WinPlatform::DrawQuad(cx - 8.0f, cy + 2.0f, 16.0f, 3.5f, {0.20f, 0.24f, 0.30f, 0.98f});
+            WinPlatform::DrawQuad(cx - 6.5f, cy - 0.5f, 13.0f, 3.0f, {0.90f, 0.60f, 0.18f, 0.98f});
+            break;
+        case InkTid::kYinYangStele:
+            WinPlatform::DrawQuad(cx - 4.0f, cy - 2.0f, 8.0f, 10.0f, {0.18f, 0.20f, 0.25f, 0.98f});
+            WinPlatform::DrawRotatedQuad(cx, cy - 5.0f, 6.5f, 6.5f, 45.0f, {0.16f, 0.76f, 1.0f, 0.98f});
+            WinPlatform::DrawRotatedQuad(cx + 1.5f, cy - 5.0f, 3.5f, 3.5f, 45.0f, {0.94f, 0.24f, 0.32f, 0.98f});
+            break;
+        case InkTid::kMeltChain:
+            WinPlatform::DrawQuad(cx - 1.5f, cy - 7.5f, 3.0f, 15.0f, {0.48f, 0.52f, 0.58f, 0.98f});
+            WinPlatform::DrawRotatedQuad(cx, cy, 5.5f, 5.5f, 45.0f, {1.0f, 0.62f, 0.16f, 0.98f});
+            break;
+        case InkTid::kYinYangBlock: {
+            Color4 c = (it.param1 > 0.5f) ? Color4{0.94f, 0.24f, 0.32f, 0.98f} : Color4{0.16f, 0.74f, 1.0f, 0.98f};
+            WinPlatform::DrawQuad(cx - 8.0f, cy - 4.0f, 16.0f, 8.0f, {c.r * 0.26f, c.g * 0.26f, c.b * 0.26f, 0.98f});
+            DrawBoxBorder(cx - 8.0f, cy - 4.0f, 16.0f, 8.0f, 1.2f, c);
+            break;
+        }
+        case InkTid::kHiddenBridge:
+            WinPlatform::DrawQuad(cx - 8.0f, cy - 2.5f, 16.0f, 5.0f, {0.16f, 0.36f, 0.34f, 0.98f});
+            WinPlatform::DrawQuad(cx - 8.0f, cy - 2.5f, 16.0f, 1.5f, {0.96f, 0.82f, 0.34f, 0.98f});
+            break;
+        case InkTid::kGravityField:
+            WinPlatform::DrawQuad(cx - 6.0f, cy - 7.0f, 12.0f, 14.0f, {0.62f, 0.32f, 1.0f, 0.36f});
+            WinPlatform::DrawQuad(cx - 6.0f, cy - 7.0f, 12.0f, 1.8f, {0.88f, 0.64f, 1.0f, 0.96f});
+            WinPlatform::DrawTriangle(cx - 4.0f, cy + 2.0f, cx + 4.0f, cy + 2.0f, cx, cy - 4.5f, {0.90f, 0.72f, 1.0f, 0.96f});
+            break;
+        case InkTid::kInkTide:
+            WinPlatform::DrawQuad(cx - 8.0f, cy - 4.0f, 16.0f, 10.0f, {0.10f, 0.06f, 0.22f, 0.98f});
+            WinPlatform::DrawQuad(cx - 8.0f, cy - 5.5f, 16.0f, 2.5f, (it.param1 > 0.5f) ? Color4{1.0f, 0.22f, 0.42f, 0.98f} : Color4{0.22f, 0.90f, 1.0f, 0.98f});
+            break;
+        case InkTid::kBoss12:
+            WinPlatform::DrawRotatedQuad(cx, cy, 13.0f, 13.0f, 0.0f, {0.58f, 0.12f, 0.18f, 0.98f});
+            WinPlatform::DrawRotatedQuad(cx, cy, 9.0f, 9.0f, 45.0f, {0.98f, 0.80f, 0.24f, 0.98f});
+            WinPlatform::DrawQuad(cx - 4.0f, cy - 1.5f, 8.0f, 3.0f, {0.14f, 0.88f, 1.0f, 0.98f});
+            break;
         case InkTid::kBumperOrb:
             WinPlatform::DrawRotatedQuad(cx, cy, 10.0f, 10.0f, 45.0f, {1.0f, 0.52f, 0.14f, 0.98f});
             WinPlatform::DrawRotatedQuad(cx, cy, 5.5f, 5.5f, 0.0f, {1.0f, 0.90f, 0.34f, 0.98f});
@@ -2460,6 +2556,16 @@ void InkLevelEditor::DrawPaletteItemIcon(const World& world, const InkEditorPale
             WinPlatform::DrawQuad(cx - 7.8f, cy + 0.5f, 15.6f, 1.6f, {0.09f, 0.92f, 1.0f, 1.0f});
             WinPlatform::DrawQuad(cx - 6.0f, cy + 2.8f, 4.0f, 2.0f, {1.0f, 0.82f, 0.24f, 1.0f});
             break;
+        case 936: // Boss 11: Concert Twins (双煞 — Crimson Ground Ronin + Cyan Winged Hawk)
+            // Left: Crimson Ronin
+            WinPlatform::DrawQuad(cx - 8.0f, cy - 0.5f, 5.2f, 7.2f, {0.10f, 0.08f, 0.14f, 1.0f});
+            WinPlatform::DrawTriangle(cx - 10.6f, cy - 1.5f, cx - 0.2f, cy - 1.5f, cx - 5.4f, cy - 6.5f, {1.0f, 0.22f, 0.36f, 0.98f});
+            WinPlatform::DrawQuad(cx - 9.0f, cy + 2.5f, 7.0f, 1.4f, {1.0f, 0.84f, 0.30f, 0.95f});
+            // Right-upper: Cyan Winged Hawk
+            WinPlatform::DrawTriangle(cx + 0.5f, cy - 5.5f, cx + 10.5f, cy - 8.2f, cx + 5.2f, cy - 1.5f, {0.18f, 0.96f, 1.0f, 0.98f});
+            WinPlatform::DrawRotatedQuad(cx + 4.8f, cy - 3.0f, 5.0f, 5.0f, 45.0f, {0.10f, 0.14f, 0.24f, 1.0f});
+            WinPlatform::DrawRotatedQuad(cx + 4.8f, cy - 3.0f, 2.6f, 2.6f, 45.0f, {0.18f, 0.96f, 1.0f, 1.0f});
+            break;
         case 185: // Stone Lamp (石灯笼)
             WinPlatform::DrawQuad(cx - 1.8f, cy + 1.0f, 3.6f, 6.2f, {0.42f, 0.46f, 0.44f, 0.98f});
             WinPlatform::DrawQuad(cx - 4.5f, cy + 6.2f, 9.0f, 2.0f, {0.18f, 0.20f, 0.20f, 0.98f});
@@ -2641,8 +2747,9 @@ void InkLevelEditor::DrawWorldOverlays(float viewCamX, float viewCamY, float wor
 void InkLevelEditor::DrawTopToolbar(const HgeFont& font, float baseW, float mx, float my) {
     const float ox = (baseW - 480.0f) * 0.5f;
     const float pulse = 0.5f + 0.5f * std::sin(m_animTime * 5.2f);
-    WinPlatform::DrawQuad(0.0f, 0.0f, baseW, kToolbarH, {0.03f, 0.05f, 0.09f, 0.96f});
-    WinPlatform::DrawQuad(0.0f, kToolbarH - 1.0f, baseW, 1.0f, kUiBorder);
+    const auto& pal = UiTheme::GetPalette();
+    WinPlatform::DrawQuad(0.0f, 0.0f, baseW, kToolbarH, pal.barTop);
+    WinPlatform::DrawQuad(0.0f, kToolbarH - 1.0f, baseW, 1.0f, pal.border);
 
     char gridBuf[24];
     if (m_gridSize > 0) std::snprintf(gridBuf, sizeof(gridBuf), Loc::L("G:%d", "网格:%d"), m_gridSize);
@@ -2671,41 +2778,36 @@ void InkLevelEditor::DrawTopToolbar(const HgeFont& font, float baseW, float mx, 
     for (int i = 0; i < 11; ++i) {
         const float w = kTopBtnW[i];
         const bool hov = PointInRect(mx, my, bx, 1.0f, w, bh);
-        Color4 fg{0.90f, 0.96f, 1.0f, 1.0f};
+        Color4 fg = kInkDark;
         if (i == 1) {
             if (m_toolMode == 0) {
-                DrawCyberColorBtn(bx, 1.0f, w, bh,
-                                  {0.08f, 0.34f, 0.52f, 0.98f}, {0.04f, 0.19f, 0.34f, 0.98f},
-                                  {0.26f, 0.88f, 1.00f, 0.96f}, hov, false);
-                fg = {0.92f, 0.99f, 1.00f, 1.00f};
+                DrawCyberColorBtn(bx, 1.0f, w, bh, pal.accent, pal.accentBevel, pal.accent, hov, false);
+                fg = pal.accentText;
             } else {
                 DrawCyberColorBtn(bx, 1.0f, w, bh,
-                                  {0.58f, 0.31f, 0.08f, 0.98f}, {0.36f, 0.17f, 0.04f, 0.98f},
-                                  {1.00f, 0.76f, 0.24f, 0.98f}, hov, true);
-                fg = {1.00f, 0.96f, 0.82f, 1.00f};
+                                  {0.88f, 0.65f, 0.22f, 0.98f}, {0.66f, 0.44f, 0.12f, 0.98f},
+                                  pal.gold, hov, false);
+                fg = {0.14f, 0.10f, 0.06f, 1.00f};
             }
         } else if (i == 6) {
             const bool confirming = (m_confirmClearTimer > 0.0f);
-            DrawCyberColorBtn(bx, 1.0f, w, bh,
-                              confirming ? Color4{0.76f, 0.14f, 0.18f, 0.99f} : Color4{0.42f, 0.10f, 0.14f, 0.98f},
-                              confirming ? Color4{0.48f, 0.07f, 0.10f, 0.99f} : Color4{0.25f, 0.05f, 0.08f, 0.98f},
-                              confirming ? Color4{1.00f, 0.52f + 0.26f * pulse, 0.26f, 1.00f} : Color4{0.90f, 0.28f, 0.34f, 0.92f},
-                              hov, confirming);
-            fg = confirming ? Color4{1.00f, 0.98f, 0.92f, 1.00f} : Color4{1.00f, 0.88f, 0.90f, 1.00f};
+            Color4 cTop = confirming ? Color4{UiTheme::Clamp01(pal.primary.r + 0.06f * pulse), pal.primary.g, pal.primary.b, 0.99f}
+                                     : Color4{pal.primary.r * 0.52f + pal.btnTop.r * 0.48f, pal.primary.g * 0.52f + pal.btnTop.g * 0.48f, pal.primary.b * 0.52f + pal.btnTop.b * 0.48f, 0.96f};
+            Color4 cBot = confirming ? pal.primaryBot
+                                     : Color4{pal.primaryBot.r * 0.48f + pal.btnBot.r * 0.52f, pal.primaryBot.g * 0.48f + pal.btnBot.g * 0.52f, pal.primaryBot.b * 0.48f + pal.btnBot.b * 0.52f, 0.96f};
+            DrawCyberColorBtn(bx, 1.0f, w, bh, cTop, cBot, pal.primary, hov, confirming);
+            fg = confirming ? pal.primaryText : pal.text;
         } else if (i == 9) {
             DrawCyberColorBtn(bx, 1.0f, w, bh,
-                              m_dirty ? Color4{0.56f, 0.38f, 0.07f, 0.99f} : Color4{0.09f, 0.32f, 0.36f, 0.98f},
-                              m_dirty ? Color4{0.34f, 0.21f, 0.03f, 0.99f} : Color4{0.05f, 0.18f, 0.22f, 0.98f},
-                              m_dirty ? Color4{1.00f, 0.82f + 0.12f * pulse, 0.24f, 1.00f} : Color4{0.24f, 0.78f, 0.80f, 0.90f},
-                              hov, m_dirty);
-            fg = m_dirty ? Color4{1.00f, 0.97f, 0.72f, 1.00f} : Color4{0.88f, 0.98f, 0.98f, 1.00f};
+                              m_dirty ? Color4{0.88f, 0.66f, 0.22f, 0.98f} : Color4{0.18f, 0.52f, 0.48f, 0.96f},
+                              m_dirty ? Color4{0.66f, 0.46f, 0.12f, 0.98f} : Color4{0.12f, 0.36f, 0.34f, 0.96f},
+                              m_dirty ? pal.gold : Color4{0.42f, 0.88f, 0.82f, 0.90f}, hov, m_dirty);
+            fg = m_dirty ? Color4{0.14f, 0.10f, 0.06f, 1.00f} : Color4{0.98f, 0.97f, 0.95f, 1.00f};
         } else if (i == 10) {
-            DrawCyberColorBtn(bx, 1.0f, w, bh,
-                              {0.10f, 0.56f, 0.30f, 0.99f}, {0.05f, 0.34f, 0.17f, 0.99f},
-                              {0.32f, 0.98f, 0.56f, 0.98f}, hov, true);
-            fg = {0.96f, 1.00f, 0.86f, 1.00f};
+            DrawCyberColorBtn(bx, 1.0f, w, bh, pal.primary, pal.primaryBot, pal.primary, hov, true);
+            fg = pal.primaryText;
         } else {
-            DrawCyberBtn(bx, 1.0f, w, bh, false, hov, kUiBorder);
+            DrawCyberBtn(bx, 1.0f, w, bh, false, hov, pal.border);
             if (i == 3) {
                 WinPlatform::DrawQuad(bx + 2.0f, 3.0f, 2.0f, bh - 4.0f, kMoods[m_mood].accent);
             }
@@ -2713,7 +2815,7 @@ void InkLevelEditor::DrawTopToolbar(const HgeFont& font, float baseW, float mx, 
         DrawTextFitCentered(font, bx, 1.0f, w, bh, labels[i], 0.19f, fg, 2.0f);
         const float gap = TopBtnGapAfter(i);
         if (i == 0 || i == 6 || i == 9) {
-            WinPlatform::DrawQuad(bx + w + 1.5f, 5.0f, 1.0f, 12.0f, {0.18f, 0.86f, 1.0f, 0.28f});
+            WinPlatform::DrawQuad(bx + w + 1.5f, 5.0f, 1.0f, 12.0f, pal.line);
         }
         bx += w + gap;
     }
@@ -2721,8 +2823,9 @@ void InkLevelEditor::DrawTopToolbar(const HgeFont& font, float baseW, float mx, 
 
 void InkLevelEditor::DrawPaletteBar(const World& world, const HgeFont& font, float baseW, float mx, float my) {
     const float ox = (baseW - 480.0f) * 0.5f;
-    WinPlatform::DrawQuad(0.0f, kPaletteTopY, baseW, 320.0f - kPaletteTopY, {0.03f, 0.05f, 0.09f, 0.97f});
-    WinPlatform::DrawQuad(0.0f, kPaletteTopY, baseW, 1.0f, kUiBorder);
+    const auto& pal = UiTheme::GetPalette();
+    WinPlatform::DrawQuad(0.0f, kPaletteTopY, baseW, 320.0f - kPaletteTopY, pal.barBot);
+    WinPlatform::DrawQuad(0.0f, kPaletteTopY, baseW, 1.0f, pal.border);
 
     for (int t = 0; t < kTabCount; ++t) {
         float tx = ox + 4.0f + (float)t * 62.0f;
@@ -2731,22 +2834,22 @@ void InkLevelEditor::DrawPaletteBar(const World& world, const HgeFont& font, flo
         DrawCyberBtn(tx, kPaletteTopY + 1.0f, 59.0f, 15.0f, act, hov);
         DrawTextFitCentered(font, tx, kPaletteTopY + 1.0f, 59.0f, 15.0f,
                             Loc::L(kTabEn[t], kTabZh[t]), 0.18f,
-                            act ? Color4{1.0f, 0.96f, 0.92f, 1.0f} : Color4{0.78f, 0.88f, 0.96f, 0.92f}, 2.0f);
+                            act ? UiTheme::GetPalette().primaryText : kInkDark, 2.0f);
     }
 
     int total = GetPaletteItemCount(m_activeTab);
     int maxPage = std::max(0, (total - 1) / kPalettePerPage);
     char pgBuf[32];
     std::snprintf(pgBuf, sizeof(pgBuf), "%s %d/%d", GetCurrentLevelDisplayName().c_str(), m_palettePage + 1, maxPage + 1);
-    DrawTextFitLeft(font, ox + 318.0f, kPaletteTopY + 1.0f, 158.0f, 15.0f, pgBuf, 0.17f, {0.66f, 0.90f, 0.98f, 0.90f}, 2.0f);
+    DrawTextFitLeft(font, ox + 318.0f, kPaletteTopY + 1.0f, 158.0f, 15.0f, pgBuf, 0.17f, kInkSub, 2.0f);
 
     DrawCyberBtn(ox + 3.0f, kPaletteTopY + 19.0f, 18.0f, 34.0f, false,
                  PointInRect(mx, my, ox + 3.0f, kPaletteTopY + 19.0f, 18.0f, 34.0f));
-    DrawTextFitCentered(font, ox + 3.0f, kPaletteTopY + 19.0f, 18.0f, 34.0f, "<", 0.22f, {0.88f, 0.96f, 1.0f, 1.0f});
+    DrawTextFitCentered(font, ox + 3.0f, kPaletteTopY + 19.0f, 18.0f, 34.0f, "<", 0.22f, kInkDark);
 
     DrawCyberBtn(ox + 459.0f, kPaletteTopY + 19.0f, 18.0f, 34.0f, false,
                  PointInRect(mx, my, ox + 459.0f, kPaletteTopY + 19.0f, 18.0f, 34.0f));
-    DrawTextFitCentered(font, ox + 459.0f, kPaletteTopY + 19.0f, 18.0f, 34.0f, ">", 0.22f, {0.88f, 0.96f, 1.0f, 1.0f});
+    DrawTextFitCentered(font, ox + 459.0f, kPaletteTopY + 19.0f, 18.0f, 34.0f, ">", 0.22f, kInkDark);
 
     const InkEditorPaletteItem* items = GetTabItems(m_activeTab, total);
     int startIdx = m_palettePage * kPalettePerPage;
@@ -2756,11 +2859,14 @@ void InkLevelEditor::DrawPaletteBar(const World& world, const HgeFont& font, flo
         bool act = (m_toolMode == 0 && (startIdx + slot) == m_activeItem);
         bool hov = PointInRect(mx, my, sx, kPaletteTopY + 19.0f, 41.2f, 34.0f);
         DrawCyberBtn(sx, kPaletteTopY + 19.0f, 41.2f, 34.0f, act, hov,
-                     act ? kSelCrimson : Color4{0.18f, 0.44f, 0.56f, 0.78f});
+                     act ? kCinnabar : kUiBorder);
+        // Theme-adaptive icon well
+        WinPlatform::DrawQuad(sx + 3.0f, kPaletteTopY + 21.0f, 35.2f, 18.5f,
+                              act ? Color4{0.08f, 0.06f, 0.10f, 0.30f} : UiTheme::GetPalette().well);
         DrawPaletteItemIcon(world, it, sx + 2.0f, kPaletteTopY + 20.0f, 37.2f, 20.0f);
         DrawTextFitCentered(font, sx + 1.0f, kPaletteTopY + 39.5f, 39.2f, 13.0f,
                             Loc::L(it.labelEn, it.labelZh), 0.145f,
-                            act ? Color4{1.0f, 0.92f, 0.78f, 1.0f} : Color4{0.84f, 0.92f, 0.98f, 0.94f}, 1.0f);
+                            act ? UiTheme::GetPalette().primaryText : kInkDark, 1.0f);
     }
 }
 
@@ -2772,7 +2878,7 @@ void InkLevelEditor::DrawInspector(const HgeFont& font, float baseW, float mx, f
 
     if (m_selectedIndices.empty()) {
         DrawTextFitLeft(font, ix + 4.0f, iy + 3.0f, kInspW - 8.0f, 15.0f,
-                        Loc::L("LEVEL INFO", "关卡属性"), 0.21f, {0.32f, 0.96f, 1.0f, 1.0f});
+                        Loc::L("LEVEL INFO", "关卡属性"), 0.21f, kJade);
         int pearls = 0, cps = 0; bool hasGate = false;
         for (const auto& r : m_data.rects) {
             if (r.typeId == 57) pearls++;
@@ -2782,46 +2888,51 @@ void InkLevelEditor::DrawInspector(const HgeFont& font, float baseW, float mx, f
         char buf[64];
         std::snprintf(buf, sizeof(buf), Loc::L("OBJ:%d  PRL:%d  CP:%d", "物件:%d 珠:%d 点:%d"),
                       (int)m_data.rects.size(), pearls, cps);
-        DrawTextFitLeft(font, ix + 4.0f, iy + 22.0f, kInspW - 8.0f, 14.0f, buf, 0.175f, {0.88f, 0.94f, 1.0f, 0.95f});
+        DrawTextFitLeft(font, ix + 4.0f, iy + 22.0f, kInspW - 8.0f, 14.0f, buf, 0.175f, kInkDark);
         std::snprintf(buf, sizeof(buf), Loc::L("EXIT GATE: %s", "终点门: %s"),
                       hasGate ? Loc::L("OK", "已放置") : Loc::L("MISSING", "缺失"));
         DrawTextFitLeft(font, ix + 4.0f, iy + 38.0f, kInspW - 8.0f, 14.0f, buf, 0.175f,
-                        hasGate ? Color4{0.34f, 1.0f, 0.62f, 0.96f} : Color4{1.0f, 0.42f, 0.36f, 0.96f});
+                        hasGate ? kJade : kCinnabar);
 
         auto drawTimeRow = [&](float ry, const char* lbl, int off, const Color4& c) {
             char tv[24];
             std::snprintf(tv, sizeof(tv), "%s %.0fs", lbl, ReadFooterFloat(m_data.footer, (size_t)off));
             DrawTextFitLeft(font, ix + 4.0f, ry, 92.0f, 14.0f, tv, 0.175f, c);
             DrawCyberBtn(ix + 98.0f, ry, 28.0f, 14.0f, false, PointInRect(mx, my, ix + 98.0f, ry, 28.0f, 14.0f));
-            DrawTextFitCentered(font, ix + 98.0f, ry, 28.0f, 14.0f, "-1", 0.17f, {0.92f, 0.96f, 1.0f, 1.0f});
+            DrawTextFitCentered(font, ix + 98.0f, ry, 28.0f, 14.0f, "-1", 0.17f, kInkDark);
             DrawCyberBtn(ix + 128.0f, ry, 28.0f, 14.0f, false, PointInRect(mx, my, ix + 128.0f, ry, 28.0f, 14.0f));
-            DrawTextFitCentered(font, ix + 128.0f, ry, 28.0f, 14.0f, "+1", 0.17f, {0.92f, 0.96f, 1.0f, 1.0f});
+            DrawTextFitCentered(font, ix + 128.0f, ry, 28.0f, 14.0f, "+1", 0.17f, kInkDark);
         };
-        drawTimeRow(iy + 64.0f, Loc::L("GOLD", "金牌"), 160, {1.0f, 0.84f, 0.28f, 1.0f});
-        drawTimeRow(iy + 82.0f, Loc::L("3*",   "3星"),  164, {0.36f, 1.0f, 0.66f, 1.0f});
-        drawTimeRow(iy + 100.0f,Loc::L("2*",   "2星"),  168, {0.72f, 0.90f, 1.0f, 1.0f});
+        drawTimeRow(iy + 64.0f, Loc::L("GOLD", "金牌"), 160, kBronze);
+        drawTimeRow(iy + 82.0f, Loc::L("3*",   "3星"),  164, kJade);
+        drawTimeRow(iy + 100.0f,Loc::L("2*",   "2星"),  168, kInkSub);
 
         DrawCyberBtn(ix + 8.0f, iy + 132.0f, kInspW - 16.0f, 18.0f, false, PointInRect(mx, my, ix + 8.0f, iy + 132.0f, kInspW - 16.0f, 18.0f));
-        DrawTextFitCentered(font, ix + 8.0f, iy + 132.0f, kInspW - 16.0f, 18.0f, Loc::L("SCENE & BACKDROP", "切换氛围与背景"), 0.18f, kMoods[m_mood].accent);
+        DrawTextFitCentered(font, ix + 8.0f, iy + 132.0f, kInspW - 16.0f, 18.0f, Loc::L("SCENE & BACKDROP", "切换氛围与背景"), 0.18f, kJade);
         char tmplLbl[48];
         std::snprintf(tmplLbl, sizeof(tmplLbl), Loc::L("%d STAGE TEMPLATES", "载入官方%d关模板"),
                       InkStageBuilder::GetStageCount());
         DrawCyberBtn(ix + 8.0f, iy + 154.0f, kInspW - 16.0f, 18.0f, false, PointInRect(mx, my, ix + 8.0f, iy + 154.0f, kInspW - 16.0f, 18.0f));
-        DrawTextFitCentered(font, ix + 8.0f, iy + 154.0f, kInspW - 16.0f, 18.0f, tmplLbl, 0.18f, {0.90f, 0.96f, 1.0f, 1.0f});
+        DrawTextFitCentered(font, ix + 8.0f, iy + 154.0f, kInspW - 16.0f, 18.0f, tmplLbl, 0.18f, kInkDark);
 
-        DrawTextFitLeft(font, ix + 4.0f, iy + 186.0f, kInspW - 8.0f, 13.0f, Loc::L("F5: PLAY FROM SPAWN", "F5: 从出生点试玩"), 0.16f, {0.66f, 0.80f, 0.90f, 0.88f});
-        DrawTextFitLeft(font, ix + 4.0f, iy + 200.0f, kInspW - 8.0f, 13.0f, Loc::L("SHIFT+F5: PLAY CURSOR", "Shift+F5: 光标处试玩"), 0.16f, {0.38f, 0.96f, 1.0f, 0.94f});
-        DrawTextFitLeft(font, ix + 4.0f, iy + 214.0f, kInspW - 8.0f, 13.0f, Loc::L("ALT+LMB: MULTI-SELECT", "Alt+左键: 多选对象"), 0.16f, {0.94f, 0.42f, 0.48f, 0.92f});
+        DrawTextFitLeft(font, ix + 4.0f, iy + 186.0f, kInspW - 8.0f, 13.0f, Loc::L("F5: PLAY FROM SPAWN", "F5: 从出生点试玩"), 0.16f, kInkSub);
+        DrawTextFitLeft(font, ix + 4.0f, iy + 200.0f, kInspW - 8.0f, 13.0f, Loc::L("SHIFT+F5: PLAY CURSOR", "Shift+F5: 光标处试玩"), 0.16f, kJade);
+        DrawTextFitLeft(font, ix + 4.0f, iy + 214.0f, kInspW - 8.0f, 13.0f, Loc::L("ALT+LMB: MULTI-SELECT", "Alt+左键: 多选对象"), 0.16f, kCinnabar);
         return;
     }
 
     if (m_selectedIndices.size() > 1) {
         char hdr[48];
         std::snprintf(hdr, sizeof(hdr), Loc::L("BATCH (%zu)", "批量选择 (%zu)"), m_selectedIndices.size());
-        DrawTextFitLeft(font, ix + 4.0f, iy + 6.0f, kInspW - 8.0f, 18.0f, hdr, 0.22f, {1.0f, 0.46f, 0.50f, 1.0f});
+        DrawTextFitLeft(font, ix + 4.0f, iy + 6.0f, kInspW - 8.0f, 18.0f, hdr, 0.22f, kCinnabar);
         auto bBtn = [&](float x, float y, float w, float h, const char* txt, bool danger = false) {
-            DrawCyberBtn(x, y, w, h, danger, PointInRect(mx, my, x, y, w, h));
-            DrawTextFitCentered(font, x, y, w, h, txt, 0.185f, {0.94f, 0.97f, 1.0f, 1.0f});
+            if (danger) {
+                DrawCyberColorBtn(x, y, w, h, UiTheme::GetPalette().primary, UiTheme::GetPalette().primaryBot, kCinnabar, PointInRect(mx, my, x, y, w, h));
+                DrawTextFitCentered(font, x, y, w, h, txt, 0.185f, UiTheme::GetPalette().primaryText);
+            } else {
+                DrawCyberBtn(x, y, w, h, false, PointInRect(mx, my, x, y, w, h));
+                DrawTextFitCentered(font, x, y, w, h, txt, 0.185f, kInkDark);
+            }
         };
         bBtn(ix + 8.0f, iy + 40.0f, 70.0f, 20.0f, Loc::L("CLONE", "复制"));
         bBtn(ix + 84.0f, iy + 40.0f, 72.0f, 20.0f, Loc::L("FLIP X", "水平翻转"));
@@ -2835,37 +2946,38 @@ void InkLevelEditor::DrawInspector(const HgeFont& font, float baseW, float mx, f
 
     const auto& r = m_data.rects[(size_t)m_selectedIdx];
     std::string nm = GetItemShortName(r.typeId);
-    DrawTextFitLeft(font, ix + 4.0f, iy + 2.0f, kInspW - 8.0f, 16.0f, nm, 0.20f, {0.36f, 0.96f, 1.0f, 1.0f});
+    DrawTextFitLeft(font, ix + 4.0f, iy + 2.0f, kInspW - 8.0f, 16.0f, nm, 0.20f, kJade);
     const char* iTabs[3] = { Loc::L("PARAMS", "参数"), Loc::L("TRACK", "轨道"), Loc::L("VISUAL", "属性") };
     for (int t = 0; t < 3; ++t) {
         bool act = (m_inspTab == t);
         float tx = ix + 6.0f + (float)t * 51.0f;
         DrawCyberBtn(tx, iy + 20.0f, 49.0f, 16.0f, act, PointInRect(mx, my, tx, iy + 20.0f, 49.0f, 16.0f));
-        DrawTextFitCentered(font, tx, iy + 20.0f, 49.0f, 16.0f, iTabs[t], 0.17f, {0.94f, 0.97f, 1.0f, 1.0f});
+        DrawTextFitCentered(font, tx, iy + 20.0f, 49.0f, 16.0f, iTabs[t], 0.17f,
+                            act ? Color4{0.99f, 0.97f, 0.95f, 1.0f} : kInkDark);
     }
 
     const float bodyY = iy + 40.0f;
     auto drawStepRow = [&](float ry, const char* txt, const Color4& c) {
         DrawTextFitLeft(font, ix + 4.0f, ry, 98.0f, 14.0f, txt, 0.165f, c);
         DrawCyberBtn(ix + 104.0f, ry, 24.0f, 14.0f, false, PointInRect(mx, my, ix + 104.0f, ry, 24.0f, 14.0f));
-        DrawTextFitCentered(font, ix + 104.0f, ry, 24.0f, 14.0f, "-", 0.19f, {0.94f, 0.97f, 1.0f, 1.0f});
+        DrawTextFitCentered(font, ix + 104.0f, ry, 24.0f, 14.0f, "-", 0.19f, kInkDark);
         DrawCyberBtn(ix + 132.0f, ry, 24.0f, 14.0f, false, PointInRect(mx, my, ix + 132.0f, ry, 24.0f, 14.0f));
-        DrawTextFitCentered(font, ix + 132.0f, ry, 24.0f, 14.0f, "+", 0.19f, {0.94f, 0.97f, 1.0f, 1.0f});
+        DrawTextFitCentered(font, ix + 132.0f, ry, 24.0f, 14.0f, "+", 0.19f, kInkDark);
     };
 
     if (m_inspTab == 0) {
         char buf[64];
         std::snprintf(buf, sizeof(buf), "W: %.0f", std::fabs(r.x2 - r.x1));
-        drawStepRow(bodyY, buf, {0.90f, 0.95f, 1.0f, 0.96f});
+        drawStepRow(bodyY, buf, kInkDark);
         std::snprintf(buf, sizeof(buf), "H: %.0f", std::fabs(r.y2 - r.y1));
-        drawStepRow(bodyY + 18.0f, buf, {0.90f, 0.95f, 1.0f, 0.96f});
+        drawStepRow(bodyY + 18.0f, buf, kInkDark);
 
         DrawCyberBtn(ix + 6.0f, bodyY + 38.0f, 48.0f, 15.0f, r.flipX != 0, PointInRect(mx, my, ix + 6.0f, bodyY + 38.0f, 48.0f, 15.0f));
-        DrawTextFitCentered(font, ix + 6.0f, bodyY + 38.0f, 48.0f, 15.0f, Loc::L("FLIP X", "翻转X"), 0.16f, {0.94f, 0.97f, 1.0f, 1.0f});
+        DrawTextFitCentered(font, ix + 6.0f, bodyY + 38.0f, 48.0f, 15.0f, Loc::L("FLIP X", "翻转X"), 0.16f, r.flipX != 0 ? Color4{0.99f, 0.97f, 0.95f, 1.0f} : kInkDark);
         DrawCyberBtn(ix + 58.0f, bodyY + 38.0f, 48.0f, 15.0f, r.flipY != 0, PointInRect(mx, my, ix + 58.0f, bodyY + 38.0f, 48.0f, 15.0f));
-        DrawTextFitCentered(font, ix + 58.0f, bodyY + 38.0f, 48.0f, 15.0f, Loc::L("FLIP Y", "翻转Y"), 0.16f, {0.94f, 0.97f, 1.0f, 1.0f});
+        DrawTextFitCentered(font, ix + 58.0f, bodyY + 38.0f, 48.0f, 15.0f, Loc::L("FLIP Y", "翻转Y"), 0.16f, r.flipY != 0 ? Color4{0.99f, 0.97f, 0.95f, 1.0f} : kInkDark);
         DrawCyberBtn(ix + 110.0f, bodyY + 38.0f, 46.0f, 15.0f, r.rotated90 != 0, PointInRect(mx, my, ix + 110.0f, bodyY + 38.0f, 46.0f, 15.0f));
-        DrawTextFitCentered(font, ix + 110.0f, bodyY + 38.0f, 46.0f, 15.0f, Loc::L("ROT90", "旋90"), 0.16f, {0.94f, 0.97f, 1.0f, 1.0f});
+        DrawTextFitCentered(font, ix + 110.0f, bodyY + 38.0f, 46.0f, 15.0f, Loc::L("ROT90", "旋90"), 0.16f, r.rotated90 != 0 ? Color4{0.99f, 0.97f, 0.95f, 1.0f} : kInkDark);
 
         for (int p = 0; p < 3; ++p) {
             const char* lbl = ""; float step = 0.0f, mn = 0.0f, mxv = 0.0f;
@@ -2873,9 +2985,9 @@ void InkLevelEditor::DrawInspector(const HgeFont& font, float baseW, float mx, f
             if (!lbl || lbl[0] == '\0') continue;
             float val = (p == 0) ? r.param1 : ((p == 1) ? r.param2 : r.orbitPhase);
             float py = bodyY + 66.0f + (float)p * 32.0f;
-            DrawTextFitLeft(font, ix + 4.0f, py, kInspW - 8.0f, 12.0f, lbl, 0.155f, {0.64f, 0.88f, 0.98f, 0.92f});
+            DrawTextFitLeft(font, ix + 4.0f, py, kInspW - 8.0f, 12.0f, lbl, 0.155f, kInkSub);
             std::snprintf(buf, sizeof(buf), "%.2f", val);
-            drawStepRow(py + 12.0f, buf, {1.0f, 0.86f, 0.42f, 1.0f});
+            drawStepRow(py + 12.0f, buf, kBronze);
         }
     } else if (m_inspTab == 1) {
         const char* fNamesEn[9] = { "VelX", "DurX", "PauX", "VelY", "DurY", "PauY", "OrbR", "OrbS", "OrbP" };
@@ -2887,71 +2999,72 @@ void InkLevelEditor::DrawInspector(const HgeFont& font, float baseW, float mx, f
             char line[48];
             const char* fmt = (f == 0 || f == 3 || f == 6) ? "%s: %.0f" : ((f == 7) ? "%s: %.1f" : "%s: %.2f");
             std::snprintf(line, sizeof(line), fmt, Loc::L(fNamesEn[f], fNamesZh[f]), fVals[f]);
-            DrawTextFitLeft(font, ix + 4.0f, ry, 108.0f, 13.0f, line, 0.155f,
-                            (f >= 6) ? Color4{0.34f, 0.96f, 1.0f, 0.96f} : Color4{0.92f, 0.95f, 1.0f, 0.94f});
+            DrawTextFitLeft(font, ix + 4.0f, ry, 108.0f, 13.0f, line, 0.155f, (f >= 6) ? kJade : kInkDark);
             DrawCyberBtn(ix + 114.0f, ry, 20.0f, 13.0f, false, PointInRect(mx, my, ix + 114.0f, ry, 20.0f, 13.0f));
-            DrawTextFitCentered(font, ix + 114.0f, ry, 20.0f, 13.0f, "-", 0.17f, {0.94f, 0.97f, 1.0f, 1.0f});
+            DrawTextFitCentered(font, ix + 114.0f, ry, 20.0f, 13.0f, "-", 0.17f, kInkDark);
             DrawCyberBtn(ix + 137.0f, ry, 20.0f, 13.0f, false, PointInRect(mx, my, ix + 137.0f, ry, 20.0f, 13.0f));
-            DrawTextFitCentered(font, ix + 137.0f, ry, 20.0f, 13.0f, "+", 0.17f, {0.94f, 0.97f, 1.0f, 1.0f});
+            DrawTextFitCentered(font, ix + 137.0f, ry, 20.0f, 13.0f, "+", 0.17f, kInkDark);
         }
         float py = bodyY + 146.0f;
         DrawCyberBtn(ix + 6.0f, py, 50.0f, 16.0f, m_pickingParent, PointInRect(mx, my, ix + 6.0f, py, 50.0f, 16.0f));
-        DrawTextFitCentered(font, ix + 6.0f, py, 50.0f, 16.0f, m_pickingParent ? Loc::L("PICK..", "点选..") : Loc::L("PARENT", "绑父"), 0.155f, {0.94f, 0.97f, 1.0f, 1.0f});
+        DrawTextFitCentered(font, ix + 6.0f, py, 50.0f, 16.0f, m_pickingParent ? Loc::L("PICK..", "点选..") : Loc::L("PARENT", "绑父"), 0.155f, m_pickingParent ? Color4{0.99f, 0.97f, 0.95f, 1.0f} : kInkDark);
         DrawCyberBtn(ix + 59.0f, py, 48.0f, 16.0f, false, PointInRect(mx, my, ix + 59.0f, py, 48.0f, 16.0f));
-        DrawTextFitCentered(font, ix + 59.0f, py, 48.0f, 16.0f, Loc::L("UNLINK", "解绑"), 0.155f, {0.94f, 0.97f, 1.0f, 1.0f});
+        DrawTextFitCentered(font, ix + 59.0f, py, 48.0f, 16.0f, Loc::L("UNLINK", "解绑"), 0.155f, kInkDark);
         DrawCyberBtn(ix + 110.0f, py, 46.0f, 16.0f, false, PointInRect(mx, my, ix + 110.0f, py, 46.0f, 16.0f));
-        DrawTextFitCentered(font, ix + 110.0f, py, 46.0f, 16.0f, Loc::L("FAMILY", "整组"), 0.155f, {0.94f, 0.97f, 1.0f, 1.0f});
+        DrawTextFitCentered(font, ix + 110.0f, py, 46.0f, 16.0f, Loc::L("FAMILY", "整组"), 0.155f, kInkDark);
         char pInfo[48];
         std::snprintf(pInfo, sizeof(pInfo), Loc::L("P:%d  CH:%d", "父ID:%d 子:%d"), r.parentUid, CountDirectChildren(m_selectedIdx));
-        DrawTextFitLeft(font, ix + 4.0f, py + 17.0f, kInspW - 8.0f, 12.0f, pInfo, 0.145f, {1.0f, 0.84f, 0.34f, 0.94f});
+        DrawTextFitLeft(font, ix + 4.0f, py + 17.0f, kInspW - 8.0f, 12.0f, pInfo, 0.145f, kBronze);
     } else {
         char buf[48];
         std::snprintf(buf, sizeof(buf), Loc::L("LAYER: %d", "层级: %d"), r.layer);
-        drawStepRow(bodyY, buf, {0.90f, 0.96f, 1.0f, 0.96f});
+        drawStepRow(bodyY, buf, kInkDark);
         DrawCyberBtn(ix + 6.0f, bodyY + 22.0f, 150.0f, 18.0f, r.isPassable == 0,
                      PointInRect(mx, my, ix + 6.0f, bodyY + 22.0f, 150.0f, 18.0f));
         DrawTextFitCentered(font, ix + 6.0f, bodyY + 22.0f, 150.0f, 18.0f,
                             r.isPassable == 0 ? Loc::L("COLLISION: SOLID", "碰撞: 实体") : Loc::L("COLLISION: PASS", "碰撞: 穿透"),
-                            0.175f, {0.94f, 0.98f, 1.0f, 1.0f});
+                            0.175f, r.isPassable == 0 ? Color4{0.99f, 0.97f, 0.95f, 1.0f} : kInkDark);
         std::snprintf(buf, sizeof(buf), Loc::L("ALPHA: %d", "不透明度: %d"), r.colorA);
-        drawStepRow(bodyY + 48.0f, buf, {0.90f, 0.96f, 1.0f, 0.96f});
-        DrawTextFitLeft(font, ix + 4.0f, bodyY + 67.0f, kInspW - 8.0f, 12.0f, Loc::L("TINT PRESETS", "染色预设"), 0.155f, {0.64f, 0.88f, 0.98f, 0.92f});
+        drawStepRow(bodyY + 48.0f, buf, kInkDark);
+        DrawTextFitLeft(font, ix + 4.0f, bodyY + 67.0f, kInspW - 8.0f, 12.0f, Loc::L("TINT PRESETS", "染色预设"), 0.155f, kInkSub);
         for (int i = 0; i < 6; ++i) {
             float cx = ix + 6.0f + (float)(i % 3) * 51.0f;
             float cy = bodyY + 80.0f + (float)(i / 3) * 20.0f;
             Color4 sw{ (float)kTintPresets[i].r / 255.0f, (float)kTintPresets[i].g / 255.0f, (float)kTintPresets[i].b / 255.0f, 1.0f };
             DrawCyberBtn(cx, cy, 48.0f, 17.0f, false, PointInRect(mx, my, cx, cy, 48.0f, 17.0f), sw);
-            DrawTextFitCentered(font, cx, cy, 48.0f, 17.0f, kTintPresets[i].label, 0.16f, sw);
+            DrawTextFitCentered(font, cx, cy, 48.0f, 17.0f, kTintPresets[i].label, 0.16f, kInkDark);
         }
     }
 
     // Bottom quick actions
     const float qy = iy + kInspH - 23.0f;
     DrawCyberBtn(ix + 6.0f, qy, 36.0f, 18.0f, false, PointInRect(mx, my, ix + 6.0f, qy, 36.0f, 18.0f));
-    DrawTextFitCentered(font, ix + 6.0f, qy, 36.0f, 18.0f, Loc::L("FLIP", "翻"), 0.165f, {0.94f, 0.97f, 1.0f, 1.0f});
+    DrawTextFitCentered(font, ix + 6.0f, qy, 36.0f, 18.0f, Loc::L("FLIP", "翻"), 0.165f, kInkDark);
     DrawCyberBtn(ix + 44.0f, qy, 36.0f, 18.0f, false, PointInRect(mx, my, ix + 44.0f, qy, 36.0f, 18.0f));
-    DrawTextFitCentered(font, ix + 44.0f, qy, 36.0f, 18.0f, Loc::L("ROT", "转"), 0.165f, {0.94f, 0.97f, 1.0f, 1.0f});
+    DrawTextFitCentered(font, ix + 44.0f, qy, 36.0f, 18.0f, Loc::L("ROT", "转"), 0.165f, kInkDark);
     DrawCyberBtn(ix + 82.0f, qy, 38.0f, 18.0f, false, PointInRect(mx, my, ix + 82.0f, qy, 38.0f, 18.0f));
-    DrawTextFitCentered(font, ix + 82.0f, qy, 38.0f, 18.0f, Loc::L("COPY", "复"), 0.165f, {0.94f, 0.97f, 1.0f, 1.0f});
-    DrawCyberBtn(ix + 122.0f, qy, 36.0f, 18.0f, true, PointInRect(mx, my, ix + 122.0f, qy, 36.0f, 18.0f));
-    DrawTextFitCentered(font, ix + 122.0f, qy, 36.0f, 18.0f, Loc::L("DEL", "删"), 0.165f, {1.0f, 0.96f, 0.94f, 1.0f});
+    DrawTextFitCentered(font, ix + 82.0f, qy, 38.0f, 18.0f, Loc::L("COPY", "复"), 0.165f, kInkDark);
+    DrawCyberColorBtn(ix + 122.0f, qy, 36.0f, 18.0f,
+                      UiTheme::GetPalette().primary, UiTheme::GetPalette().primaryBot,
+                      kCinnabar, PointInRect(mx, my, ix + 122.0f, qy, 36.0f, 18.0f), false);
+    DrawTextFitCentered(font, ix + 122.0f, qy, 36.0f, 18.0f, Loc::L("DEL", "删"), 0.165f, UiTheme::GetPalette().primaryText);
 }
 
 void InkLevelEditor::DrawLibraryModal(const HgeFont& font, float baseW, float baseH, float mx, float my) {
-    WinPlatform::DrawQuad(0.0f, 0.0f, baseW, baseH, {0.01f, 0.02f, 0.04f, 0.72f});
+    WinPlatform::DrawQuad(0.0f, 0.0f, baseW, baseH, UiTheme::GetPalette().scrim);
     const float mx0 = (baseW - 404.0f) * 0.5f;
     const float my0 = (baseH - 250.0f) * 0.5f;
     WinPlatform::DrawQuad(mx0, my0, 404.0f, 250.0f, kUiBorder);
     WinPlatform::DrawGradientQuad(mx0 + 1.2f, my0 + 1.2f, 401.6f, 247.6f, kUiBgTop, kUiBgBot);
     DrawTextFitLeft(font, mx0 + 8.0f, my0 + 4.0f, 340.0f, 18.0f,
-                    Loc::L("CYBER-INK LEVEL LIBRARY  (.mdink)", "赛博水墨自制关卡库  (.mdink)"), 0.23f, {0.32f, 0.96f, 1.0f, 1.0f});
+                    Loc::L("CYBER-INK LEVEL LIBRARY  (.mdink)", "赛博水墨自制关卡库  (.mdink)"), 0.23f, kJade);
     DrawCyberBtn(mx0 + 378.0f, my0 + 4.0f, 20.0f, 16.0f, false, PointInRect(mx, my, mx0 + 378.0f, my0 + 4.0f, 20.0f, 16.0f));
-    DrawTextFitCentered(font, mx0 + 378.0f, my0 + 4.0f, 20.0f, 16.0f, "X", 0.20f, {1.0f, 0.88f, 0.88f, 1.0f});
+    DrawTextFitCentered(font, mx0 + 378.0f, my0 + 4.0f, 20.0f, 16.0f, "X", 0.20f, kCinnabar);
 
     if (m_library.empty()) {
         DrawTextFitCentered(font, mx0 + 10.0f, my0 + 80.0f, 384.0f, 30.0f,
                             Loc::L("No .mdink levels saved yet. Click SAVE to create one.", "暂无已保存的 .mdink 关卡，点击保存创建"),
-                            0.20f, {0.72f, 0.82f, 0.90f, 0.92f});
+                            0.20f, kInkSub);
     } else {
         constexpr int kRows = 7;
         for (int vis = 0; vis < kRows && m_libScroll + vis < (int)m_library.size(); ++vis) {
@@ -2959,27 +3072,32 @@ void InkLevelEditor::DrawLibraryModal(const HgeFont& font, float baseW, float ba
             const auto& e = m_library[(size_t)idx];
             float ry = my0 + 28.0f + (float)vis * 24.0f;
             bool sel = (idx == m_libCursor);
-            WinPlatform::DrawQuad(mx0 + 10.0f, ry, 384.0f, 22.0f, sel ? kSelCrimson : Color4{0.14f, 0.24f, 0.34f, 0.72f});
-            WinPlatform::DrawQuad(mx0 + 11.0f, ry + 1.0f, 382.0f, 20.0f, sel ? Color4{0.16f, 0.08f, 0.12f, 0.96f} : Color4{0.05f, 0.08f, 0.13f, 0.92f});
-            DrawTextFitLeft(font, mx0 + 14.0f, ry, 180.0f, 22.0f, e.name, 0.20f, {0.94f, 0.97f, 1.0f, 1.0f});
-            DrawTextFitCentered(font, mx0 + 198.0f, ry, 58.0f, 22.0f, Loc::L(kMoods[e.mood].shortEn, kMoods[e.mood].shortZh), 0.17f, kMoods[e.mood].accent);
+            WinPlatform::DrawQuad(mx0 + 10.0f, ry, 384.0f, 22.0f, sel ? kCinnabar : kUiBorder);
+            WinPlatform::DrawQuad(mx0 + 11.0f, ry + 1.0f, 382.0f, 20.0f, sel ? UiTheme::GetPalette().rowSelA : UiTheme::GetPalette().well);
+            DrawTextFitLeft(font, mx0 + 14.0f, ry, 180.0f, 22.0f, e.name, 0.20f, kInkDark);
+            DrawTextFitCentered(font, mx0 + 198.0f, ry, 58.0f, 22.0f, Loc::L(kMoods[e.mood].shortEn, kMoods[e.mood].shortZh), 0.17f, kJade);
             char meta[48];
             std::snprintf(meta, sizeof(meta), "O:%d P:%d %s", e.objectCount, e.pearls, e.hasExitGate ? "OK" : "--");
-            DrawTextFitLeft(font, mx0 + 260.0f, ry, 128.0f, 22.0f, meta, 0.17f, {0.78f, 0.88f, 0.96f, 0.92f});
+            DrawTextFitLeft(font, mx0 + 260.0f, ry, 128.0f, 22.0f, meta, 0.17f, kInkSub);
         }
     }
 
     if (m_renaming) {
-        WinPlatform::DrawQuad(mx0 + 40.0f, my0 + 168.0f, 324.0f, 26.0f, kUiBorder);
-        WinPlatform::DrawQuad(mx0 + 41.0f, my0 + 169.0f, 322.0f, 24.0f, {0.06f, 0.10f, 0.16f, 0.98f});
+        WinPlatform::DrawQuad(mx0 + 40.0f, my0 + 168.0f, 324.0f, 26.0f, kJade);
+        WinPlatform::DrawQuad(mx0 + 41.0f, my0 + 169.0f, 322.0f, 24.0f, UiTheme::GetPalette().well);
         std::string rTxt = Loc::L("RENAME: ", "重命名: ") + m_renameBuf + "_";
-        DrawTextFitLeft(font, mx0 + 44.0f, my0 + 169.0f, 316.0f, 24.0f, rTxt, 0.21f, {1.0f, 0.92f, 0.42f, 1.0f});
+        DrawTextFitLeft(font, mx0 + 44.0f, my0 + 169.0f, 316.0f, 24.0f, rTxt, 0.21f, kInkDark);
     }
 
     const float by = my0 + 204.0f, by2 = my0 + 226.0f;
     auto bBtn = [&](float x, float y, float w, float h, const char* txt, bool danger = false) {
-        DrawCyberBtn(x, y, w, h, danger, PointInRect(mx, my, x, y, w, h));
-        DrawTextFitCentered(font, x, y, w, h, txt, 0.18f, {0.94f, 0.97f, 1.0f, 1.0f});
+        if (danger) {
+            DrawCyberColorBtn(x, y, w, h, UiTheme::GetPalette().primary, UiTheme::GetPalette().primaryBot, kCinnabar, PointInRect(mx, my, x, y, w, h));
+            DrawTextFitCentered(font, x, y, w, h, txt, 0.18f, UiTheme::GetPalette().primaryText);
+        } else {
+            DrawCyberBtn(x, y, w, h, false, PointInRect(mx, my, x, y, w, h));
+            DrawTextFitCentered(font, x, y, w, h, txt, 0.18f, kInkDark);
+        }
     };
     bBtn(mx0 + 10.0f, by, 72.0f, 18.0f, Loc::L("LOAD", "加载"));
     bBtn(mx0 + 86.0f, by, 72.0f, 18.0f, Loc::L("PLAY", "试玩"));
@@ -2994,7 +3112,7 @@ void InkLevelEditor::DrawLibraryModal(const HgeFont& font, float baseW, float ba
 }
 
 void InkLevelEditor::DrawTemplateModal(World& world, const HgeFont& font, float baseW, float baseH, float mx, float my) {
-    WinPlatform::DrawQuad(0.0f, 0.0f, baseW, baseH, {0.01f, 0.02f, 0.04f, 0.72f});
+    WinPlatform::DrawQuad(0.0f, 0.0f, baseW, baseH, UiTheme::GetPalette().scrim);
     const float mx0 = (baseW - 432.0f) * 0.5f;
     const float my0 = (baseH - 254.0f) * 0.5f;
     WinPlatform::DrawQuad(mx0, my0, 432.0f, 254.0f, kUiBorder);
@@ -3003,9 +3121,9 @@ void InkLevelEditor::DrawTemplateModal(World& world, const HgeFont& font, float 
     std::snprintf(tmplTitle, sizeof(tmplTitle),
                   Loc::L("NEW LEVEL / %d OFFICIAL STAGE TEMPLATES", "新建关卡 / 载入官方 %d 关模板"),
                   InkStageBuilder::GetStageCount());
-    DrawTextFitLeft(font, mx0 + 10.0f, my0 + 4.0f, 380.0f, 18.0f, tmplTitle, 0.22f, {0.32f, 0.96f, 1.0f, 1.0f});
+    DrawTextFitLeft(font, mx0 + 10.0f, my0 + 4.0f, 380.0f, 18.0f, tmplTitle, 0.22f, kJade);
     DrawCyberBtn(mx0 + 406.0f, my0 + 4.0f, 20.0f, 16.0f, false, PointInRect(mx, my, mx0 + 406.0f, my0 + 4.0f, 20.0f, 16.0f));
-    DrawTextFitCentered(font, mx0 + 406.0f, my0 + 4.0f, 20.0f, 16.0f, "X", 0.20f, {1.0f, 0.88f, 0.88f, 1.0f});
+    DrawTextFitCentered(font, mx0 + 406.0f, my0 + 4.0f, 20.0f, 16.0f, "X", 0.20f, kCinnabar);
 
     const int total = 1 + InkStageBuilder::GetStageCount();
     const int start = m_tmplPage * 9;
@@ -3040,40 +3158,41 @@ void InkLevelEditor::DrawTemplateModal(World& world, const HgeFont& font, float 
     const float by = my0 + 224.0f;
     char pTxt[16]; std::snprintf(pTxt, sizeof(pTxt), "%d/%d", m_tmplPage + 1, std::max(1, (total + 8) / 9));
     DrawCyberBtn(mx0 + 12.0f, by, 38.0f, 20.0f, false, PointInRect(mx, my, mx0 + 12.0f, by, 38.0f, 20.0f));
-    DrawTextFitCentered(font, mx0 + 12.0f, by, 38.0f, 20.0f, "<", 0.22f, {0.94f, 0.97f, 1.0f, 1.0f});
+    DrawTextFitCentered(font, mx0 + 12.0f, by, 38.0f, 20.0f, "<", 0.22f, kInkDark);
     DrawCyberBtn(mx0 + 54.0f, by, 38.0f, 20.0f, false, PointInRect(mx, my, mx0 + 54.0f, by, 38.0f, 20.0f));
-    DrawTextFitCentered(font, mx0 + 54.0f, by, 38.0f, 20.0f, ">", 0.22f, {0.94f, 0.97f, 1.0f, 1.0f});
-    DrawTextFitCentered(font, mx0 + 96.0f, by, 48.0f, 20.0f, pTxt, 0.19f, {0.82f, 0.92f, 1.0f, 0.95f});
+    DrawTextFitCentered(font, mx0 + 54.0f, by, 38.0f, 20.0f, ">", 0.22f, kInkDark);
+    DrawTextFitCentered(font, mx0 + 96.0f, by, 48.0f, 20.0f, pTxt, 0.19f, kInkSub);
     DrawCyberBtn(mx0 + 150.0f, by, 96.0f, 20.0f, true, PointInRect(mx, my, mx0 + 150.0f, by, 96.0f, 20.0f));
-    DrawTextFitCentered(font, mx0 + 150.0f, by, 96.0f, 20.0f, Loc::L("USE TEMPLATE", "使用此模板"), 0.185f, {1.0f, 0.98f, 0.94f, 1.0f});
+    DrawTextFitCentered(font, mx0 + 150.0f, by, 96.0f, 20.0f, Loc::L("USE TEMPLATE", "使用此模板"), 0.185f, UiTheme::GetPalette().primaryText);
     DrawCyberBtn(mx0 + 252.0f, by, 96.0f, 20.0f, false, PointInRect(mx, my, mx0 + 252.0f, by, 96.0f, 20.0f));
-    DrawTextFitCentered(font, mx0 + 252.0f, by, 96.0f, 20.0f, Loc::L("LOAD & PLAY", "载入并试玩"), 0.185f, {0.42f, 1.0f, 0.88f, 1.0f});
+    DrawTextFitCentered(font, mx0 + 252.0f, by, 96.0f, 20.0f, Loc::L("LOAD & PLAY", "载入并试玩"), 0.185f, kJade);
     DrawCyberBtn(mx0 + 354.0f, by, 66.0f, 20.0f, false, PointInRect(mx, my, mx0 + 354.0f, by, 66.0f, 20.0f));
-    DrawTextFitCentered(font, mx0 + 354.0f, by, 66.0f, 20.0f, Loc::L("CLOSE", "关闭"), 0.185f, {0.90f, 0.96f, 1.0f, 1.0f});
+    DrawTextFitCentered(font, mx0 + 354.0f, by, 66.0f, 20.0f, Loc::L("CLOSE", "关闭"), 0.185f, kInkDark);
 }
 
 void InkLevelEditor::DrawSceneModal(World& world, const HgeFont& font, float baseW, float baseH, float mx, float my) {
-    WinPlatform::DrawQuad(0.0f, 0.0f, baseW, baseH, {0.01f, 0.02f, 0.04f, 0.72f});
+    WinPlatform::DrawQuad(0.0f, 0.0f, baseW, baseH, UiTheme::GetPalette().scrim);
     const float mx0 = (baseW - 436.0f) * 0.5f;
     const float my0 = (baseH - 252.0f) * 0.5f;
     WinPlatform::DrawQuad(mx0, my0, 436.0f, 252.0f, kUiBorder);
     WinPlatform::DrawGradientQuad(mx0 + 1.2f, my0 + 1.2f, 433.6f, 249.6f, kUiBgTop, kUiBgBot);
     DrawTextFitLeft(font, mx0 + 10.0f, my0 + 4.0f, 280.0f, 18.0f,
-                    Loc::L("SCENE: 10 MOODS & 13 BACKDROPS", "场景: 10种光影氛围 & 13张背景"), 0.21f, {0.32f, 0.96f, 1.0f, 1.0f});
+                    Loc::L("SCENE: 10 MOODS & 13 BACKDROPS", "场景: 10种光影氛围 & 13张背景"), 0.21f, kJade);
     DrawCyberBtn(mx0 + 298.0f, my0 + 4.0f, 106.0f, 16.0f, m_syncMoodWithBg, PointInRect(mx, my, mx0 + 298.0f, my0 + 4.0f, 106.0f, 16.0f));
     DrawTextFitCentered(font, mx0 + 298.0f, my0 + 4.0f, 106.0f, 16.0f,
                         m_syncMoodWithBg ? Loc::L("SYNC MOOD: ON", "联动氛围: 开") : Loc::L("SYNC MOOD: OFF", "联动氛围: 关"),
-                        0.16f, {0.94f, 0.98f, 1.0f, 1.0f});
+                        0.16f, m_syncMoodWithBg ? UiTheme::GetPalette().primaryText : kInkDark);
     DrawCyberBtn(mx0 + 410.0f, my0 + 4.0f, 20.0f, 16.0f, false, PointInRect(mx, my, mx0 + 410.0f, my0 + 4.0f, 20.0f, 16.0f));
-    DrawTextFitCentered(font, mx0 + 410.0f, my0 + 4.0f, 20.0f, 16.0f, "X", 0.20f, {1.0f, 0.88f, 0.88f, 1.0f});
+    DrawTextFitCentered(font, mx0 + 410.0f, my0 + 4.0f, 20.0f, 16.0f, "X", 0.20f, kCinnabar);
 
     for (int i = 0; i < kMoodCount; ++i) {
         int col = i % 5, row = i / 5;
         float x = mx0 + 12.0f + (float)col * 83.0f;
         float y = my0 + 26.0f + (float)row * 20.0f;
         bool act = (i == m_mood);
-        DrawCyberBtn(x, y, 79.0f, 17.0f, act, PointInRect(mx, my, x, y, 79.0f, 17.0f), act ? kMoods[i].accent : kUiBorder);
-        DrawTextFitCentered(font, x, y, 79.0f, 17.0f, Loc::L(kMoods[i].nameEn, kMoods[i].nameZh), 0.16f, kMoods[i].accent);
+        DrawCyberBtn(x, y, 79.0f, 17.0f, act, PointInRect(mx, my, x, y, 79.0f, 17.0f), act ? kJade : kUiBorder);
+        DrawTextFitCentered(font, x, y, 79.0f, 17.0f, Loc::L(kMoods[i].nameEn, kMoods[i].nameZh), 0.16f,
+                            act ? Color4{0.99f, 0.97f, 0.95f, 1.0f} : kInkDark);
     }
 
     for (int i = 0; i < kBgCount; ++i) {
@@ -3095,9 +3214,9 @@ void InkLevelEditor::DrawSceneModal(World& world, const HgeFont& font, float bas
     std::snprintf(summary, sizeof(summary), "%s: %s  /  %s: %s",
                   Loc::L("MOOD", "氛围"), Loc::L(kMoods[m_mood].nameEn, kMoods[m_mood].nameZh),
                   Loc::L("BG", "背景"), Loc::L(kBgs[m_bgIdx].nameEn, kBgs[m_bgIdx].nameZh));
-    DrawTextFitLeft(font, mx0 + 12.0f, my0 + 226.0f, 324.0f, 18.0f, summary, 0.175f, kMoods[m_mood].accent);
+    DrawTextFitLeft(font, mx0 + 12.0f, my0 + 226.0f, 324.0f, 18.0f, summary, 0.175f, kJade);
     DrawCyberBtn(mx0 + 344.0f, my0 + 226.0f, 80.0f, 18.0f, true, PointInRect(mx, my, mx0 + 344.0f, my0 + 226.0f, 80.0f, 18.0f));
-    DrawTextFitCentered(font, mx0 + 344.0f, my0 + 226.0f, 80.0f, 18.0f, Loc::L("DONE", "完成"), 0.185f, {1.0f, 0.98f, 0.94f, 1.0f});
+    DrawTextFitCentered(font, mx0 + 344.0f, my0 + 226.0f, 80.0f, 18.0f, Loc::L("DONE", "完成"), 0.185f, {0.99f, 0.97f, 0.95f, 1.0f});
 }
 
 void InkLevelEditor::Draw(World& world, const HgeFont& font) {
@@ -3189,13 +3308,14 @@ void InkLevelEditor::Draw(World& world, const HgeFont& font) {
     DrawCyberBtn(4.0f, 244.0f, 68.0f, 16.0f, false, PointInRect(mx, my, 4.0f, 244.0f, 68.0f, 16.0f));
     char zBuf[20];
     std::snprintf(zBuf, sizeof(zBuf), "- %.0f%% +", (m_zoom / kDefaultInkZoom) * 100.0f);
-    DrawTextFitCentered(font, 4.0f, 244.0f, 68.0f, 16.0f, zBuf, 0.165f, {0.86f, 0.96f, 1.0f, 1.0f}, 2.0f);
+    DrawTextFitCentered(font, 4.0f, 244.0f, 68.0f, 16.0f, zBuf, 0.165f, kInkDark, 2.0f);
 
     if (m_statusTimer > 0.0f && !m_statusMsg.empty()) {
+        const auto& pal = UiTheme::GetPalette();
         float sw = std::min(baseW - kInspW - 88.0f, font.GetStringWidth(m_statusMsg, 0.175f) + 12.0f);
-        WinPlatform::DrawQuad(76.0f, 244.0f, sw, 16.0f, {0.03f, 0.06f, 0.11f, 0.90f});
-        DrawBoxBorder(76.0f, 244.0f, sw, 16.0f, 1.0f, {0.14f, 0.96f, 1.0f, 0.65f});
-        DrawTextFitLeft(font, 78.0f, 244.0f, sw - 4.0f, 16.0f, m_statusMsg, 0.175f, {0.72f, 1.0f, 0.94f, 1.0f}, 3.0f);
+        WinPlatform::DrawQuad(76.0f, 244.0f, sw, 16.0f, {pal.cardTop.r, pal.cardTop.g, pal.cardTop.b, 0.94f});
+        DrawBoxBorder(76.0f, 244.0f, sw, 16.0f, 1.0f, {kJade.r, kJade.g, kJade.b, 0.72f});
+        DrawTextFitLeft(font, 78.0f, 244.0f, sw - 4.0f, 16.0f, m_statusMsg, 0.175f, kJade, 3.0f);
     }
 
     if (m_libraryOpen) DrawLibraryModal(font, baseW, baseH, mx, my);

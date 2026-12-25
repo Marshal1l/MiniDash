@@ -1200,12 +1200,8 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
             composed += float3(1.0f, 0.16f, 0.64f) * (fringeR * dashFlash * 0.42f);
         }
 
-        // Mood 2 (Storm Night): post-composite 16-light radial warm lantern pools + restrained lightning lift
-        if (isNight) {
-            float3 nightAmb = float3(0.42f, 0.48f, 0.62f);
-            if (lightningFlash > 0.001f) {
-                nightAmb = lerp(nightAmb, float3(0.76f, 0.84f, 1.02f), saturate(lightningFlash * 0.90f));
-            }
+        // Multi-mood 16-light volumetric illumination & atmospheric haze across all 10 Cyber-Ink moods
+        if (lightCount > 0) {
             float3 lightAcc = float3(0.0f, 0.0f, 0.0f);
             float3 hazeAcc = float3(0.0f, 0.0f, 0.0f);
             [loop]
@@ -1219,13 +1215,64 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
                     float t = saturate(1.0f - d / lrad);
                     float att = t * t * (0.35f + 0.65f * t) * lint;
                     lightAcc += lcol * att;
-                    hazeAcc += lcol * (t * t * t * lint * 0.14f);
+                    hazeAcc += lcol * (t * t * t * lint);
                 }
             }
-            composed = composed * min(nightAmb + lightAcc, float3(1.60f, 1.60f, 1.60f)) + hazeAcc;
-            if (lightningFlash > 0.001f) {
-                composed += float3(0.10f, 0.14f, 0.24f) * lightningFlash * (1.0f - uv.y * 0.55f);
+            if (isNight) {
+                float3 nightAmb = float3(0.44f, 0.50f, 0.64f);
+                if (lightningFlash > 0.001f) {
+                    nightAmb = lerp(nightAmb, float3(0.76f, 0.84f, 1.02f), saturate(lightningFlash * 0.90f));
+                }
+                composed = composed * min(nightAmb + lightAcc * 0.88f, float3(1.38f, 1.38f, 1.38f)) + hazeAcc * 0.095f;
+                if (lightningFlash > 0.001f) {
+                    composed += float3(0.10f, 0.14f, 0.24f) * lightningFlash * (1.0f - uv.y * 0.55f);
+                }
+            } else if (isBloodMoon) {
+                float3 bmAmb = float3(0.74f, 0.66f, 0.70f);
+                composed = composed * min(bmAmb + lightAcc * 0.52f, float3(1.24f, 1.22f, 1.24f)) + hazeAcc * 0.068f;
+            } else if (isCrystalCavern) {
+                float3 ccAmb = float3(0.74f, 0.68f, 0.82f);
+                composed = composed * min(ccAmb + lightAcc * 0.54f, float3(1.24f, 1.22f, 1.28f)) + hazeAcc * 0.072f;
+            } else if (isDusk) {
+                float3 duskAmb = float3(0.88f, 0.84f, 0.85f);
+                composed = composed * min(duskAmb + lightAcc * 0.30f, float3(1.14f, 1.12f, 1.12f)) + hazeAcc * 0.042f;
+            } else {
+                // Bright Daylight, Dawn, Jade Gorge & Palace moods: prevent white blowout around Bosses/projectiles!
+                float dayScale = (isAuroraPeak || isSkyPalace || isJadeGorge) ? 0.32f : 0.65f;
+                composed = composed * min(float3(1.0f, 1.0f, 1.0f) + lightAcc * (0.05f * dayScale), float3(1.06f, 1.06f, 1.06f)) + hazeAcc * (0.020f * dayScale);
             }
+        } else if (isNight) {
+            float3 nightAmb = float3(0.42f, 0.48f, 0.62f);
+            if (lightningFlash > 0.001f) {
+                nightAmb = lerp(nightAmb, float3(0.76f, 0.84f, 1.02f), saturate(lightningFlash * 0.90f));
+            }
+            composed *= nightAmb;
+        }
+
+        // Restrained ACES Filmic tone mapping + per-mood shadow/highlight split-toning for indie-AAA depth
+        {
+            float3 x = max(composed, 0.0f) * 1.06f;
+            float3 aces = saturate((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f));
+            float filmMix = isBrightAlt ? 0.34f : 0.44f;
+            composed = lerp(composed, aces, filmMix);
+
+            float lumF = dot(composed, float3(0.299f, 0.587f, 0.114f));
+            float shMask = saturate((0.36f - lumF) / 0.36f);
+            float hiMask = saturate((lumF - 0.56f) / 0.44f);
+            float3 shTint = isCrystalCavern ? float3(0.025f, 0.008f, 0.048f)
+                          : (isBloodMoon    ? float3(0.036f, 0.006f, 0.016f)
+                          : (isNight        ? float3(0.008f, 0.018f, 0.038f)
+                          : (isJadeGorge    ? float3(0.006f, 0.026f, 0.026f)
+                          : (isDusk         ? float3(0.026f, 0.010f, 0.022f)
+                          : (isAuroraPeak   ? float3(0.008f, 0.022f, 0.036f)
+                                            : float3(0.012f, 0.016f, 0.018f))))));
+            float3 hiTint = isGoldenCitadel ? float3(0.034f, 0.022f, 0.004f)
+                          : (isSkyPalace    ? float3(0.024f, 0.020f, 0.010f)
+                          : (isSakuraDay    ? float3(0.028f, 0.012f, 0.016f)
+                          : (isDusk         ? float3(0.032f, 0.016f, 0.008f)
+                          : (isAuroraPeak   ? float3(0.008f, 0.026f, 0.034f)
+                                            : float3(0.018f, 0.020f, 0.014f)))));
+            composed = saturate(composed + shTint * shMask * 0.72f + hiTint * hiMask * 0.58f);
         }
 
         // Organic Xuan scroll ink-bleed border vignette (steady, zero screen flicker on dash)
@@ -2293,10 +2340,15 @@ bool Init(const char* title, int width, int height) {
     Gdiplus::GdiplusStartup(&g_gdiplusToken, &gdiplusStartupInput, nullptr);
 
     HINSTANCE hInst = GetModuleHandleA(nullptr);
+    HICON hIconBig = (HICON)LoadImageA(hInst, MAKEINTRESOURCEA(101), IMAGE_ICON,
+                                       GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR);
+    HICON hIconSmall = (HICON)LoadImageA(hInst, MAKEINTRESOURCEA(101), IMAGE_ICON,
+                                         GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR);
     WNDCLASSA wc{};
     wc.style = CS_HREDRAW | CS_VREDRAW;
     wc.lpfnWndProc = WndProc;
     wc.hInstance = hInst;
+    wc.hIcon = hIconBig;
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     wc.lpszClassName = "MiniDashWinClass";
     RegisterClassA(&wc);
@@ -2311,6 +2363,8 @@ bool Init(const char* title, int width, int height) {
         rc.right - rc.left, rc.bottom - rc.top,
         nullptr, nullptr, hInst, nullptr);
     if (!g_hwnd) return false;
+    if (hIconBig)   SendMessageA(g_hwnd, WM_SETICON, ICON_BIG,   (LPARAM)hIconBig);
+    if (hIconSmall) SendMessageA(g_hwnd, WM_SETICON, ICON_SMALL, (LPARAM)hIconSmall);
     DisableWindowIme(g_hwnd);
 
     if (!InitD3D11()) {

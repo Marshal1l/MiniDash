@@ -2067,9 +2067,21 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
                 const char* en = UiTheme::GetSkinName(s, false);
                 const char* zh = UiTheme::GetSkinName(s, true);
                 if (!en || !en[0] || !zh || !zh[0]) a15SkinsOk = false;
-                if (UiTheme::IsLightSkin() != (s == 1 || s == 5)) a15SkinsOk = false;
+                if (UiTheme::IsLightSkin() != (s == 1 || s == 5 || s == 7)) a15SkinsOk = false;
             }
             UiTheme::SetSkin(prevSkin);
+            // Verify independent persistence of launcher_ui_skin & ui_skin
+            const std::string tmpInd = "test_ind_skins.cfg";
+            SaveSystem sInd1;
+            sInd1.Load(tmpInd);
+            sInd1.launcherUiSkin = UiTheme::Yuebai;
+            sInd1.uiSkin = UiTheme::Paper;
+            sInd1.Save();
+            SaveSystem sInd2;
+            if (!sInd2.Load(tmpInd) || sInd2.launcherUiSkin != UiTheme::Yuebai || sInd2.uiSkin != UiTheme::Paper) {
+                a15SkinsOk = false;
+            }
+            std::remove(tmpInd.c_str());
         }
         bool audit15Ok = a15SaveOk && a15LightsOk && a15MiniJbOk && a15SkinsOk;
 
@@ -2334,7 +2346,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
             // Stage 4: Blood-Moon Temple Boss (5 HP seals, parry orb damage, Leap Slam shockwaves, Kill Climax)
             bool bossStageOk = false;
             {
-                const bool cntOk = (InkStageBuilder::GetStageCount() == 27);
+                const bool cntOk = (InkStageBuilder::GetStageCount() == 40);
                 app.StartInkEngineStage(3);
                 w.SetHitstopEnabled(true);
                 const bool initOk = w.IsInkBossActive() && (w.GetInkMood() == 3) &&
@@ -2898,9 +2910,39 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
                     w.RestartLevel();
                     bool b10Replay = w.IsInkBossActive() && (w.GetInkBossHp() == 13) && (w.CountActiveInkBossHazards() == 0);
 
+                    // Boss 11: Concert Twins / 双煞 (12 HP = 6 Red Ground + 6 Cyan Aerial; Unified Conductor + Phase-2 Solo Absorb!)
+                    w.SetTuning(normTune);
+                    app.StartInkEngineStage(27);
+                    bool b11Init = w.IsInkBossActive() && (w.GetInkBossType() == 10) &&
+                                   (w.GetInkBossMaxHp() == 12) && (w.GetInkBossMainHp() == 6) && (w.GetInkBossTwinHp() == 6);
+                    w.DebugForceInkBossAttack(0); // TwinScissor: ground sweep + staggered diagonal dive
+                    for (int i = 0; i < 48; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b11Scissor = (w.GetDeaths() == 0) && (w.CountActiveInkBossHazards() >= 2);
+                    w.SetTuning(invTune);
+                    // Kill Body A (赤刃) first via 6 slashes -> triggers TwinAbsorb -> solo enraged 青鸢!
+                    for (int hit = 0; hit < 6; ++hit) {
+                        w.DebugTeleportHero(w.GetInkBossX() - 18.0f, w.GetInkBossY() - 22.0f);
+                        w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+                        for (int k = 0; k < 26; ++k) w.Update(1.0f / 60.0f, false, false, false, false);
+                    }
+                    bool b11EnteredAbsorb = (w.GetInkBossMainHp() == 0) && (w.GetInkBossTwinHp() == 6) && (w.GetInkBossHp() == 6);
+                    for (int i = 0; i < 72; ++i) w.Update(1.0f / 60.0f, false, false, false, false); // finish 0.96s TwinAbsorb
+                    bool b11SoloActive = b11EnteredAbsorb && (w.GetInkBossState() == (int)InkBossState::TwinSoloAerial || w.GetInkBossState() == (int)InkBossState::Recover);
+                    // Finish surviving Body B -> clear + clean replay
+                    w.DebugSetInkBossHp(1);
+                    w.DebugForceInkBossAttack(0);
+                    w.DebugTeleportHero(w.GetInkBossX() - 16.0f, w.GetInkBossY() - 22.0f);
+                    w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+                    for (int i = 0; i < 36; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+                    bool b11Clear = w.IsLevelComplete() && !w.IsInkBossActive();
+                    w.RestartLevel();
+                    bool b11Replay = w.IsInkBossActive() && (w.GetInkBossHp() == 12) &&
+                                     (w.GetInkBossMainHp() == 6) && (w.GetInkBossTwinHp() == 6);
+
                     const bool bladePersistOk = b9BoomPersist && b10RingPersist;
                     b910Ok = b9Init && b9Lunge && b9Seeds && b9SeedParryOk && b9Boom && b9P2 && b9Clear && b9Replay &&
                              b10Init && b10Cannon && b10HardOk && b10Fish && b10Laser && b10MedusaDash && b10Eels &&
+                             b11Init && b11Scissor && b11SoloActive && b11Clear && b11Replay &&
                              b10Clear && b10Replay && bladePersistOk;
                     if ((!b910Ok || !dashIFrameOk) && rf) {
                         std::fprintf(rf, "FAIL b910: dash=%d persist=%d(%d,%d) b9=(%d,%d,%d,sp=%d,%d,%d,%d,%d) b10=(%d,%d,hd=%d,%d,%d,%d,%d,%d,%d)\n",
@@ -3419,7 +3461,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
                     allTmpl = false; break;
                 }
             }
-            inkEdTmplOk = allTmpl && (InkStageBuilder::GetStageCount() == 27);
+            inkEdTmplOk = allTmpl && (InkStageBuilder::GetStageCount() == 40);
 
             ied.SetScene(9, 12, w);
             bool sc0 = (ied.GetMood() == 9 && ied.GetBgIdx() == 12);
@@ -3569,10 +3611,195 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
         }
         bool inkEditorOk = inkEdStarterOk && inkEdPalOk && inkEdTmplOk && inkEdSceneOk &&
                            inkEdMutOk && inkEdParOk && inkEdMultiUndoOk && inkEdLibOk && inkEdPlayOk;
-        if (!audit12Ok || !ufoBoardOk || !zoomCfgOk || !rollerRespawnOk || !audit14Ok || !audit15Ok || !audit16Ok || !inkEditorOk) allOk = false;
+
+        // Audit 17: Modular Puzzle Suite (Stages 29..36), 4-Tab Hub Filter (ALL/RUN/PUZZLE/BOSS), Optics/Block/Chain/Yin-Yang
+        bool inkPuzzleOk = false;
+        bool pzlHubOk = false, pzlPrismOk = false, pzlBlkOk = false, pzlYyOk = false, pzlVltOk = false;
+        bool pzl33Ok = false, pzl34Ok = false, pzl35Ok = false, pzl36Ok = false;
+        {
+            // 1. 4-Tab Hub Filter counts: 19 Parkour + 9 Puzzle + 12 Boss = 40 Total
+            InkEditionSession hubSess;
+            hubSess.Init("");
+            hubSess.SetHubFilter(0); const int cntAll = (int)hubSess.BuildFilteredIndices().size();
+            hubSess.SetHubFilter(1); const int cntRun = (int)hubSess.BuildFilteredIndices().size();
+            hubSess.SetHubFilter(2); const int cntPzl = (int)hubSess.BuildFilteredIndices().size();
+            hubSess.SetHubFilter(3); const int cntBos = (int)hubSess.BuildFilteredIndices().size();
+            pzlHubOk = (cntAll == 40 && cntRun == 19 && cntPzl == 9 && cntBos == 12);
+
+            // 2. Stage 29 (PRISM): Mirror slash rotates 0->1, redirects laser down into Receiver #1 -> ch=1 ON!
+            app.StartInkEngineStage(28);
+            for (int i = 0; i < 6; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            const bool prismInitOff = !w.IsInkPuzzleChannelOn(1);
+            w.DebugTeleportHero(5082.0f, 4966.0f);
+            w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+            for (int i = 0; i < 8; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            pzlPrismOk = prismInitOff && w.IsInkPuzzleChannelOn(1) && !w.IsHeroDead();
+
+            // 3. Stage 30 (BLOCK): Slash PushBlock #1 right onto WeightPlate #1 -> ch=1 ON!
+            app.StartInkEngineStage(29);
+            for (int i = 0; i < 6; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            const bool blkInitOff = !w.IsInkPuzzleChannelOn(1);
+            bool blkPlateOn = false;
+            for (int push = 0; push < 4 && !blkPlateOn; ++push) {
+                w.DebugTeleportHero(4990.0f + (float)push * 56.0f, 5052.0f);
+                w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+                for (int i = 0; i < 36; ++i) {
+                    w.Update(1.0f / 60.0f, false, false, false, false);
+                    if (w.IsInkPuzzleChannelOn(1)) { blkPlateOn = true; break; }
+                }
+            }
+            pzlBlkOk = blkInitOff && blkPlateOn && !w.IsHeroDead();
+
+            // 4. Stage 31 (YINYANG): Stele flips 0->1, dissolves Blue Barrier, parry Spirit blue orb into Receiver -> ch=1 ON -> Gate cleared!
+            app.StartInkEngineStage(30);
+            for (int i = 0; i < 4; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            const bool yyInit = (w.GetInkYinYangPhase() == 0) && !w.IsInkPuzzleChannelOn(1);
+            w.DebugTeleportHero(4956.0f, 5052.0f);
+            w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+            for (int i = 0; i < 6; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            const bool yyFlip = (w.GetInkYinYangPhase() == 1);
+            // Stand in Chamber 2, wait for Spirit's orb, parry right toward Receiver (5900, 4968)
+            w.DebugTeleportHero(5700.0f, 5066.0f);
+            bool yyParried = false, yyCh1On = false;
+            for (int i = 0; i < 240 && !yyCh1On; ++i) {
+                const bool hasOrb = (w.GetProjectileCount() >= 1);
+                w.Update(1.0f / 60.0f, false, false, false, false, false, hasOrb && !yyParried, 0.0f, true);
+                if (hasOrb && !yyParried) yyParried = true;
+                if (w.IsInkPuzzleChannelOn(1)) yyCh1On = true;
+            }
+            // Retry continuously if first orb was parried too early
+            if (!yyCh1On) {
+                for (int i = 0; i < 240 && !yyCh1On; ++i) {
+                    const bool slashNow = (w.GetProjectileCount() >= 1) && (w.GetInkSlashCooldown() <= 0.0f);
+                    w.Update(1.0f / 60.0f, false, false, false, false, false, slashNow, 0.0f, true);
+                    if (w.IsInkPuzzleChannelOn(1)) yyCh1On = true;
+                }
+            }
+            bool yyExitClear = false;
+            if (yyCh1On) {
+                w.DebugTeleportHero(6055.0f, 5066.0f);
+                for (int i = 0; i < 40; ++i) {
+                    w.Update(1.0f / 60.0f, false, true, false, false);
+                    if (w.IsLevelComplete()) { yyExitClear = true; break; }
+                }
+            }
+            pzlYyOk = yyInit && yyFlip && yyCh1On && yyExitClear && !w.IsHeroDead();
+
+            // 5. Stage 32 (VAULT): Mirror slash redirects laser through Portal A->B, melting Chain -> ch=1 ON!
+            app.StartInkEngineStage(31);
+            for (int i = 0; i < 6; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            const bool vltInitOff = !w.IsInkPuzzleChannelOn(1);
+            w.DebugTeleportHero(5044.0f, 4920.0f);
+            w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+            for (int i = 0; i < 12; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            pzlVltOk = vltInitOff && w.IsInkPuzzleChannelOn(1) && !w.IsHeroDead();
+
+            // 6. Stage 33 (DUAL): Aerial Yin-Yang Stele flip works cleanly + zero spawn death
+            app.StartInkEngineStage(32);
+            for (int i = 0; i < 6; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            const bool st33Init = (w.GetInkYinYangPhase() == 0) && !w.IsHeroDead();
+            w.DebugTeleportHero(4962.0f, 5052.0f);
+            w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+            for (int i = 0; i < 6; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            const bool st33Ok = st33Init && (w.GetInkYinYangPhase() == 1) && !w.IsHeroDead();
+
+            // 7. Stage 34 (REFRACT): Rotating Mirror #1 & Mirror #2 + flipping Stele #1 dissolves Blue Shutter -> ch=1 ON!
+            app.StartInkEngineStage(33);
+            for (int i = 0; i < 6; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            const bool st34InitOff = !w.IsInkPuzzleChannelOn(1);
+            w.DebugTeleportHero(5130.0f, 5004.0f);
+            w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true); // Mirror #1: 2->3 '/'
+            for (int i = 0; i < 16; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            w.DebugTeleportHero(5130.0f, 4898.0f);
+            w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true); // Mirror #2: 2->3 '/'
+            for (int i = 0; i < 16; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            const bool st34BlockedByBlue = !w.IsInkPuzzleChannelOn(1); // Still blocked by Blue Shutter!
+            w.DebugTeleportHero(5262.0f, 5018.0f);
+            w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true); // Stele #1 -> Red!
+            for (int i = 0; i < 10; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            const bool st34Ok = st34InitOff && st34BlockedByBlue && w.IsInkPuzzleChannelOn(1) && !w.IsHeroDead();
+
+            // 8. Stage 35 (PARADOX): Flipping Stele #1 drops Iron Block from Blue Shelf onto Red Catcher, then pushing into Portal A drops it onto Weight Plate #1 -> ch=1 ON!
+            app.StartInkEngineStage(34);
+            for (int i = 0; i < 6; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            const bool st35InitOff = !w.IsInkPuzzleChannelOn(1);
+            w.DebugTeleportHero(4954.0f, 5052.0f);
+            w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true); // Stele #1 -> Red (drops block onto Red Catcher!)
+            for (int i = 0; i < 42; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            const int st35Ph = w.GetInkYinYangPhase();
+            w.DebugTeleportHero(5162.0f, 4998.0f);
+            w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true); // Push block right into Portal A -> drops onto Weight Plate #1!
+            bool st35On = false;
+            for (int i = 0; i < 90; ++i) {
+                w.Update(1.0f / 60.0f, false, false, false, false);
+                if (w.IsInkPuzzleChannelOn(1)) { st35On = true; break; }
+            }
+            const bool st35Ok = st35InitOff && (st35Ph == 1) && st35On && !w.IsHeroDead();
+
+            // 9. Stage 36 (ENIGMA): Slashing mid-air Mirror #1 bounces ceiling beam right into Receiver #1 -> ch=1 ON!
+            app.StartInkEngineStage(35);
+            for (int i = 0; i < 6; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            const bool st36InitOff = !w.IsInkPuzzleChannelOn(1);
+            w.DebugTeleportHero(5384.0f, 4920.0f);
+            w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true); // Mirror #1: 0->1 '\'
+            for (int i = 0; i < 10; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            const bool st36Ok = st36InitOff && w.IsInkPuzzleChannelOn(1) && !w.IsHeroDead();
+
+            // 10. Stage 37 (INVERT): Pushing Iron Block into Anti-Gravity Field makes it fall UPWARD onto ceiling Weight Plate #1 -> ch=1 ON, and Hero inverts gravity!
+            app.StartInkEngineStage(36);
+            for (int i = 0; i < 6; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            const bool st37InitOff = !w.IsInkPuzzleChannelOn(1) && !w.IsInkGravityInverted();
+            // Push block twice into gravity field (x=5082) -> floats up to ceiling (y=4850)
+            w.DebugTeleportHero(4982.0f, 5062.0f);
+            w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+            for (int i = 0; i < 20; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            w.DebugTeleportHero(5044.0f, 5062.0f);
+            w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+            for (int i = 0; i < 54; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            // Walk hero into Gravity Field (inverts!) and slash ceiling block onto Inverted Weight Plate (x=5226, y=4850)
+            w.DebugTeleportHero(5120.0f, 4880.0f);
+            for (int i = 0; i < 6; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            const bool st37InvOk = w.IsInkGravityInverted();
+            bool st37PlateOn = false;
+            for (int push = 0; push < 3 && !st37PlateOn; ++push) {
+                w.DebugTeleportHero(5090.0f + (float)push * 50.0f, 4868.0f);
+                w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+                for (int i = 0; i < 32; ++i) {
+                    w.Update(1.0f / 60.0f, false, false, false, false);
+                    if (w.IsInkPuzzleChannelOn(1)) { st37PlateOn = true; break; }
+                }
+            }
+            const bool st37Ok = st37InitOff && st37InvOk && st37PlateOn && !w.IsHeroDead();
+
+            // 11. Stage 38 (DRUM Boss #12): 120 BPM beat clock advances, melee slash drops HP 10 -> 9
+            app.StartInkEngineStage(37);
+            const bool st38Init = w.IsInkBossActive() && (w.GetInkBossType() == 11) && (w.GetInkBossHp() == 10);
+            for (int i = 0; i < 40; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            const bool st38Beat = (w.GetInkBossBeatClock() > 0.55f);
+            w.DebugTeleportHero(w.GetInkBossX() - 32.0f, w.GetInkBossY());
+            w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+            const bool st38Ok = st38Init && st38Beat && (w.GetInkBossHp() == 9) && !w.IsHeroDead();
+
+            // 12. Stage 39 (TIDE) & Stage 40 (SURGE): Both escape stages load cleanly with zero spawn deaths & active moving tide
+            app.StartInkEngineStage(38);
+            for (int i = 0; i < 20; ++i) w.Update(1.0f / 60.0f, false, true, false, false);
+            const bool st39Ok = !w.IsHeroDead();
+            app.StartInkEngineStage(39);
+            for (int i = 0; i < 20; ++i) w.Update(1.0f / 60.0f, false, true, false, false);
+            const bool st40Ok = !w.IsHeroDead();
+
+            pzl33Ok = st33Ok && st37Ok;
+            pzl34Ok = st34Ok && st38Ok;
+            pzl35Ok = st35Ok && st39Ok;
+            pzl36Ok = st36Ok && st40Ok;
+            inkPuzzleOk = pzlHubOk && pzlPrismOk && pzlBlkOk && pzlYyOk && pzlVltOk &&
+                          pzl33Ok && pzl34Ok && pzl35Ok && pzl36Ok;
+            app.SetScreen(AppScreen::MainMenu);
+        }
+        if (!audit12Ok || !ufoBoardOk || !zoomCfgOk || !rollerRespawnOk || !audit14Ok || !audit15Ok || !audit16Ok || !inkEditorOk || !inkPuzzleOk) allOk = false;
 
         if (rf) {
-            std::fprintf(rf, "ogg=%d/%d saveOk=%d gunMaxProj=%zu laserMax=%zu starT3=%.2f starT2=%.2f p68=%d b3=(%d/%d/%d->%d,421=%d) sec1=(%d,%s,ok=%d) hz240JumpH=%.1f(ok=%d) monHz=%d sekira0=%d p105Pairs=%d mini112=(%d,%d) a2=(c=%d,s=%d,i=%d,ch=%d) a3=(sd53=%d,f53=%d,f101=%d,s68=%d,ok=%d) charPhys=(j1=%.1f,tap=%.1f,j2=%.1f,mini=%.0fx%.0f/%.1f,vx4=%.1f,bal=%.1f,wjIn=%.1f,wjOutVx=%.1f,ceilCoyJ=%d,ok=%d) ext=(demon=%.1f,jario=%.1f/%.1f,slick=%.1f,star=%.1f,stick=%.1f,zCeil=%d,pg=%.0fx%.0f/%.1f,sh=%d,slow=%.2f,mg=%.0fx%.0f/%.1f/%.1f/j=%d/s=%d/rv=%d,bgTint=%d,ok=%d) p3=(c191=%.2f/%.2f,c68=%.2f/%.2f,h201=%d,sort=%d,socd=%d,wide=%d,ok=%d) a4=(hc=%d/%d,c121=%d/%.1f/fin=%d,puLk=%d,slkClg=%d,fMul=%d,svSan=%d,ok=%d) a5=(gh=%d,cp=%d,qs=%d,rush=%d,sv=%d,rad=%d,fx=%d/%zu/%zu,ok=%d) a6=(meta=%d,lGold=%d,ed=%d,edLib=%d,paths=%d,font=%d,edB=%d,cpM=%d,ghC=%d,rshR=%d,maxS=%d,ok=%d) a7=(ptC=%d,fSelf=%d,edUT=%d,edScr=%d,edTmpl=%d,edBg=%d,hsJ=%d,ok=%d) a8=(cnt=%zu,ms=%llu,thr=%d,keep=%d,bgt=%zu/%d,ok=%d) a9=(def=%d,jmp=%d,spd=%d,grav=%d,god=%d,cd=%d,mini=%d,giant=%d,gp=%d,rst=%d,ok=%d) a10=(loc=%d,sv=%d,ttW=%.1f,clsW=%.1f,wkW=%.1f,wkNat=%d,ok=%d) a11=(spr=%d,edS=%d,bgN=%d,ctrl=%d,bgm=%d,pal=%d,ok=%d) a12=(d3d=%d,tex=%d,sv=%d,bmp=%d,ok=%d) a13=(ufo=%d,zoom=%d,roller=%d,oob=%.2f) a14=(par=%d,vis=%d,zm=%d,jb=%d,wx=%d,ok=%d) a15=(sv=%d,lt=%d,mjb=%d,sk=%d,ok=%d) a16=(sv=%d,iw=%d,mk=%d,wx=%d,ok=%d) inkEd=(st=%d,pl=%d,tp=%d,sc=%d,mt=%d,pr=%d,mu=%d,lb=%d,py=%d,ok=%d) allOk=%d\n",
+            std::fprintf(rf, "ogg=%d/%d saveOk=%d gunMaxProj=%zu laserMax=%zu starT3=%.2f starT2=%.2f p68=%d b3=(%d/%d/%d->%d,421=%d) sec1=(%d,%s,ok=%d) hz240JumpH=%.1f(ok=%d) monHz=%d sekira0=%d p105Pairs=%d mini112=(%d,%d) a2=(c=%d,s=%d,i=%d,ch=%d) a3=(sd53=%d,f53=%d,f101=%d,s68=%d,ok=%d) charPhys=(j1=%.1f,tap=%.1f,j2=%.1f,mini=%.0fx%.0f/%.1f,vx4=%.1f,bal=%.1f,wjIn=%.1f,wjOutVx=%.1f,ceilCoyJ=%d,ok=%d) ext=(demon=%.1f,jario=%.1f/%.1f,slick=%.1f,star=%.1f,stick=%.1f,zCeil=%d,pg=%.0fx%.0f/%.1f,sh=%d,slow=%.2f,mg=%.0fx%.0f/%.1f/%.1f/j=%d/s=%d/rv=%d,bgTint=%d,ok=%d) p3=(c191=%.2f/%.2f,c68=%.2f/%.2f,h201=%d,sort=%d,socd=%d,wide=%d,ok=%d) a4=(hc=%d/%d,c121=%d/%.1f/fin=%d,puLk=%d,slkClg=%d,fMul=%d,svSan=%d,ok=%d) a5=(gh=%d,cp=%d,qs=%d,rush=%d,sv=%d,rad=%d,fx=%d/%zu/%zu,ok=%d) a6=(meta=%d,lGold=%d,ed=%d,edLib=%d,paths=%d,font=%d,edB=%d,cpM=%d,ghC=%d,rshR=%d,maxS=%d,ok=%d) a7=(ptC=%d,fSelf=%d,edUT=%d,edScr=%d,edTmpl=%d,edBg=%d,hsJ=%d,ok=%d) a8=(cnt=%zu,ms=%llu,thr=%d,keep=%d,bgt=%zu/%d,ok=%d) a9=(def=%d,jmp=%d,spd=%d,grav=%d,god=%d,cd=%d,mini=%d,giant=%d,gp=%d,rst=%d,ok=%d) a10=(loc=%d,sv=%d,ttW=%.1f,clsW=%.1f,wkW=%.1f,wkNat=%d,ok=%d) a11=(spr=%d,edS=%d,bgN=%d,ctrl=%d,bgm=%d,pal=%d,ok=%d) a12=(d3d=%d,tex=%d,sv=%d,bmp=%d,ok=%d) a13=(ufo=%d,zoom=%d,roller=%d,oob=%.2f) a14=(par=%d,vis=%d,zm=%d,jb=%d,wx=%d,ok=%d) a15=(sv=%d,lt=%d,mjb=%d,sk=%d,ok=%d) a16=(sv=%d,iw=%d,mk=%d,wx=%d,ok=%d) inkEd=(st=%d,pl=%d,tp=%d,sc=%d,mt=%d,pr=%d,mu=%d,lb=%d,py=%d,ok=%d) inkPzl=(h=%d,p=%d,b=%d,y=%d,v=%d,33=%d,34=%d,35=%d,36=%d,ok=%d) allOk=%d\n",
                          oggOk, oggTotal, saveOk ? 1 : 0, maxProj, maxLasers,
                          w.GetStarTime3(), w.GetStarTime2(), portals68,
                          t420, anim420, solid420Start, solid420Later, solid421,
@@ -3610,6 +3837,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
                          inkEdStarterOk ? 1 : 0, inkEdPalOk ? 1 : 0, inkEdTmplOk ? 1 : 0, inkEdSceneOk ? 1 : 0,
                          inkEdMutOk ? 1 : 0, inkEdParOk ? 1 : 0, inkEdMultiUndoOk ? 1 : 0, inkEdLibOk ? 1 : 0,
                          inkEdPlayOk ? 1 : 0, inkEditorOk ? 1 : 0,
+                         pzlHubOk ? 1 : 0, pzlPrismOk ? 1 : 0, pzlBlkOk ? 1 : 0, pzlYyOk ? 1 : 0, pzlVltOk ? 1 : 0,
+                         pzl33Ok ? 1 : 0, pzl34Ok ? 1 : 0, pzl35Ok ? 1 : 0, pzl36Ok ? 1 : 0, inkPuzzleOk ? 1 : 0,
                          allOk ? 1 : 0);
             std::fclose(rf);
         }
@@ -3687,13 +3916,39 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
         WinPlatform::SaveFramebufferBMP("flight_tilt_verify.bmp");
         WinPlatform::EndFrame();
 
+        bool hybridOk = true;
+        int hybridIds[3] = { 251, 252, 253 };
+        int hybridWantMush[3] = { 3, 1, 1 };
+        int hybridFailCount = 0;
+        for (int hi = 0; hi < 3; ++hi) {
+            const int hid = hybridIds[hi];
+            if (!w.LoadLevel(hid)) { hybridOk = false; hybridFailCount++; continue; }
+            if (w.GetTotalCollectibles() != hybridWantMush[hi] || !w.HasExitDoor()) {
+                hybridOk = false; hybridFailCount++;
+            }
+            const auto& hRects = w.GetRects();
+            for (const auto& hr : hRects) {
+                if (hr.typeId == 654 && hr.portalPartnerIdx < 0) { hybridOk = false; hybridFailCount++; }
+                if (hr.parentUid != 0 && hr.parentIdx < 0) { hybridOk = false; hybridFailCount++; }
+                if (hr.visible && hr.typeId != 220 && hr.rectColor.a > 0.01f && !hr.spriteName.empty()) {
+                    int sw = 0, sh = 0;
+                    if (!w.GetAtlases().GetSpriteSize(hr.spriteName, sw, sh)) {
+                        hybridOk = false; hybridFailCount++;
+                    }
+                }
+            }
+            for (int f = 0; f < 120; ++f) w.Update(1.0f / 60.0f, false, false, false, false);
+            if (w.IsHeroDead()) { hybridOk = false; hybridFailCount++; }
+        }
+
         bool ok = landed && (walkX > startX + 80.0f) && (minY < startY - 65.0f) &&
-                  (ceilStuckFrames >= 30) && ceilReleased;
+                  (ceilStuckFrames >= 30) && ceilReleased && hybridOk;
         FILE* lf = std::fopen("play_test_result.txt", "w");
         if (lf) {
-            std::fprintf(lf, "landed=%d start=(%.1f,%.1f) walkX=%.1f minY=%.1f jumpH=%.1f ceilLvl=%d ceilFrames=%d ceilRunDx=%.1f ceilRel=%d ok=%d\n",
+            std::fprintf(lf, "landed=%d start=(%.1f,%.1f) walkX=%.1f minY=%.1f jumpH=%.1f ceilLvl=%d ceilFrames=%d ceilRunDx=%.1f ceilRel=%d hybridOk=%d hybridFails=%d ok=%d\n",
                          landed ? 1 : 0, startX, startY, walkX, minY, startY - minY,
-                         ceilLvl, ceilStuckFrames, ceilRunDx, ceilReleased ? 1 : 0, ok ? 1 : 0);
+                         ceilLvl, ceilStuckFrames, ceilRunDx, ceilReleased ? 1 : 0,
+                         hybridOk ? 1 : 0, hybridFailCount, ok ? 1 : 0);
             std::fclose(lf);
         }
         app.Shutdown();
@@ -3746,12 +4001,115 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
     if (screenName[0] && screenShotPath[0]) {
         if (std::strcmp(screenName, "launcher") == 0) {
             app.SetScreen(AppScreen::Launcher);
+        } else if (std::strcmp(screenName, "launcher_f8") == 0) {
+            app.SetScreen(AppScreen::Launcher);
+            app.SetFontModalOpen(true);
         } else if (std::strcmp(screenName, "ink_hub") == 0) {
             app.SetScreen(AppScreen::InkHub);
+        } else if (std::strcmp(screenName, "ink_hub_puzzle") == 0) {
+            app.SetScreen(AppScreen::InkHub);
+            app.SetInkHubFilterForTest(2);
+        } else if (std::strcmp(screenName, "ink_stage29") == 0) {
+            app.StartInkEngineStage(28);
+            app.GetWorld().DebugTeleportHero(5082.0f, 4966.0f);
+            app.GetWorld().Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+            app.GetWorld().DebugTeleportHero(5018.0f, 4994.0f);
+            for (int i = 0; i < 12; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugSnapCameraToHero();
+        } else if (std::strcmp(screenName, "ink_stage30") == 0) {
+            app.StartInkEngineStage(29);
+            app.GetWorld().DebugTeleportHero(5600.0f, 5052.0f);
+            for (int i = 0; i < 10; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugSnapCameraToHero();
+        } else if (std::strcmp(screenName, "ink_stage31") == 0) {
+            app.StartInkEngineStage(30);
+            app.GetWorld().DebugTeleportHero(5140.0f, 5024.0f);
+            for (int i = 0; i < 10; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugSnapCameraToHero();
+        } else if (std::strcmp(screenName, "ink_stage31_ch2") == 0) {
+            app.StartInkEngineStage(30);
+            app.GetWorld().DebugTeleportHero(5518.0f, 5052.0f);
+            app.GetWorld().Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+            app.GetWorld().DebugTeleportHero(5720.0f, 5066.0f);
+            for (int i = 0; i < 18; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugSnapCameraToHero();
+        } else if (std::strcmp(screenName, "ink_stage32") == 0) {
+            app.StartInkEngineStage(31);
+            app.GetWorld().DebugTeleportHero(5044.0f, 4920.0f);
+            app.GetWorld().Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+            app.GetWorld().DebugTeleportHero(5200.0f, 5052.0f);
+            for (int i = 0; i < 14; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugSnapCameraToHero();
+        } else if (std::strcmp(screenName, "ink_stage33") == 0) {
+            app.StartInkEngineStage(32);
+            app.GetWorld().DebugTeleportHero(5260.0f, 4986.0f);
+            for (int i = 0; i < 8; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugSnapCameraToHero();
+        } else if (std::strcmp(screenName, "ink_stage34") == 0) {
+            app.StartInkEngineStage(33);
+            app.GetWorld().DebugTeleportHero(5290.0f, 5018.0f);
+            for (int i = 0; i < 8; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugSnapCameraToHero();
+        } else if (std::strcmp(screenName, "ink_stage35") == 0) {
+            app.StartInkEngineStage(34);
+            app.GetWorld().DebugTeleportHero(5200.0f, 5052.0f);
+            for (int i = 0; i < 8; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugSnapCameraToHero();
+        } else if (std::strcmp(screenName, "ink_stage36") == 0) {
+            app.StartInkEngineStage(35);
+            app.GetWorld().DebugTeleportHero(5300.0f, 4994.0f);
+            for (int i = 0; i < 8; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugSnapCameraToHero();
+        } else if (std::strcmp(screenName, "ink_stage37") == 0) {
+            app.StartInkEngineStage(36);
+            app.GetWorld().DebugTeleportHero(5146.0f, 4880.0f);
+            for (int i = 0; i < 16; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugSnapCameraToHero();
+        } else if (std::strcmp(screenName, "ink_stage38") == 0) {
+            app.StartInkEngineStage(37);
+            app.GetWorld().DebugForceInkBossAttack(2);
+            for (int i = 0; i < 42; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugSnapCameraToHero();
+        } else if (std::strcmp(screenName, "ink_stage39") == 0) {
+            app.StartInkEngineStage(38);
+            for (int i = 0; i < 36; ++i) app.GetWorld().Update(1.0f / 60.0f, false, true, false, false);
+            app.GetWorld().DebugSnapCameraToHero();
+        } else if (std::strcmp(screenName, "ink_stage40") == 0) {
+            app.StartInkEngineStage(39);
+            for (int i = 0; i < 48; ++i) app.GetWorld().Update(1.0f / 60.0f, false, true, false, false);
+            app.GetWorld().DebugSnapCameraToHero();
+        } else if (std::strcmp(screenName, "ink_stage25") == 0) {
+            app.StartInkEngineStage(24);
+            for (int i = 0; i < 16; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugSnapCameraToHero();
+        } else if (std::strcmp(screenName, "ink_hub_f8") == 0) {
+            app.SetScreen(AppScreen::InkHub);
+            app.SetFontModalOpen(true);
+        } else if (std::strcmp(screenName, "ink_tuning_display") == 0) {
+            app.SetScreen(AppScreen::InkHub);
+            app.SetTuningModalOpen(true, 2);
+        } else if (std::strcmp(screenName, "ink_stage26_seeds") == 0) {
+            app.StartInkEngineStage(25);
+            app.GetWorld().DebugForceInkBossAttack(1);
+            for (int i = 0; i < 66; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "ink_stage28") == 0) {
+            app.StartInkEngineStage(27);
+            for (int i = 0; i < 12; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "ink_stage28_scissor") == 0) {
+            app.StartInkEngineStage(27);
+            app.GetWorld().DebugForceInkBossAttack(0);
+            for (int i = 0; i < 42; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "ink_stage28_pincer") == 0) {
+            app.StartInkEngineStage(27);
+            app.GetWorld().DebugForceInkBossAttack(1);
+            for (int i = 0; i < 38; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
         } else if (std::strcmp(screenName, "mainmenu") == 0 || std::strcmp(screenName, "menu") == 0) {
             app.SetScreen(AppScreen::MainMenu);
         } else if (std::strcmp(screenName, "worldselect") == 0) {
             app.SetScreen(AppScreen::WorldSelect);
+        } else if (std::strcmp(screenName, "hybrid_levelselect") == 0) {
+            app.SelectWorld(5, false);
+            app.SetScreen(AppScreen::LevelSelect);
         } else if (std::strcmp(screenName, "levelselect") == 0) {
             app.SelectWorld(1, false);
             app.SetScreen(AppScreen::LevelSelect);
@@ -4594,6 +4952,12 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
             for (int i = 0; i < 8; ++i) {
                 app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
             }
+        }
+        if (skinOverride >= 0) {
+            app.SetUiSkin(skinOverride);
+            app.SetLauncherUiSkin(skinOverride);
+            app.SetInkUiSkin(skinOverride);
+            app.SyncActiveUiSkin();
         }
         WinPlatform::PollEvents();
         WinPlatform::BeginFrame(0.08f, 0.09f, 0.12f);

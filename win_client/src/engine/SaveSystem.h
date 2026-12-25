@@ -63,7 +63,8 @@ public:
     int   vfxDarkLight = 0;   // 0=AUTO, 1=OFF, 2=DIM, 3=DEEP
     float vfxDistortion = 1.0f;
     float vfxAudioReactive = 0.80f; // 0.00 .. 1.50
-    int   uiSkin = 0;         // 0=ARCADE, 1=PAPER, 2=FACTORY, 3=CYBER, 4=MINIBOY, 5=INK SCROLL
+    int   uiSkin = 0;         // Classic MiniDash: 0=ARCADE, 1=PAPER, 2=FACTORY, 3=CYBER, 4=MINIBOY, 5=INK WASH, 6=CELESTE, 7=MIST CELADON
+    int   launcherUiSkin = 0; // Main Title / Launcher independent UI skin (0..7)
     std::string fontPreset = "nunito";
     float fontScale = 1.0f;
     int fontEffect = 1; // 0=OFF, 1=SHADOW, 2=THIN, 3=BOLD

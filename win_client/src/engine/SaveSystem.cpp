@@ -56,7 +56,9 @@ bool SaveSystem::Load(const std::string& path) {
         } else if (std::sscanf(line, "vfx_audio_reactive=%f", &fv) == 1) {
             vfxAudioReactive = std::max(0.0f, std::min(1.5f, fv));
         } else if (std::sscanf(line, "ui_skin=%d", &iv) == 1) {
-            uiSkin = std::max(0, std::min(5, iv));
+            uiSkin = std::max(0, std::min(7, iv));
+        } else if (std::sscanf(line, "launcher_ui_skin=%d", &iv) == 1) {
+            launcherUiSkin = std::max(0, std::min(7, iv));
         } else if (std::strncmp(line, "font_preset=", 12) == 0) {
             std::string val(line + 12);
             while (!val.empty() && (val.back() == '\r' || val.back() == '\n' || val.back() == ' ')) val.pop_back();
@@ -166,6 +168,7 @@ bool SaveSystem::Save() const {
     std::fprintf(f, "vfx_distortion=%.2f\n", vfxDistortion);
     std::fprintf(f, "vfx_audio_reactive=%.2f\n", vfxAudioReactive);
     std::fprintf(f, "ui_skin=%d\n", uiSkin);
+    std::fprintf(f, "launcher_ui_skin=%d\n", launcherUiSkin);
     std::fprintf(f, "font_preset=%s\n", fontPreset.c_str());
     std::fprintf(f, "language=%s\n", (language == "zh") ? "zh" : "en");
     std::fprintf(f, "font_scale=%.2f\n", fontScale);

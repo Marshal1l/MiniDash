@@ -42,12 +42,29 @@ namespace InkTid {
     constexpr int kBoss8           = 933;
     constexpr int kBoss9           = 934;
     constexpr int kBoss10          = 935;
+    constexpr int kBoss11          = 936;
+
+    // Modular Puzzle Suite (937..944) — strictly isolated from Classic tid < 900
+    constexpr int kPrismMirror     = 937;
+    constexpr int kLaserReceiver   = 938;
+    constexpr int kPushBlock       = 939;
+    constexpr int kWeightPlate     = 940;
+    constexpr int kYinYangStele    = 941;
+    constexpr int kMeltChain       = 942;
+    constexpr int kYinYangBlock    = 943;
+    constexpr int kHiddenBridge    = 944;
+
+    // Gravity, Rhythm Boss & Escape Flood Suite (945..947)
+    constexpr int kGravityField    = 945;
+    constexpr int kBoss12          = 946;
+    constexpr int kInkTide         = 947;
 }
 
 enum class InkMechCategory {
     Parkour = 0,
     Hazard,
     Gadget,
+    Puzzle,
     Enemy,
     Boss
 };
@@ -75,7 +92,7 @@ struct InkMechSpec {
 };
 
 namespace InkMechCatalog {
-    constexpr InkMechSpec kSpecs[35] = {
+    constexpr InkMechSpec kSpecs[47] = {
         { InkTid::kOni, InkMechCategory::Enemy,
           "Ink Oni", "巡山墨鬼", 22.0f, 28.0f, false, 1, 8, false,
           "Patrol Speed", "巡逻速度", 72.0f, "Patrol Range", "巡逻范围", 70.0f, "", "", 0.0f },
@@ -86,7 +103,7 @@ namespace InkMechCatalog {
           "Wind-Spring Pad", "弹风竹台", 36.0f, 14.0f, true, 1, 7, false,
           "", "", 0.0f, "", "", 0.0f, "", "", 0.0f },
         { InkTid::kBoss1, InkMechCategory::Boss,
-          "Blood-Moon Boss", "血月剑魔", 38.0f, 46.0f, false, 1, 8, false,
+          "Blade", "剑魔", 38.0f, 46.0f, false, 1, 8, false,
           "Arena Left X", "场地左界", 4930.0f, "Arena Right X", "场地右界", 5510.0f, "", "", 0.0f },
         { InkTid::kSwitchPad, InkMechCategory::Gadget,
           "Pressure Switch", "压力开关", 30.0f, 12.0f, true, 0, 6, false,
@@ -104,7 +121,7 @@ namespace InkMechCatalog {
           "Purge Laser Wall", "净化光墙", 36.0f, 680.0f, true, 1, 9, false,
           "Advance Speed", "推进速度", 76.0f, "Stop X", "停止X", 6940.0f, "", "", 0.0f },
         { InkTid::kBoss2, InkMechCategory::Boss,
-          "Shrine Archon", "悬殿墨傀", 64.0f, 64.0f, false, 1, 8, false,
+          "Archon", "墨傀", 64.0f, 64.0f, false, 1, 8, false,
           "Arena Left X", "场地左界", 4930.0f, "Arena Right X", "场地右界", 5530.0f, "Floor Y", "地面Y", 5080.0f },
         { InkTid::kWarpPortal, InkMechCategory::Gadget,
           "Warp Portal", "配对传送门", 44.0f, 44.0f, false, 1, 7, false,
@@ -160,29 +177,69 @@ namespace InkMechCatalog {
           "Crystal Flip-Slab", "晶刺翻板", 72.0f, 18.0f, true, 0, 6, false,
           "Period (0=Step)", "周期(0=踩翻)", 0.0f, "Hold (s)", "停留时间", 0.58f, "Phase (0..1)", "相位", 0.0f },
         { InkTid::kBoss3, InkMechCategory::Boss,
-          "Gale Fan-Master", "绯扇墨客", 40.0f, 46.0f, false, 1, 8, false,
+          "Fan", "扇客", 40.0f, 46.0f, false, 1, 8, false,
           "Arena Left X", "场地左界", 4910.0f, "Arena Right X", "场地右界", 5530.0f, "", "", 0.0f },
         { InkTid::kBoss4, InkMechCategory::Boss,
-          "Ink Weaver", "织墨蛛姬", 40.0f, 48.0f, false, 1, 8, false,
+          "Weaver", "蛛姬", 40.0f, 48.0f, false, 1, 8, false,
           "Arena Left X", "场地左界", 4900.0f, "Arena Right X", "场地右界", 5560.0f, "Floor Y", "地面Y", 5080.0f },
         { InkTid::kBoss5, InkMechCategory::Boss,
-          "Astral Shogun", "苍穹天尊", 44.0f, 52.0f, false, 1, 8, false,
+          "Shogun", "天尊", 44.0f, 52.0f, false, 1, 8, false,
           "Arena Left X", "场地左界", 4880.0f, "Arena Right X", "场地右界", 5580.0f, "", "", 0.0f },
         { InkTid::kBoss6, InkMechCategory::Boss,
-          "Dice-Fiend", "骰机墨魔", 48.0f, 54.0f, false, 1, 8, false,
+          "Dice", "骰魔", 48.0f, 54.0f, false, 1, 8, false,
           "Arena Left X", "场地左界", 4880.0f, "Arena Right X", "场地右界", 5580.0f, "Floor Y", "地面Y", 5080.0f },
         { InkTid::kBoss7, InkMechCategory::Boss,
-          "Iron-Drake", "墨铁龙辇", 84.0f, 56.0f, false, 1, 8, false,
+          "Drake", "龙辇", 84.0f, 56.0f, false, 1, 8, false,
           "Arena Left X", "场地左界", 4860.0f, "Arena Right X", "场地右界", 5600.0f, "", "", 0.0f },
         { InkTid::kBoss8, InkMechCategory::Boss,
-          "Opera Master", "梨园傀师", 46.0f, 54.0f, false, 1, 8, false,
+          "Opera", "傀师", 46.0f, 54.0f, false, 1, 8, false,
           "Arena Left X", "场地左界", 4860.0f, "Arena Right X", "场地右界", 5600.0f, "Floor Y", "地面Y", 5080.0f },
         { InkTid::kBoss9, InkMechCategory::Boss,
-          "Bloom Lotus", "狂绽毒莲", 76.0f, 118.0f, false, 1, 8, false,
+          "Lotus", "毒莲", 76.0f, 118.0f, false, 1, 8, false,
           "Arena Left X", "场地左界", 4860.0f, "Arena Right X", "场地右界", 5600.0f, "", "", 0.0f },
         { InkTid::kBoss10, InkMechCategory::Boss,
-          "Abyssal Galleon", "沧溟妖舰", 96.0f, 112.0f, false, 1, 8, false,
-          "Arena Left X", "场地左界", 4860.0f, "Arena Right X", "场地右界", 5600.0f, "", "", 0.0f }
+          "Galleon", "妖舰", 96.0f, 112.0f, false, 1, 8, false,
+          "Arena Left X", "场地左界", 4860.0f, "Arena Right X", "场地右界", 5600.0f, "", "", 0.0f },
+        { InkTid::kBoss11, InkMechCategory::Boss,
+          "Twins", "双煞", 44.0f, 48.0f, false, 1, 8, false,
+          "Arena Left X", "场地左界", 4860.0f, "Arena Right X", "场地右界", 5600.0f, "", "", 0.0f },
+
+        // Modular Puzzle Suite (937..944)
+        { InkTid::kPrismMirror, InkMechCategory::Puzzle,
+          "Prism Mirror", "折射晶镜", 32.0f, 32.0f, false, 1, 8, false,
+          "Angle Idx (0..3)", "镜角(0..3)", 1.0f, "", "", 0.0f, "", "", 0.0f },
+        { InkTid::kLaserReceiver, InkMechCategory::Puzzle,
+          "Laser Receiver", "受光感应靶", 30.0f, 30.0f, false, 1, 8, false,
+          "Channel (1..8)", "通道(1..8)", 1.0f, "Latch (0/1)", "锁存(0/1)", 0.0f, "", "", 0.0f },
+        { InkTid::kPushBlock, InkMechCategory::Puzzle,
+          "Iron Seal Block", "玄铁印块", 30.0f, 30.0f, false, 0, 7, false,
+          "", "", 0.0f, "", "", 0.0f, "", "", 0.0f },
+        { InkTid::kWeightPlate, InkMechCategory::Puzzle,
+          "Weight Plate", "持续压板", 38.0f, 10.0f, true, 0, 6, false,
+          "Channel (1..8)", "通道(1..8)", 1.0f, "", "", 0.0f, "", "", 0.0f },
+        { InkTid::kYinYangStele, InkMechCategory::Puzzle,
+          "Yin-Yang Stele", "阴阳碑", 26.0f, 44.0f, false, 1, 7, false,
+          "", "", 0.0f, "", "", 0.0f, "", "", 0.0f },
+        { InkTid::kMeltChain, InkMechCategory::Puzzle,
+          "Melt Chain", "传火锁链", 14.0f, 42.0f, true, 1, 7, false,
+          "Channel (0..8)", "通道(0..8)", 0.0f, "", "", 0.0f, "", "", 0.0f },
+        { InkTid::kYinYangBlock, InkMechCategory::Puzzle,
+          "Yin-Yang Block", "阴阳虚实砖", 48.0f, 22.0f, true, 0, 6, false,
+          "Phase (0B/1R)", "相位(0蓝/1红)", 0.0f, "", "", 0.0f, "", "", 0.0f },
+        { InkTid::kHiddenBridge, InkMechCategory::Puzzle,
+          "Cloud Bridge", "显影云阶", 72.0f, 16.0f, true, 1, 6, false,
+          "Channel (1..8)", "通道(1..8)", 1.0f, "Invert (0/1)", "反向(0/1)", 0.0f, "", "", 0.0f },
+
+        // Gravity, Rhythm Boss & Escape Flood Suite (945..947)
+        { InkTid::kGravityField, InkMechCategory::Puzzle,
+          "Anti-Grav Field", "逆穹力场", 120.0f, 150.0f, true, 1, 4, false,
+          "Channel (0=On)", "通道(0常开)", 0.0f, "", "", 0.0f, "", "", 0.0f },
+        { InkTid::kBoss12, InkMechCategory::Boss,
+          "Drum", "鼓魔", 54.0f, 58.0f, false, 1, 8, false,
+          "Arena Left X", "场地左界", 4860.0f, "Arena Right X", "场地右界", 5600.0f, "Floor Y", "地面Y", 5080.0f },
+        { InkTid::kInkTide, InkMechCategory::Hazard,
+          "Ink Tide Flood", "沸腾墨潮", 420.0f, 96.0f, true, 1, 9, false,
+          "Dir (0Up/1Right)", "方向(0升/1右)", 0.0f, "Speed (px/s)", "推进速度", 72.0f, "Stop Coord", "停止坐标", 4200.0f }
     };
 
     inline constexpr const InkMechSpec* AllSpecs() { return kSpecs; }
@@ -196,11 +253,11 @@ namespace InkMechCatalog {
     }
 
     inline constexpr bool IsInkMechTid(int tid) {
-        return tid >= InkTid::kOni && tid <= InkTid::kBoss10;
+        return tid >= InkTid::kOni && tid <= InkTid::kInkTide;
     }
 
     inline constexpr bool IsInkEngineMechTid(int tid) {
-        return tid >= InkTid::kSwitchPad && tid <= InkTid::kBoss10;
+        return tid >= InkTid::kSwitchPad && tid <= InkTid::kInkTide;
     }
 
     inline constexpr bool IsDynamicSolidTid(int tid) {
@@ -210,7 +267,11 @@ namespace InkMechCatalog {
                tid == InkTid::kCrumbleWall ||
                tid == InkTid::kDominoTile ||
                tid == InkTid::kRhythmBlock ||
-               tid == InkTid::kFlipPlatform;
+               tid == InkTid::kFlipPlatform ||
+               tid == InkTid::kPushBlock ||
+               tid == InkTid::kWeightPlate ||
+               tid == InkTid::kYinYangBlock ||
+               tid == InkTid::kHiddenBridge;
     }
 
     inline constexpr bool IsRespawningInkTid(int tid) {

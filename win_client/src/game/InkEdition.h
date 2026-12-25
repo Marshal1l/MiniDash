@@ -145,11 +145,21 @@ struct InkBossState {
         JawLaser,
         MedusaGaze,
         EelSwarm,
+        TwinScissor,
+        TwinPincer,
+        TwinPlungeWave,
+        TwinCrossArc,
+        TwinAbsorb,
+        TwinSoloGround,
+        TwinSoloAerial,
+        BeatThunder,
+        BeatDash,
+        BeatVolley,
         Dying
     };
 
     bool active = false;
-    int bossType = 0; // 0=Blood-Moon (904), 1=Shrine Archon (910), 2=Gale Fan-Master (928), 3=Ink Weaver (929), 4=Astral Shogun (930), 5=Dice-Fiend (931), 6=Iron-Drake Express (932), 7=Puppetmaster Opera (933), 8=Bloom Lotus (934), 9=Abyssal Galleon (935)
+    int bossType = 0; // 0..10 + 11=Beat Drum-Fiend / 鼓魔 (946)
     int hp = 5;
     int maxHp = 5;
     float x = 0.0f;
@@ -190,6 +200,18 @@ struct InkBossState {
     float twinTargetX = 0.0f;
     float twinTargetY = 0.0f;
     bool twinFacingRight = false;
+    int mainHp = 6;
+    int mainMaxHp = 6;
+    int twinHp = 6;
+    int twinMaxHp = 6;
+    float twinInvulnTimer = 0.0f;
+    float twinHitFlashTimer = 0.0f;
+    int twinBeatPhase = 0;
+    bool mainLethal = false;
+    bool twinLethal = false;
+    float twinAfterX[3]{};
+    float twinAfterY[3]{};
+    float twinAfterAlpha[3]{};
     int comboStep = 0;
     int subWaveCount = 0;
     float subTimer = 0.0f;
@@ -199,6 +221,9 @@ struct InkBossState {
     float warpMaxTimer = 0.56f;
     int rouletteFace = 1;
     int bossPhase = 0;
+    float beatClock = 0.0f;
+    int lastBeatIdx = -1;
+    float beatPulse = 0.0f;
     float targetX = 0.0f;
     float targetY = 0.0f;
     float afterX[3]{};
@@ -243,6 +268,13 @@ struct InkBossState {
         twinTargetX = spawnX;
         twinTargetY = spawnY;
         twinFacingRight = false;
+        mainHp = mainMaxHp;
+        twinHp = twinMaxHp;
+        twinInvulnTimer = 0.0f;
+        twinHitFlashTimer = 0.0f;
+        twinBeatPhase = 0;
+        mainLethal = false;
+        twinLethal = false;
         comboStep = 0;
         subWaveCount = 0;
         subTimer = 0.0f;
@@ -252,9 +284,34 @@ struct InkBossState {
         warpMaxTimer = 0.56f;
         rouletteFace = 1;
         bossPhase = 0;
+        beatClock = 0.0f;
+        lastBeatIdx = -1;
+        beatPulse = 0.0f;
         targetX = spawnX;
         targetY = spawnY;
-        for (int i = 0; i < 3; ++i) { afterX[i] = spawnX; afterY[i] = spawnY; afterAlpha[i] = 0.0f; }
+        for (int i = 0; i < 3; ++i) {
+            afterX[i] = spawnX; afterY[i] = spawnY; afterAlpha[i] = 0.0f;
+            twinAfterX[i] = spawnX; twinAfterY[i] = spawnY; twinAfterAlpha[i] = 0.0f;
+        }
+        if (bossType == 10) {
+            mainMaxHp = 6;
+            twinMaxHp = 6;
+            mainHp = 6;
+            twinHp = 6;
+            maxHp = 12;
+            hp = 12;
+            x = arenaRight - 135.0f;
+            y = floorY;
+            facingRight = false;
+            twinActive = true;
+            twinX = arenaLeft + 150.0f;
+            twinY = floorY - 154.0f;
+            twinStartX = twinX;
+            twinStartY = twinY;
+            twinTargetX = twinX;
+            twinTargetY = twinY;
+            twinFacingRight = true;
+        }
         for (int i = 0; i < 4; ++i) waves[i] = InkShockwave{};
         for (int i = 0; i < 6; ++i) lines[i] = InkBossHazardLine{};
         for (int i = 0; i < 6; ++i) pillars[i] = InkBossPillar{};
@@ -308,6 +365,9 @@ struct InkGameplayState {
     bool stageCpSwitch = false;
     std::vector<int> stageCpCollectedUids;
     std::vector<int> stageCpActivatedUids;
+    int   yinYangPhase = 0;             // 0 = Blue (Yang/Azure), 1 = Red (Yin/Crimson)
+    bool  puzzleChannels[16]{};         // Active state of puzzle link channels 1..15
+    bool  gravityInverted = false;      // Inside local Anti-Gravity Field (kGravityField = 945)
 
     void ClearStageCheckpoint() {
         stageCpActive = false;
@@ -339,6 +399,9 @@ struct InkGameplayState {
         if (boss.active) boss.ResetToSpawn();
         slashHitUids.clear();
         bursts.clear();
+        yinYangPhase = 0;
+        for (int i = 0; i < 16; ++i) puzzleChannels[i] = false;
+        gravityInverted = false;
     }
 
     void ResetAll() {
@@ -393,6 +456,12 @@ public:
                           bool& outDashPressed, bool& outAttackPressed,
                           float& outAttackAngleRad, bool& outAttackHasAngle) const;
 
+    void SetHubFilter(int filter);
+    int GetHubFilter() const { return m_hubFilter; }
+    int GetUiSkin() const { return m_uiSkin; }
+    void SetUiSkin(int skinIdx, bool persist = true);
+    std::vector<int> BuildFilteredIndices() const;
+
     InkHubAction UpdateHub(float mx, float my, bool clicked, bool allowHover, float wheel,
                            const GamepadState& gp, AudioSystem& audio, int& outStageToStart);
 
@@ -406,6 +475,8 @@ private:
     std::string m_customDisplayName;
     int m_stageIndex = 0;
     int m_hubScroll = 0;
+    int m_hubFilter = 0; // 0=ALL, 1=RUN (Parkour), 2=PUZZLE, 3=BOSS
+    int m_uiSkin = 6;    // Default: Celeste (蔚蓝暮光), persisted in ink_save.cfg
     std::string m_savePath;
     std::vector<InkStageDef> m_stages;
     std::vector<InkStageRecord> m_records;
