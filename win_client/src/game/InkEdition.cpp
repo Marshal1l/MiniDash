@@ -2,6 +2,7 @@
 #include "game/World.h"
 #include "engine/HgeFont.h"
 #include "engine/AudioSystem.h"
+#include "engine/InputConfig.h"
 #include "engine/Loc.h"
 #include "engine/UiTheme.h"
 #ifndef NOMINMAX
@@ -163,6 +164,14 @@ void InkEditionSession::Init(const std::string& savePath) {
     }
 }
 
+namespace {
+    const InputConfig* g_inkInputCfg = nullptr;
+}
+
+void SetInkEditionInputConfig(const InputConfig* cfg) {
+    g_inkInputCfg = cfg;
+}
+
 bool InkEditionSession::LoadSave(const std::string& path) {
     if (path.empty()) return false;
     std::ifstream in(path);
@@ -171,6 +180,14 @@ bool InkEditionSession::LoadSave(const std::string& path) {
     bool loadedAny = false;
     while (std::getline(in, line)) {
         if (line.empty() || line[0] == '#') continue;
+        if (line.rfind("ui_skin=", 0) == 0) {
+            try {
+                int sk = std::stoi(line.substr(8));
+                m_uiSkin = std::max(0, std::min(UiTheme::kSkinCount - 1, sk));
+                loadedAny = true;
+            } catch (...) {}
+            continue;
+        }
         std::istringstream iss(line);
         std::string key;
         iss >> key;
@@ -408,14 +425,61 @@ void InkEditionSession::PollPlayingInput(const World& world, float mx, float my,
                                          bool left, bool right, const GamepadState& gp,
                                          bool& outDashPressed, bool& outAttackPressed,
                                          float& outAttackAngleRad, bool& outAttackHasAngle) const {
+    outDashPressed = false;
+    outAttackPressed = false;
+    outAttackAngleRad = 0.0f;
+    outAttackHasAngle = false;
+
+    auto wasBoundPressed = [&](InputAction a, bool& outUsedMouse) -> bool {
+        outUsedMouse = false;
+        if (!g_inkInputCfg) return false;
+        const ActionBinding& b = g_inkInputCfg->GetBinding(a);
+        const int codes[2] = { b.primary, b.secondary };
+        for (int c : codes) {
+            if (c == kBindNone) continue;
+            if (InputConfig::IsMouseBind(c)) {
+                if (!mouseInHudBtn && InputConfig::WasCodePressed(c)) {
+                    outUsedMouse = true;
+                    return true;
+                }
+            } else if (InputConfig::WasCodePressed(c)) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    if (g_inkInputCfg) {
+        bool dashMouse = false;
+        outDashPressed = wasBoundPressed(InputAction::DashSpecial, dashMouse) || gp.specialPressed;
+        bool atkMouse = false;
+        const bool atkKeyOrMouse = wasBoundPressed(InputAction::SlashAttack, atkMouse);
+        if (atkKeyOrMouse && atkMouse) {
+            const float effZoom = world.GetEffectiveZoom();
+            const float worldMx = world.GetCamX() + mx / effZoom;
+            const float worldMy = world.GetCamY() + my / effZoom;
+            outAttackAngleRad = std::atan2(worldMy - world.GetHeroY(), worldMx - world.GetHeroX());
+            outAttackHasAngle = true;
+            outAttackPressed = true;
+        } else if (atkKeyOrMouse || gp.shieldPressed) {
+            const bool moveUp = g_inkInputCfg->IsActionDown(InputAction::LookUp) || gp.up;
+            const bool moveDown = g_inkInputCfg->IsActionDown(InputAction::LookDown) || gp.down;
+            const float aimX = (right ? 1.0f : 0.0f) - (left ? 1.0f : 0.0f);
+            const float aimY = (moveDown ? 1.0f : 0.0f) - (moveUp ? 1.0f : 0.0f);
+            if (aimX != 0.0f || aimY != 0.0f) {
+                outAttackAngleRad = std::atan2(aimY, aimX);
+                outAttackHasAngle = true;
+            }
+            outAttackPressed = true;
+        }
+        return;
+    }
+
     outDashPressed = WinPlatform::WasKeyPressed('X') ||
                      WinPlatform::WasKeyPressed(VK_SHIFT) ||
                      WinPlatform::WasKeyPressed('C') ||
                      gp.specialPressed ||
                      (!mouseInHudBtn && WinPlatform::WasMousePressed(1));
-    outAttackPressed = false;
-    outAttackAngleRad = 0.0f;
-    outAttackHasAngle = false;
 
     if (!mouseInHudBtn && WinPlatform::WasMousePressed(0)) {
         const float effZoom = world.GetEffectiveZoom();
@@ -838,7 +902,7 @@ void InkEditionSession::DrawHubContent(const World& world, const HgeFont& font, 
                   isBossCur ? Loc::L("BOSS DUEL", "首领战")
                             : (isPuzzleCur ? Loc::L("PUZZLE", "解谜关") : Loc::L("CHAPTER", "跑酷关")));
     const Color4 badgeAcc = isBossCur ? pal.primary : (isPuzzleCur ? pal.gold : pal.accent);
-    float bgSc = FitFontScale(font, badgeBuf, 0.195f, 160.0f, 14.0f);
+    float bgSc = FitFontScale(font, badgeBuf, 0.195f, 104.0f, 14.0f);
     float bgW = font.GetStringWidth(badgeBuf, bgSc) + 16.0f;
     WinPlatform::DrawQuad(rx + 1.5f, 48.0f, bgW, 17.5f, pal.shadow);
     WinPlatform::DrawQuad(rx, 46.0f, bgW, 17.5f, {pal.cardTop.r, pal.cardTop.g, pal.cardTop.b, 0.90f});
@@ -879,9 +943,9 @@ void InkEditionSession::DrawHubContent(const World& world, const HgeFont& font, 
         else if (curSt.stageId == 19) sealCnt = 7;
         else if (curSt.stageId == 20) sealCnt = 9;
         else if (curSt.stageId == 21) sealCnt = 8;
-        else if (curSt.stageId == 22) sealCnt = 8;
-        else if (curSt.stageId == 23) sealCnt = 9;
-        else if (curSt.stageId == 24) sealCnt = 9;
+        else if (curSt.stageId == 22) sealCnt = 9;
+        else if (curSt.stageId == 23) sealCnt = 11;
+        else if (curSt.stageId == 24) sealCnt = 12;
         else if (curSt.stageId == 25) sealCnt = 10;
         else if (curSt.stageId == 26) sealCnt = 13;
         else if (curSt.stageId == 27) sealCnt = 12;
@@ -1079,25 +1143,27 @@ void InkEditionSession::DrawPlayingHud(const World& world, const HgeFont& font, 
     float cx = 7.0f;
     char inkBuf[48];
     if (m_bossRushActive) {
+        const bool tightHdr = (baseW <= 490.0f);
         std::snprintf(inkBuf, sizeof(inkBuf), Loc::L("PANTHEON %d/%d", "试炼 %d/%d"),
                       m_bossRushIndex + 1, std::max(1, (int)m_bossRushStages.size()));
         float bTw = 0.0f;
-        FitFontScale(font, inkBuf, 0.195f, 72.0f, 14.0f, &bTw);
-        const float badgeW = bTw + 10.0f;
+        const float maxBadgeTw = tightHdr ? 58.0f : 72.0f;
+        FitFontScale(font, inkBuf, tightHdr ? 0.185f : 0.195f, maxBadgeTw, 14.0f, &bTw);
+        const float badgeW = bTw + 8.0f;
         WinPlatform::DrawQuad(cx - 2.0f, 3.0f, badgeW, 14.0f, {0.72f, 0.14f, 0.18f, 0.90f});
         WinPlatform::DrawQuad(cx - 2.0f, 16.0f, badgeW, 1.2f, {1.0f, 0.86f, 0.30f, 0.96f});
-        DrawInkHudText(font, cx + 3.0f, 3.0f, 14.0f, inkBuf, 0.195f, {1.0f, 0.96f, 0.84f, 1.0f}, false, 72.0f);
-        cx += badgeW + 4.0f;
-        drawSep(cx); cx += 6.0f;
+        DrawInkHudText(font, cx + 2.0f, 3.0f, 14.0f, inkBuf, tightHdr ? 0.185f : 0.195f, {1.0f, 0.96f, 0.84f, 1.0f}, false, maxBadgeTw);
+        cx += badgeW + (tightHdr ? 2.5f : 4.0f);
+        drawSep(cx); cx += (tightHdr ? 4.0f : 6.0f);
         int mins = (int)(m_bossRushTime / 60.0f);
         float secs = m_bossRushTime - (float)mins * 60.0f;
         char rtBuf[32];
         std::snprintf(rtBuf, sizeof(rtBuf), "%02d:%04.1f", mins, secs);
-        cx += DrawInkHudText(font, cx, 3.0f, 14.0f, rtBuf, 0.20f, lightPaper ? inkRed : Color4{1.0f, 0.90f, 0.32f, 0.98f}, lightPaper, 60.0f) + 7.0f;
-        drawSep(cx); cx += 6.0f;
+        cx += DrawInkHudText(font, cx, 3.0f, 14.0f, rtBuf, tightHdr ? 0.185f : 0.20f, lightPaper ? inkRed : Color4{1.0f, 0.90f, 0.32f, 0.98f}, lightPaper, tightHdr ? 48.0f : 60.0f) + (tightHdr ? 4.0f : 7.0f);
+        drawSep(cx); cx += (tightHdr ? 4.0f : 6.0f);
         char rdBuf[24];
         std::snprintf(rdBuf, sizeof(rdBuf), "D %d", m_bossRushDeaths);
-        DrawInkHudText(font, cx, 3.0f, 14.0f, rdBuf, 0.195f, inkMain, lightPaper, 40.0f);
+        DrawInkHudText(font, cx, 3.0f, 14.0f, rdBuf, tightHdr ? 0.18f : 0.195f, inkMain, lightPaper, 32.0f);
     } else {
         if (m_customPlaytest) {
             std::string dn = m_customDisplayName.empty() ? Loc::L("LEVEL", "关卡") : m_customDisplayName;
@@ -1187,27 +1253,43 @@ void InkEditionSession::DrawPlayingHud(const World& world, const HgeFont& font, 
         else if (bType == 9) { titleCol = {0.46f, 0.94f, 1.0f, 0.98f}; outerCol = {0.09f, 0.92f, 1.0f, 0.98f}; innerCol = {0.72f, 0.30f, 1.0f, 0.98f}; }
         else if (bType == 12) { titleCol = {0.82f, 0.96f, 1.0f, 0.98f}; outerCol = {0.98f, 0.84f, 0.34f, 0.98f}; innerCol = {0.22f, 0.88f, 1.0f, 0.98f}; }
         const UiTheme::SkinPalette& pal = UiTheme::GetPalette(m_uiSkin);
-        const float spacing = (maxHp >= 13) ? 8.0f : ((maxHp >= 11) ? 8.5f : ((maxHp >= 9) ? 10.5f : ((maxHp >= 8) ? 11.5f : 12.5f)));
+        const InkBossState& bs = world.GetInkState().boss;
+        const float delayedHp = std::max((float)hp, std::min((float)maxHp, bs.delayedHp));
+        const float spacing = (maxHp >= 13) ? 7.6f : ((maxHp >= 11) ? 8.2f : ((maxHp >= 9) ? 10.0f : ((maxHp >= 8) ? 11.2f : 12.2f)));
         const float extraGap = (bType == 10) ? 10.0f : 0.0f;
         const float pillW = std::max(108.0f, (float)maxHp * spacing + 22.0f + extraGap);
-        WinPlatform::DrawQuad(midX - pillW * 0.5f, 1.5f, pillW, 25.5f, {pal.barTop.r, pal.barTop.g, pal.barTop.b, 0.88f});
-        WinPlatform::DrawQuad(midX - pillW * 0.5f, 26.5f, pillW, 1.6f, pal.primary);
+        WinPlatform::DrawQuad(midX - pillW * 0.5f, 1.5f, pillW, 27.0f, {pal.barTop.r, pal.barTop.g, pal.barTop.b, 0.88f});
+        // Continuous Boss Delayed Damage Bar along pill base (viscous white/crimson chunk draining toward live HP!)
+        const float barX = midX - pillW * 0.5f + 5.0f;
+        const float barW = pillW - 10.0f;
+        const float barY = 25.4f;
+        const float barH = 2.6f;
+        const float liveFrac = std::max(0.0f, std::min(1.0f, (float)hp / (float)maxHp));
+        const float delayFrac = std::max(liveFrac, std::min(1.0f, delayedHp / (float)maxHp));
+        WinPlatform::DrawQuad(barX, barY, barW, barH, {0.04f, 0.05f, 0.08f, 0.82f});
+        if (delayFrac > liveFrac + 0.002f) {
+            const Color4 trailCol = (bs.delayedHpHold > 0.01f)
+                ? Color4{1.0f, 0.96f, 0.88f, 0.98f}
+                : Color4{1.0f, 0.42f, 0.36f, 0.96f};
+            WinPlatform::DrawQuad(barX + barW * liveFrac, barY, barW * (delayFrac - liveFrac), barH, trailCol);
+        }
+        WinPlatform::DrawQuad(barX, barY, barW * liveFrac, barH, innerCol);
         float btW = 0.0f;
         float btSc = FitFontScale(font, bTitle, 0.18f, pillW - 10.0f, 11.0f, &btW);
-        DrawInkHudText(font, midX - btW * 0.5f, 2.0f, 11.0f, bTitle, btSc, pal.text, pal.isLight, pillW - 10.0f);
-        const float dOut = (maxHp >= 11) ? 6.8f : 8.2f;
-        const float dIn  = (maxHp >= 11) ? 4.6f : 5.6f;
-        const float dOff = (maxHp >= 11) ? 5.8f : 7.0f;
+        DrawInkHudText(font, midX - btW * 0.5f, 1.8f, 11.0f, bTitle, btSc, pal.text, pal.isLight, pillW - 10.0f);
+        const float dOut = (maxHp >= 11) ? 6.6f : 8.0f;
+        const float dIn  = (maxHp >= 11) ? 4.4f : 5.4f;
+        const float dOff = (maxHp >= 11) ? 5.6f : 6.8f;
         if (bType == 10) {
             // Dual-color segmented tracker: 6 Crimson (赤刃) | gold divider | 6 Glacier-Cyan (青鸢)
             const int mMax = std::max(1, world.GetInkBossMainMaxHp());
             const int mHp  = std::max(0, std::min(mMax, world.GetInkBossMainHp()));
             const int tMax = std::max(1, world.GetInkBossTwinMaxHp());
             const int tHp  = std::max(0, std::min(tMax, world.GetInkBossTwinHp()));
-            const float sy = 20.2f;
+            const float sy = 19.2f;
             const float leftEnd = midX - 8.0f;
             const float rightStart = midX + 8.0f;
-            WinPlatform::DrawQuad(midX - 0.6f, 16.5f, 1.2f, 7.2f, pal.gold);
+            WinPlatform::DrawQuad(midX - 0.6f, 15.5f, 1.2f, 7.2f, pal.gold);
             for (int i = 0; i < mMax; ++i) {
                 const float sx = leftEnd - (float)(mMax - 1 - i) * spacing;
                 if (i < mHp) {
@@ -1234,11 +1316,17 @@ void InkEditionSession::DrawPlayingHud(const World& world, const HgeFont& font, 
             const float startX = midX - (float)(maxHp - 1) * spacing * 0.5f;
             for (int i = 0; i < maxHp; ++i) {
                 float sx = startX + (float)i * spacing;
-                float sy = 20.2f;
+                float sy = 19.2f;
                 if (i < hp) {
                     WinPlatform::DrawRotatedQuad(sx, sy, dOut, dOut, 45.0f, pal.gold);
                     WinPlatform::DrawRotatedQuad(sx, sy, dIn, dIn, 45.0f, pal.primary);
                     WinPlatform::DrawQuad(sx - 0.8f, sy - 0.8f, 1.6f, 1.6f, pal.primaryText);
+                } else if ((float)i < delayedHp) {
+                    const float df = std::max(0.0f, std::min(1.0f, delayedHp - (float)i));
+                    const Color4 dTrail = (bs.delayedHpHold > 0.01f)
+                        ? Color4{1.0f, 0.96f, 0.88f, 0.92f}
+                        : Color4{1.0f, 0.44f, 0.36f, 0.85f * df};
+                    WinPlatform::DrawRotatedQuad(sx, sy, dOut * (0.72f + 0.28f * df), dOut * (0.72f + 0.28f * df), 45.0f, dTrail);
                 } else {
                     WinPlatform::DrawRotatedQuad(sx, sy, dOff, dOff, 45.0f, pal.line);
                     WinPlatform::DrawRotatedQuad(sx, sy, dIn - 1.0f, dIn - 1.0f, 45.0f, {pal.barTop.r, pal.barTop.g, pal.barTop.b, 0.90f});
@@ -1282,10 +1370,16 @@ void InkEditionSession::DrawPlayingHud(const World& world, const HgeFont& font, 
         WinPlatform::DrawRotatedQuad(midX, railY, dia * 0.5f, dia * 0.5f, 45.0f, { 1.0f, 0.24f, 0.36f, 0.98f });
     }
 
-    // Bottom-left: Theme-harmonized sleek frosted skill badge pill (Wanderer + Dash + Slash)
+    // Bottom-left: Theme-harmonized sleek frosted skill badge pill with adaptive KB/Mouse/Gamepad prompts
+    const bool zh = Loc::IsZh();
+    const std::string dashPrompt = g_inkInputCfg ? g_inkInputCfg->GetPromptLabel(InputAction::DashSpecial, zh) : std::string("SHIFT");
+    const std::string slashPrompt = g_inkInputCfg ? g_inkInputCfg->GetPromptLabel(InputAction::SlashAttack, zh) : std::string(zh ? "左键" : "LMB");
+    const std::string dashLblStr = zh ? ("瞬闪 " + dashPrompt) : dashPrompt;
+    const std::string slashLblStr = zh ? ("挥斩 " + slashPrompt) : slashPrompt;
     const UiTheme::SkinPalette& hudPal = UiTheme::GetPalette(m_uiSkin);
-    WinPlatform::DrawQuad(4.0f, 300.5f, 126.0f, 17.5f, {hudPal.barTop.r, hudPal.barTop.g, hudPal.barTop.b, 0.84f});
-    WinPlatform::DrawQuad(4.0f, 317.0f, 126.0f, 1.2f, {hudPal.accent.r, hudPal.accent.g, hudPal.accent.b, 0.68f});
+    const float skillPillW = zh ? 152.0f : 132.0f;
+    WinPlatform::DrawQuad(4.0f, 300.5f, skillPillW, 17.5f, {hudPal.barTop.r, hudPal.barTop.g, hudPal.barTop.b, 0.84f});
+    WinPlatform::DrawQuad(4.0f, 317.0f, skillPillW, 1.2f, {hudPal.accent.r, hudPal.accent.g, hudPal.accent.b, 0.68f});
     float bx = 7.0f;
     DrawMiniWandererBadge(bx, 302.5f);
     bx += 18.0f;
@@ -1296,9 +1390,9 @@ void InkEditionSession::DrawPlayingHud(const World& world, const HgeFont& font, 
     WinPlatform::DrawRotatedQuad(bx + 4.8f, 309.5f, 7.6f, 7.6f, 45.0f, dOuter);
     WinPlatform::DrawRotatedQuad(bx + 4.8f, 309.5f, 3.8f, 3.8f, 45.0f, dInner);
     bx += 11.5f;
-    bx += DrawInkHudText(font, bx, 302.5f, 14.0f, Loc::L("SHIFT", "瞬闪"), 0.175f,
+    bx += DrawInkHudText(font, bx, 302.5f, 14.0f, dashLblStr, 0.17f,
                          dashReady ? (hudPal.isLight ? hudPal.text : hudPal.accent) : hudPal.mute,
-                         hudPal.isLight, 36.0f) + 8.0f;
+                         hudPal.isLight, zh ? 48.0f : 38.0f) + 7.0f;
 
     const bool slashReady = (world.GetInkSlashCooldown() <= 0.01f);
     const Color4 sBlade = slashReady ? hudPal.text : Color4{0.44f, 0.48f, 0.52f, 0.58f};
@@ -1306,11 +1400,11 @@ void InkEditionSession::DrawPlayingHud(const World& world, const HgeFont& font, 
     WinPlatform::DrawRotatedQuad(bx + 4.8f, 309.5f, 9.6f, 2.2f, -38.0f, sEdge);
     WinPlatform::DrawRotatedQuad(bx + 5.3f, 309.0f, 7.8f, 1.1f, -38.0f, sBlade);
     bx += 11.5f;
-    DrawInkHudText(font, bx, 302.5f, 14.0f, Loc::L("LMB/J", "挥斩"), 0.175f,
-                   slashReady ? hudPal.text : hudPal.mute, hudPal.isLight, 40.0f);
+    DrawInkHudText(font, bx, 302.5f, 14.0f, slashLblStr, 0.17f,
+                   slashReady ? hudPal.text : hudPal.mute, hudPal.isLight, zh ? 50.0f : 42.0f);
 
-    // Bottom-right quiet whisper (NO Classic [Q] hero-swap hint!)
-    char rPill[48];
+    // Bottom-right quiet adaptive whisper (NO Classic [Q] hero-swap hint!)
+    char rPill[64];
     Color4 rCol = inkMuted;
     float rSc = 0.175f;
     bool rHighlight = false;
@@ -1331,7 +1425,10 @@ void InkEditionSession::DrawPlayingHud(const World& world, const HgeFont& font, 
         rSc = 0.185f;
         rHighlight = true;
     } else {
-        std::snprintf(rPill, sizeof(rPill), "%s", Loc::L("K · F5", "K 存档 · F5 调试"));
+        const std::string cpKey = g_inkInputCfg ? g_inkInputCfg->GetPromptLabel(InputAction::Checkpoint, zh) : std::string("K");
+        const std::string pkKey = g_inkInputCfg ? g_inkInputCfg->GetPromptLabel(InputAction::PeekCamera, zh) : std::string("ALT");
+        std::snprintf(rPill, sizeof(rPill), Loc::L("%s:CP · %s:PEEK · F5", "%s 存档 · %s 窥视 · F5"),
+                      cpKey.c_str(), pkKey.c_str());
     }
     float tw = 0.0f;
     float fitSc = FitFontScale(font, rPill, rSc, 160.0f, 13.0f, &tw);

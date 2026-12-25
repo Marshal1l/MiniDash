@@ -38,6 +38,9 @@ struct GamepadState {
     bool backPressed = false;
     bool shieldPressed = false;
     bool slowMoPressed = false;
+    float rightStickX = 0.0f; // -1..+1 deadzoned (+right)
+    float rightStickY = 0.0f; // -1..+1 deadzoned (+down / -up, matching screen Y)
+    bool anyInput = false;    // true whenever any button, trigger, dpad, or stick exceeds deadzone
 };
 
 struct ShaderLight2D {
@@ -166,6 +169,8 @@ namespace WinPlatform {
 
     bool IsKeyDown(int vk);
     bool WasKeyPressed(int vk);
+    bool WasAnyKeyOrMouseInput();
+    int GetLastPressedVk();
     std::string PopTypedText();
     void GetMousePos(float& vx, float& vy);
     bool IsMouseDown(int button);

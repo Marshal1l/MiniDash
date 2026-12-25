@@ -5,6 +5,7 @@
 #include <vector>
 
 struct InkBossState;
+class HgeFont;
 
 struct InkPointLightInfo {
     float wx = 0.0f;
@@ -37,6 +38,10 @@ struct InkFrameContext {
     bool heroDashing = false;
     bool heroSlashing = false;
     float heroSlashAngle = 0.0f;
+    float heroSkidT = 0.0f;
+    float heroSheatheT = 0.0f;
+    float heroFastFallT = 0.0f;
+    float heroWallChargeT = 0.0f;
     const InkBossState* boss = nullptr;
     int lightCount = 0;
     InkPointLightInfo lights[16]{};
@@ -58,8 +63,10 @@ public:
         float y = 0.0f;
         float h = 10.0f;
         float lean = 0.0f;
-        int kind = 0; // 0 = brush grass clump, 1 = slender bamboo shoot
+        int kind = 0; // 0 = brush grass clump, 1 = slender bamboo shoot, 2 = cliffside plum branch
         int seed = 0;
+        bool cut = false;
+        float cutDir = 1.0f;
     };
 
     struct CliffCorner {
@@ -134,6 +141,26 @@ public:
         m_boostRingTex = boostRingTex;
         m_heroRoninTex = heroRoninTex;
     }
+    void SetWave4Sprites(uint32_t spiderMaskTex, uint32_t shogunMaskTex, uint32_t operaMaskTex,
+                         uint32_t lotusMaskTex, uint32_t drumMaskTex,
+                         uint32_t pearlTex, uint32_t steleTex, uint32_t checkpointTex,
+                         uint32_t droneTex, uint32_t dashCrystalTex, uint32_t cutLeafTex) {
+        m_spiderMaskTex = spiderMaskTex;
+        m_shogunMaskTex = shogunMaskTex;
+        m_operaMaskTex = operaMaskTex;
+        m_lotusMaskTex = lotusMaskTex;
+        m_drumMaskTex = drumMaskTex;
+        m_pearlTex = pearlTex;
+        m_steleTex = steleTex;
+        m_checkpointTex = checkpointTex;
+        m_droneTex = droneTex;
+        m_dashCrystalTex = dashCrystalTex;
+        m_cutLeafTex = cutLeafTex;
+    }
+    int CutFoliageInCircle(float wx, float wy, float radius, float dirX, float dirY);
+    void ResetCutFoliage();
+    void UpdateCutFoliageParticles(float dt);
+    int GetCutFoliageCount() const { return m_cutFoliageCount; }
     void RebuildGeometry(const std::vector<GameRect>& rects);
     size_t GetMergedEdgeCount() const {
         return m_topEdges.size() + m_botEdges.size() + m_leftEdges.size() + m_rightEdges.size();
@@ -198,6 +225,8 @@ public:
     void DrawInkBossPost(const InkBossState& boss, float globalTime, float camX, float camY) const;
     void DrawDynamicRimHighlights(float camX, float camY, float globalTime) const;
     void DrawInkBossKillFlash(const InkBossState& boss, float camX, float camY, float viewW, float viewH) const;
+    void DrawInkWipeTransition(float progress01, float viewW, float viewH) const;
+    void DrawInkBossIntroCard(const InkBossState& boss, float baseW, float baseH, const HgeFont& font) const;
     void DrawInkBurst(float x, float y, float size, float angleDeg, float alpha,
                       const Color4& tint, float camX, float camY) const;
 
@@ -232,6 +261,25 @@ private:
         float alpha = 1.0f;
         bool spentAir = false;
         bool isDashing = false;
+        bool isSlashing = false;
+        float skidT = 0.0f;
+        float sheatheT = 0.0f;
+        float fastFallT = 0.0f;
+        float wallChargeT = 0.0f;
+    };
+
+    struct CutLeafParticle {
+        float x = 0.0f;
+        float y = 0.0f;
+        float vx = 0.0f;
+        float vy = 0.0f;
+        float rotDeg = 0.0f;
+        float rotSpd = 0.0f;
+        float size = 7.0f;
+        float life = 0.0f;
+        float maxLife = 0.85f;
+        float flutterPhase = 0.0f;
+        int kind = 0; // 0 = grass blade, 1 = bamboo leaf, 2 = plum petal
     };
 
     int m_mood = 0; // 0=Dawn..9=CrystalCavern, 10=BambooMist, 11=SunkenShrine, 12=VolcanicForge, 13=AstralObservatory
@@ -254,6 +302,17 @@ private:
     uint32_t m_splitPrismTex = 0;
     uint32_t m_boostRingTex = 0;
     uint32_t m_heroRoninTex = 0;
+    uint32_t m_spiderMaskTex = 0;
+    uint32_t m_shogunMaskTex = 0;
+    uint32_t m_operaMaskTex = 0;
+    uint32_t m_lotusMaskTex = 0;
+    uint32_t m_drumMaskTex = 0;
+    uint32_t m_pearlTex = 0;
+    uint32_t m_steleTex = 0;
+    uint32_t m_checkpointTex = 0;
+    uint32_t m_droneTex = 0;
+    uint32_t m_dashCrystalTex = 0;
+    uint32_t m_cutLeafTex = 0;
     mutable HeroRoninPose m_lastHeroPose{};
     mutable uint32_t m_grainTex = 0;
     std::vector<size_t> m_staticSolidIndices;
@@ -262,6 +321,8 @@ private:
     std::vector<ExposedEdge> m_leftEdges;
     std::vector<ExposedEdge> m_rightEdges;
     std::vector<CliffTuft> m_tufts;
+    std::vector<CutLeafParticle> m_cutLeaves;
+    int m_cutFoliageCount = 0;
     std::vector<CliffCorner> m_corners;
     std::vector<CliffFacet> m_facets;
     std::vector<CliffVine> m_vines;

@@ -28,6 +28,15 @@ public:
     bool LoadSound(const std::string& name);
     void PlaySoundEffect(const std::string& name, float gain = 1.0f);
     void PlaySoundVariant(const char* const* names, int count, float gain = 1.0f);
+    void SetListenerPosition(float worldX, float worldY, float audibleRadius = 460.0f);
+    void PlaySoundEffectPan(const std::string& name, float gain = 1.0f, float pan = 0.0f);
+    void PlaySoundEffectSpatial(const std::string& name, float worldX, float worldY, float gain = 1.0f);
+    void SetEnvironmentFilter(float lowPassAmount, float reverbAmount); // 0..1 each
+    float GetLowPassAmount() const;
+    float GetReverbAmount() const;
+    void RefreshCustomMusicTracks();
+    const std::vector<std::string>& GetCustomMusicFiles() const;
+    bool IsPlayingCustomMusic() const;
 
     // Looping BGM playback (minidash_theme, world_select, music_gameplay_01..3, music_bonusworld_01..05)
     void PlayMusic(const std::string& name);
@@ -69,9 +78,16 @@ private:
     void GenerateProceduralInkAudio();
     void PreloadCommonSfx();
     void StartLoopingMusicBuffer(const std::shared_ptr<SoundBuffer>& buf);
+    bool LoadCustomMusicBuffer(const std::string& name, std::shared_ptr<SoundBuffer>& outBuf);
 
     std::string m_assetsRoot;
+    std::string m_customMusicDir;
     std::string m_currentMusic;
+    std::vector<std::string> m_customMusicFiles;
+    bool m_playingCustomMusic = false;
+    float m_listenerX = 0.0f;
+    float m_listenerY = 0.0f;
+    float m_audibleRadius = 460.0f;
     bool m_sfxEnabled = true;
     bool m_musicEnabled = true;
     float m_sfxVolume = 0.85f;

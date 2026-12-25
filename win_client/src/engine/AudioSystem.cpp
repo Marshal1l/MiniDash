@@ -1,4 +1,5 @@
 #include "engine/AudioSystem.h"
+#include "platform/win_platform.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -39,6 +40,8 @@ namespace {
         size_t totalFrames = 0;
         size_t posFrames = 0;
         float volume = 0.85f;
+        float panL = 1.0f;
+        float panR = 1.0f;
         bool loop = false;
     };
 
@@ -60,6 +63,55 @@ namespace {
     std::atomic<uint32_t> g_bgmTotalFramesAtomic{ 0 };
     std::atomic<float> g_masterSfxVol{ 0.85f };
     std::atomic<float> g_masterBgmVol{ 0.50f };
+    std::atomic<float> g_envLowPassTarget{ 0.0f };
+    std::atomic<float> g_envReverbTarget{ 0.0f };
+    float g_envLowPassCur = 0.0f;
+    float g_envReverbCur = 0.0f;
+    float g_lp1L = 0.0f, g_lp2L = 0.0f;
+    float g_lp1R = 0.0f, g_lp2R = 0.0f;
+    bool g_reverbDirty = false;
+
+    // Lightweight Cavern Schroeder Reverb: 4 stereo-offset feedback combs (~29, 37, 43, 53ms) + 2 allpass diffusers (~5ms, 1.7ms)
+    constexpr int kCombLensL[4] = { 1279, 1637, 1889, 2339 };
+    constexpr int kCombLensR[4] = { 1303, 1663, 1913, 2371 };
+    constexpr int kApLensL[2]   = { 223, 73 };
+    constexpr int kApLensR[2]   = { 233, 79 };
+    float g_combBufL[4][2400]{};
+    float g_combBufR[4][2400]{};
+    float g_combDampL[4]{};
+    float g_combDampR[4]{};
+    int   g_combIdxL[4]{};
+    int   g_combIdxR[4]{};
+    float g_apBufL[2][256]{};
+    float g_apBufR[2][256]{};
+    int   g_apIdxL[2]{};
+    int   g_apIdxR[2]{};
+
+    inline float FlushDenorm(float v) {
+        return (std::fabs(v) < 1e-12f) ? 0.0f : v;
+    }
+
+    void ClearReverbBuffers() {
+        std::memset(g_combBufL, 0, sizeof(g_combBufL));
+        std::memset(g_combBufR, 0, sizeof(g_combBufR));
+        std::memset(g_combDampL, 0, sizeof(g_combDampL));
+        std::memset(g_combDampR, 0, sizeof(g_combDampR));
+        std::memset(g_combIdxL, 0, sizeof(g_combIdxL));
+        std::memset(g_combIdxR, 0, sizeof(g_combIdxR));
+        std::memset(g_apBufL, 0, sizeof(g_apBufL));
+        std::memset(g_apBufR, 0, sizeof(g_apBufR));
+        std::memset(g_apIdxL, 0, sizeof(g_apIdxL));
+        std::memset(g_apIdxR, 0, sizeof(g_apIdxR));
+        g_reverbDirty = false;
+    }
+
+    void ResetEnvironmentDsp() {
+        g_envLowPassCur = 0.0f;
+        g_envReverbCur = 0.0f;
+        g_lp1L = g_lp2L = g_lp1R = g_lp2R = 0.0f;
+        ClearReverbBuffers();
+    }
+
     std::atomic<float> g_outputPeak{ 0.0f };
     std::atomic<float> g_spectrum[16]{};
     float g_specSmooth[16]{};
@@ -302,13 +354,15 @@ namespace {
                     g_sfxVoices.pop_back();
                     continue;
                 }
-                const int volQ8 = (int)(std::min(1.25f, vc.volume * sfxGain) * 256.0f);
+                const float baseGain = std::min(1.25f, vc.volume * sfxGain);
+                const int volLQ8 = (int)(baseGain * vc.panL * 256.0f);
+                const int volRQ8 = (int)(baseGain * vc.panR * 256.0f);
                 size_t avail = vc.totalFrames - vc.posFrames;
                 int count = (int)std::min<size_t>((size_t)numFrames, avail);
                 for (int i = 0; i < count; ++i) {
                     size_t f = vc.posFrames++;
-                    acc[i * 2 + 0] += ((int32_t)vc.samples[f * 2 + 0] * volQ8) >> 8;
-                    acc[i * 2 + 1] += ((int32_t)vc.samples[f * 2 + 1] * volQ8) >> 8;
+                    acc[i * 2 + 0] += ((int32_t)vc.samples[f * 2 + 0] * volLQ8) >> 8;
+                    acc[i * 2 + 1] += ((int32_t)vc.samples[f * 2 + 1] * volRQ8) >> 8;
                 }
                 if (vc.posFrames >= vc.totalFrames) {
                     if (retiredCount < 24 && vc.owner) {
@@ -323,6 +377,114 @@ namespace {
                     ++v;
                 }
             }
+        }
+
+        // 3. Dynamic Master Bus Environment DSP (Lightweight Cavern Schroeder Reverb + 2-Stage Low-Pass Muffler)
+        const float targetLp = std::max(0.0f, std::min(1.0f, g_envLowPassTarget.load(std::memory_order_relaxed)));
+        const float targetRev = std::max(0.0f, std::min(1.0f, g_envReverbTarget.load(std::memory_order_relaxed)));
+        const bool needRev = (targetRev > 0.001f || g_envReverbCur > 0.001f);
+        const bool needLp  = (targetLp  > 0.005f || g_envLowPassCur > 0.005f);
+        if (needRev || needLp) {
+            constexpr float kCombFeedback = 0.54f;
+            constexpr float kCombDamp = 0.34f;
+            constexpr float kCombKeep = 1.0f - kCombDamp;
+            constexpr float kApGain = 0.50f;
+            constexpr float kTwoPiInvSr = 6.2831853f / (float)kMixRate;
+            constexpr float kLpRatio = 720.0f / 18000.0f;
+
+            // Smooth block-level cutoff endpoint interpolation (zero zipper noise!)
+            const float lpStart = g_envLowPassCur;
+            const float lpEnd = lpStart + (targetLp - lpStart) * 0.28f;
+            const float fc0 = 18000.0f * std::pow(kLpRatio, std::max(0.0f, std::min(1.0f, lpStart)));
+            const float fc1 = 18000.0f * std::pow(kLpRatio, std::max(0.0f, std::min(1.0f, lpEnd)));
+            const float aLp0 = 1.0f - std::exp(-kTwoPiInvSr * fc0);
+            const float aLp1 = 1.0f - std::exp(-kTwoPiInvSr * fc1);
+            const float invN = 1.0f / (float)std::max(1, numFrames);
+
+            if (needRev) g_reverbDirty = true;
+
+            for (int i = 0; i < numFrames; ++i) {
+                float fL = (float)acc[i * 2 + 0];
+                float fR = (float)acc[i * 2 + 1];
+
+                g_envReverbCur += (targetRev - g_envReverbCur) * 0.0012f;
+                if (needRev) {
+                    const float inMono = (fL + fR) * 0.5f;
+                    float wetL = 0.0f;
+                    float wetR = 0.0f;
+                    for (int c = 0; c < 4; ++c) {
+                        int idxL = g_combIdxL[c];
+                        float dL = g_combBufL[c][idxL];
+                        g_combDampL[c] = FlushDenorm(dL * kCombKeep + g_combDampL[c] * kCombDamp);
+                        g_combBufL[c][idxL] = FlushDenorm(inMono + g_combDampL[c] * kCombFeedback);
+                        if (++idxL >= kCombLensL[c]) idxL = 0;
+                        g_combIdxL[c] = idxL;
+                        wetL += dL;
+
+                        int idxR = g_combIdxR[c];
+                        float dR = g_combBufR[c][idxR];
+                        g_combDampR[c] = FlushDenorm(dR * kCombKeep + g_combDampR[c] * kCombDamp);
+                        g_combBufR[c][idxR] = FlushDenorm(inMono + g_combDampR[c] * kCombFeedback);
+                        if (++idxR >= kCombLensR[c]) idxR = 0;
+                        g_combIdxR[c] = idxR;
+                        wetR += dR;
+                    }
+                    wetL *= 0.25f;
+                    wetR *= 0.25f;
+
+                    for (int a = 0; a < 2; ++a) {
+                        int iL = g_apIdxL[a];
+                        float bL = g_apBufL[a][iL];
+                        float vL = wetL - kApGain * bL;
+                        wetL = bL + kApGain * vL;
+                        g_apBufL[a][iL] = FlushDenorm(vL);
+                        if (++iL >= kApLensL[a]) iL = 0;
+                        g_apIdxL[a] = iL;
+
+                        int iR = g_apIdxR[a];
+                        float bR = g_apBufR[a][iR];
+                        float vR = wetR - kApGain * bR;
+                        wetR = bR + kApGain * vR;
+                        g_apBufR[a][iR] = FlushDenorm(vR);
+                        if (++iR >= kApLensR[a]) iR = 0;
+                        g_apIdxR[a] = iR;
+                    }
+                    const float wetMix = g_envReverbCur * 0.26f;
+                    fL += wetL * wetMix;
+                    fR += wetR * wetMix;
+                }
+
+                if (needLp) {
+                    const float u = (float)i * invN;
+                    const float lpAmt = lpStart + (lpEnd - lpStart) * u;
+                    const float a = aLp0 + (aLp1 - aLp0) * u;
+                    g_lp1L = FlushDenorm(g_lp1L + a * (fL - g_lp1L));
+                    g_lp2L = FlushDenorm(g_lp2L + a * (g_lp1L - g_lp2L));
+                    g_lp1R = FlushDenorm(g_lp1R + a * (fR - g_lp1R));
+                    g_lp2R = FlushDenorm(g_lp2R + a * (g_lp1R - g_lp2R));
+                    const float blend = std::min(1.0f, lpAmt * 20.0f);
+                    fL = fL + (g_lp2L - fL) * blend;
+                    fR = fR + (g_lp2R - fR) * blend;
+                } else {
+                    g_lp1L = g_lp2L = fL;
+                    g_lp1R = g_lp2R = fR;
+                }
+
+                acc[i * 2 + 0] = (int32_t)fL;
+                acc[i * 2 + 1] = (int32_t)fR;
+            }
+            g_envLowPassCur = lpEnd;
+            if (targetLp <= 0.001f && g_envLowPassCur < 0.005f) {
+                g_envLowPassCur = 0.0f;
+            }
+            if (targetRev <= 0.001f && g_envReverbCur < 0.001f) {
+                g_envReverbCur = 0.0f;
+            }
+        } else {
+            g_envLowPassCur = 0.0f;
+            g_envReverbCur = 0.0f;
+            g_lp1L = g_lp2L = g_lp1R = g_lp2R = 0.0f;
+            if (g_reverbDirty) ClearReverbBuffers();
         }
 
         // Soft-knee limiter above +/-26000 eliminates harsh digital clipping during dense multi-SFX mixes
@@ -396,6 +558,7 @@ namespace {
         g_bgmPaused.store(false);
         g_bgmPosFramesAtomic.store(0u, std::memory_order_relaxed);
         g_bgmTotalFramesAtomic.store(0u, std::memory_order_relaxed);
+        ResetEnvironmentDsp();
         ClearSpectrum();
     }
 
@@ -464,6 +627,14 @@ bool AudioSystem::Init(const std::string& assetsRoot) {
         g_preloadThread.join();
     }
     m_assetsRoot = assetsRoot;
+    m_customMusicDir = WinPlatform::GetUserDataDir() + "/music";
+    WinPlatform::EnsureDirectoryTree(m_customMusicDir);
+    m_playingCustomMusic = false;
+    m_listenerX = 0.0f;
+    m_listenerY = 0.0f;
+    m_audibleRadius = 460.0f;
+    g_envLowPassTarget.store(0.0f, std::memory_order_relaxed);
+    g_envReverbTarget.store(0.0f, std::memory_order_relaxed);
     g_masterSfxVol.store(m_sfxVolume);
     g_masterBgmVol.store(m_musicVolume);
     g_preloadedCommonSfx.store(false);
@@ -472,6 +643,7 @@ bool AudioSystem::Init(const std::string& assetsRoot) {
     EnsureSpectrumTables();
     GenerateProceduralThunder();
     GenerateProceduralInkAudio();
+    RefreshCustomMusicTracks();
     return true;
 }
 
@@ -2945,6 +3117,108 @@ void AudioSystem::GenerateProceduralInkAudio() {
         store("ink_dash_snap", std::move(buf));
     }
 
+    // 20k. "ink_cut_grass" (~0.14s): ultra-crisp silky katana blade slicing bamboo leaves
+    //      Quick bright air-snip (5600->2800Hz) + soft leafy rustle scatter (2400..5200Hz organic stereo flutter)
+    {
+        const size_t n = (size_t)(kSr * 0.14f);
+        auto buf = makeBuf(n);
+        int16_t* dst = reinterpret_cast<int16_t*>(buf->pcm.data());
+        uint32_t rL = 0x62A9D431u, rR = 0xB84E27F3u;
+        Svf snipL, snipR, leafL, leafR, airL, airR;
+        const float fLeaf = svfFreq(3350.0f), fAir = svfFreq(4700.0f);
+        float fSnip = 5600.0f;
+        const float fSnipMul = std::pow(2800.0f / 5600.0f, 1.0f / (0.026f * kSr));
+        float eSnip = 0.92f, eLeaf = 0.86f;
+        const float mSnip = std::exp(-105.0f * kInvSr), mLeaf = std::exp(-24.0f * kInvSr);
+        const size_t f1Off = (size_t)(0.014f * kSr), f2Off = (size_t)(0.040f * kSr), f3Off = (size_t)(0.068f * kSr);
+        for (size_t i = 0; i < n; ++i) {
+            float u = (float)i / (float)n;
+            float onset = (i < 22u) ? ((float)i * (1.0f / 22.0f)) : 1.0f;
+            float fade = applyTailFade(u);
+            float nL = nextNoise(rL), nR = nextNoise(rR);
+
+            // Silky bright blade air-snip
+            float fS = svfFreq(fSnip);
+            if (fSnip > 2800.0f) fSnip *= fSnipMul;
+            float snL = snipL.StepBp(nL, fS, 0.40f) * eSnip * 0.64f;
+            float snR = snipR.StepBp(nR, fS * 1.04f, 0.40f) * eSnip * 0.64f;
+            eSnip *= mSnip;
+
+            // Organic staggered bamboo-leaf flutter rustle (2400..5200Hz)
+            float flL = 0.52f, flR = 0.52f;
+            if (i >= f1Off && i < f1Off + 900u) {
+                float p = fastSin((float)(i - f1Off) * (0.5f / 900.0f));
+                flL += p * 0.62f; flR += p * 0.28f;
+            }
+            if (i >= f2Off && i < f2Off + 950u) {
+                float p = fastSin((float)(i - f2Off) * (0.5f / 950.0f));
+                flL += p * 0.25f; flR += p * 0.64f;
+            }
+            if (i >= f3Off && i < f3Off + 850u) {
+                float p = fastSin((float)(i - f3Off) * (0.5f / 850.0f));
+                flL += p * 0.46f; flR += p * 0.36f;
+            }
+            float lL = (leafL.StepBp(nL, fLeaf, 0.54f) * 0.66f + airL.StepHp(nL, fAir, 0.65f) * 0.34f) * eLeaf * flL;
+            float lR = (leafR.StepBp(nR, fLeaf * 1.05f, 0.54f) * 0.66f + airR.StepHp(nR, fAir * 1.04f, 0.65f) * 0.34f) * eLeaf * flR;
+            eLeaf *= mLeaf;
+
+            float sL = softClip((snL + lL) * 0.96f * onset * fade);
+            float sR = softClip((snR + lR) * 0.96f * onset * fade);
+            dst[i * 2 + 0] = clamp16(sL * 23000.0f);
+            dst[i * 2 + 1] = clamp16(sR * 23000.0f);
+        }
+        store("ink_cut_grass", std::move(buf));
+    }
+
+    // 20l. "ink_wipe_respawn" (~0.24s): swift dry-brush calligraphy sweep across Xuan paper
+    //      Crisp woody onset + sleek sweeping bandpass swoosh (420 -> 1650 -> 320Hz) with dry-bristle texture
+    {
+        const size_t n = (size_t)(kSr * 0.24f);
+        auto buf = makeBuf(n);
+        int16_t* dst = reinterpret_cast<int16_t*>(buf->pcm.data());
+        uint32_t rL = 0x4E81C3A7u, rR = 0x7A3C18E4u;
+        Svf brL, brR, scL, scR;
+        const float fSc = svfFreq(1850.0f);
+        float pWood = 0.0f, fWood = 315.0f;
+        const float fWoodMul = std::pow(180.0f / 315.0f, 1.0f / (0.028f * kSr));
+        float eWood = 0.48f, eSc = 0.72f;
+        const float mWood = std::exp(-78.0f * kInvSr), mSc = std::exp(-115.0f * kInvSr);
+        for (size_t i = 0; i < n; ++i) {
+            float u = (float)i / (float)n;
+            float onset = (i < 44u) ? ((float)i * (1.0f / 44.0f)) : 1.0f;
+            float envIn = (u < 0.14f) ? (0.5f - 0.5f * std::cos(kPi * (u / 0.14f))) : 1.0f;
+            float envOut = (u > 0.68f) ? (0.5f + 0.5f * std::cos(kPi * ((u - 0.68f) / 0.32f))) : 1.0f;
+            float nL = nextNoise(rL), nR = nextNoise(rR);
+
+            // Arch sweep: 420Hz -> 1650Hz (at u=0.42) -> 320Hz
+            float arch = (u < 0.42f)
+                ? fastSin((u / 0.42f) * 0.25f)
+                : fastSin(0.25f + ((u - 0.42f) / 0.58f) * 0.25f);
+            float baseLo = (u < 0.42f) ? 420.0f : 320.0f;
+            float sweepHz = baseLo + (1650.0f - baseLo) * arch * arch;
+            float fSw = svfFreq(sweepHz);
+            float grain = 0.80f + 0.12f * fastSin(u * 6.0f) + 0.08f * fastSin(u * 13.0f + 0.19f);
+            float swEnv = envIn * envOut * grain;
+            // Subtle stereo brush sweep moving smoothly left -> right across the 0.24s wipe
+            float panL = 1.10f - 0.24f * u;
+            float panR = 0.86f + 0.24f * u;
+            float wL = brL.StepBp(nL, fSw, 0.42f) * swEnv * 1.18f * panL;
+            float wR = brR.StepBp(nR, fSw * 1.04f, 0.42f) * swEnv * 1.18f * panR;
+
+            float wood = fastSin(pWood) * eWood;
+            float tapL = scL.StepBp(nL, fSc, 0.50f) * eSc * 0.42f;
+            float tapR = scR.StepBp(nR, fSc * 1.04f, 0.50f) * eSc * 0.42f;
+            pWood += fWood * kInvSr; if (fWood > 180.0f) fWood *= fWoodMul;
+            eWood *= mWood; eSc *= mSc;
+
+            float sL = softClip((wL + wood + tapL) * onset);
+            float sR = softClip((wR + wood * 0.96f + tapR) * onset);
+            dst[i * 2 + 0] = clamp16(sL * 25500.0f);
+            dst[i * 2 + 1] = clamp16(sR * 25500.0f);
+        }
+        store("ink_wipe_respawn", std::move(buf));
+    }
+
     // Join all parallel BGM workers and register buffers cleanly under a single lock
     thLegacyBgm.join();
     thZen.join();
@@ -2983,6 +3257,10 @@ void AudioSystem::Shutdown() {
     }
     m_lastPlayMs.clear();
     m_currentMusic.clear();
+    m_customMusicFiles.clear();
+    m_playingCustomMusic = false;
+    g_envLowPassTarget.store(0.0f, std::memory_order_relaxed);
+    g_envReverbTarget.store(0.0f, std::memory_order_relaxed);
     g_preloadedCommonSfx.store(false);
     g_lastMixerFailMs.store(0);
 }
@@ -3087,7 +3365,17 @@ size_t AudioSystem::TestDecodeOggBytes(const std::string& name) {
     return (it != m_sounds.end() && it->second) ? it->second->pcm.size() : 0;
 }
 
+void AudioSystem::SetListenerPosition(float worldX, float worldY, float audibleRadius) {
+    m_listenerX = worldX;
+    m_listenerY = worldY;
+    m_audibleRadius = std::max(64.0f, audibleRadius);
+}
+
 void AudioSystem::PlaySoundEffect(const std::string& name, float gain) {
+    PlaySoundEffectPan(name, gain, 0.0f);
+}
+
+void AudioSystem::PlaySoundEffectPan(const std::string& name, float gain, float pan) {
     if (!m_sfxEnabled || name.empty() || m_sfxVolume <= 0.005f) return;
     if (!EnsureMixerStarted()) return;
     PreloadCommonSfx();
@@ -3114,12 +3402,25 @@ void AudioSystem::PlaySoundEffect(const std::string& name, float gain) {
     }
     if (!buf || buf->pcm.empty()) return;
 
+    const float clampedPan = std::max(-1.0f, std::min(1.0f, pan));
+    float panL = 1.0f;
+    float panR = 1.0f;
+    if (std::fabs(clampedPan) > 0.001f) {
+        constexpr float kQuarterPi = 0.785398163397f;
+        constexpr float kSqrt2 = 1.41421356237f;
+        const float theta = (clampedPan + 1.0f) * kQuarterPi;
+        panL = std::max(0.0f, std::min(1.4142f, std::cos(theta) * kSqrt2));
+        panR = std::max(0.0f, std::min(1.4142f, std::sin(theta) * kSqrt2));
+    }
+
     ActiveVoice vc;
     vc.owner = buf;
     vc.samples = reinterpret_cast<const int16_t*>(buf->pcm.data());
     vc.totalFrames = buf->pcm.size() / (sizeof(int16_t) * kMixChannels);
     vc.posFrames = 0;
     vc.volume = std::max(0.05f, std::min(1.2f, gain));
+    vc.panL = panL;
+    vc.panR = panR;
     vc.loop = false;
 
     std::lock_guard<std::mutex> lk(g_mixMutex);
@@ -3127,6 +3428,145 @@ void AudioSystem::PlaySoundEffect(const std::string& name, float gain) {
         g_sfxVoices.erase(g_sfxVoices.begin());
     }
     g_sfxVoices.push_back(std::move(vc));
+}
+
+void AudioSystem::PlaySoundEffectSpatial(const std::string& name, float worldX, float worldY, float gain) {
+    const float dx = worldX - m_listenerX;
+    const float dy = worldY - m_listenerY;
+    const float dist = std::hypot(dx, dy);
+    const float radius = std::max(64.0f, m_audibleRadius);
+    const float atten = std::max(0.22f, std::min(1.0f, 1.0f - (dist / radius) * 0.72f));
+    const float pan = std::max(-0.88f, std::min(0.88f, dx / (radius * 0.75f)));
+    PlaySoundEffectPan(name, gain * atten, pan);
+}
+
+void AudioSystem::SetEnvironmentFilter(float lowPassAmount, float reverbAmount) {
+    g_envLowPassTarget.store(std::max(0.0f, std::min(1.0f, lowPassAmount)), std::memory_order_relaxed);
+    g_envReverbTarget.store(std::max(0.0f, std::min(1.0f, reverbAmount)), std::memory_order_relaxed);
+}
+
+float AudioSystem::GetLowPassAmount() const {
+    return g_envLowPassTarget.load(std::memory_order_relaxed);
+}
+
+float AudioSystem::GetReverbAmount() const {
+    return g_envReverbTarget.load(std::memory_order_relaxed);
+}
+
+void AudioSystem::RefreshCustomMusicTracks() {
+    if (m_customMusicDir.empty()) {
+        m_customMusicDir = WinPlatform::GetUserDataDir() + "/music";
+    }
+    WinPlatform::EnsureDirectoryTree(m_customMusicDir);
+    m_customMusicFiles.clear();
+
+    // Evict cached custom music buffers so newly added/edited tracks hot-reload immediately
+    {
+        std::lock_guard<std::mutex> lk(g_soundsMutex);
+        for (auto it = m_sounds.begin(); it != m_sounds.end();) {
+            if (it->first.compare(0, 15, "__custom_music:") == 0) {
+                it = m_sounds.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
+    auto hasAudioExt = [](const std::string& fn) -> bool {
+        if (fn.size() < 5) return false;
+        std::string ext = fn.substr(fn.size() - 4);
+        for (char& ch : ext) {
+            if (ch >= 'A' && ch <= 'Z') ch = (char)(ch - 'A' + 'a');
+        }
+        return (ext == ".ogg" || ext == ".wav");
+    };
+
+    std::string pattern = m_customMusicDir + "/*";
+    WIN32_FIND_DATAA fd{};
+    HANDLE hFind = FindFirstFileA(pattern.c_str(), &fd);
+    if (hFind != INVALID_HANDLE_VALUE) {
+        do {
+            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) continue;
+            std::string fn(fd.cFileName);
+            if (hasAudioExt(fn)) {
+                m_customMusicFiles.push_back(std::move(fn));
+            }
+        } while (FindNextFileA(hFind, &fd));
+        FindClose(hFind);
+    }
+    std::sort(m_customMusicFiles.begin(), m_customMusicFiles.end());
+}
+
+const std::vector<std::string>& AudioSystem::GetCustomMusicFiles() const {
+    return m_customMusicFiles;
+}
+
+bool AudioSystem::IsPlayingCustomMusic() const {
+    return m_playingCustomMusic && g_bgmPlaying.load(std::memory_order_relaxed);
+}
+
+bool AudioSystem::LoadCustomMusicBuffer(const std::string& name, std::shared_ptr<SoundBuffer>& outBuf) {
+    outBuf.reset();
+    if (name.empty()) return false;
+    if (name.find("..") != std::string::npos || name.find('/') != std::string::npos || name.find('\\') != std::string::npos) {
+        return false;
+    }
+    if (m_customMusicDir.empty()) {
+        m_customMusicDir = WinPlatform::GetUserDataDir() + "/music";
+    }
+    const std::string cacheKey = "__custom_music:" + name;
+    {
+        std::lock_guard<std::mutex> lk(g_soundsMutex);
+        auto it = m_sounds.find(cacheKey);
+        if (it != m_sounds.end() && it->second && !it->second->pcm.empty()) {
+            outBuf = it->second;
+            return true;
+        }
+    }
+
+    auto fileExists = [](const std::string& p) -> bool {
+        DWORD attr = GetFileAttributesA(p.c_str());
+        return (attr != INVALID_FILE_ATTRIBUTES) && ((attr & FILE_ATTRIBUTE_DIRECTORY) == 0);
+    };
+    auto endsWithCI = [](const std::string& s, const char* suf) -> bool {
+        size_t sl = std::strlen(suf);
+        if (s.size() < sl) return false;
+        for (size_t i = 0; i < sl; ++i) {
+            char a = s[s.size() - sl + i];
+            char b = suf[i];
+            if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+            if (a != b) return false;
+        }
+        return true;
+    };
+
+    auto buf = std::make_shared<SoundBuffer>();
+    bool decoded = false;
+    if (endsWithCI(name, ".ogg")) {
+        std::string p = m_customMusicDir + "/" + name;
+        if (fileExists(p)) decoded = DecodeOggVorbis(p, *buf);
+    } else if (endsWithCI(name, ".wav")) {
+        std::string p = m_customMusicDir + "/" + name;
+        if (fileExists(p)) decoded = DecodeWav(p, *buf);
+    } else {
+        std::string oggPath = m_customMusicDir + "/" + name + ".ogg";
+        std::string wavPath = m_customMusicDir + "/" + name + ".wav";
+        if (fileExists(oggPath)) {
+            decoded = DecodeOggVorbis(oggPath, *buf);
+        }
+        if (!decoded && fileExists(wavPath)) {
+            buf = std::make_shared<SoundBuffer>();
+            decoded = DecodeWav(wavPath, *buf);
+        }
+    }
+
+    if (!decoded || buf->pcm.empty()) return false;
+    {
+        std::lock_guard<std::mutex> lk(g_soundsMutex);
+        m_sounds[cacheKey] = buf;
+    }
+    outBuf = std::move(buf);
+    return true;
 }
 
 void AudioSystem::PlaySoundVariant(const char* const* names, int count, float gain) {
@@ -3212,11 +3652,17 @@ void AudioSystem::PlayMusic(const std::string& name) {
         StopMusic();
         return;
     }
+    std::shared_ptr<SoundBuffer> buf;
+    if (LoadCustomMusicBuffer(name, buf)) {
+        m_playingCustomMusic = true;
+        StartLoopingMusicBuffer(buf);
+        return;
+    }
+    m_playingCustomMusic = false;
     if (!LoadSound(name)) {
         StopMusic();
         return;
     }
-    std::shared_ptr<SoundBuffer> buf;
     {
         std::lock_guard<std::mutex> lk(g_soundsMutex);
         auto it = m_sounds.find(name);
@@ -3231,11 +3677,17 @@ void AudioSystem::PlayMusicForceRestart(const std::string& name) {
         StopMusic();
         return;
     }
+    std::shared_ptr<SoundBuffer> buf;
+    if (LoadCustomMusicBuffer(name, buf)) {
+        m_playingCustomMusic = true;
+        StartLoopingMusicBuffer(buf);
+        return;
+    }
+    m_playingCustomMusic = false;
     if (!LoadSound(name)) {
         StopMusic();
         return;
     }
-    std::shared_ptr<SoundBuffer> buf;
     {
         std::lock_guard<std::mutex> lk(g_soundsMutex);
         auto it = m_sounds.find(name);
@@ -3245,6 +3697,7 @@ void AudioSystem::PlayMusicForceRestart(const std::string& name) {
 }
 
 void AudioSystem::StopMusic() {
+    m_playingCustomMusic = false;
     std::shared_ptr<SoundBuffer> oldBgm, oldOv;
     {
         std::lock_guard<std::mutex> lk(g_mixMutex);
@@ -3278,12 +3731,12 @@ void AudioSystem::PlayMusicOverlay(const std::string& name, float initialGain) {
             return;
         }
     }
-    if (!LoadSound(name)) {
-        StopMusicOverlay();
-        return;
-    }
     std::shared_ptr<SoundBuffer> buf;
-    {
+    if (!LoadCustomMusicBuffer(name, buf)) {
+        if (!LoadSound(name)) {
+            StopMusicOverlay();
+            return;
+        }
         std::lock_guard<std::mutex> lk(g_soundsMutex);
         auto it = m_sounds.find(name);
         if (it != m_sounds.end()) buf = it->second;
@@ -3500,6 +3953,7 @@ const std::vector<AudioCatalogEntry>& AudioSystem::GetJukeboxSfxCatalog() {
         { "ink_land_underwater", "Land Sunken", "水下落地", 0 },
         { "ink_land_stone", "Land Stone", "青石落地", 0 },
         { "ink_wall_slide", "Wall Slide", "壁面摩擦", 0 },
+        { "ink_wipe_respawn", "Ink Respawn", "墨迹重绘", 0 },
         // 1: MECH (18 + 4 Ink)
         { "brick_cleave_v1", "Brick Smash 1", "碎砖 1", 1 },
         { "brick_cleave_v2", "Brick Smash 2", "碎砖 2", 1 },
@@ -3550,6 +4004,7 @@ const std::vector<AudioCatalogEntry>& AudioSystem::GetJukeboxSfxCatalog() {
         { "bird3x", "Bird Flock 3", "惊鸟 3", 3 },
         { "__thunder_rumble", "Thunder Rumble", "雷暴轰鸣", 3 },
         { "ink_water_splash", "Ink Splash", "墨池水花", 3 },
+        { "ink_cut_grass", "Cut Bamboo", "剑斩翠竹", 3 },
         // 4: UI (9)
         { "mouseover", "UI Hover", "悬停音效", 4 },
         { "mouseup", "UI Click", "点击音效", 4 },

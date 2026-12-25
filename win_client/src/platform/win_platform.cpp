@@ -240,6 +240,8 @@ namespace {
     bool g_keysDown[256]{};
     bool g_keysPrev[256]{};
     bool g_keysPressed[256]{};
+    int  g_lastPressedVk = 0;
+    bool g_anyKeyOrMouseInput = false;
     std::string g_typedText;
     bool g_mouseDown[3]{};
     bool g_mousePrev[3]{};
@@ -336,6 +338,8 @@ namespace {
         std::memset(g_keysDown, 0, sizeof(g_keysDown));
         std::memset(g_keysPrev, 0, sizeof(g_keysPrev));
         std::memset(g_keysPressed, 0, sizeof(g_keysPressed));
+        g_lastPressedVk = 0;
+        g_anyKeyOrMouseInput = false;
         g_typedText.clear();
         std::memset(g_mouseDown, 0, sizeof(g_mouseDown));
         std::memset(g_mousePrev, 0, sizeof(g_mousePrev));
@@ -454,6 +458,25 @@ namespace {
         g_gamepad.right = ((b & 0x0008) != 0) || (st.Gamepad.sThumbLX >  kDeadzone);
         g_gamepad.up    = ((b & 0x0001) != 0) || (st.Gamepad.sThumbLY >  kDeadzone);
         g_gamepad.down  = ((b & 0x0002) != 0) || (st.Gamepad.sThumbLY < -kDeadzone);
+
+        auto normAxis = [](SHORT raw, float dz) -> float {
+            const float v = (float)raw;
+            const float av = std::fabs(v);
+            if (av <= dz) return 0.0f;
+            float scaled = (av - dz) / (32767.0f - dz);
+            if (scaled > 1.0f) scaled = 1.0f;
+            return (v < 0.0f) ? -scaled : scaled;
+        };
+        constexpr float kRStickDz = 8689.0f;
+        g_gamepad.rightStickX = normAxis(st.Gamepad.sThumbRX, kRStickDz);
+        g_gamepad.rightStickY = -normAxis(st.Gamepad.sThumbRY, kRStickDz); // negate XInput +up to screen +down
+        g_gamepad.anyInput = (b != 0) ||
+                             (st.Gamepad.bLeftTrigger > 30) ||
+                             (st.Gamepad.bRightTrigger > 30) ||
+                             (std::abs((int)st.Gamepad.sThumbLX) > kDeadzone) ||
+                             (std::abs((int)st.Gamepad.sThumbLY) > kDeadzone) ||
+                             (std::fabs(g_gamepad.rightStickX) > 0.001f) ||
+                             (std::fabs(g_gamepad.rightStickY) > 0.001f);
 
         bool jumpNow    = ((b & 0x1000) != 0); // A
         bool specialNow = ((b & 0x4000) != 0) || ((b & 0x8000) != 0) || ((b & 0x2000) != 0) || (st.Gamepad.bRightTrigger > 80); // X / Y / B / RT
@@ -2405,20 +2428,28 @@ float4 PS_LightingAndSSR(FSPosUV i) : SV_TARGET {
                             gCloudTex.SampleLevel(gWrap, dustUv2, 0).r * 0.40f;
             godRay *= lerp(0.62f, 1.42f, saturate(dustVal));
         }
-        float rayStr = isSunkenShrine      ? 0.145f
-                     : (isVolcanicForge    ? 0.125f
-                     : (isAstralObservatory? 0.120f
-                     : (isBambooMist       ? 0.110f
-                     : (isJadeGorge        ? 0.115f
-                     : (isBloodMoon        ? 0.115f
-                     : (isCrystalCavern    ? 0.105f
-                     : (isAuroraPeak       ? 0.105f
-                     : (isGoldenCitadel    ? 0.095f
-                     : (isNight            ? (0.088f + lightningFlash * 0.10f)
-                     : (isDusk             ? 0.092f
-                     : (isSkyPalace        ? 0.082f
-                     : (isSakuraDay        ? 0.082f : 0.072f))))))))))));
-        col += sunTint * (godRay * rayStr);
+        float rayStr = isSunkenShrine      ? 0.140f
+                     : (isVolcanicForge    ? 0.120f
+                     : (isAstralObservatory? 0.115f
+                     : (isBambooMist       ? 0.092f
+                     : (isJadeGorge        ? 0.105f
+                     : (isBloodMoon        ? 0.110f
+                     : (isCrystalCavern    ? 0.100f
+                     : (isAuroraPeak       ? 0.088f
+                     : (isGoldenCitadel    ? 0.082f
+                     : (isNight            ? (0.088f + lightningFlash * 0.09f)
+                     : (isDusk             ? 0.088f
+                     : (isSkyPalace        ? 0.072f
+                     : (isSakuraDay        ? 0.074f : 0.068f))))))))))));
+        bool isBrightDayMood = (isSkyPalace || isAuroraPeak || isGoldenCitadel || isSakuraDay || isBambooMist ||
+                                (!isDusk && !isNight && !isBloodMoon && !isJadeGorge && !isCrystalCavern && !isMoodyNew));
+        float3 rayAdd = sunTint * (godRay * rayStr);
+        if (isBrightDayMood) {
+            float skyLum = dot(col, float3(0.299f, 0.587f, 0.114f));
+            rayAdd *= saturate(1.15f - skyLum * 0.60f);
+            rayAdd = min(rayAdd, float3(0.080f, 0.080f, 0.080f));
+        }
+        col += rayAdd;
     }
 
     // Multi-layer painterly atmospheric fog & open-air depth mist driven by parallax-scrolling gCloudTex (t8)
@@ -2510,13 +2541,13 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
         float2 pVec = uv - 0.5f;
         float pRad = length(pVec * float2(max(0.5f, uP0.y), 1.0f));
         float pEdge = smoothstep(0.14f, 0.88f, pRad);
-        float2 pDir = normalize(pVec + float2(1e-5f, 0.0f)) * (parryFlash * pEdge * 0.0058f);
+        float2 pDir = normalize(pVec + float2(1e-5f, 0.0f)) * (parryFlash * pEdge * 0.0044f);
         col.r = gScene.Sample(gLinear, saturate(uv + pDir)).r;
         col.b = gScene.Sample(gLinear, saturate(uv - pDir)).b;
         float focusRing = exp(-abs(pRad - lerp(0.58f, 0.18f, parryFlash)) * 7.5f);
         col += lerp(float3(1.00f, 0.84f, 0.36f), float3(0.45f, 0.96f, 1.00f), pEdge * 0.45f) *
-               (parryFlash * (0.075f + 0.14f * focusRing));
-        col *= 1.0f + parryFlash * (1.0f - pEdge) * 0.08f;
+               (parryFlash * (0.055f + 0.10f * focusRing));
+        col *= 1.0f + parryFlash * (1.0f - pEdge) * 0.04f;
     }
     // Wave R4: Zero-ringing 5-tap Contrast Adaptive Sharpening (CAS) on pre-bloom HDR lit image
     {
@@ -2534,13 +2565,16 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
         float3 sharp = (col + (n + s + w + e) * wt) / (1.0f + 4.0f * wt);
         col = clamp(sharp, mn, mx);
     }
-    float effBloom = bloomStr * (1.0f + audioBass * 0.55f * audioReact);
+    float effBloom = bloomStr * (1.0f + audioBass * 0.42f * audioReact);
     if (effBloom > 0.001f) {
         float3 bH = gBloomH.Sample(gLinear, uv).rgb;
         float3 bQ = gBloomQ.Sample(gLinear, uv).rgb;
         float3 bE = gBloomE.Sample(gLinear, uv).rgb;
-        float moodScale = isMoodyNew ? 0.86f : (isBambooMist ? 0.72f : (isBrightAlt ? 0.68f : 0.96f));
-        col += (bH * 0.36f + bQ * 0.44f + bE * 0.32f) * (effBloom * moodScale);
+        bool isBrightComfort = (isSkyPalace || isAuroraPeak || isGoldenCitadel || isSakuraDay || isBambooMist);
+        float moodScale = isBrightComfort ? 0.56f : (isMoodyNew ? 0.78f : (isBrightAlt ? 0.64f : 0.86f));
+        float3 bloomAdd = (bH * 0.36f + bQ * 0.44f + bE * 0.32f) * (effBloom * moodScale);
+        bloomAdd = bloomAdd / (1.0f + bloomAdd * 0.48f);
+        col += bloomAdd;
     }
     if (slowMo > 0.001f) {
         float lum = dot(col, float3(0.299f, 0.587f, 0.114f));
@@ -2660,7 +2694,9 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
 
         float3 streakTint = lerp(float3(0.20f, 0.72f, 1.38f), float3(1.26f, 0.76f, 0.30f),
                                  saturate((anam.r - anam.b) * 1.35f + 0.32f));
-        col += anam * streakTint * 0.92f;
+        float3 streak = anam * streakTint * 0.88f;
+        streak = streak / (1.0f + streak * 0.55f);
+        col += streak;
 
         float lumA = dot(col, float3(0.299f, 0.587f, 0.114f));
         float3 cineSh = float3(0.015f, 0.068f, 0.094f) * saturate((0.42f - lumA) / 0.42f);
@@ -2707,22 +2743,23 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
         col *= saturate(1.0f - dot(vc, vc) * vig * 0.40f);
     }
 
-    // Wave 3: Brief razor-sharp Hit-Impact Frame (Nine Sols / Katana ZERO graphic ink-cut flash on heavy crit/parry/kill)
+    // Wave 4 Anti-Glare: Refined Nine Sols graphic ink-contrast impact punch (zero harsh white-out eye strain)
     float impactFrame = saturate(uP8.w);
     if (impactFrame > 0.001f) {
         float2 iVec = uv - 0.5f;
         float iRad = length(iVec * float2(max(0.5f, uP0.y), 1.0f));
         float iEdge = smoothstep(0.18f, 0.90f, iRad);
-        float2 iDir = normalize(iVec + float2(1e-5f, 0.0f)) * (impactFrame * iEdge * 0.0062f);
+        float2 iDir = normalize(iVec + float2(1e-5f, 0.0f)) * (impactFrame * iEdge * 0.0042f);
         float iR = gScene.SampleLevel(gLinear, saturate(uv + iDir), 0).r;
         float iB = gScene.SampleLevel(gLinear, saturate(uv - iDir), 0).b;
-        col.r = lerp(col.r, saturate(iR), iEdge * impactFrame * 0.65f);
-        col.b = lerp(col.b, saturate(iB), iEdge * impactFrame * 0.65f);
-        float peakCut = smoothstep(0.52f, 0.92f, impactFrame);
+        col.r = lerp(col.r, saturate(iR), iEdge * impactFrame * 0.55f);
+        col.b = lerp(col.b, saturate(iB), iEdge * impactFrame * 0.55f);
+        float peakCut = smoothstep(0.45f, 0.92f, impactFrame);
         float iLum = dot(col, float3(0.299f, 0.587f, 0.114f));
-        float3 inkCut = lerp(float3(0.03f, 0.04f, 0.08f), float3(0.98f, 0.99f, 1.00f), smoothstep(0.16f, 0.72f, iLum));
-        col = lerp(col, inkCut, peakCut * lerp(0.28f, 0.62f, iEdge));
-        col += float3(0.78f, 0.92f, 1.00f) * (impactFrame * (0.06f + 0.24f * iEdge));
+        float sCurveI = smoothstep(0.08f, 0.88f, iLum);
+        float3 inkPunch = lerp(col * 0.62f, saturate(col * 1.12f), sCurveI);
+        col = lerp(col, inkPunch, peakCut * lerp(0.32f, 0.54f, iEdge));
+        col += float3(0.96f, 0.92f, 0.82f) * (impactFrame * (0.032f + 0.068f * iEdge));
     }
     return float4(saturate(col), 1.0f);
 }
@@ -2829,7 +2866,9 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
 
     void ApplyOrthoCB(float vw, float vh) {
         if (!g_ctx || !g_cbOrtho) return;
-        const float emissiveMul = (!g_inOccluderPass && (g_inScenePass || g_inHdrComposePass) && g_additiveBlend) ? 1.55f : 1.0f;
+        const bool isCyberInkPass = g_inHdrComposePass || (g_inScenePass && g_postFx.retroFilter == 8);
+        const float addMul = isCyberInkPass ? 1.30f : 1.55f;
+        const float emissiveMul = (!g_inOccluderPass && (g_inScenePass || g_inHdrComposePass) && g_additiveBlend) ? addMul : 1.0f;
         if (vw == g_lastCbOrthoW && vh == g_lastCbOrthoH && emissiveMul == g_lastCbEmissive) return;
         D3D11_MAPPED_SUBRESOURCE ms{};
         if (SUCCEEDED(g_ctx->Map(g_cbOrtho.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
@@ -3316,6 +3355,11 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
             if (wParam < 256) {
                 if ((lParam & (1 << 30)) == 0) {
                     g_keysPressed[wParam] = true;
+                    if (wParam != VK_LBUTTON && wParam != VK_RBUTTON && wParam != VK_MBUTTON &&
+                        wParam != VK_XBUTTON1 && wParam != VK_XBUTTON2) {
+                        g_lastPressedVk = (int)wParam;
+                    }
+                    g_anyKeyOrMouseInput = true;
                 }
                 g_keysDown[wParam] = true;
             }
@@ -3341,6 +3385,7 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
         case WM_MOUSEWHEEL: {
             short delta = (short)HIWORD(wParam);
             g_mouseWheelDelta += (float)delta / 120.0f;
+            g_anyKeyOrMouseInput = true;
             return 0;
         }
         case WM_LBUTTONDOWN:
@@ -3348,6 +3393,7 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
             SetCapture(hwnd);
             g_mouseDown[0] = true;
             g_mousePressed[0] = true;
+            g_anyKeyOrMouseInput = true;
             return 0;
         case WM_LBUTTONUP:
             UpdateMousePosFromLParam(lParam);
@@ -3361,6 +3407,7 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
             SetCapture(hwnd);
             g_mouseDown[1] = true;
             g_mousePressed[1] = true;
+            g_anyKeyOrMouseInput = true;
             return 0;
         case WM_RBUTTONUP:
             UpdateMousePosFromLParam(lParam);
@@ -3374,6 +3421,7 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
             SetCapture(hwnd);
             g_mouseDown[2] = true;
             g_mousePressed[2] = true;
+            g_anyKeyOrMouseInput = true;
             return 0;
         case WM_MBUTTONUP:
             UpdateMousePosFromLParam(lParam);
@@ -3968,6 +4016,8 @@ bool PollEvents() {
     std::memcpy(g_mousePrev, g_mouseDown, sizeof(g_mouseDown));
     std::memset(g_keysPressed, 0, sizeof(g_keysPressed));
     std::memset(g_mousePressed, 0, sizeof(g_mousePressed));
+    g_lastPressedVk = 0;
+    g_anyKeyOrMouseInput = false;
     g_typedText.clear();
     g_mouseWheelDelta = 0.0f;
 
@@ -4235,6 +4285,8 @@ double GetTimeSeconds() {
 
 bool IsKeyDown(int vk) { return (vk >= 0 && vk < 256) ? g_keysDown[vk] : false; }
 bool WasKeyPressed(int vk) { return (vk >= 0 && vk < 256) ? (g_keysPressed[vk] || (g_keysDown[vk] && !g_keysPrev[vk])) : false; }
+bool WasAnyKeyOrMouseInput() { return g_anyKeyOrMouseInput; }
+int GetLastPressedVk() { return g_lastPressedVk; }
 std::string PopTypedText() {
     std::string out = std::move(g_typedText);
     g_typedText.clear();
@@ -4867,16 +4919,18 @@ static void SetupFullscreenPassState() {
     g_ctx->PSSetSamplers(0, 3, samps);
 }
 
-static void RunBloomPyramid(ID3D11ShaderResourceView* srcSRV, float bloomStr) {
+static void RunBloomPyramid(ID3D11ShaderResourceView* srcSRV, float bloomStr, bool cyberInkAntiGlare = false) {
     if (bloomStr <= 0.001f || !srcSRV) return;
     const int hw = std::max(1, g_rtVpW / 2), hh = std::max(1, g_rtVpH / 2);
     const int qw = std::max(1, g_rtVpW / 4), qh = std::max(1, g_rtVpH / 4);
     const int ew = std::max(1, g_rtVpW / 8), eh = std::max(1, g_rtVpH / 8);
 
     // Tier 1 (1/2): 4-tap Karis anti-firefly extract + 7-tap separable Gaussian
+    const float extractThr = cyberInkAntiGlare ? 1.06f : 1.02f;
+    const float extractKnee = cyberInkAntiGlare ? 0.24f : 0.16f;
     RunBlurPass(srcSRV, g_bloomHalfRTV[0].Get(), hw, hh,
                 1.0f / (float)g_rtVpW, 1.0f / (float)g_rtVpH,
-                g_psBloomExtract.Get(), 1.02f, 0.16f);
+                g_psBloomExtract.Get(), extractThr, extractKnee);
     RunBlurPass(g_bloomHalfSRV[0].Get(), g_bloomHalfRTV[1].Get(), hw, hh,
                 1.0f / (float)hw, 0.0f, g_psBloomBlur.Get());
     RunBlurPass(g_bloomHalfSRV[1].Get(), g_bloomHalfRTV[0].Get(), hw, hh,
@@ -5122,9 +5176,9 @@ void EndHdrLightingAndCompositePass() {
     g_ctx->Draw(3, 0);
     g_curFrameStats.postPasses++;
 
-    // Subpass B: 3-Tier Karis + 7-Tap Gaussian Bloom Pyramid on g_litRT
+    // Subpass B: 3-Tier Karis + 7-Tap Gaussian Bloom Pyramid on g_litRT (anti-glare calibrated for Cyber-Ink)
     g_ctx->PSSetShaderResources(0, kMaxPostSrvs, nullSrvs);
-    RunBloomPyramid(g_litSRV.Get(), bloomStr);
+    RunBloomPyramid(g_litSRV.Get(), bloomStr, true);
 
     // Subpass C: Final Bloom Combine + ACES Filmic Tonemap + Split-Tone + Vignette -> Backbuffer
     g_ctx->PSSetShaderResources(0, kMaxPostSrvs, nullSrvs);

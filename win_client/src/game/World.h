@@ -164,7 +164,8 @@ public:
 
     void Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bool jumpHeld,
                 bool specialPressed = false, bool attackPressed = false,
-                float attackAngleRad = 0.0f, bool attackHasAngle = false);
+                float attackAngleRad = 0.0f, bool attackHasAngle = false,
+                float peekX = 0.0f, float peekY = 0.0f);
     void Draw(bool debugOverlay);
 
     // Character & Powerup controls (0=MiniDash, 1=Demon, 2=Jario, 3=Slicker, 4=Superstar, 5=Stickman, 6=Zombie, 7=PossibleGuy)
@@ -311,6 +312,14 @@ public:
     float GetInkSlashAngle() const { return m_ink.slashAngle; }
     float GetInkSlashCooldown() const { return m_ink.slashCooldown; }
     float GetCamPunchMag() const { return std::hypot(m_camPunchX, m_camPunchY); }
+    float GetCamLookAheadX() const { return m_camLookAheadX; }
+    float GetCamPeekX() const { return m_camPeekX; }
+    float GetCamPeekY() const { return m_camPeekY; }
+    float GetInkWipeProgress() const {
+        if (m_inkWipeTimer <= 0.0f || m_inkWipeDuration <= 0.001f) return 0.0f;
+        return std::max(0.0f, std::min(1.0f, 1.0f - (m_inkWipeTimer / m_inkWipeDuration)));
+    }
+    int GetCutFoliageCount() const { return m_inkRenderer.GetCutFoliageCount(); }
     const InkGameplayState& GetInkState() const { return m_ink; }
     void SetInkArtStyle(int style) { m_inkRenderLabSettings.artStyleMode = std::max(0, std::min(4, style)); }
     int GetInkArtStyle() const { return m_inkRenderLabSettings.artStyleMode; }
@@ -348,6 +357,7 @@ public:
     const Texture& GetInkEnhancedSprite(int idx) const;
     const Texture& GetInkMaterialTex(int idx) const;
     const Texture& GetInkBossMechSprite(int idx) const;
+    const Texture& GetInkWave4Sprite(int idx) const;
     void EnsureInkCyberTexturesLoaded();
     WaterSurfaceSim& GetWaterSim() { return m_waterSim; }
     const WaterSurfaceSim& GetWaterSim() const { return m_waterSim; }
@@ -438,6 +448,7 @@ private:
     void SpawnBrickDebris(const GameRect& r);
     void TriggerShake(float mag, float duration);
     void UpdateCamPunchSpring(float dt);
+    void UpdateSpatialAudioState();
     void SpawnDirectionalInkSparks(float wx, float wy, float dirX, float dirY, int count, bool golden);
     void TriggerHitFlash(const Color4& col, float duration);
     void TriggerShockwave(float wx, float wy, float strength, float duration, const Color4& tint);
@@ -458,6 +469,7 @@ private:
     void CastLaserRay(float ox, float oy, float dx, float dy, float maxDist, float& outX, float& outY) const;
     void TracePuzzleLaser(float ox, float oy, float dx, float dy, float maxDist, bool firing, bool warning, bool puzzleOptical = false);
     void ResolveInkPuzzleChannels();
+    void TriggerResonanceBellRing(GameRect& r);
     bool SegmentHitsBox(float x1, float y1, float x2, float y2,
                         float bx1, float by1, float bx2, float by2) const;
 
@@ -471,6 +483,7 @@ private:
     Texture m_inkEnhancedSprites[6]{};
     Texture m_inkMaterialTexs[3]{};
     Texture m_inkBossMechSprites[9]{};
+    Texture m_inkWave4Sprites[11]{};
     bool m_inkCyberBgsLoaded = false;
     int m_bgId = 10;
     Color4 m_bgTint{ 1.0f, 1.0f, 1.0f, 1.0f };
@@ -494,6 +507,14 @@ private:
     float m_camPunchY = 0.0f;
     float m_camPunchVx = 0.0f;
     float m_camPunchVy = 0.0f;
+    float m_camLookAheadX = 0.0f;
+    float m_camBossFocusX = 0.0f;
+    float m_camBossFocusY = 0.0f;
+    float m_camPeekX = 0.0f;
+    float m_camPeekY = 0.0f;
+    float m_inkWipeTimer = 0.0f;
+    float m_inkWipeDuration = 0.26f;
+    bool  m_inkWipeRespawned = false;
     float m_hitFlashTimer = 0.0f;
     float m_hitFlashMax = 0.12f;
     Color4 m_hitFlashColor{ 1.0f, 0.18f, 0.12f, 0.28f };
@@ -655,6 +676,11 @@ private:
         int curMoveDirY = 0;
         float baseX1 = 0.0f, baseY1 = 0.0f;
         float rawX1 = 0.0f, rawY1 = 0.0f, rawX2 = 0.0f, rawY2 = 0.0f;
+        float param1 = 0.0f;
+        float crumbleTimer = -1.0f;
+        float respawnTimer = 0.0f;
+        float vx = 0.0f;
+        float vy = 0.0f;
     };
     bool m_cpActive = false;
     bool m_usedPracticeCheckpoint = false;
@@ -664,6 +690,7 @@ private:
     float m_cpGravDir = 1.0f;
     bool m_cpFacingRight = true;
     bool m_cpSwitchActivated = false;
+    int m_cpYinYangPhase = 0;
     float m_cpPhysTime = 0.0f;
     std::vector<RectCpState> m_cpRectStates;
 

@@ -822,14 +822,75 @@ void InkRenderLabPanel::Draw(const HgeFont& font, float panelX, float panelY, fl
         WinPlatform::DrawQuad(tx, trackY, 0.7f, trackH, WithAlpha(isLight ? pal.panelTop : wellBg, 0.65f));
     }
 
-    // Surface Foley Material Strip
+    // Surface Foley Material Strip + Compact Spatial DSP / Custom BGM Micro-Tags
     const SurfaceStyle surf = ResolveSurfaceStyle(audioInfo.surfaceLabel);
     const Color4 surfCol = isLight ? surf.colorLight : surf.colorDark;
-    const float surfPillW = ClampF(L.foleyRow.w * 0.54f, 76.0f, 114.0f);
-    const RectF foleyLbl  = { L.foleyRow.x, L.foleyRow.y, std::max(36.0f, L.foleyRow.w - surfPillW - 4.0f), L.foleyRow.h };
-    const RectF foleyPill = { L.foleyRow.x + L.foleyRow.w - surfPillW, L.foleyRow.y + 0.5f, surfPillW, L.foleyRow.h - 1.0f };
 
-    DrawTextLeft(font, foleyLbl, Loc::L("FOLEY MAT", "材质音效"), 0.165f, pal.sub, 1.0f, 2.0f);
+    const float lpfAmt = ClampF(std::isfinite(audioInfo.lowPassAmount) ? audioInfo.lowPassAmount : 0.0f, 0.0f, 1.0f);
+    const float revAmt = ClampF(std::isfinite(audioInfo.reverbAmount)  ? audioInfo.reverbAmount  : 0.0f, 0.0f, 1.0f);
+    struct DspTag {
+        const char* en;
+        const char* zhLong;
+        const char* zhShort;
+        Color4      col;
+    };
+    DspTag activeTags[3]{};
+    int tagCount = 0;
+    if (lpfAmt > 0.05f) {
+        activeTags[tagCount++] = {
+            "LPF", "水下滤波", "滤波",
+            isLight ? Color4{ 0.10f, 0.42f, 0.68f, 1.0f } : Color4{ 0.34f, 0.78f, 1.00f, 1.0f }
+        };
+    }
+    if (revAmt > 0.05f) {
+        activeTags[tagCount++] = {
+            "REV", "混响", "混响",
+            isLight ? Color4{ 0.42f, 0.24f, 0.66f, 1.0f } : Color4{ 0.76f, 0.56f, 1.00f, 1.0f }
+        };
+    }
+    if (audioInfo.customBgm) {
+        activeTags[tagCount++] = {
+            "EXT", "外置曲", "外置",
+            isLight ? Color4{ 0.66f, 0.44f, 0.06f, 1.0f } : Color4{ 1.00f, 0.80f, 0.30f, 1.0f }
+        };
+    }
+
+    float surfPillW = ClampF(L.foleyRow.w * 0.54f, 76.0f, 114.0f);
+    float tagW = 0.0f;
+    constexpr float kTagGap = 2.0f;
+    if (tagCount == 1) {
+        surfPillW = ClampF(L.foleyRow.w * 0.40f, 66.0f, 92.0f);
+        tagW = ClampF(L.foleyRow.w * 0.22f, 30.0f, 44.0f);
+    } else if (tagCount == 2) {
+        surfPillW = ClampF(L.foleyRow.w * 0.37f, 64.0f, 86.0f);
+        tagW = ClampF(L.foleyRow.w * 0.18f, 28.0f, 38.0f);
+    } else if (tagCount == 3) {
+        surfPillW = ClampF(L.foleyRow.w * 0.34f, 62.0f, 82.0f);
+        tagW = ClampF((L.foleyRow.w - surfPillW - 34.0f - kTagGap * 2.0f - 6.0f) / 3.0f, 24.0f, 34.0f);
+    }
+
+    const float tagsTotalW = (tagCount > 0)
+        ? ((float)tagCount * tagW + (float)(tagCount - 1) * kTagGap + 3.0f)
+        : 0.0f;
+    const RectF foleyPill = { L.foleyRow.x + L.foleyRow.w - surfPillW, L.foleyRow.y + 0.5f, surfPillW, L.foleyRow.h - 1.0f };
+    const RectF foleyLbl  = { L.foleyRow.x, L.foleyRow.y, std::max(28.0f, foleyPill.x - tagsTotalW - L.foleyRow.x - 2.5f), L.foleyRow.h };
+
+    const char* foleyHeading = (tagCount >= 3) ? Loc::L("FOLEY", "材质") : Loc::L("FOLEY MAT", "材质音效");
+    DrawTextLeft(font, foleyLbl, foleyHeading, 0.16f, pal.sub, 1.0f, 1.5f);
+
+    if (tagCount > 0) {
+        const float tagsStartX = foleyPill.x - tagsTotalW;
+        for (int t = 0; t < tagCount; ++t) {
+            const RectF tr = { tagsStartX + (float)t * (tagW + kTagGap), foleyPill.y, tagW, foleyPill.h };
+            const Color4 tc = activeTags[t].col;
+            const Color4 tBg = WithAlpha(UiTheme::Lerp(isLight ? pal.panelTop : wellBg, tc, isLight ? 0.14f : 0.16f), 0.96f);
+            const Color4 tTxt = isLight ? tc : UiTheme::Lerp(tc, pal.text, 0.32f);
+            WinPlatform::DrawQuad(tr.x, tr.y, tr.w, tr.h, tBg);
+            DrawRectBorder(tr, 0.8f, WithAlpha(tc, isLight ? 0.74f : 0.84f));
+            const char* zhLbl = (tagW >= 34.0f) ? activeTags[t].zhLong : activeTags[t].zhShort;
+            DrawTextCentered(font, tr, Loc::L(activeTags[t].en, zhLbl), 0.15f, tTxt, 2.0f);
+        }
+    }
 
     const Color4 foleyBg = WithAlpha(UiTheme::Lerp(isLight ? pal.panelTop : wellBg, surfCol, isLight ? 0.14f : 0.16f), 0.96f);
     const Color4 foleyTxt = isLight ? pal.text : UiTheme::Lerp(surfCol, pal.text, 0.34f);
@@ -838,5 +899,5 @@ void InkRenderLabPanel::Draw(const HgeFont& font, float panelX, float panelY, fl
     WinPlatform::DrawQuad(foleyPill.x + 1.0f, foleyPill.y + 1.0f, 3.0f, foleyPill.h - 2.0f, surfCol);
 
     const RectF pillTxtRect = { foleyPill.x + 5.0f, foleyPill.y, foleyPill.w - 6.5f, foleyPill.h };
-    DrawTextCentered(font, pillTxtRect, Loc::L(surf.labelEn, surf.labelZh), 0.165f, foleyTxt, 2.0f);
+    DrawTextCentered(font, pillTxtRect, Loc::L(surf.labelEn, surf.labelZh), 0.16f, foleyTxt, 2.0f);
 }

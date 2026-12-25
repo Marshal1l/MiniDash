@@ -359,6 +359,10 @@ void World::Draw(bool debugOverlay) {
             ictx.heroDashing = (m_ink.dashTimer > 0.0f);
             ictx.heroSlashing = (m_ink.slashTimer > 0.0f);
             ictx.heroSlashAngle = m_ink.slashAngle;
+            ictx.heroSkidT = std::max(0.0f, std::min(1.0f, m_ink.skidTimer / 0.14f));
+            ictx.heroSheatheT = std::max(0.0f, std::min(1.0f, m_ink.sheatheTimer / 0.24f));
+            ictx.heroFastFallT = std::max(0.0f, std::min(1.0f, m_ink.fastFallT));
+            ictx.heroWallChargeT = std::max(0.0f, std::min(1.0f, m_ink.wallChargeT));
 
             // Hero movement / dash / slash wind wake impulse for interactive foliage & vines
             const float spdX = ictx.heroVx;
@@ -1293,6 +1297,14 @@ void World::Draw(bool debugOverlay) {
         Color4 fc = m_hitFlashColor;
         fc.a *= f;
         WinPlatform::DrawQuad(0.0f, 0.0f, baseW, baseH, fc);
+    }
+
+    // Wave 4 Cyber-Ink Boss calligraphic intro scroll card & 0.26s sumi-ink wipe respawn curtain
+    if (inkStage && m_ink.boss.active && m_ink.boss.introTimer > 0.0f) {
+        m_inkRenderer.DrawInkBossIntroCard(m_ink.boss, baseW, baseH, m_font);
+    }
+    if (inkStage && m_inkWipeTimer > 0.0f) {
+        m_inkRenderer.DrawInkWipeTransition(GetInkWipeProgress(), baseW, baseH);
     }
 
     const float uiOffX = (baseW - 480.0f) * 0.5f;

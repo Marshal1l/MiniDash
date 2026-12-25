@@ -139,7 +139,8 @@ namespace {
         { "DOMINO",    "连锁板",   920, 40.0f,  16.0f, 0, 6, false, false, false, 0, false, 0.15f, 0.26f, 3.2f },
         { "UPDRAFT",   "上升风",   918, 64.0f,  190.0f,1, 4, false, false, false, 0, false, 1.0f, 0.0f },
         { "SPRING",    "弹风台",   903, 36.0f,  14.0f, 1, 7 },
-        { "LANTERN",   "朱砂灯",   177, 30.0f,  44.0f, 1, 8 }
+        { "LANTERN",   "朱砂灯",   177, 30.0f,  44.0f, 1, 8 },
+        { "BOOST RING","加速环",   948, 38.0f,  38.0f, 1, 8, false, false, false, 0, false, 0.0f, 460.0f }
     };
 
     const InkEditorPaletteItem kTab2[] = {
@@ -180,7 +181,9 @@ namespace {
         { "YY BLUE",   "阳蓝虚砖", 943, 48.0f,  22.0f, 0, 6, false, false, false, 0, false, 0.0f },
         { "YY RED",    "阴红虚砖", 943, 48.0f,  22.0f, 1, 6, false, false, false, 0, false, 1.0f },
         { "CLD BRDG",  "显影云阶", 944, 72.0f,  16.0f, 1, 6, false, false, false, 0, false, 1.0f, 0.0f },
-        { "GRAV FLD",  "逆穹力场", 945, 120.0f, 150.0f,1, 4, false, false, false, 0, false, 0.0f }
+        { "GRAV FLD",  "逆穹力场", 945, 120.0f, 150.0f,1, 4, false, false, false, 0, false, 0.0f },
+        { "SPLIT PRSM","分光棱镜", 949, 34.0f,  34.0f, 1, 8, false, false, false, 0, false, 0.0f },
+        { "RESO BELL", "共鸣铜钟", 950, 34.0f,  38.0f, 1, 8, false, false, false, 0, false, 0.0f, 185.0f }
     };
 
     const InkEditorPaletteItem kTab4[] = {
@@ -200,6 +203,7 @@ namespace {
         { "GALLEON",   "妖舰",     935, 96.0f, 112.0f, 1, 8, false, false, false, 0, false, 4860.0f, 5600.0f },
         { "TWINS",     "双煞",     936, 44.0f,  48.0f, 1, 8, false, false, false, 0, false, 4860.0f, 5600.0f },
         { "DRUM",      "鼓魔",     946, 54.0f,  58.0f, 1, 8, false, false, false, 0, false, 4860.0f, 5600.0f, 5080.0f },
+        { "MIRROR",    "镜剑",     951, 48.0f,  56.0f, 1, 8, false, false, false, 0, false, 4860.0f, 5600.0f, 5080.0f },
         { "LAMP",      "石灯笼",   185, 24.0f,  48.0f, 1, 4 },
         { "BAMBOO L",  "高竹",     316, 22.0f,  130.0f,1, 4 },
         { "BAMBOO M",  "中竹",     317, 20.0f,  92.0f, 1, 4 },
@@ -457,16 +461,17 @@ namespace {
     float GetCanvasBottom() { return kPaletteTopY; }
 
     struct TintPreset {
-        const char* label;
+        const char* labelEn;
+        const char* labelZh;
         uint8_t r, g, b;
     };
     constexpr TintPreset kTintPresets[6] = {
-        { "DEF", 255, 255, 255 },
-        { "CYN",  64, 240, 255 },
-        { "RED", 255,  64,  88 },
-        { "GLD", 255, 210,  76 },
-        { "GRN",  64, 238, 128 },
-        { "PNK", 255,  96, 196 }
+        { "DEF", "默认", 255, 255, 255 },
+        { "CYN", "青",    64, 240, 255 },
+        { "RED", "红",   255,  64,  88 },
+        { "GLD", "金",   255, 210,  76 },
+        { "GRN", "绿",    64, 238, 128 },
+        { "PNK", "粉",   255,  96, 196 }
     };
 }
 
@@ -638,6 +643,12 @@ void InkLevelEditor::RebuildPreview(World& world) {
                                             world.GetInkBossMechSprite(4).id, world.GetInkBossMechSprite(5).id,
                                             world.GetInkBossMechSprite(6).id, world.GetInkBossMechSprite(7).id,
                                             world.GetInkBossMechSprite(8).id);
+    m_previewRenderer.SetWave4Sprites(world.GetInkWave4Sprite(0).id, world.GetInkWave4Sprite(1).id,
+                                      world.GetInkWave4Sprite(2).id, world.GetInkWave4Sprite(3).id,
+                                      world.GetInkWave4Sprite(4).id, world.GetInkWave4Sprite(5).id,
+                                      world.GetInkWave4Sprite(6).id, world.GetInkWave4Sprite(7).id,
+                                      world.GetInkWave4Sprite(8).id, world.GetInkWave4Sprite(9).id,
+                                      world.GetInkWave4Sprite(10).id);
     m_previewRenderer.SetMood(m_mood);
     m_previewRenderer.RebuildGeometry(m_previewRects);
 }
@@ -2725,7 +2736,7 @@ void InkLevelEditor::DrawWorldOverlays(float viewCamX, float viewCamY, float wor
     float spY = (float)ReadFooterInt(m_data.footer, 60) - viewCamY;
     DrawBoxBorder(spX - 10.0f, spY - 14.0f, 20.0f, 28.0f, 1.8f / m_zoom, {0.14f, 1.0f, 0.68f, 0.95f});
     InkEditionSession::DrawMiniWandererBadge(spX - 6.5f, spY - 7.0f);
-    font.Render(spX - 16.0f, spY - 26.0f, "SPAWN", 0.24f, {0.14f, 1.0f, 0.68f, 0.98f});
+    font.Render(spX - 16.0f, spY - 26.0f, Loc::L("SPAWN", "出生点"), 0.24f, {0.14f, 1.0f, 0.68f, 0.98f});
 
     // 5. Related parent/child frames
     for (int a : relAnc) {
@@ -2993,7 +3004,7 @@ void InkLevelEditor::DrawInspector(const HgeFont& font, float baseW, float mx, f
         float tx = ix + 6.0f + (float)t * 51.0f;
         DrawCyberBtn(tx, iy + 20.0f, 49.0f, 16.0f, act, PointInRect(mx, my, tx, iy + 20.0f, 49.0f, 16.0f));
         DrawTextFitCentered(font, tx, iy + 20.0f, 49.0f, 16.0f, iTabs[t], 0.17f,
-                            act ? Color4{0.99f, 0.97f, 0.95f, 1.0f} : kInkDark);
+                            act ? UiTheme::GetPalette().primaryText : kInkDark);
     }
 
     const float bodyY = iy + 40.0f;
@@ -3013,11 +3024,11 @@ void InkLevelEditor::DrawInspector(const HgeFont& font, float baseW, float mx, f
         drawStepRow(bodyY + 18.0f, buf, kInkDark);
 
         DrawCyberBtn(ix + 6.0f, bodyY + 38.0f, 48.0f, 15.0f, r.flipX != 0, PointInRect(mx, my, ix + 6.0f, bodyY + 38.0f, 48.0f, 15.0f));
-        DrawTextFitCentered(font, ix + 6.0f, bodyY + 38.0f, 48.0f, 15.0f, Loc::L("FLIP X", "翻转X"), 0.16f, r.flipX != 0 ? Color4{0.99f, 0.97f, 0.95f, 1.0f} : kInkDark);
+        DrawTextFitCentered(font, ix + 6.0f, bodyY + 38.0f, 48.0f, 15.0f, Loc::L("FLIP X", "翻转X"), 0.16f, r.flipX != 0 ? UiTheme::GetPalette().primaryText : kInkDark);
         DrawCyberBtn(ix + 58.0f, bodyY + 38.0f, 48.0f, 15.0f, r.flipY != 0, PointInRect(mx, my, ix + 58.0f, bodyY + 38.0f, 48.0f, 15.0f));
-        DrawTextFitCentered(font, ix + 58.0f, bodyY + 38.0f, 48.0f, 15.0f, Loc::L("FLIP Y", "翻转Y"), 0.16f, r.flipY != 0 ? Color4{0.99f, 0.97f, 0.95f, 1.0f} : kInkDark);
+        DrawTextFitCentered(font, ix + 58.0f, bodyY + 38.0f, 48.0f, 15.0f, Loc::L("FLIP Y", "翻转Y"), 0.16f, r.flipY != 0 ? UiTheme::GetPalette().primaryText : kInkDark);
         DrawCyberBtn(ix + 110.0f, bodyY + 38.0f, 46.0f, 15.0f, r.rotated90 != 0, PointInRect(mx, my, ix + 110.0f, bodyY + 38.0f, 46.0f, 15.0f));
-        DrawTextFitCentered(font, ix + 110.0f, bodyY + 38.0f, 46.0f, 15.0f, Loc::L("ROT90", "旋90"), 0.16f, r.rotated90 != 0 ? Color4{0.99f, 0.97f, 0.95f, 1.0f} : kInkDark);
+        DrawTextFitCentered(font, ix + 110.0f, bodyY + 38.0f, 46.0f, 15.0f, Loc::L("ROT90", "旋90"), 0.16f, r.rotated90 != 0 ? UiTheme::GetPalette().primaryText : kInkDark);
 
         for (int p = 0; p < 3; ++p) {
             const char* lbl = ""; float step = 0.0f, mn = 0.0f, mxv = 0.0f;
@@ -3047,7 +3058,7 @@ void InkLevelEditor::DrawInspector(const HgeFont& font, float baseW, float mx, f
         }
         float py = bodyY + 146.0f;
         DrawCyberBtn(ix + 6.0f, py, 50.0f, 16.0f, m_pickingParent, PointInRect(mx, my, ix + 6.0f, py, 50.0f, 16.0f));
-        DrawTextFitCentered(font, ix + 6.0f, py, 50.0f, 16.0f, m_pickingParent ? Loc::L("PICK..", "点选..") : Loc::L("PARENT", "绑父"), 0.155f, m_pickingParent ? Color4{0.99f, 0.97f, 0.95f, 1.0f} : kInkDark);
+        DrawTextFitCentered(font, ix + 6.0f, py, 50.0f, 16.0f, m_pickingParent ? Loc::L("PICK..", "点选..") : Loc::L("PARENT", "绑父"), 0.155f, m_pickingParent ? UiTheme::GetPalette().primaryText : kInkDark);
         DrawCyberBtn(ix + 59.0f, py, 48.0f, 16.0f, false, PointInRect(mx, my, ix + 59.0f, py, 48.0f, 16.0f));
         DrawTextFitCentered(font, ix + 59.0f, py, 48.0f, 16.0f, Loc::L("UNLINK", "解绑"), 0.155f, kInkDark);
         DrawCyberBtn(ix + 110.0f, py, 46.0f, 16.0f, false, PointInRect(mx, my, ix + 110.0f, py, 46.0f, 16.0f));
@@ -3063,7 +3074,7 @@ void InkLevelEditor::DrawInspector(const HgeFont& font, float baseW, float mx, f
                      PointInRect(mx, my, ix + 6.0f, bodyY + 22.0f, 150.0f, 18.0f));
         DrawTextFitCentered(font, ix + 6.0f, bodyY + 22.0f, 150.0f, 18.0f,
                             r.isPassable == 0 ? Loc::L("COLLISION: SOLID", "碰撞: 实体") : Loc::L("COLLISION: PASS", "碰撞: 穿透"),
-                            0.175f, r.isPassable == 0 ? Color4{0.99f, 0.97f, 0.95f, 1.0f} : kInkDark);
+                            0.175f, r.isPassable == 0 ? UiTheme::GetPalette().primaryText : kInkDark);
         std::snprintf(buf, sizeof(buf), Loc::L("ALPHA: %d", "不透明度: %d"), r.colorA);
         drawStepRow(bodyY + 48.0f, buf, kInkDark);
         DrawTextFitLeft(font, ix + 4.0f, bodyY + 67.0f, kInspW - 8.0f, 12.0f, Loc::L("TINT PRESETS", "染色预设"), 0.155f, kInkSub);
@@ -3072,7 +3083,7 @@ void InkLevelEditor::DrawInspector(const HgeFont& font, float baseW, float mx, f
             float cy = bodyY + 80.0f + (float)(i / 3) * 20.0f;
             Color4 sw{ (float)kTintPresets[i].r / 255.0f, (float)kTintPresets[i].g / 255.0f, (float)kTintPresets[i].b / 255.0f, 1.0f };
             DrawCyberBtn(cx, cy, 48.0f, 17.0f, false, PointInRect(mx, my, cx, cy, 48.0f, 17.0f), sw);
-            DrawTextFitCentered(font, cx, cy, 48.0f, 17.0f, kTintPresets[i].label, 0.16f, kInkDark);
+            DrawTextFitCentered(font, cx, cy, 48.0f, 17.0f, Loc::L(kTintPresets[i].labelEn, kTintPresets[i].labelZh), 0.16f, kInkDark);
         }
     }
 
@@ -3232,7 +3243,7 @@ void InkLevelEditor::DrawSceneModal(World& world, const HgeFont& font, float bas
         bool act = (i == m_mood);
         DrawCyberBtn(x, y, 57.0f, 16.0f, act, PointInRect(mx, my, x, y, 57.0f, 16.0f), act ? kJade : kUiBorder);
         DrawTextFitCentered(font, x, y, 57.0f, 16.0f, Loc::L(kMoods[i].nameEn, kMoods[i].nameZh), 0.15f,
-                            act ? Color4{0.99f, 0.97f, 0.95f, 1.0f} : kInkDark);
+                            act ? UiTheme::GetPalette().primaryText : kInkDark);
     }
 
     for (int i = 0; i < kBgCount; ++i) {
@@ -3256,7 +3267,7 @@ void InkLevelEditor::DrawSceneModal(World& world, const HgeFont& font, float bas
                   Loc::L("BG", "背景"), Loc::L(kBgs[m_bgIdx].nameEn, kBgs[m_bgIdx].nameZh));
     DrawTextFitLeft(font, mx0 + 12.0f, my0 + 226.0f, 324.0f, 18.0f, summary, 0.175f, kJade);
     DrawCyberBtn(mx0 + 344.0f, my0 + 226.0f, 80.0f, 18.0f, true, PointInRect(mx, my, mx0 + 344.0f, my0 + 226.0f, 80.0f, 18.0f));
-    DrawTextFitCentered(font, mx0 + 344.0f, my0 + 226.0f, 80.0f, 18.0f, Loc::L("DONE", "完成"), 0.185f, {0.99f, 0.97f, 0.95f, 1.0f});
+    DrawTextFitCentered(font, mx0 + 344.0f, my0 + 226.0f, 80.0f, 18.0f, Loc::L("DONE", "完成"), 0.185f, UiTheme::GetPalette().primaryText);
 }
 
 void InkLevelEditor::Draw(World& world, const HgeFont& font) {
@@ -3271,6 +3282,12 @@ void InkLevelEditor::Draw(World& world, const HgeFont& font) {
                                             world.GetInkBossMechSprite(4).id, world.GetInkBossMechSprite(5).id,
                                             world.GetInkBossMechSprite(6).id, world.GetInkBossMechSprite(7).id,
                                             world.GetInkBossMechSprite(8).id);
+    m_previewRenderer.SetWave4Sprites(world.GetInkWave4Sprite(0).id, world.GetInkWave4Sprite(1).id,
+                                      world.GetInkWave4Sprite(2).id, world.GetInkWave4Sprite(3).id,
+                                      world.GetInkWave4Sprite(4).id, world.GetInkWave4Sprite(5).id,
+                                      world.GetInkWave4Sprite(6).id, world.GetInkWave4Sprite(7).id,
+                                      world.GetInkWave4Sprite(8).id, world.GetInkWave4Sprite(9).id,
+                                      world.GetInkWave4Sprite(10).id);
     const float baseW = WinPlatform::GetBaseVirtualWidth();
     const float baseH = WinPlatform::GetBaseVirtualHeight();
     const float worldViewW = baseW / m_zoom;
@@ -3278,10 +3295,11 @@ void InkLevelEditor::Draw(World& world, const HgeFont& font) {
     float mx = 0.0f, my = 0.0f;
     WinPlatform::GetMousePos(mx, my);
 
-    // 1. Live WYSIWYG Cyber-Ink scene pass with Night Studio Key Light for dark moods (2=Storm, 3=BloodMoon)
+    // 1. Live WYSIWYG Cyber-Ink scene pass with Render Lab, Art Style & Bloom live preview
+    const PostFxParams prevFx = WinPlatform::GetPostFxParams();
     PostFxParams fx{};
     fx.masterEnabled = true;
-    fx.bloomStrength = 0.42f;
+    fx.bloomStrength = std::max(0.0f, std::min(1.5f, prevFx.bloomStrength));
     fx.retroFilter = 8;
     fx.darkLightMode = 1;
     fx.inkMood = m_mood;
@@ -3289,8 +3307,17 @@ void InkLevelEditor::Draw(World& world, const HgeFont& font) {
     fx.inkCyberAmount = 1.0f;
     fx.scrollX = m_camX;
     fx.scrollY = m_camY;
+    fx.viewW = worldViewW;
+    fx.viewH = worldViewH;
     fx.timeSec = m_animTime;
+    fx.hasOccluderMask = false;
     fx.lightCount = 0;
+    world.GetInkRenderLab().ApplyToPostFx(fx);
+    fx.reflectPlaneCount = 0;
+    if (fx.enableSSR && WinPlatform::IsShaderPipelineReady()) {
+        fx.reflectPlaneCount = m_previewRenderer.CollectReflectPlanes(
+            m_previewRects, m_camX, m_camY, worldViewW, worldViewH, fx.reflectPlanes, 24);
+    }
 
     if (m_mood == 2 || m_mood == 3 || m_mood == 11 || m_mood == 12 || m_mood == 13) {
         ShaderLight2D& key = fx.lights[fx.lightCount++];
@@ -3316,6 +3343,15 @@ void InkLevelEditor::Draw(World& world, const HgeFont& font) {
             else if (r.typeId == InkTid::kWarpPortal) pushLight(cx, cy, 150.0f, 1.05f, 0.24f, 1.24f, 1.40f);
             else if (IsBossTid(r.typeId)) pushLight(cx, cy, 220.0f, 1.20f, 1.40f, 0.26f, 0.36f);
         }
+    }
+
+    if (WinPlatform::IsShaderPipelineReady()) {
+        WinPlatform::SetPostFxParams(fx);
+        WinPlatform::BeginOccluderPass();
+        WinPlatform::SetOrthoProjection(worldViewW, worldViewH);
+        m_previewRenderer.DrawOccluderGeometry(m_previewRects, m_camX, m_camY, worldViewW, worldViewH);
+        WinPlatform::EndOccluderPass();
+        fx.hasOccluderMask = true;
     }
 
     WinPlatform::SetPostFxParams(fx);

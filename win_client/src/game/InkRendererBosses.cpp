@@ -1,4 +1,6 @@
 #include "game/InkRendererInternal.h"
+#include "engine/HgeFont.h"
+#include "engine/Loc.h"
 using namespace InkRendererDetail;
 
 
@@ -507,12 +509,14 @@ void InkEngineRenderer::DrawInkBoss(const InkBossState& boss, float globalTime, 
                                   sx - 15.0f + sway, by + 24.0f, { 0.24f, 0.08f, 0.34f, 0.96f });
         WinPlatform::DrawQuad(sx - 8.0f, by - 6.0f, 16.0f, 2.0f, ameth);
         WinPlatform::DrawQuad(sx - 11.0f + sway * 0.6f, by + 18.0f, 22.0f, 1.8f, cyanTr);
-        DrawInkCircleApprox(sx, by - 18.0f, 11.0f, armorCol);
-        WinPlatform::DrawTriangle(sx - 9.0f, by - 22.0f, sx + 9.0f, by - 22.0f, sx, by - 36.0f, armorCol);
-        WinPlatform::DrawTriangle(sx - 14.0f, by - 25.0f, sx - 2.0f, by - 24.0f, sx - 8.0f, by - 31.0f, { 0.98f, 0.80f, 0.32f, 0.96f });
-        WinPlatform::DrawTriangle(sx + 2.0f, by - 24.0f, sx + 14.0f, by - 25.0f, sx + 8.0f, by - 31.0f, { 0.98f, 0.80f, 0.32f, 0.96f });
-        WinPlatform::DrawQuad(sx - 5.0f, by - 19.0f, 3.6f, 1.8f, ameth);
-        WinPlatform::DrawQuad(sx + 1.4f, by - 19.0f, 3.6f, 1.8f, ameth);
+        if (m_spiderMaskTex == 0) {
+            DrawInkCircleApprox(sx, by - 18.0f, 11.0f, armorCol);
+            WinPlatform::DrawTriangle(sx - 9.0f, by - 22.0f, sx + 9.0f, by - 22.0f, sx, by - 36.0f, armorCol);
+            WinPlatform::DrawTriangle(sx - 14.0f, by - 25.0f, sx - 2.0f, by - 24.0f, sx - 8.0f, by - 31.0f, { 0.98f, 0.80f, 0.32f, 0.96f });
+            WinPlatform::DrawTriangle(sx + 2.0f, by - 24.0f, sx + 14.0f, by - 25.0f, sx + 8.0f, by - 31.0f, { 0.98f, 0.80f, 0.32f, 0.96f });
+            WinPlatform::DrawQuad(sx - 5.0f, by - 19.0f, 3.6f, 1.8f, ameth);
+            WinPlatform::DrawQuad(sx + 1.4f, by - 19.0f, 3.6f, 1.8f, ameth);
+        }
         WinPlatform::DrawRotatedQuad(sx + (boss.facingRight ? 14.0f : -14.0f), by - 2.0f, 30.0f, 2.0f, boss.facingRight ? -10.0f : 190.0f, cyanTr);
         return;
     }
@@ -635,12 +639,14 @@ void InkEngineRenderer::DrawInkBoss(const InkBossState& boss, float globalTime, 
         WinPlatform::DrawRotatedQuad(sx - 17.0f, sy - 35.0f, 13.0f, 1.8f, -22.0f, goldCol);
         WinPlatform::DrawRotatedQuad(sx + 17.0f, sy - 35.0f, 13.0f, 1.8f,  22.0f, goldCol);
         const float hx = sx, hy = sy - 43.0f;
-        DrawInkCircleApprox(hx, hy, 13.5f, armorCol);
-        WinPlatform::DrawTriangle(hx - 14.0f, hy - 4.0f, hx - 5.0f, hy - 4.0f, hx - 12.0f, hy - 22.0f, goldCol);
-        WinPlatform::DrawTriangle(hx + 5.0f, hy - 4.0f, hx + 14.0f, hy - 4.0f, hx + 12.0f, hy - 22.0f, goldCol);
-        WinPlatform::DrawRotatedQuad(hx, hy - 14.0f, 8.5f, 8.5f, 45.0f, { 1.0f, 0.96f, 0.80f, 0.96f });
-        WinPlatform::DrawQuad(hx + dir * 1.5f - 4.5f, hy - 1.5f, 3.8f, 2.0f, { 1.0f, 0.98f, 0.84f, 1.0f });
-        WinPlatform::DrawQuad(hx + dir * 1.5f + 1.5f, hy - 1.5f, 3.8f, 2.0f, { 1.0f, 0.98f, 0.84f, 1.0f });
+        if (m_shogunMaskTex == 0) {
+            DrawInkCircleApprox(hx, hy, 13.5f, armorCol);
+            WinPlatform::DrawTriangle(hx - 14.0f, hy - 4.0f, hx - 5.0f, hy - 4.0f, hx - 12.0f, hy - 22.0f, goldCol);
+            WinPlatform::DrawTriangle(hx + 5.0f, hy - 4.0f, hx + 14.0f, hy - 4.0f, hx + 12.0f, hy - 22.0f, goldCol);
+            WinPlatform::DrawRotatedQuad(hx, hy - 14.0f, 8.5f, 8.5f, 45.0f, { 1.0f, 0.96f, 0.80f, 0.96f });
+            WinPlatform::DrawQuad(hx + dir * 1.5f - 4.5f, hy - 1.5f, 3.8f, 2.0f, { 1.0f, 0.98f, 0.84f, 1.0f });
+            WinPlatform::DrawQuad(hx + dir * 1.5f + 1.5f, hy - 1.5f, 3.8f, 2.0f, { 1.0f, 0.98f, 0.84f, 1.0f });
+        }
         const float bAng = (boss.state == InkBossState::ComboSlash) ? (dir > 0.0f ? 0.0f : 180.0f) : (dir > 0.0f ? -30.0f : 210.0f);
         WinPlatform::DrawRotatedQuad(hx + dir * 15.0f, sy - 24.0f, 52.0f, 6.2f, bAng, goldCol);
         WinPlatform::DrawRotatedQuad(hx + dir * 15.0f, sy - 24.0f, 48.0f, 3.4f, bAng, armorCol);
@@ -1050,13 +1056,15 @@ void InkEngineRenderer::DrawInkBoss(const InkBossState& boss, float globalTime, 
         WinPlatform::DrawTriangle(sx - 12.0f, by - 6.0f, sx - 36.0f, by + 10.0f + sway, sx - 20.0f, by + 22.0f, goldCol);
         WinPlatform::DrawTriangle(sx + 12.0f, by - 6.0f, sx + 36.0f, by + 10.0f - sway, sx + 20.0f, by + 22.0f, goldCol);
         WinPlatform::DrawQuad(sx - 13.0f, by - 6.0f, 26.0f, 3.0f, goldCol);
-        // Opera mask head + ornate gold crown + sweeping twin pheasant-tail cyber plumes (雉鸡翎)
-        DrawInkCircleApprox(sx, by - 18.0f, 22.5f, kProjInkRim);
-        DrawInkCircleApprox(sx, by - 18.0f, 16.5f, maskCol);
-        WinPlatform::DrawQuad(sx - 6.0f, by - 20.0f, 4.5f, 2.2f, { 1.0f, 0.98f, 0.88f, 1.0f });
-        WinPlatform::DrawQuad(sx + 1.5f, by - 20.0f, 4.5f, 2.2f, { 1.0f, 0.98f, 0.88f, 1.0f });
-        WinPlatform::DrawQuad(sx - 9.0f, by - 29.0f, 18.0f, 5.0f, goldCol);
-        WinPlatform::DrawRotatedQuad(sx, by - 31.0f, 7.0f, 7.0f, 45.0f, cyanTr);
+        // Opera mask head + ornate gold crown (hidden when painted m_operaMaskTex mounts in Pass 2 HDR) + sweeping twin pheasant plumes
+        if (m_operaMaskTex == 0) {
+            DrawInkCircleApprox(sx, by - 18.0f, 22.5f, kProjInkRim);
+            DrawInkCircleApprox(sx, by - 18.0f, 16.5f, maskCol);
+            WinPlatform::DrawQuad(sx - 6.0f, by - 20.0f, 4.5f, 2.2f, { 1.0f, 0.98f, 0.88f, 1.0f });
+            WinPlatform::DrawQuad(sx + 1.5f, by - 20.0f, 4.5f, 2.2f, { 1.0f, 0.98f, 0.88f, 1.0f });
+            WinPlatform::DrawQuad(sx - 9.0f, by - 29.0f, 18.0f, 5.0f, goldCol);
+            WinPlatform::DrawRotatedQuad(sx, by - 31.0f, 7.0f, 7.0f, 45.0f, cyanTr);
+        }
         const float pWave = std::sin(globalTime * 6.5f) * 8.0f;
         WinPlatform::DrawTriangle(sx - 6.0f, by - 28.0f, sx - 2.0f, by - 28.0f, sx - 38.0f, by - 58.0f + pWave, maskCol);
         WinPlatform::DrawTriangle(sx + 2.0f, by - 28.0f, sx + 6.0f, by - 28.0f, sx + 38.0f, by - 58.0f - pWave, maskCol);
@@ -1285,33 +1293,31 @@ void InkEngineRenderer::DrawInkBoss(const InkBossState& boss, float globalTime, 
             DrawInkCircleApprox(sx1, sy1, 3.2f, tipGd);
         }
 
-        // Tier 3 (Core): Ornate Octagonal Cyber-Noh Porcelain Lotus Mask (NO blocky squares!)
-        const Color4 maskBase = hitFlash ? Color4{ 1.0f, 0.98f, 0.88f, 1.0f } : Color4{ 0.94f, 0.88f, 0.72f, 1.0f };
-        const Color4 maskShade{ 0.74f, 0.62f, 0.46f, 1.0f };
-        // Shield-shaped sculpted porcelain face with dark ink rim
-        WinPlatform::DrawPolyQuad(hx - 15.0f, hy - 12.0f, inkCol, hx + 15.0f, hy - 12.0f, inkCol,
-                                  hx + 12.0f, hy + 12.0f, inkCol, hx - 12.0f, hy + 12.0f, inkCol);
-        WinPlatform::DrawTriangle(hx - 12.0f, hy + 10.0f, hx + 12.0f, hy + 10.0f, hx, hy + 19.0f, inkCol);
-        WinPlatform::DrawTriangle(hx - 14.5f, hy - 10.0f, hx + 14.5f, hy - 10.0f, hx, hy - 18.0f, inkCol);
-        WinPlatform::DrawPolyQuad(hx - 12.5f, hy - 9.5f, maskBase, hx + 12.5f, hy - 9.5f, maskBase,
-                                  hx + 10.0f, hy + 9.5f, maskShade, hx - 10.0f, hy + 9.5f, maskShade);
-        WinPlatform::DrawTriangle(hx - 10.0f, hy + 8.0f, hx + 10.0f, hy + 8.0f, hx, hy + 15.5f, maskShade);
-        WinPlatform::DrawTriangle(hx - 12.0f, hy - 8.5f, hx + 12.0f, hy - 8.5f, hx, hy - 14.5f, maskBase);
-        // Crimson forehead lotus crest & delicate cheek markings
-        WinPlatform::DrawRotatedQuad(hx, hy - 9.5f, 5.0f, 5.0f, 45.0f, tipCr);
-        WinPlatform::DrawRotatedQuad(hx - 9.5f, hy + 2.5f, 4.5f, 1.6f, 26.0f, { tipCr.r, tipCr.g, tipCr.b, 0.75f });
-        WinPlatform::DrawRotatedQuad(hx + 9.5f, hy + 2.5f, 4.5f, 1.6f, -26.0f, { tipCr.r, tipCr.g, tipCr.b, 0.75f });
-        // Fierce slanted fox/Noh slit eyes (sharp angled triangles with glowing emerald-gold irises)
-        WinPlatform::DrawTriangle(hx - 11.0f, hy - 5.2f, hx - 2.4f, hy - 1.4f, hx - 4.5f, hy + 1.4f, inkCol);
-        WinPlatform::DrawTriangle(hx + 11.0f, hy - 5.2f, hx + 2.4f, hy - 1.4f, hx + 4.5f, hy + 1.4f, inkCol);
-        WinPlatform::DrawTriangle(hx - 8.6f, hy - 3.6f, hx - 3.6f, hy - 1.5f, hx - 5.2f, hy + 0.1f, boss.bossPhase >= 1 ? magCol : cyanTr);
-        WinPlatform::DrawTriangle(hx + 8.6f, hy - 3.6f, hx + 3.6f, hy - 1.5f, hx + 5.2f, hy + 0.1f, boss.bossPhase >= 1 ? magCol : cyanTr);
-        // Sharp grinning crimson Noh mouth with gleaming fangs
-        const float roar = (boss.state == InkBossState::ThornAwaken || boss.state == InkBossState::LotusLunge) ? 3.2f : 0.0f;
-        WinPlatform::DrawTriangle(hx - 8.2f, hy + 5.2f, hx + 8.2f, hy + 5.2f, hx, hy + 10.6f + roar, inkCol);
-        WinPlatform::DrawTriangle(hx - 5.8f, hy + 5.8f, hx + 5.8f, hy + 5.8f, hx, hy + 9.2f + roar * 0.8f, tipCr);
-        WinPlatform::DrawTriangle(hx - 4.2f, hy + 5.2f, hx - 1.8f, hy + 5.2f, hx - 3.0f, hy + 7.6f, maskBase);
-        WinPlatform::DrawTriangle(hx + 1.8f, hy + 5.2f, hx + 4.2f, hy + 5.2f, hx + 3.0f, hy + 7.6f, maskBase);
+        // Tier 3 (Core): Ornate Octagonal Cyber-Noh Porcelain Lotus Mask (hidden when painted m_lotusMaskTex mounts in Pass 2 HDR)
+        if (m_lotusMaskTex == 0) {
+            const Color4 maskBase = hitFlash ? Color4{ 1.0f, 0.98f, 0.88f, 1.0f } : Color4{ 0.94f, 0.88f, 0.72f, 1.0f };
+            const Color4 maskShade{ 0.74f, 0.62f, 0.46f, 1.0f };
+            WinPlatform::DrawPolyQuad(hx - 15.0f, hy - 12.0f, inkCol, hx + 15.0f, hy - 12.0f, inkCol,
+                                      hx + 12.0f, hy + 12.0f, inkCol, hx - 12.0f, hy + 12.0f, inkCol);
+            WinPlatform::DrawTriangle(hx - 12.0f, hy + 10.0f, hx + 12.0f, hy + 10.0f, hx, hy + 19.0f, inkCol);
+            WinPlatform::DrawTriangle(hx - 14.5f, hy - 10.0f, hx + 14.5f, hy - 10.0f, hx, hy - 18.0f, inkCol);
+            WinPlatform::DrawPolyQuad(hx - 12.5f, hy - 9.5f, maskBase, hx + 12.5f, hy - 9.5f, maskBase,
+                                      hx + 10.0f, hy + 9.5f, maskShade, hx - 10.0f, hy + 9.5f, maskShade);
+            WinPlatform::DrawTriangle(hx - 10.0f, hy + 8.0f, hx + 10.0f, hy + 8.0f, hx, hy + 15.5f, maskShade);
+            WinPlatform::DrawTriangle(hx - 12.0f, hy - 8.5f, hx + 12.0f, hy - 8.5f, hx, hy - 14.5f, maskBase);
+            WinPlatform::DrawRotatedQuad(hx, hy - 9.5f, 5.0f, 5.0f, 45.0f, tipCr);
+            WinPlatform::DrawRotatedQuad(hx - 9.5f, hy + 2.5f, 4.5f, 1.6f, 26.0f, { tipCr.r, tipCr.g, tipCr.b, 0.75f });
+            WinPlatform::DrawRotatedQuad(hx + 9.5f, hy + 2.5f, 4.5f, 1.6f, -26.0f, { tipCr.r, tipCr.g, tipCr.b, 0.75f });
+            WinPlatform::DrawTriangle(hx - 11.0f, hy - 5.2f, hx - 2.4f, hy - 1.4f, hx - 4.5f, hy + 1.4f, inkCol);
+            WinPlatform::DrawTriangle(hx + 11.0f, hy - 5.2f, hx + 2.4f, hy - 1.4f, hx + 4.5f, hy + 1.4f, inkCol);
+            WinPlatform::DrawTriangle(hx - 8.6f, hy - 3.6f, hx - 3.6f, hy - 1.5f, hx - 5.2f, hy + 0.1f, boss.bossPhase >= 1 ? magCol : cyanTr);
+            WinPlatform::DrawTriangle(hx + 8.6f, hy - 3.6f, hx + 3.6f, hy - 1.5f, hx + 5.2f, hy + 0.1f, boss.bossPhase >= 1 ? magCol : cyanTr);
+            const float roar = (boss.state == InkBossState::ThornAwaken || boss.state == InkBossState::LotusLunge) ? 3.2f : 0.0f;
+            WinPlatform::DrawTriangle(hx - 8.2f, hy + 5.2f, hx + 8.2f, hy + 5.2f, hx, hy + 10.6f + roar, inkCol);
+            WinPlatform::DrawTriangle(hx - 5.8f, hy + 5.8f, hx + 5.8f, hy + 5.8f, hx, hy + 9.2f + roar * 0.8f, tipCr);
+            WinPlatform::DrawTriangle(hx - 4.2f, hy + 5.2f, hx - 1.8f, hy + 5.2f, hx - 3.0f, hy + 7.6f, maskBase);
+            WinPlatform::DrawTriangle(hx + 1.8f, hy + 5.2f, hx + 4.2f, hy + 5.2f, hx + 3.0f, hy + 7.6f, maskBase);
+        }
 
         // Boss #9 projectiles (kind 10=Seed, 11=PetalBoomerang, 12=PollenOrb — all with crisp dark ink outlines!)
         for (int i = 0; i < 10; ++i) {
@@ -1935,18 +1941,19 @@ void InkEngineRenderer::DrawInkBoss(const InkBossState& boss, float globalTime, 
         WinPlatform::DrawTriangle(sx + 23.0f, by - 6.5f, sx + 14.0f, by - 12.0f, sx + 15.5f, by - 1.0f, crimCol);
         WinPlatform::DrawQuad(sx - 13.5f, by + 5.0f, 27.0f, 3.2f, goldCol);
         WinPlatform::DrawQuad(sx - 11.5f, by + 10.5f, 23.0f, 2.2f, crimCol);
-        // Curved Raijin Oni horns & brow crest
-        WinPlatform::DrawTriangle(sx - 13.0f, by - 12.0f, sx - 4.0f, by - 12.0f, sx - 17.0f, by - 31.0f, kProjInkRim);
-        WinPlatform::DrawTriangle(sx + 4.0f,  by - 12.0f, sx + 13.0f, by - 12.0f, sx + 17.0f, by - 31.0f, kProjInkRim);
-        WinPlatform::DrawTriangle(sx - 10.5f, by - 13.0f, sx - 5.5f, by - 13.0f, sx - 14.5f, by - 27.5f, goldCol);
-        WinPlatform::DrawTriangle(sx + 5.5f,  by - 13.0f, sx + 10.5f, by - 13.0f, sx + 14.5f, by - 27.5f, goldCol);
-        WinPlatform::DrawRotatedQuad(sx, by - 12.5f, 6.5f, 6.5f, 45.0f, goldCol);
-        // Fierce slanted cyber-Oni eyes & fanged visor
-        const Color4 eyeCol = p2 ? crimCol : cyanCol;
-        WinPlatform::DrawTriangle(sx - 11.5f, by - 7.5f, sx - 2.0f, by - 3.5f, sx - 4.5f, by - 0.5f, eyeCol);
-        WinPlatform::DrawTriangle(sx + 11.5f, by - 7.5f, sx + 2.0f, by - 3.5f, sx + 4.5f, by - 0.5f, eyeCol);
-        WinPlatform::DrawTriangle(sx - 9.0f, by - 6.0f, sx - 3.5f, by - 3.8f, sx - 5.0f, by - 2.2f, { 0.98f, 0.99f, 1.0f, 1.0f });
-        WinPlatform::DrawTriangle(sx + 9.0f, by - 6.0f, sx + 3.5f, by - 3.8f, sx + 5.0f, by - 2.2f, { 0.98f, 0.99f, 1.0f, 1.0f });
+        // Curved Raijin Oni horns & brow crest & eyes (hidden when painted m_drumMaskTex mounts in Pass 2 HDR)
+        if (m_drumMaskTex == 0) {
+            WinPlatform::DrawTriangle(sx - 13.0f, by - 12.0f, sx - 4.0f, by - 12.0f, sx - 17.0f, by - 31.0f, kProjInkRim);
+            WinPlatform::DrawTriangle(sx + 4.0f,  by - 12.0f, sx + 13.0f, by - 12.0f, sx + 17.0f, by - 31.0f, kProjInkRim);
+            WinPlatform::DrawTriangle(sx - 10.5f, by - 13.0f, sx - 5.5f, by - 13.0f, sx - 14.5f, by - 27.5f, goldCol);
+            WinPlatform::DrawTriangle(sx + 5.5f,  by - 13.0f, sx + 10.5f, by - 13.0f, sx + 14.5f, by - 27.5f, goldCol);
+            WinPlatform::DrawRotatedQuad(sx, by - 12.5f, 6.5f, 6.5f, 45.0f, goldCol);
+            const Color4 eyeCol = p2 ? crimCol : cyanCol;
+            WinPlatform::DrawTriangle(sx - 11.5f, by - 7.5f, sx - 2.0f, by - 3.5f, sx - 4.5f, by - 0.5f, eyeCol);
+            WinPlatform::DrawTriangle(sx + 11.5f, by - 7.5f, sx + 2.0f, by - 3.5f, sx + 4.5f, by - 0.5f, eyeCol);
+            WinPlatform::DrawTriangle(sx - 9.0f, by - 6.0f, sx - 3.5f, by - 3.8f, sx - 5.0f, by - 2.2f, { 0.98f, 0.99f, 1.0f, 1.0f });
+            WinPlatform::DrawTriangle(sx + 9.0f, by - 6.0f, sx + 3.5f, by - 3.8f, sx + 5.0f, by - 2.2f, { 0.98f, 0.99f, 1.0f, 1.0f });
+        }
 
         // 7. BeatVolley Drum-Orbs (kind == 12, universal Blue Parry / Red Lethal / Gold Reflected with crisp dark ink rim!)
         for (int bi = 0; bi < 10; ++bi) {
@@ -2220,6 +2227,19 @@ void InkEngineRenderer::DrawInkBossPost(const InkBossState& boss, float globalTi
             const float sz = 40.0f;
             WinPlatform::DrawTexturedQuad(m_fanMaskTex, mx - sz * 0.5f, my - sz * 0.5f, sz, sz,
                                           u0, 0.0f, u1, 1.0f, baseTint);
+        } else if (boss.bossType == 3 && m_spiderMaskTex != 0) {
+            const float bob = std::sin(globalTime * 3.6f) * 3.0f;
+            const float mx = sx;
+            const float my = sy + bob - 21.0f;
+            const float sz = 38.0f;
+            WinPlatform::DrawTexturedQuad(m_spiderMaskTex, mx - sz * 0.5f, my - sz * 0.5f, sz, sz,
+                                          u0, 0.0f, u1, 1.0f, baseTint);
+        } else if (boss.bossType == 4 && m_shogunMaskTex != 0 && boss.state != InkBossState::WarpTelegraph) {
+            const float mx = sx;
+            const float my = sy - 46.5f;
+            const float sz = 42.0f;
+            WinPlatform::DrawTexturedQuad(m_shogunMaskTex, mx - sz * 0.5f, my - sz * 0.5f, sz, sz,
+                                          u0, 0.0f, u1, 1.0f, baseTint);
         } else if (boss.bossType == 5 && m_diceMaskTex != 0) {
             const float bob = std::sin(globalTime * 4.2f) * 2.8f;
             const bool p2 = (boss.hp <= 5);
@@ -2233,6 +2253,27 @@ void InkEngineRenderer::DrawInkBossPost(const InkBossState& boss, float globalTi
                                   : (p2 ? Color4{ 1.00f, 0.88f, 0.94f, 1.0f } : Color4{ 1.00f, 0.99f, 0.97f, 1.0f });
             WinPlatform::DrawTexturedQuad(m_diceMaskTex, mx - sz * 0.5f, my - sz * 0.5f, sz, sz,
                                           0.0f, 0.0f, 1.0f, 1.0f, diceTint, tilt);
+        } else if (boss.bossType == 7 && m_operaMaskTex != 0) {
+            const float bob = std::sin(globalTime * 3.8f) * 3.0f;
+            const bool act2 = (boss.hp <= 8 && boss.hp > 4);
+            const bool act3 = (boss.hp <= 4);
+            const Color4 opTint = hf ? Color4{ 1.00f, 0.95f, 0.78f, 1.0f }
+                                : (act3 ? Color4{ 1.00f, 0.96f, 0.84f, 1.0f }
+                                : (act2 ? Color4{ 0.90f, 1.00f, 0.94f, 1.0f }
+                                        : Color4{ 1.00f, 0.98f, 0.96f, 1.0f }));
+            const float mx = sx;
+            const float my = sy + bob - 22.0f;
+            const float sz = 40.0f;
+            WinPlatform::DrawTexturedQuad(m_operaMaskTex, mx - sz * 0.5f, my - sz * 0.5f, sz, sz,
+                                          u0, 0.0f, u1, 1.0f, opTint);
+        } else if (boss.bossType == 8 && m_lotusMaskTex != 0) {
+            const float bob = std::sin(globalTime * 3.0f) * 3.0f;
+            const float hx = sx - 4.0f + std::sin(globalTime * 2.4f) * 4.0f;
+            const float hy = sy - 74.0f + bob;
+            const float breathe = 1.0f + 0.04f * std::sin(globalTime * 3.4f);
+            const float sz = 44.0f * breathe;
+            WinPlatform::DrawTexturedQuad(m_lotusMaskTex, hx - sz * 0.5f, hy - sz * 0.5f, sz, sz,
+                                          0.0f, 0.0f, 1.0f, 1.0f, baseTint);
         } else if (boss.bossType == 10 && m_twinsMaskTex != 0) {
             // ink_boss_mask_twins.png: helm center (128,148) -> crimson-tinted on Body A, cyan-tinted on Twin B!
             if (boss.mainHp > 0) {
@@ -2256,6 +2297,13 @@ void InkEngineRenderer::DrawInkBossPost(const InkBossState& boss, float globalTi
                 WinPlatform::DrawTexturedQuad(m_twinsMaskTex, tx - sz * 0.5f, ty - sz * 0.5f, sz, sz,
                                               tu0, 0.0f, tu1, 1.0f, cyanTint);
             }
+        } else if (boss.bossType == 11 && m_drumMaskTex != 0) {
+            const float bob = std::sin(boss.beatClock * 6.2831853f) * 3.5f;
+            const float mx = sx;
+            const float my = sy + bob - 8.5f;
+            const float sz = 40.0f + boss.beatPulse * 4.0f;
+            WinPlatform::DrawTexturedQuad(m_drumMaskTex, mx - sz * 0.5f, my - sz * 0.5f, sz, sz,
+                                          u0, 0.0f, u1, 1.0f, baseTint);
         } else if (boss.bossType == 12 && m_mirrorMaskTex != 0) {
             const float bob = std::sin(globalTime * 3.4f) * 3.2f;
             // ink_boss_mask_mirror.png: mask center (128,158), prism core (128,105) -> my = by - 26.5 at sz=40 aligns to hy=by-22!
@@ -2367,39 +2415,38 @@ void InkEngineRenderer::DrawInkBossPost(const InkBossState& boss, float globalTi
                 }
             }
 
-            // 2. Directional calligraphic impact cleave arc + crisp white-hot core hit-flash bloom!
+            // 2. Directional calligraphic impact cleave arc + restrained anti-glare core hit-flash (alpha <= 0.52)
             {
-                const float flashPeak = std::pow(std::max(0.0f, std::min(1.0f, hitTimer / 0.22f)), 0.72f);
+                const float flashPeak = std::pow(std::max(0.0f, std::min(1.0f, hitTimer / 0.22f)), 0.76f);
                 WinPlatform::SetAdditiveBlending(true);
-                // Crisp brief white-gold core hit-flash right over struck Boss torso (unmistakable tactile confirmation!)
                 if (m_lightHaloTex != 0) {
-                    const float coreSz = std::max(brx, bry) * (2.25f + 0.55f * (1.0f - flashPeak));
+                    const float coreSz = std::max(brx, bry) * (1.72f + 0.34f * (1.0f - flashPeak));
                     WinPlatform::DrawTexturedQuad(m_lightHaloTex, bcx - coreSz * 0.5f, bcy - coreSz * 0.5f, coreSz, coreSz,
                                                   0.0f, 0.0f, 1.0f, 1.0f,
-                                                  { 1.00f, 0.96f, 0.80f, 0.88f * flashPeak });
+                                                  { 1.00f, 0.95f, 0.78f, 0.48f * flashPeak });
                 } else {
-                    DrawInkSoftHalo(bcx, bcy, std::max(brx, bry) * 1.25f,
-                                    { 1.00f, 0.96f, 0.82f, 0.76f * flashPeak },
+                    DrawInkSoftHalo(bcx, bcy, std::max(brx, bry) * 0.96f,
+                                    { 1.00f, 0.95f, 0.80f, 0.46f * flashPeak },
                                     { accentCol.r, accentCol.g, accentCol.b, 0.0f }, 12);
                 }
-                if (u < 0.38f) {
-                    const float hotA = (1.0f - u / 0.38f);
-                    DrawInkCircleApprox(bcx, bcy, std::min(brx, bry) * (1.15f + 0.30f * u),
-                                        { 1.00f, 0.99f, 0.92f, 0.62f * hotA });
+                if (u < 0.34f) {
+                    const float hotA = (1.0f - u / 0.34f);
+                    DrawInkCircleApprox(bcx, bcy, std::min(brx, bry) * (0.88f + 0.20f * u),
+                                        { 1.00f, 0.98f, 0.90f, 0.36f * hotA });
                 }
-                if (u < 0.78f) {
-                    const float cleaveFade = std::max(0.0f, 1.0f - u / 0.78f);
+                if (u < 0.76f) {
+                    const float cleaveFade = std::max(0.0f, 1.0f - u / 0.76f);
                     const float cleaveDeg = ((seed & 1) == 0) ? -32.0f : 32.0f;
-                    const float cleaveLen = (48.0f + u * 34.0f);
-                    WinPlatform::DrawRotatedQuad(bcx, bcy, cleaveLen, 8.0f * cleaveFade, cleaveDeg,
-                                                 { accentCol.r, accentCol.g, accentCol.b, 0.72f * cleaveFade });
-                    WinPlatform::DrawRotatedQuad(bcx, bcy, cleaveLen * 0.92f, 3.0f * cleaveFade, cleaveDeg,
-                                                 { 1.00f, 0.98f, 0.92f, 0.96f * cleaveFade });
+                    const float cleaveLen = (46.0f + u * 30.0f);
+                    WinPlatform::DrawRotatedQuad(bcx, bcy, cleaveLen, 7.2f * cleaveFade, cleaveDeg,
+                                                 { accentCol.r, accentCol.g, accentCol.b, 0.52f * cleaveFade });
+                    WinPlatform::DrawRotatedQuad(bcx, bcy, cleaveLen * 0.90f, 2.6f * cleaveFade, cleaveDeg,
+                                                 { 1.00f, 0.97f, 0.90f, 0.72f * cleaveFade });
                     if (m_lightHaloTex != 0) {
-                        const float hSz = (38.0f + u * 36.0f);
+                        const float hSz = (32.0f + u * 28.0f);
                         WinPlatform::DrawTexturedQuad(m_lightHaloTex, bcx - hSz * 0.5f, bcy - hSz * 0.5f, hSz, hSz,
                                                       0.0f, 0.0f, 1.0f, 1.0f,
-                                                      { accentCol.r, accentCol.g, accentCol.b, 0.68f * cleaveFade }, cleaveDeg);
+                                                      { accentCol.r, accentCol.g, accentCol.b, 0.44f * cleaveFade }, cleaveDeg);
                     }
                 }
                 WinPlatform::SetAdditiveBlending(false);
@@ -2747,30 +2794,59 @@ bool InkEngineRenderer::ComputeRimLight(float wx, float wy, bool skipHeroSelf,
 }
 
 void InkEngineRenderer::DrawDynamicRimHighlights(float camX, float camY, float globalTime) const {
-    // 0. Hand-Painted Ronin Hero Upper Silhouette (rendered full-color in Pass 2 HDR so woven bamboo hat,
-    //    cinnabar rim-band, indigo cloak shading & cyan eye glint stay crisp and receive lighting/bloom/SSR!)
-    if (m_heroRoninTex != 0 && m_lastHeroPose.valid) {
+    // 0. Hand-Painted Ronin Hero Upper Silhouette + Post-Slash Katana Hilt-Glint Sparkle (Pass 2 HDR!)
+    if (m_lastHeroPose.valid) {
         const HeroRoninPose& p = m_lastHeroPose;
         const float rad = p.bodyAngDeg * kInkDegToRad;
         const float cosA = std::cos(rad);
         const float sinA = std::sin(rad);
-        // ink_hero_ronin.png (256x256): hat apex y=22, neck y=130, obi y=184, open cloak hem y=224 -> 34.5x33.0 at ly=-4.6 locks apex=-18.26 & hem=+7.78!
-        const float lx = 0.0f;
-        const float ly = -4.6f * p.syMag * p.ySign;
-        const float rx = p.hcx + (lx * cosA - ly * sinA);
-        const float ry = p.hcy + (lx * sinA + ly * cosA);
-        const float drawW = 34.5f * p.sxMag;
-        const float drawH = 33.0f * p.syMag;
-        const float u0 = (p.fDir >= 0.0f) ? 0.0f : 1.0f;
-        const float u1 = (p.fDir >= 0.0f) ? 1.0f : 0.0f;
-        const float v0 = (p.ySign >= 0.0f) ? 0.0f : 1.0f;
-        const float v1 = (p.ySign >= 0.0f) ? 1.0f : 0.0f;
-        const Color4 heroTint = p.spentAir
-            ? Color4{ 0.78f, 0.86f, 0.96f, p.alpha }
-            : (p.isDashing ? Color4{ 0.96f, 1.00f, 1.00f, p.alpha }
-                           : Color4{ 1.00f, 0.99f, 0.97f, p.alpha });
-        WinPlatform::DrawTexturedQuad(m_heroRoninTex, rx - drawW * 0.5f, ry - drawH * 0.5f, drawW, drawH,
-                                      u0, v0, u1, v1, heroTint, p.bodyAngDeg);
+        if (m_heroRoninTex != 0) {
+            // ink_hero_ronin.png (256x256): hat apex y=22, neck y=130, obi y=184, open cloak hem y=224 -> locks apex & hem!
+            const float lx = 0.0f;
+            const float ly = (-4.6f - 0.9f * p.fastFallT) * p.syMag * p.ySign;
+            const float rx = p.hcx + (lx * cosA - ly * sinA);
+            const float ry = p.hcy + (lx * sinA + ly * cosA);
+            const float drawW = 34.5f * p.sxMag * (1.0f + 0.04f * p.fastFallT);
+            const float drawH = 33.0f * p.syMag * (1.0f + 0.06f * p.fastFallT);
+            const float renderAng = p.bodyAngDeg - p.fDir * 6.5f * p.fastFallT;
+            const float u0 = (p.fDir >= 0.0f) ? 0.0f : 1.0f;
+            const float u1 = (p.fDir >= 0.0f) ? 1.0f : 0.0f;
+            const float v0 = (p.ySign >= 0.0f) ? 0.0f : 1.0f;
+            const float v1 = (p.ySign >= 0.0f) ? 1.0f : 0.0f;
+            const Color4 heroTint = p.spentAir
+                ? Color4{ 0.78f, 0.86f, 0.96f, p.alpha }
+                : (p.isDashing ? Color4{ 0.96f, 1.00f, 1.00f, p.alpha }
+                               : Color4{ 1.00f, 0.99f, 0.97f, p.alpha });
+            WinPlatform::DrawTexturedQuad(m_heroRoninTex, rx - drawW * 0.5f, ry - drawH * 0.5f, drawW, drawH,
+                                          u0, v0, u1, v1, heroTint, renderAng);
+        }
+        // Wave 4 Acting Micro-Pose: Crisp 12px cyan-ivory diamond hilt-glint sparkle on post-slash katana sheathe!
+        if (!p.isSlashing && p.sheatheT > 0.05f) {
+            const float glint = std::sin(std::min(1.0f, p.sheatheT) * kInkPi);
+            if (glint > 0.05f) {
+                const float hlx = p.fDir * (5.2f + p.sheatheT * 3.0f) * p.sxMag;
+                const float hly = (-0.2f - 1.1f * p.sheatheT) * p.syMag * p.ySign;
+                const float gx = p.hcx + (hlx * cosA - hly * sinA);
+                const float gy = p.hcy + (hlx * sinA + hly * cosA);
+                const float armW = 12.0f * (0.55f + 0.45f * glint);
+                const float armH = 9.0f * (0.55f + 0.45f * glint);
+                const float ga = glint * p.alpha;
+                // Crisp dark ink cross backing so sparkle pops clearly on bright BambooMist & SkyPalace skies
+                WinPlatform::DrawRotatedQuad(gx, gy, armW + 2.2f, 3.0f, 0.0f, { 0.04f, 0.06f, 0.09f, 0.72f * ga });
+                WinPlatform::DrawRotatedQuad(gx, gy, 3.0f, armH + 2.2f, 0.0f, { 0.04f, 0.06f, 0.09f, 0.72f * ga });
+                WinPlatform::SetAdditiveBlending(true);
+                WinPlatform::DrawPolyQuad(gx - armW * 0.5f, gy, { 0.14f, 0.96f, 1.00f, 0.0f },
+                                          gx, gy - 1.7f, { 0.36f, 0.98f, 1.00f, 0.76f * ga },
+                                          gx + armW * 0.5f, gy, { 0.14f, 0.96f, 1.00f, 0.0f },
+                                          gx, gy + 1.7f, { 0.36f, 0.98f, 1.00f, 0.76f * ga });
+                WinPlatform::DrawPolyQuad(gx, gy - armH * 0.5f, { 0.14f, 0.96f, 1.00f, 0.0f },
+                                          gx + 1.5f, gy, { 0.98f, 0.99f, 0.94f, 0.78f * ga },
+                                          gx, gy + armH * 0.5f, { 0.14f, 0.96f, 1.00f, 0.0f },
+                                          gx - 1.5f, gy, { 0.98f, 0.99f, 0.94f, 0.78f * ga });
+                WinPlatform::DrawRotatedQuad(gx, gy, 3.4f * glint, 3.4f * glint, 45.0f, { 1.00f, 0.99f, 0.94f, 0.80f * ga });
+                WinPlatform::SetAdditiveBlending(false);
+            }
+        }
     }
 
     if (m_ctx.lightCount <= 0) return;
@@ -2912,5 +2988,172 @@ void InkEngineRenderer::DrawInkBossKillFlash(const InkBossState& boss, float cam
             WinPlatform::DrawRotatedQuad(fx, fy, 7.0f * fade, 7.0f * fade, 45.0f + dist * 1.4f, { 1.0f, 0.16f, 0.44f, fade });
         }
     }
+}
+
+void InkEngineRenderer::DrawInkBossIntroCard(const InkBossState& boss, float baseW, float baseH, const HgeFont& font) const {
+    if (!boss.active || boss.introTimer <= 0.0f || baseW <= 1.0f || baseH <= 1.0f) return;
+
+    struct BossCardMeta {
+        const char* sealZh;
+        const char* titleZh;
+        const char* epithetZh;
+        const char* titleEn;
+        const char* epithetEn;
+        Color4 accent;
+    };
+    static const BossCardMeta kBossCards[13] = {
+        { "\xe5\xa3\xb9", "\xe5\x89\x91\xe9\xad\x94", "\xe6\x96\xad\xe5\xa2\xa8\xe6\x83\x8a\xe9\xb8\xbf\xe4\xb8\x80\xe5\x89\x91\xe5\xaf\x92",
+          "BLADE DEMON", "Severer of the Ink Horizon", { 0.96f, 0.28f, 0.22f, 1.0f } },
+        { "\xe8\xb4\xb0", "\xe5\xa2\xa8\xe5\x82\x80", "\xe5\x8d\x83\xe6\x9c\xba\xe7\x8e\x84\xe7\x94\xb2\xe9\x95\x87\xe5\xb9\xbd\xe6\xb8\x8a",
+          "INK ARCHON", "Warden of the Iron Abyss", { 0.18f, 0.92f, 1.00f, 1.0f } },
+        { "\xe5\x8f\x81", "\xe6\x89\x87\xe5\xae\xa2", "\xe8\xbd\xbb\xe6\x91\x87\xe7\xb4\xa0\xe9\xaa\xa8\xe5\x8d\xb7\xe9\x9c\x93\xe5\xb2\x9a",
+          "FAN PHANTOM", "Dancer of the Crimson Gale", { 1.00f, 0.30f, 0.58f, 1.0f } },
+        { "\xe8\x82\x86", "\xe8\x9b\x9b\xe5\xa7\xac", "\xe7\xb4\xab\xe4\xb8\x9d\xe7\xbb\x87\xe6\x9c\x88\xe9\x94\x81\xe5\xaf\x92\xe6\xa5\xbc",
+          "INK WEAVER", "Mistress of the Violet Loom", { 0.88f, 0.40f, 1.00f, 1.0f } },
+        { "\xe4\xbc\x8d", "\xe5\xa4\xa9\xe5\xb0\x8a", "\xe8\x8b\x8d\xe7\xa9\xb9\xe6\x98\x9f\xe8\x90\xbd\xe6\x96\xa9\xe6\xb5\x81\xe4\xba\x91",
+          "ASTRAL SHOGUN", "Sovereign of Falling Stars", { 0.98f, 0.80f, 0.28f, 1.0f } },
+        { "\xe9\x99\x86", "\xe9\xaa\xb0\xe9\xad\x94", "\xe4\xb9\xbe\xe5\x9d\xa4\xe4\xb8\x80\xe6\x8e\xb7\xe8\xb5\x8c\xe5\xb9\xbd\xe5\x86\xa5",
+          "DICE FIEND", "Croupier of Fate and Ruin", { 1.00f, 0.26f, 0.72f, 1.0f } },
+        { "\xe6\x9f\x92", "\xe9\xbe\x99\xe8\xbe\x87", "\xe6\x80\x92\xe7\x81\xab\xe7\x84\x9a\xe9\x93\x81\xe5\x95\xb8\xe9\x95\xbf\xe8\xa1\x97",
+          "IRON DRAKE", "Juggernaut of the Foundry", { 1.00f, 0.48f, 0.16f, 1.0f } },
+        { "\xe6\x8d\x8c", "\xe5\x82\x80\xe5\xb8\x88", "\xe6\xa2\xa8\xe5\x9b\xad\xe7\x89\xb5\xe4\xb8\x9d\xe6\x88\x8f\xe6\xb5\xae\xe7\x94\x9f",
+          "OPERA MASTER", "Director of the Silk Stage", { 0.24f, 0.94f, 0.68f, 1.0f } },
+        { "\xe7\x8e\x96", "\xe6\xaf\x92\xe8\x8e\xb2", "\xe5\xb9\xbd\xe6\xbd\xad\xe6\x80\x92\xe7\xbb\xbd\xe8\xa1\x80\xe7\xbd\x97\xe8\xa3\xb3",
+          "BLOOM LOTUS", "Sovereign of the Thorn Bog", { 1.00f, 0.22f, 0.44f, 1.0f } },
+        { "\xe6\x8b\xbe", "\xe5\xa6\x96\xe8\x88\xb0", "\xe6\xb2\xa7\xe6\xba\x9f\xe7\xa0\xb4\xe6\xb5\xaa\xe5\x95\xb8\xe9\xbe\x99\xe5\x90\x9f",
+          "ABYSSAL GALLEON", "Dreadnought of the Sunken Sea", { 0.14f, 0.92f, 1.00f, 1.0f } },
+        { "\xe6\x8b\xbe\xe5\xa3\xb9", "\xe5\x8f\x8c\xe7\x85\x9e", "\xe8\xb5\xa4\xe5\x88\x83\xe9\x9d\x92\xe9\xb8\xa2\xe5\x90\x88\xe7\x92\xa7\xe6\x9d\xa5",
+          "TWIN BLADES", "Crimson Edge and Azure Wing", { 0.98f, 0.76f, 0.28f, 1.0f } },
+        { "\xe6\x8b\xbe\xe8\xb4\xb0", "\xe9\xbc\x93\xe9\xad\x94", "\xe7\x99\xbe\xe9\x9b\xb7\xe5\x87\xbb\xe8\x8a\x82\xe9\x9c\x87\xe5\xb1\xb1\xe6\xb2\xb3",
+          "DRUM FIEND", "Thunder of the Hundred Beats", { 0.98f, 0.78f, 0.24f, 1.0f } },
+        { "\xe6\x8b\xbe\xe5\x8f\x81", "\xe9\x95\x9c\xe5\x89\x91", "\xe4\xb8\x87\xe8\xb1\xa1\xe5\xbd\x92\xe7\x8e\x84\xe6\x98\xa0\xe5\xa4\xaa\xe8\x99\x9a",
+          "MIRROR SAINT", "Reflection of the Infinite Blade", { 0.28f, 0.92f, 1.00f, 1.0f } }
+    };
+
+    const int idx = std::max(0, std::min(12, boss.bossType));
+    const BossCardMeta& meta = kBossCards[idx];
+    const float maxT = (boss.introMaxTimer > 0.05f) ? boss.introMaxTimer : 1.35f;
+    const float elapsed01 = std::max(0.0f, std::min(1.0f, 1.0f - boss.introTimer / maxT));
+
+    float alpha = 1.0f;
+    float slideX = 0.0f;
+    float stampPop = 1.0f;
+    const float uiScale = std::max(0.75f, std::min(1.8f, baseH / 320.0f));
+    if (elapsed01 < 0.18f) {
+        const float u = elapsed01 / 0.18f;
+        const float easeOut = 1.0f - (1.0f - u) * (1.0f - u) * (1.0f - u);
+        alpha = easeOut;
+        slideX = (1.0f - easeOut) * (-64.0f * uiScale);
+        stampPop = (u > 0.35f) ? (1.0f + 0.30f * (1.0f - std::min(1.0f, (u - 0.35f) / 0.65f))) : 0.0f;
+    } else if (elapsed01 > 0.76f) {
+        const float u = (elapsed01 - 0.76f) / 0.24f;
+        alpha = (1.0f - u) * (1.0f - u);
+        slideX = u * (38.0f * uiScale);
+    }
+    if (alpha <= 0.01f) return;
+
+    const float bannerH = 44.0f * uiScale;
+    const float bannerW = std::min(baseW * 0.74f, 266.0f * uiScale);
+    const float cx = baseW * 0.5f + slideX;
+    const float bx0 = cx - bannerW * 0.5f;
+    const float bx1 = cx + bannerW * 0.5f;
+    const float by0 = baseH * 0.165f;
+    const float by1 = by0 + bannerH;
+    const float tailW = 24.0f * uiScale;
+
+    // 1. Horizontal dark-ink calligraphy brush scroll banner (feathered tails + crisp dry-brush edges)
+    const Color4 inkCore{ 0.032f, 0.036f, 0.052f, 0.86f * alpha };
+    const Color4 inkMid{ 0.042f, 0.048f, 0.068f, 0.78f * alpha };
+    const Color4 inkZero{ 0.032f, 0.036f, 0.052f, 0.0f };
+    WinPlatform::DrawPolyQuad(bx0 - tailW, by0 + 4.0f * uiScale, inkZero,
+                              bx0, by0, inkCore,
+                              bx0, by1, inkCore,
+                              bx0 - tailW * 0.68f, by1 - 2.0f * uiScale, inkZero);
+    WinPlatform::DrawPolyQuad(bx0, by0, inkCore, bx1, by0, inkMid,
+                              bx1, by1, inkMid, bx0, by1, inkCore);
+    WinPlatform::DrawPolyQuad(bx1, by0, inkMid,
+                              bx1 + tailW * 0.78f, by0 + 2.0f * uiScale, inkZero,
+                              bx1 + tailW, by1 - 4.0f * uiScale, inkZero,
+                              bx1, by1, inkMid);
+    // Dry-brush bristle notch extensions on right tail
+    WinPlatform::DrawTriangle(bx1 - 1.0f, by0 + 6.0f * uiScale, inkMid,
+                              bx1 - 1.0f, by0 + 13.0f * uiScale, inkMid,
+                              bx1 + tailW * 1.15f, by0 + 9.0f * uiScale, inkZero);
+    WinPlatform::DrawTriangle(bx1 - 1.0f, by1 - 14.0f * uiScale, inkMid,
+                              bx1 - 1.0f, by1 - 6.0f * uiScale, inkMid,
+                              bx1 + tailW * 1.25f, by1 - 9.0f * uiScale, inkZero);
+
+    // Restrained top & bottom scroll accent hairlines
+    const Color4 lineCol{ meta.accent.r, meta.accent.g, meta.accent.b, 0.78f * alpha };
+    const Color4 lineFade{ meta.accent.r, meta.accent.g, meta.accent.b, 0.0f };
+    const float lineH = std::max(1.0f, 1.3f * uiScale);
+    WinPlatform::DrawPolyQuad(bx0 - tailW * 0.5f, by0, lineFade, bx0 + 10.0f * uiScale, by0, lineCol,
+                              bx0 + 10.0f * uiScale, by0 + lineH, lineCol, bx0 - tailW * 0.5f, by0 + lineH, lineFade);
+    WinPlatform::DrawQuad(bx0 + 10.0f * uiScale, by0, std::max(4.0f, bannerW - 20.0f * uiScale), lineH, lineCol);
+    WinPlatform::DrawPolyQuad(bx1 - 10.0f * uiScale, by0, lineCol, bx1 + tailW * 0.5f, by0, lineFade,
+                              bx1 + tailW * 0.5f, by0 + lineH, lineFade, bx1 - 10.0f * uiScale, by0 + lineH, lineCol);
+    WinPlatform::DrawQuad(bx0 + 14.0f * uiScale, by1 - lineH, std::max(4.0f, bannerW - 28.0f * uiScale), lineH,
+                          { 0.94f, 0.88f, 0.72f, 0.42f * alpha });
+
+    // 2. Vermilion Hanko Seal Stamp (朱红印章) on left end
+    const float sealSz = 26.0f * uiScale * std::max(0.01f, stampPop);
+    const float sealCX = bx0 + 22.0f * uiScale;
+    const float sealCY = by0 + bannerH * 0.5f;
+    if (stampPop > 0.05f) {
+        const Color4 stampBg{ 0.82f, 0.14f, 0.12f, 0.94f * alpha };
+        const Color4 stampRim{ 0.98f, 0.92f, 0.82f, 0.88f * alpha };
+        WinPlatform::DrawRotatedQuad(sealCX, sealCY, sealSz + 2.4f * uiScale, sealSz + 2.4f * uiScale, -3.5f,
+                                     { 0.02f, 0.02f, 0.03f, 0.80f * alpha });
+        WinPlatform::DrawRotatedQuad(sealCX, sealCY, sealSz, sealSz, -3.5f, stampBg);
+        WinPlatform::DrawRotatedQuad(sealCX, sealCY, sealSz - 3.0f * uiScale, sealSz - 3.0f * uiScale, -3.5f, stampRim);
+        WinPlatform::DrawRotatedQuad(sealCX, sealCY, sealSz - 5.2f * uiScale, sealSz - 5.2f * uiScale, -3.5f, stampBg);
+
+        const float baseLh = std::max(8.0f, font.GetLineHeight(1.0f));
+        float sealSc = (11.5f * uiScale) / baseLh;
+        float sealW = font.GetStringWidth(meta.sealZh, sealSc);
+        const float maxSealW = (sealSz - 7.0f * uiScale);
+        if (sealW > maxSealW && sealW > 0.5f) {
+            sealSc *= (maxSealW / sealW);
+            sealW = font.GetStringWidth(meta.sealZh, sealSc);
+        }
+        const float sealH = font.GetLineHeight(sealSc);
+        font.Render(sealCX - sealW * 0.5f, sealCY - sealH * 0.5f, meta.sealZh, sealSc,
+                    { 0.99f, 0.95f, 0.86f, 0.98f * alpha });
+    }
+
+    // 3. Canonical Boss Title + Poetic 7-Char ZH / Evocative EN Epithet
+    const bool isZh = Loc::IsZh();
+    const char* titleStr = isZh ? meta.titleZh : meta.titleEn;
+    const char* epiStr   = isZh ? meta.epithetZh : meta.epithetEn;
+    const float textX = bx0 + 44.0f * uiScale;
+    const float maxTextW = std::max(40.0f, bx1 - textX - 10.0f * uiScale);
+    const float baseLh = std::max(8.0f, font.GetLineHeight(1.0f));
+
+    float titleSc = ((isZh ? 16.5f : 15.0f) * uiScale) / baseLh;
+    const float rawTitleW = font.GetStringWidth(titleStr, titleSc);
+    if (rawTitleW > maxTextW && rawTitleW > 0.5f) {
+        titleSc *= (maxTextW / rawTitleW);
+    }
+    float epiSc = ((isZh ? 10.5f : 9.8f) * uiScale) / baseLh;
+    const float rawEpiW = font.GetStringWidth(epiStr, epiSc);
+    if (rawEpiW > maxTextW && rawEpiW > 0.5f) {
+        epiSc *= (maxTextW / rawEpiW);
+    }
+
+    const float titleY = by0 + 5.0f * uiScale;
+    const float epiY   = by0 + 24.5f * uiScale;
+    const Color4 shadowC{ 0.02f, 0.02f, 0.03f, 0.82f * alpha };
+    const Color4 titleC{ 0.99f, 0.96f, 0.88f, 0.98f * alpha };
+    const Color4 epiC{ std::min(1.0f, meta.accent.r * 0.65f + 0.35f),
+                       std::min(1.0f, meta.accent.g * 0.65f + 0.35f),
+                       std::min(1.0f, meta.accent.b * 0.65f + 0.35f), 0.92f * alpha };
+
+    font.Render(textX + 1.0f, titleY + 1.0f, titleStr, titleSc, shadowC);
+    font.Render(textX, titleY, titleStr, titleSc, titleC);
+    // Subtle decorative divider tick between title & epithet
+    WinPlatform::DrawQuad(textX, by0 + 22.0f * uiScale, std::min(maxTextW * 0.62f, 118.0f * uiScale),
+                          std::max(0.8f, 0.9f * uiScale), { meta.accent.r, meta.accent.g, meta.accent.b, 0.55f * alpha });
+    font.Render(textX + 0.8f, epiY + 0.8f, epiStr, epiSc, shadowC);
+    font.Render(textX, epiY, epiStr, epiSc, epiC);
 }
 

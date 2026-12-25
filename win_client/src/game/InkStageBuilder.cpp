@@ -49,9 +49,9 @@ namespace {
         { 39, 8, 11, "STAGE 40", "关卡 40", "SURGE",   "狂澜",  26.0f, 40.0f, 60.0f },
         { 40, 2, 6,  "STAGE 41", "关卡 41", "SQUALL",  "急雨",  15.0f, 23.0f, 34.0f },
         { 41, 7, 10, "STAGE 42", "关卡 42", "GALE",    "御风",  34.0f, 52.0f, 78.0f },
-        { 42, 8, 11, "STAGE 43", "关卡 43", "PRISM",   "双镜",  46.0f, 72.0f, 108.0f },
+        { 42, 8, 11, "STAGE 43", "关卡 43", "SPLIT",   "双镜",  46.0f, 72.0f, 108.0f },
         { 43, 4, 7,  "STAGE 44", "关卡 44", "MIRROR",  "镜剑",  48.0f, 74.0f, 112.0f },
-        { 44, 10, 13,"STAGE 45", "关卡 45", "BAMBOO",  "竹海",  34.0f, 52.0f, 78.0f },
+        { 44, 10, 13,"STAGE 45", "关卡 45", "MISTSEA", "竹海",  34.0f, 52.0f, 78.0f },
         { 45, 12, 15,"STAGE 46", "关卡 46", "FORGE",   "熔渊",  36.0f, 56.0f, 84.0f },
         { 46, 11, 14,"STAGE 47", "关卡 47", "SHRINE",  "沉祠",  54.0f, 82.0f, 124.0f },
         { 47, 13, 16,"STAGE 48", "关卡 48", "ASTRAL",  "星仪",  58.0f, 88.0f, 132.0f }
@@ -153,7 +153,9 @@ namespace {
                 1, 0.0f, 0.0f, 0.0f, 1, velY, durY, 0.15f, fireInterval, respawnSec);
         }
         void Raft(float x1, float y1, float w, float velX, float durX, float pauseX = 0.2f) {
-            Add(412, x1, y1, x1 + w, y1 + 16.0f, 0, 6, 1, velX, durX, pauseX, 1, 0.0f, 0.0f, 0.0f);
+            // ProcessAnimation flips curMoveDirX from 0 -> -moveDirX on frame 1 when resetOnLoopX == 0,
+            // so pass moveDirX = -1 to shuttle rightward from x1 to x1 + velX * durX.
+            Add(412, x1, y1, x1 + w, y1 + 16.0f, 0, 6, -1, velX, durX, pauseX, 1, 0.0f, 0.0f, 0.0f);
         }
         void SinkSlab(float x1, float y1, float w = 64.0f, float h = 18.0f) {
             Add(68, x1, y1, x1 + w, y1 + h, 0, 6);
@@ -1777,19 +1779,21 @@ namespace {
         w.YinYangStele(5516.0f, 4980.0f);                       // Slash mid-air -> Red!
         w.YinYangBlock(5544.0f, 5040.0f, 5612.0f, 5060.0f, 1); // Red
 
-        // Section 2: Sealed Optical Vault — Flip to Red (dissolve Blue Shield), then Parry Blue Orb through Portal A -> Portal B -> Receiver #1!
+        // Section 2: Sealed Optical Vault — Flip to Red (dissolve Blue Shield), hop onto stepping perch, then Parry Blue Orb rightward through Portal A -> Portal B -> Receiver #1!
         w.Cliff(5640.0f, 5080.0f, 6080.0f, 5320.0f);
         w.StageCheckpoint(5682.0f, 5080.0f);
         w.YinYangStele(5748.0f, 5080.0f);
-        w.TalismanSpirit(5850.0f, 5006.0f, 1.85f, 18.0f, 1.2f, 2.6f);
-        w.WarpPortal(5818.0f, 4920.0f, 0); // Portal A: parry orb UP-LEFT into here!
-        w.Pearl(5782.0f, 4970.0f);
+        w.Cliff(5764.0f, 5008.0f, 5816.0f, 5024.0f);           // Stepping perch aligning natural +X parry straight through Portal A -> Portal B!
+        w.TalismanSpirit(5854.0f, 4996.0f, 1.85f, 10.0f, 1.0f, 2.6f);
+        w.WarpPortal(5898.0f, 4992.0f, 0);                     // Portal A: right of Spirit at parry height so +X parry exits Portal B straight into Receiver #1!
+        w.Pearl(5790.0f, 4968.0f);
 
         // Sealed upper-right stone vault housing Portal B -> Blue Shield -> Receiver #1 (ch=1)
         w.Cliff(5926.0f, 4840.0f, 5948.0f, 4972.0f);
         w.Cliff(5926.0f, 4972.0f, 6086.0f, 4990.0f);
+        w.Cliff(6080.0f, 4840.0f, 6098.0f, 4990.0f);           // Sealed vault right wall (prevents portal walk-off skip)
         w.WarpPortal(5982.0f, 4920.0f, 0);                     // Portal B exits horizontally right
-        w.YinYangBlock(6016.0f, 4862.0f, 6034.0f, 4972.0f, 0); // Blue Shield (must flip Stele to Red!)
+        w.YinYangBlock(6016.0f, 4840.0f, 6034.0f, 4972.0f, 0); // Blue Shield (must flip Stele to Red!)
         w.LaserReceiver(6064.0f, 4920.0f, 1, true);            // Latches ch=1!
 
         // Ch=1 opens Vault Gate & materializes Cloud Bridge to Exit Sanctum
@@ -1943,14 +1947,15 @@ namespace {
         w.SwitchGate(5594.0f, 4968.0f, 5614.0f, 5080.0f, true, 1);
         w.StageCheckpoint(5652.0f, 5080.0f);
 
-        w.TalismanSpirit(5758.0f, 5000.0f, 1.85f, 18.0f, 1.2f, 2.6f);
-        w.WarpPortal(5744.0f, 4912.0f, 0);                     // Portal A: parry orb UP into here!
+        w.Cliff(5674.0f, 5008.0f, 5722.0f, 5024.0f);           // Stepping perch aligning natural +X parry through Portal A -> Portal B -> MeltChain!
+        w.TalismanSpirit(5762.0f, 4996.0f, 1.85f, 10.0f, 1.0f, 2.6f);
+        w.WarpPortal(5804.0f, 4992.0f, 0);                     // Portal A: right of Spirit at parry height so +X parry exits Portal B straight into MeltChain!
         w.Cliff(5834.0f, 4830.0f, 5852.0f, 5080.0f);           // Divider wall sealing Chamber 2 drop bay
         w.WarpPortal(5888.0f, 4912.0f, 0);                     // Portal B aims straight right at Melt Chain!
         w.MeltChain(5958.0f, 4830.0f, 4936.0f, 0);
         w.PushBlock(5943.0f, 4934.0f);                         // Drops cleanly onto Weight Plate #2!
         w.WeightPlate(5958.0f, 5080.0f, 2);
-        w.Pearl(5758.0f, 4954.0f);
+        w.Pearl(5700.0f, 4958.0f);
 
         // Ch=2 opens Gate #2 & activates Updraft Vent!
         w.Cliff(5996.0f, 4830.0f, 6014.0f, 4968.0f);
@@ -1961,7 +1966,7 @@ namespace {
         w.Cliff(6106.0f, 4944.0f, 6226.0f, 4962.0f);
         w.YinYangStele(6166.0f, 4944.0f);
         w.SteadyLaser(6124.0f, 4880.0f, 0.0f);
-        w.YinYangBlock(6252.0f, 4944.0f, 6332.0f, 4964.0f, 1); // Red step (solid when Phase 1!)
+        w.YinYangBlock(6236.0f, 4944.0f, 6290.0f, 4964.0f, 1); // Red step (solid when Phase 1; clears x=6306 downward beam!)
         w.PrismMirror(6306.0f, 4880.0f, 0);                     // Start '—'; slash once -> 1 '\' reflects DOWN!
         w.PrismMirror(6306.0f, 5024.0f, 1);                     // Pre-angled '\': bounces DOWN beam RIGHT along y=5024!
         w.YinYangBlock(6396.0f, 4994.0f, 6416.0f, 5054.0f, 0); // Blue Shutter (dissolved in Phase 1!)
@@ -2185,7 +2190,7 @@ namespace {
         w.ResonanceBell(5780.0f, 4968.0f, 0, 200.0f); // Slash/pogo -> flips Blue -> Red (solidifies Red Bridge!)
         w.YinYangBlock(5854.0f, 5032.0f, 5952.0f, 5052.0f, 1);
         w.BoostRing(5996.0f, 4988.0f, -20.0f, 500.0f);
-        w.PogoSaw(6110.0f, 5002.0f, 1, 78.0f, 1.35f, 0.15f);
+        w.PogoSaw(6110.0f, 5002.0f, 78.0f, 1.35f, 0.15f);
         w.Pearl(6144.0f, 4920.0f);
         w.DashCrystal(6234.0f, 4980.0f, 1.8f);
         w.Cliff(6286.0f, 5080.0f, 6460.0f, 5360.0f);
@@ -2204,7 +2209,7 @@ namespace {
     }
 
     void BuildSplitPrismPuzzleStage(LevelFileData& out) {
-        // Stage 43 · 双镜 (PRISM, Portal 2 / Animal Well Emergent SplitPrism + ResonanceBell + Parry-Split Puzzle, Mood 8 Golden Citadel)
+        // Stage 43 · 双镜 (SPLIT, Portal 2 / Animal Well Emergent SplitPrism + ResonanceBell + Parry-Split Puzzle, Mood 8 Golden Citadel)
         StageWriter w(out, kInkStages[42], 4896, 5048);
         w.Cliff(4780.0f, 4720.0f, 4820.0f, 5320.0f);
         w.Cliff(4820.0f, 5080.0f, 5236.0f, 5320.0f);
@@ -2229,8 +2234,8 @@ namespace {
         w.StageCheckpoint(5446.0f, 5080.0f);
 
         w.TalismanSpirit(5546.0f, 5000.0f, 1.80f, 14.0f, 1.2f, 2.4f);
-        w.SplitPrism(5672.0f, 5000.0f, 2);              // Mode=2 (Right+Up): splits parried golden orb UP & RIGHT!
-        w.MeltChain(5672.0f, 4830.0f, 4916.0f, 0);
+        w.SplitPrism(5694.0f, 5000.0f, 2);              // Mode=2 (Right+Up): splits parried golden orb UP (clearing PushBlock) & RIGHT!
+        w.MeltChain(5694.0f, 4830.0f, 4916.0f, 0);
         w.PushBlock(5657.0f, 4914.0f);                  // Drops onto WeightPlate (ch=3)
         w.WeightPlate(5672.0f, 5080.0f, 3, 44.0f);
         w.LaserReceiver(5824.0f, 5000.0f, 4, true);     // Hit by right-split golden orb -> ch=4!
@@ -2249,7 +2254,8 @@ namespace {
         w.SplitPrism(6268.0f, 4896.0f, 3);              // Mode=3 (Right+Down) -> energizes Receiver #4 & #5!
         w.LaserReceiver(6268.0f, 5060.0f, 5, true);     // ch=5 -> Final Gate
         w.LaserReceiver(6370.0f, 4896.0f, 6, true);     // ch=6 -> Bonus Pearl bridge
-        w.Pearl(6318.0f, 4944.0f);
+        w.HiddenBridge(6286.0f, 4984.0f, 6352.0f, 5000.0f, 6);
+        w.Pearl(6318.0f, 4866.0f);
 
         w.Cliff(6392.0f, 4830.0f, 6426.0f, 4968.0f);
         w.SwitchGate(6399.0f, 4968.0f, 6419.0f, 5080.0f, true, 5);

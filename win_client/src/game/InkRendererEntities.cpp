@@ -113,8 +113,12 @@ void InkEngineRenderer::DrawEntity(const GameRect& r,
         return;
     }
 
-    // 2. Collectible -> Crisp Dark-Outlined Gold-Rimmed Cinnabar Seal Pearl (readable on both bright & dark moods)
+    // 2. Collectible -> Crisp Dark-Outlined Gold-Rimmed Cinnabar Seal Pearl (rendered full-color in HDR Pass 2 when m_pearlTex != 0)
     if (r.kind == RectKind::Collectible) {
+        if (m_pearlTex != 0) {
+            if (debugOverlay) DrawWireBox(sx, sy, w, h, { 0.95f, 0.80f, 0.20f, 0.65f });
+            return;
+        }
         float bob = std::sin(globalTime * 4.0f + (float)r.uid) * 2.5f;
         float py = cy + bob;
         float pulse = 1.0f + 0.08f * std::sin(globalTime * 5.2f + (float)r.uid);
@@ -958,6 +962,10 @@ void InkEngineRenderer::DrawInkParkourEntity(const GameRect& r, float sx, float 
 
     if (r.typeId == InkTid::kArmoredPogoDrone) {
         drawTrackRail({ 0.16f, 0.36f, 0.42f, 0.46f * a }, { 0.20f, 0.86f, 0.96f, 0.58f * a });
+        if (m_droneTex != 0) {
+            if (debugOverlay) DrawWireBox(sx, sy, w, h, { 0.12f, 0.98f, 1.0f, 0.7f });
+            return;
+        }
         const float hitT = (r.mechTimer > 0.0f) ? std::min(1.0f, r.mechTimer / 0.18f) : 0.0f;
         const float dy = sy + hitT * 3.0f;
         const bool hitFlash = (hitT > 0.01f);
@@ -1163,9 +1171,13 @@ void InkEngineRenderer::DrawInkParkourEntity(const GameRect& r, float sx, float 
 
     if (r.typeId == InkTid::kCheckpoint) {
         const bool lit = r.buttonPressed;
-        const float bob = std::sin(globalTime * 4.0f + (float)r.uid) * (lit ? 2.6f : 1.2f);
         const Color4 accent = lit ? Color4{ 1.0f, 0.88f, 0.30f, 0.98f * a }
                                   : Color4{ 0.82f, 0.24f, 0.32f, 0.88f * a };
+        if (m_checkpointTex != 0) {
+            if (debugOverlay) DrawWireBox(sx, sy, w, h, accent);
+            return;
+        }
+        const float bob = std::sin(globalTime * 4.0f + (float)r.uid) * (lit ? 2.6f : 1.2f);
         // Rising golden-cyan beacon halo when active
         if (lit) {
             DrawInkSoftHalo(cx, sy + 12.0f + bob, 26.0f, { 1.0f, 0.86f, 0.34f, 0.36f * a },
@@ -1289,6 +1301,10 @@ void InkEngineRenderer::DrawInkParkourEntity(const GameRect& r, float sx, float 
             WinPlatform::DrawTriangle(cx + dim * 0.30f * sc, cy, cx + dim * 0.74f * sc, cy - dim * 0.28f * sc, cx + dim * 0.56f * sc, cy + dim * 0.16f * sc, ghost);
             WinPlatform::DrawTriangle(cx, cy - dim * 0.42f * sc, cx - dim * 0.28f * sc, cy, cx + dim * 0.28f * sc, cy, ghost);
             WinPlatform::DrawTriangle(cx, cy + dim * 0.42f * sc, cx - dim * 0.28f * sc, cy, cx + dim * 0.28f * sc, cy, ghost);
+            return;
+        }
+        if (m_dashCrystalTex != 0) {
+            if (debugOverlay) DrawWireBox(sx, sy, w, h, { 0.14f, 0.96f, 0.32f, 0.7f });
             return;
         }
         const float bob = std::sin(globalTime * 4.8f + (float)r.uid) * 2.5f;
@@ -1509,6 +1525,10 @@ void InkEngineRenderer::DrawInkParkourEntity(const GameRect& r, float sx, float 
     }
 
     if (r.typeId == InkTid::kYinYangStele) {
+        if (m_steleTex != 0) {
+            if (debugOverlay) DrawWireBox(sx, sy, w, h, r.mechOn ? Color4{ 0.94f, 0.22f, 0.30f, 0.7f } : Color4{ 0.14f, 0.72f, 1.0f, 0.7f });
+            return;
+        }
         const bool isRed = r.mechOn;
         const float flash = std::min(1.0f, r.mechTimer * 4.0f);
         const Color4 inkRim{ 0.04f, 0.05f, 0.08f, 0.98f * a };

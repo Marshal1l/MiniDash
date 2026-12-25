@@ -1178,6 +1178,80 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
             app.GetWorld().Update(1.0f / 60.0f, false, false, false, false, false, true, -0.15f, true);
             app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
         }
+        // Wave 4 visual, Nano Banana sprite, ControlsModal, DSP & anti-glare presets (independent block avoids C1061).
+        if (std::strcmp(screenName, "w4_nb_boss_drum") == 0) {
+            app.StartInkEngineStage(37);
+            app.GetWorld().SetHitstopEnabled(true);
+            for (int i = 0; i < 18; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            const float hy0 = app.GetWorld().GetHeroY();
+            app.GetWorld().DebugTeleportHero(app.GetWorld().GetInkBossX() - 34.0f, app.GetWorld().GetInkBossY());
+            app.GetWorld().Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+            app.GetWorld().DebugTeleportHero(app.GetWorld().GetInkBossX() - 96.0f, hy0);
+            app.GetWorld().DebugSnapCameraToHero();
+            for (int i = 0; i < 4; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "w4_nb_boss_opera") == 0) {
+            app.StartInkEngineStage(24);
+            for (int i = 0; i < 24; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugTeleportHero(app.GetWorld().GetInkBossX() - 108.0f, app.GetWorld().GetHeroY());
+            app.GetWorld().DebugSnapCameraToHero();
+            app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "w4_nb_boss_lotus") == 0) {
+            app.StartInkEngineStage(25);
+            for (int i = 0; i < 24; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugTeleportHero(app.GetWorld().GetInkBossX() - 112.0f, app.GetWorld().GetHeroY());
+            app.GetWorld().DebugSnapCameraToHero();
+            app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "w4_nb_props_foliage") == 0) {
+            app.StartInkEngineStage(44);
+            app.GetWorld().DebugTeleportHero(5472.0f, 4968.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            for (int i = 0; i < 12; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().Update(1.0f / 60.0f, false, true, false, false, false, true, 0.12f, true);
+            for (int i = 0; i < 4; ++i) app.GetWorld().Update(1.0f / 60.0f, false, true, false, false);
+        } else if (std::strcmp(screenName, "w4_nb_props_stele") == 0) {
+            app.StartInkEngineStage(30);
+            app.GetWorld().DebugTeleportHero(5038.0f, 5048.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            for (int i = 0; i < 20; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "w4_ink_wipe") == 0) {
+            app.StartInkEngineStage(44);
+            app.GetWorld().DebugTeleportHero(4985.0f, 5048.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            for (int i = 0; i < 16; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugKillHero();
+            for (int i = 0; i < 2; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "w4_controls_modal") == 0) {
+            Loc::SetLangCode("zh");
+            app.SetScreen(AppScreen::InkHub);
+            for (int i = 0; i < 6; ++i) app.Update(1.0f / 60.0f);
+            app.SetControlsModalOpen(true);
+        } else if (std::strcmp(screenName, "w4_controls_modal_en") == 0) {
+            Loc::SetLangCode("en");
+            app.SetUiSkin(1);
+            app.SetScreen(AppScreen::MainMenu);
+            for (int i = 0; i < 6; ++i) app.Update(1.0f / 60.0f);
+            app.SetControlsModalOpen(true);
+        } else if (std::strcmp(screenName, "w4_f5_dsp_sunken") == 0) {
+            app.StartInkEngineStage(46);
+            app.GetWorld().DebugTeleportHero(5020.0f, 5048.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            for (int i = 0; i < 36; ++i) {
+                app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+                WinPlatform::BeginFrame(0.05f, 0.08f, 0.12f);
+                app.Draw();
+                WinPlatform::EndFrame();
+                const float simMs = 5.4f + 1.6f * std::sin((float)i * 0.30f);
+                app.GetInkRenderLab().RecordFrameSample(simMs, WinPlatform::GetLastFrameStats());
+            }
+            app.SetTuningModalOpen(true, 0);
+        } else if (std::strcmp(screenName, "w4_antiglare_bright") == 0) {
+            app.StartInkEngineStage(18);
+            app.GetWorld().DebugTeleportHero(5240.0f, 4988.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            for (int i = 0; i < 16; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().Update(1.0f / 60.0f, false, false, false, false, false, true, -0.22f, true);
+            app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        }
         if (skinOverride >= 0) {
             app.SetUiSkin(skinOverride);
             app.SetLauncherUiSkin(skinOverride);

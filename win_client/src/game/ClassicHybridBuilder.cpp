@@ -368,9 +368,9 @@ namespace {
         w.Saw(633, 8160.0f, 4790.0f, 40.0f);
 
         // Bubble shaft + patrolling Ladybug -> HeroCannon deck
-        w.SolidTiledV(717, 8430.0f, 4740.0f, 30.0f, 260.0f, 30.0f);
+        w.SolidTiledV(717, 8430.0f, 4720.0f, 30.0f, 280.0f, 30.0f);
         w.Bubble(8305.0f, 4865.0f);
-        w.Ladybug(8390.0f, 4790.0f, 80.0f, 46.0f);
+        w.Ladybug(8390.0f, 4830.0f, 70.0f, 46.0f);
         w.Solid(721, 8330.0f, 4680.0f, 130.0f, 40.0f);
         w.Decor(602, 8340.0f, 4610.0f, 50.0f, 50.0f, 5.0f);
         w.HeroCannon(8415.0f, 4635.0f, 0.95f, 24.0f, 35.0f, true);
@@ -444,10 +444,10 @@ namespace {
         w.Spike(115, 5450.0f, 5060.0f, 40.0f, 20.0f);
         w.Spike(115, 5510.0f, 5060.0f, 40.0f, 20.0f);
         w.Balloon(5820.0f, 5015.0f);
-        w.Balloon(5765.0f, 4905.0f);
+        w.Balloon(5790.0f, 4910.0f);
 
         // Floor 2 (R -> L, y=4860): ToggleBlocks, parented spiked movers & sleeping Chaser
-        w.Solid(106, 5660.0f, 4860.0f, 220.0f, 40.0f);
+        w.Solid(106, 5660.0f, 4860.0f, 80.0f, 40.0f);
         w.ToggleBlock(5600.0f, 4860.0f, true, 0.72f);
         w.ToggleBlock(5545.0f, 4860.0f, false, 0.72f);
         w.ToggleBlock(5490.0f, 4860.0f, true, 0.72f);
@@ -897,10 +897,10 @@ namespace {
         w.ToggleBlock(5640.0f, 4890.0f, false, 0.72f);
 
         // --- Floor 2 (R -> L, y=4860): Clockwork Corridor, Sweeping Laser, Shadow Overhang Mushroom #1 ---
-        w.Solid(106, 5680.0f, 4860.0f, 200.0f, 40.0f);
+        w.Solid(106, 5700.0f, 4860.0f, 180.0f, 40.0f);
         w.Decor(74, 5790.0f, 4760.0f, 40.0f, 40.0f, 8.0f);
         w.Decor(47, 5740.0f, 4780.0f, 32.0f, 32.0f, 10.0f);
-        w.Conveyor(5520.0f, 4860.0f, 160.0f, 115.0f, true);
+        w.Conveyor(5520.0f, 4860.0f, 80.0f, 115.0f, true);
 
         w.Solid(105, 5490.0f, 4710.0f, 100.0f, 40.0f);
         w.Decor(74, 5520.0f, 4655.0f, 40.0f, 40.0f, 8.0f);

@@ -4,7 +4,9 @@
 #include "game/InkLevelEditor.h"
 #include "game/InkEdition.h"
 #include "game/InkRenderLabPanel.h"
+#include "game/ControlsModal.h"
 #include "engine/SaveSystem.h"
+#include "engine/InputConfig.h"
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -78,10 +80,14 @@ public:
     int GetInGameBgmTrack() const { return m_inGameBgmTrackIdx; }
     void SetTuningModalOpen(bool open, int tab = -1);
     bool IsTuningModalOpen() const { return m_tuningModalOpen; }
+    void SetControlsModalOpen(bool open);
+    bool IsControlsModalOpen() const { return m_controlsModal.IsOpen(); }
     bool IsInkTuningContext() const;
     int GetActiveTuningTabCount() const;
     World& GetWorld() { return m_world; }
     InkRenderLabPanel& GetInkRenderLab() { return m_inkRenderLab; }
+    InputConfig& GetInputConfig() { return m_inputConfig; }
+    ControlsModal& GetControlsModal() { return m_controlsModal; }
     LevelEditor& GetEditor() { return m_editor; }
     InkLevelEditor& GetInkEditor() { return m_inkEditor; }
     SaveSystem& GetSave() { return m_save; }
@@ -225,7 +231,11 @@ private:
     bool m_tuningInInkProfile = false;
     int m_inkTuningTab = 0;
     int m_inkTuningCursor = 0;
+    float m_inkBloom = 0.55f;
     InkRenderLabPanel m_inkRenderLab;
+    InputConfig m_inputConfig;
+    ControlsModal m_controlsModal;
+    float m_peekHoldTimer = 0.0f;
 
     float m_missionToastTimer = 0.0f;
     std::string m_missionToastTitle;

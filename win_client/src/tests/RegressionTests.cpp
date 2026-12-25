@@ -3378,6 +3378,7 @@ int RunTestP0P1(GameApp& app) {
                 app.Draw();
                 WinPlatform::EndFrame();
                 app.SetTuningModalOpen(false);
+                w.ResetTuning();
 
                 app.StartLevel(1);
                 const bool backCtxOk = !app.IsInkTuningContext() && (app.GetActiveTuningTabCount() == 5);
@@ -3683,22 +3684,19 @@ int RunTestP0P1(GameApp& app) {
             w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
             for (int i = 0; i < 6; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
             const bool yyFlip = (w.GetInkYinYangPhase() == 1);
-            // Stand in Chamber 2, wait for Spirit's orb, parry right toward Receiver (5900, 4968)
+            // Stand in Chamber 2, wait for Spirit's orb to enter parry range, parry right toward Receiver (5900, 4968)
             w.DebugTeleportHero(5700.0f, 5066.0f);
-            bool yyParried = false, yyCh1On = false;
-            for (int i = 0; i < 240 && !yyCh1On; ++i) {
-                const bool hasOrb = (w.GetProjectileCount() >= 1);
-                w.Update(1.0f / 60.0f, false, false, false, false, false, hasOrb && !yyParried, 0.0f, true);
-                if (hasOrb && !yyParried) yyParried = true;
-                if (w.IsInkPuzzleChannelOn(1)) yyCh1On = true;
-            }
-            // Retry continuously if first orb was parried too early
-            if (!yyCh1On) {
-                for (int i = 0; i < 240 && !yyCh1On; ++i) {
-                    const bool slashNow = (w.GetProjectileCount() >= 1) && (w.GetInkSlashCooldown() <= 0.0f);
-                    w.Update(1.0f / 60.0f, false, false, false, false, false, slashNow, 0.0f, true);
-                    if (w.IsInkPuzzleChannelOn(1)) yyCh1On = true;
+            bool yyCh1On = false;
+            for (int i = 0; i < 260 && !yyCh1On; ++i) {
+                bool slashNow = false;
+                float ox = 0.0f, oy = 0.0f;
+                if (w.GetFirstProjectilePos(ox, oy) && w.GetInkSlashCooldown() <= 0.0f) {
+                    if (std::hypot(ox - w.GetHeroX(), oy - w.GetHeroY()) < 56.0f) {
+                        slashNow = true;
+                    }
                 }
+                w.Update(1.0f / 60.0f, false, false, false, false, false, slashNow, 0.0f, true);
+                if (w.IsInkPuzzleChannelOn(1)) yyCh1On = true;
             }
             bool yyExitClear = false;
             if (yyCh1On) {
@@ -4143,13 +4141,174 @@ int RunTestP0P1(GameApp& app) {
                 }
             }
 
+            // 18. Wave 4 Systems Check: Smart Camera + Classic isolation, Cuttable Foliage, 0.26s Ink Wipe Respawn,
+            //     Spatial Audio & DSP LPF/Reverb, InputConfig presets/conflicts/persistence/prompts,
+            //     11 Nano Banana Wave 4 sprites, InkEdition ui_skin= persistence (#118 #1), & #120 mechanics fixes.
+            bool wave4Ok = true;
+            {
+                // 18a. Smart Action Camera (Look-Ahead, Boss Dual-Focus, Peek) + Classic Isolation
+                app.StartInkEngineStage(44);
+                for (int f = 0; f < 16; ++f) w.Update(1.0f / 60.0f, false, false, false, false);
+                for (int f = 0; f < 24; ++f) w.Update(1.0f / 60.0f, false, true, false, false);
+                const float leadAfterRun = w.GetCamLookAheadX();
+                for (int f = 0; f < 45; ++f) w.Update(1.0f / 60.0f, false, false, false, false);
+                const float leadAfterStop = w.GetCamLookAheadX();
+                for (int f = 0; f < 24; ++f) w.Update(1.0f / 60.0f, false, false, false, false, false, false, 0.0f, false, 1.0f, 1.0f);
+                const float peekXOn = w.GetCamPeekX();
+                const float peekYOn = w.GetCamPeekY();
+                for (int f = 0; f < 30; ++f) w.Update(1.0f / 60.0f, false, false, false, false, false, false, 0.0f, false, 0.0f, 0.0f);
+                const float peekXOff = w.GetCamPeekX();
+                app.StartLevel(1);
+                for (int f = 0; f < 24; ++f) w.Update(1.0f / 60.0f, false, true, false, false, false, false, 0.0f, false, 1.0f, 1.0f);
+                const bool classicCamClean = (std::fabs(w.GetCamLookAheadX()) < 0.01f) &&
+                                             (std::fabs(w.GetCamPeekX()) < 0.01f) &&
+                                             (std::fabs(w.GetCamPeekY()) < 0.01f);
+                const bool w4CamOk = (leadAfterRun > 15.0f) && (std::fabs(leadAfterStop) < 6.0f) &&
+                                     (peekXOn > 40.0f) && (peekYOn > 30.0f) && (std::fabs(peekXOff) < 12.0f) && classicCamClean;
+
+                // 18b. Cuttable Interactive Foliage (割草) + ResetCutFoliage
+                app.StartInkEngineStage(44);
+                const int cut0 = w.GetCutFoliageCount();
+                for (float sx = 4850.0f; sx <= 5060.0f && w.GetCutFoliageCount() == 0; sx += 26.0f) {
+                    w.DebugTeleportHero(sx, 5064.0f);
+                    w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+                    for (int f = 0; f < 16; ++f) w.Update(1.0f / 60.0f, false, false, false, false);
+                }
+                const int cutAfter = w.GetCutFoliageCount();
+                w.RestartLevel();
+                const int cutReset = w.GetCutFoliageCount();
+                const bool w4FoliageOk = (cut0 == 0) && (cutAfter > 0) && (cutReset == 0);
+
+                // 18c. Zero-Friction 0.26s Ink Wipe Respawn
+                app.StartInkEngineStage(44);
+                w.ResetTuning();
+                for (int f = 0; f < 10; ++f) w.Update(1.0f / 60.0f, false, false, false, false);
+                w.DebugKillHero();
+                for (int f = 0; f < 4; ++f) w.Update(1.0f / 60.0f, false, false, false, false);
+                const float wipeMid = w.GetInkWipeProgress();
+                const bool deadDuringWipe = w.IsHeroDead();
+                for (int f = 0; f < 16; ++f) w.Update(1.0f / 60.0f, false, false, false, false);
+                const bool aliveAfterWipe = !w.IsHeroDead();
+                const float wipeEnd = w.GetInkWipeProgress();
+                const bool w4WipeOk = deadDuringWipe && (wipeMid > 0.10f && wipeMid < 0.55f) && aliveAfterWipe && (wipeEnd <= 0.02f);
+
+                // 18d. Spatial Audio, Dynamic DSP LPF/Reverb, & Wave 4 SFX
+                const bool w4SfxOk = (w.GetAudio().TestDecodeOggBytes("ink_cut_grass") > 0) &&
+                                     (w.GetAudio().TestDecodeOggBytes("ink_wipe_respawn") > 0) &&
+                                     (w.GetAudio().GetJukeboxSfxCatalog().size() >= 125);
+                app.StartInkEngineStage(46); // Stage 47 SunkenShrine (mood 11 -> LPF + Reverb active!)
+                for (int f = 0; f < 6; ++f) w.Update(1.0f / 60.0f, false, false, false, false);
+                const float dspLp = w.GetAudio().GetLowPassAmount();
+                const float dspRev = w.GetAudio().GetReverbAmount();
+                w.GetAudio().SetListenerPosition(5020.0f, 5048.0f, 460.0f);
+                w.GetAudio().PlaySoundEffectPan("ink_cut_grass", 0.4f, -0.75f);
+                w.GetAudio().PlaySoundEffectSpatial("ink_cut_grass", 5180.0f, 5048.0f, 0.4f);
+                w.GetAudio().SetEnvironmentFilter(0.0f, 0.0f);
+                const bool w4AudioOk = w4SfxOk && (dspLp > 0.50f) && (dspRev > 0.20f);
+
+                // 18e. InputConfig presets (0/1/2), conflict swap, atomic save/load, adaptive prompts
+                bool w4InputOk = true;
+                {
+                    InputConfig ic;
+                    for (int p = 0; p < InputConfig::kPresetCount; ++p) {
+                        ic.ApplyPreset(p);
+                        if (ic.GetMatchingPreset() != p) w4InputOk = false;
+                    }
+                    ic.ApplyPreset(0);
+                    ic.SetBinding(InputAction::Jump, false, 'A'); // conflicts with MoveLeft primary 'A' -> swaps cleanly
+                    if (ic.GetPrimary(InputAction::Jump) != 'A' || ic.GetPrimary(InputAction::MoveLeft) == 'A') w4InputOk = false;
+                    ic.SetGamepadGlyphStyle(GamepadGlyphStyle::PlayStation);
+                    const std::string tmpKb = WinPlatform::GetSavesDir() + "/test_keybinds_w4.cfg";
+                    const bool kbSaved = ic.Save(tmpKb);
+                    InputConfig ic2;
+                    const bool kbLoaded = ic2.Load(tmpKb);
+                    DeleteFileA(tmpKb.c_str());
+                    if (!kbSaved || !kbLoaded || ic2.GetPrimary(InputAction::Jump) != 'A' ||
+                        ic2.GetGamepadGlyphStyle() != GamepadGlyphStyle::PlayStation) {
+                        w4InputOk = false;
+                    }
+                    GamepadState gpFake{};
+                    gpFake.connected = true;
+                    gpFake.anyInput = true;
+                    ic2.UpdateActiveDevice(gpFake);
+                    ic2.SetGamepadGlyphStyle(GamepadGlyphStyle::Xbox);
+                    const std::string xboxJump = ic2.GetPromptLabel(InputAction::Jump, false);
+                    ic2.SetGamepadGlyphStyle(GamepadGlyphStyle::PlayStation);
+                    const std::string psJump = ic2.GetPromptLabel(InputAction::Jump, false);
+                    ic2.SetGamepadGlyphStyle(GamepadGlyphStyle::Switch);
+                    const std::string swJump = ic2.GetPromptLabel(InputAction::Jump, false);
+                    if (!ic2.IsUsingGamepad() || xboxJump != "A" || swJump != "B" || psJump.empty() || psJump == xboxJump) {
+                        w4InputOk = false;
+                    }
+                }
+
+                // 18f. Wave 4 11 Nano Banana sprites loaded + InkEdition ui_skin= persistence (#118 #1)
+                app.StartInkEngineStage(44);
+                bool w4TexOk = true;
+                for (int ti = 0; ti < 11; ++ti) {
+                    if (w.GetInkWave4Sprite(ti).id == 0) w4TexOk = false;
+                }
+                bool w4SkinPersistOk = false;
+                {
+                    const std::string tmpSkinPath = WinPlatform::GetSavesDir() + "/test_ink_skin_w4.cfg";
+                    InkEditionSession inkSk1;
+                    inkSk1.Init(tmpSkinPath);
+                    inkSk1.SetUiSkin(4, true);
+                    InkEditionSession inkSk2;
+                    inkSk2.Init(tmpSkinPath);
+                    w4SkinPersistOk = (inkSk2.GetUiSkin() == 4);
+                    DeleteFileA(tmpSkinPath.c_str());
+                }
+
+                // 18g. Key #120 audit bugfix checks: Boss #12 Drum BeatVolley orbs inside arena + Dash into BoostRing
+                app.StartInkEngineStage(37); // Stage 38 Drum Boss (#12)
+                w.DebugForceInkBossAttack(2); // BeatVolley
+                bool drumOrbChecked = false;
+                bool drumOrbInBounds = false;
+                for (int f = 0; f < 90 && !drumOrbChecked; ++f) {
+                    w.Update(1.0f / 60.0f, false, false, false, false);
+                    const auto& b12 = w.GetInkState().boss;
+                    for (int bi = 0; bi < 10; ++bi) {
+                        if (b12.blades[bi].active) {
+                            drumOrbChecked = true;
+                            drumOrbInBounds = (b12.blades[bi].y > 4600.0f && b12.blades[bi].y < 5200.0f);
+                            break;
+                        }
+                    }
+                }
+                app.StartInkEngineStage(40); // Stage 41 SQUALL (BoostRing at 5034, 5026)
+                w.DebugTeleportHero(4992.0f, 5026.0f);
+                w.Update(1.0f / 60.0f, false, false, false, false, true, false); // dash right (hero faces right) toward BoostRing!
+                const bool dashStartedOutside = w.IsInkDashActive();
+                bool dashBoostTriggered = false;
+                for (int f = 0; f < 6 && !dashBoostTriggered; ++f) {
+                    w.Update(1.0f / 60.0f, false, false, false, false);
+                    if (dashStartedOutside && !w.IsInkDashActive() && w.GetHeroVx() > 380.0f) {
+                        dashBoostTriggered = true;
+                        break;
+                    }
+                }
+                const bool w4AuditFixOk = drumOrbChecked && drumOrbInBounds && dashBoostTriggered;
+
+                wave4Ok = w4CamOk && w4FoliageOk && w4WipeOk && w4AudioOk && w4InputOk && w4TexOk && w4SkinPersistOk && w4AuditFixOk;
+                if (!wave4Ok && rf) {
+                    std::fprintf(rf, "FAIL wave4: cam=%d(ld=%.1f/%.1f,pk=%.1f/%.1f/%.1f,cl=%d) fol=%d(%d/%d/%d) wipe=%d(m=%.2f,d=%d,a=%d,e=%.2f) aud=%d(sfx=%d,lp=%.2f,rv=%.2f) inp=%d tex=%d sk=%d fix=%d(do=%d/%d,db=%d)\n",
+                                 w4CamOk ? 1 : 0, leadAfterRun, leadAfterStop, peekXOn, peekYOn, peekXOff, classicCamClean ? 1 : 0,
+                                 w4FoliageOk ? 1 : 0, cut0, cutAfter, cutReset,
+                                 w4WipeOk ? 1 : 0, wipeMid, deadDuringWipe ? 1 : 0, aliveAfterWipe ? 1 : 0, wipeEnd,
+                                 w4AudioOk ? 1 : 0, w4SfxOk ? 1 : 0, dspLp, dspRev,
+                                 w4InputOk ? 1 : 0, w4TexOk ? 1 : 0, w4SkinPersistOk ? 1 : 0,
+                                 w4AuditFixOk ? 1 : 0, drumOrbChecked ? 1 : 0, drumOrbInBounds ? 1 : 0, dashBoostTriggered ? 1 : 0);
+                }
+            }
+
             pzl33Ok = st33Ok && st37Ok && st41BoostOk;
             if (!pzl33Ok && rf) {
                 std::fprintf(rf, "FAIL pzl33: st33=%d st37=%d st41Boost=%d\n", st33Ok?1:0, st37Ok?1:0, st41BoostOk?1:0);
             }
             pzl34Ok = st34Ok && st38Ok && st42BellOk;
             pzl35Ok = st35Ok && st39Ok && st43SplitOk;
-            pzl36Ok = st36Ok && st40Ok && st44Ok && stRushOk && st45to48Ok && wave2Ok && wave3Ok;
+            pzl36Ok = st36Ok && st40Ok && st44Ok && stRushOk && st45to48Ok && wave2Ok && wave3Ok && wave4Ok;
             inkPuzzleOk = pzlHubOk && pzlPrismOk && pzlBlkOk && pzlYyOk && pzlVltOk &&
                           pzl33Ok && pzl34Ok && pzl35Ok && pzl36Ok;
             app.SetScreen(AppScreen::MainMenu);

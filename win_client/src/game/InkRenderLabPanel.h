@@ -26,10 +26,13 @@ struct RenderLabSettings {
 };
 
 struct AudioTelemetry {
-    float       overlayGain  = 0.0f;    // 0.0 (ZEN) .. 1.0 (COMBAT) adaptive BGM layer gain
-    float       beatPulse    = 0.0f;    // 0.0 .. 1.0 optional live audio beat/bass pulse
-    const char* surfaceLabel = "STONE"; // "WOOD" / "WET" / "METAL" / "ICE" / "WATER" / "UNDERWATER" / "STONE"
-    const char* bgmTrackName = nullptr; // Optional active BGM track id/label (e.g. "ink_bgm_drum_boss")
+    float       overlayGain   = 0.0f;    // 0.0 (ZEN) .. 1.0 (COMBAT) adaptive BGM layer gain
+    float       beatPulse     = 0.0f;    // 0.0 .. 1.0 optional live audio beat/bass pulse
+    const char* surfaceLabel  = "STONE"; // "WOOD" / "WET" / "METAL" / "ICE" / "WATER" / "UNDERWATER" / "STONE"
+    const char* bgmTrackName  = nullptr; // Optional active BGM track id/label (e.g. "ink_bgm_drum_boss")
+    float       lowPassAmount = 0.0f;    // 0..1 active LPF muffler (underwater/slow-mo/pause)
+    float       reverbAmount  = 0.0f;    // 0..1 active cavern reverb
+    bool        customBgm     = false;   // true when loaded from userdata/music/
 
     static const char* SurfaceLabelFromKind(int surfaceKind) {
         switch (surfaceKind) {

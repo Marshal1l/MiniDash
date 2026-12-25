@@ -31,6 +31,9 @@ void World::DebugSetInkBossHp(int hp) {
         m_ink.boss.twinHp = std::max(0, m_ink.boss.hp - m_ink.boss.mainHp);
         m_ink.boss.twinActive = (m_ink.boss.twinHp > 0);
     }
+    if (m_ink.boss.delayedHp < (float)m_ink.boss.hp) {
+        m_ink.boss.delayedHp = (float)m_ink.boss.hp;
+    }
     m_ink.boss.invulnTimer = 0.0f;
     m_ink.boss.twinInvulnTimer = 0.0f;
 }
@@ -114,6 +117,7 @@ void World::StartInkBossMove(int attackIdx, bool clearHazards) {
         }
         b.subWaveCount = 0;
         b.subTimer = 0.0f;
+        b.contactGrace = 0.22f;
         if (sel == 0) {
             b.x = midX; b.y = b.hoverBaseY - 22.0f;
             const int cnt = p2 ? 6 : 5;
@@ -175,7 +179,7 @@ void World::StartInkBossMove(int attackIdx, bool clearHazards) {
             b.stateTimer = b.warpMaxTimer;
             b.afterX[0] = b.x; b.afterY[0] = b.y; b.afterAlpha[0] = 0.80f;
             SpawnInkBurstFx(b.x, b.y - 24.0f, 52.0f, { 0.14f, 0.96f, 1.0f, 0.90f });
-            m_audio.PlaySoundEffect("ink_lantern", 0.72f);
+            m_audio.PlaySoundEffectSpatial("ink_lantern", b.x, b.y, 0.72f);
             return;
         }
         const int sel = ((attackIdx % 4) + 4) % 4;
@@ -686,6 +690,13 @@ void World::InitInkBossFromRects() {
             break;
         }
     }
+    if (m_ink.boss.active) {
+        m_ink.boss.delayedHp = (float)m_ink.boss.hp;
+        m_ink.boss.delayedHpHold = 0.0f;
+        m_ink.boss.introMaxTimer = 1.35f;
+        // Skip replaying Boss intro scroll on quick death retries for zero friction
+        m_ink.boss.introTimer = (m_deaths > 0) ? 0.0f : m_ink.boss.introMaxTimer;
+    }
 }
 
 bool World::DamageInkBoss(float hitX, float hitY, bool fromParry, int targetTwin) {
@@ -733,6 +744,7 @@ bool World::DamageInkBoss(float hitX, float hitY, bool fromParry, int targetTwin
         b.hitFlashTimer = 0.22f;
         b.invulnTimer = fromParry ? 0.16f : ((b.bossType == 7) ? 0.45f : 0.42f);
     }
+    b.delayedHpHold = 0.28f;
     m_ink.combatHeat = 1.0f;
     m_ink.dashCharges = 1;
     m_ink.dashCooldown = 0.0f;
@@ -763,7 +775,7 @@ bool World::DamageInkBoss(float hitX, float hitY, bool fromParry, int targetTwin
     SpawnInkDeathBloom(hitX, hitY);
     SpawnInkBurstFx(hitX, hitY, fromParry ? 68.0f : 50.0f,
                     fromParry ? Color4{ 0.14f, 0.98f, 1.0f, 1.0f } : Color4{ 1.0f, 0.34f, 0.24f, 1.0f });
-    if (m_vfxEnabled) {
+    if (m_vfxEnabled || m_ink.active) {
         const bool lightPaperMood = (m_ink.mood == 0 || m_ink.mood == 4 || m_ink.mood == 5 || m_ink.mood == 7 || m_ink.mood == 8);
         if (!lightPaperMood) {
             TriggerShockwave(hitX, hitY, 0.12f, 0.16f, { 1.0f, 0.82f, 0.30f, 1.0f });
@@ -804,9 +816,9 @@ bool World::DamageInkBoss(float hitX, float hitY, bool fromParry, int targetTwin
         SpawnInkDeathBloom(b.x, dieCY);
         SpawnInkBurstFx(b.x, dieCY, 96.0f, { 1.0f, 0.86f, 0.42f, 1.0f });
         m_ink.parryFlash = 1.0f;
-        m_audio.PlaySoundEffect("ink_hit_crit", 1.0f);
-        m_audio.PlaySoundEffect("ink_parry_perfect", 1.0f);
-        m_audio.PlaySoundEffect("ink_boss_wave", 0.95f);
+        m_audio.PlaySoundEffectSpatial("ink_hit_crit", hitX, hitY, 1.0f);
+        m_audio.PlaySoundEffectSpatial("ink_parry_perfect", hitX, hitY, 1.0f);
+        m_audio.PlaySoundEffectSpatial("ink_boss_wave", hitX, hitY, 0.95f);
     } else {
         if (fromParry || crossedPhase2) {
             if (fromParry) m_ink.parryFlash = 1.0f;
@@ -816,19 +828,19 @@ bool World::DamageInkBoss(float hitX, float hitY, bool fromParry, int targetTwin
             TriggerDirectionalPunch(knockDirX, knockDirY, 7.0f);
             TriggerShake(4.6f, 0.15f);
             WinPlatform::SetGamepadRumble(0.75f, 0.90f, 0.16f);
-            m_audio.PlaySoundEffect("ink_hit_crit", 0.92f);
-            m_audio.PlaySoundEffect("ink_hit_boss", 0.95f);
+            m_audio.PlaySoundEffectSpatial("ink_hit_crit", hitX, hitY, 0.92f);
+            m_audio.PlaySoundEffectSpatial("ink_hit_boss", hitX, hitY, 0.95f);
         } else {
             if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.048f);
             TriggerDirectionalPunch(knockDirX, knockDirY, 5.2f);
             TriggerShake(3.2f, 0.11f);
             WinPlatform::SetGamepadRumble(0.52f, 0.72f, 0.11f);
-            m_audio.PlaySoundEffect("ink_hit_boss", 0.95f);
+            m_audio.PlaySoundEffectSpatial("ink_hit_boss", hitX, hitY, 0.95f);
         }
         if (crossedPhase2) {
             m_ink.bossPhase2CrackPlayed = true;
-            m_audio.PlaySoundEffect("ink_boss_crack", 0.98f);
-            if (m_vfxEnabled) {
+            m_audio.PlaySoundEffectSpatial("ink_boss_crack", hitX, hitY, 0.98f);
+            if (m_vfxEnabled || m_ink.active) {
                 const bool lightPaperMood = (m_ink.mood == 0 || m_ink.mood == 4 || m_ink.mood == 5 ||
                                              m_ink.mood == 7 || m_ink.mood == 8 || m_ink.mood == 10);
                 if (!lightPaperMood) {
@@ -882,7 +894,7 @@ bool World::DamageInkBoss(float hitX, float hitY, bool fromParry, int targetTwin
                                 (b.bossType == 5) ? Color4{1.0f, 0.24f, 0.72f, 1.0f}
                               : (b.bossType == 6) ? Color4{1.0f, 0.54f, 0.16f, 1.0f}
                                                   : Color4{0.98f, 0.80f, 0.24f, 1.0f});
-                m_audio.PlaySoundEffect("ink_boss_wave", 0.90f);
+                m_audio.PlaySoundEffectSpatial("ink_boss_wave", b.x, b.y, 0.90f);
                 if (b.bossType == 6 && b.hp == 5) {
                     // Unchain floating Cyber-Drake head with smooth lift-off phase (5 full HP in P3!)
                     for (int i = 0; i < 6; ++i) b.pillars[i].active = false;
@@ -907,7 +919,7 @@ bool World::DamageInkBoss(float hitX, float hitY, bool fromParry, int targetTwin
             // Phase transitions for Bloom Lotus (P2 ThornAwaken at hp<=5) and Abyssal Galleon (P3 Medusa at hp<=4) run in UpdateInkBoss
             if (b.bossType == 9 && b.hp == 8) {
                 SpawnInkBurstFx(b.x, b.y - 62.0f, 88.0f, { 0.14f, 0.96f, 1.0f, 1.0f });
-                m_audio.PlaySoundEffect("ink_boss_wave", 0.85f);
+                m_audio.PlaySoundEffectSpatial("ink_boss_wave", b.x, b.y, 0.85f);
             }
         } else if (b.bossType == 10) {
             // First twin falls -> enter dramatic TwinAbsorb phase transition (zero unfair mid-attack hits!)
@@ -927,10 +939,31 @@ bool World::DamageInkBoss(float hitX, float hitY, bool fromParry, int targetTwin
                 const float fx = (b.mainHp == 0) ? b.x : b.twinX;
                 const float fy = (b.mainHp == 0) ? (b.y - 22.0f) : b.twinY;
                 SpawnInkBurstFx(fx, fy, 92.0f, (b.mainHp == 0) ? Color4{ 1.0f, 0.24f, 0.34f, 1.0f } : Color4{ 0.18f, 0.96f, 1.0f, 1.0f });
-                m_audio.PlaySoundEffect("ink_boss_wave", 0.94f);
+                m_audio.PlaySoundEffectSpatial("ink_boss_wave", b.x, b.y, 0.94f);
                 b.state = InkBossState::TwinAbsorb;
                 b.stateTimer = 0.96f;
                 b.comboStep = 0;
+            }
+        } else if (b.bossType == 11) {
+            if (fromParry) {
+                for (int i = 0; i < 6; ++i) b.lines[i].active = false;
+                b.state = InkBossState::Stagger;
+                b.stateTimer = std::max(b.stateTimer, 0.55f);
+                b.comboStep = 0;
+                b.mainLethal = false;
+                b.vx = (m_hero.CenterX() < b.x) ? 68.0f : -68.0f;
+                b.vy = 0.0f;
+            }
+        } else if (b.bossType == 12) {
+            if (fromParry) {
+                for (int i = 0; i < 6; ++i) b.lines[i].active = false;
+                b.twinActive = false;
+                b.mainLethal = false;
+                b.twinLethal = false;
+                b.state = InkBossState::Stagger;
+                b.stateTimer = std::max(b.stateTimer, 0.55f);
+                b.vx = (m_hero.CenterX() < b.x) ? 64.0f : -64.0f;
+                b.vy = 0.0f;
             }
         } else if (fromParry || b.state == InkBossState::IaiDash || b.state == InkBossState::IaiTelegraph) {
             b.state = InkBossState::Stagger;
@@ -939,8 +972,8 @@ bool World::DamageInkBoss(float hitX, float hitY, bool fromParry, int targetTwin
             b.vy = 0.0f;
             b.y = b.floorY;
         }
-        m_audio.PlaySoundEffect(fromParry ? "ink_parry_perfect" : "ink_break", 0.98f);
-        if (fromParry) m_audio.PlaySoundEffect("ink_break", 0.78f);
+        m_audio.PlaySoundEffectSpatial(fromParry ? "ink_parry_perfect" : "ink_break", hitX, hitY, 0.98f);
+        if (fromParry) m_audio.PlaySoundEffectSpatial("ink_break", hitX, hitY, 0.78f);
     }
     return true;
 }
@@ -948,6 +981,18 @@ bool World::DamageInkBoss(float hitX, float hitY, bool fromParry, int targetTwin
 void World::UpdateInkBoss(float dt) {
     InkBossState& b = m_ink.boss;
     if (!b.active) return;
+
+    if (b.introTimer > 0.0f) {
+        b.introTimer = std::max(0.0f, b.introTimer - dt);
+    }
+    if (b.delayedHpHold > 0.0f) {
+        b.delayedHpHold = std::max(0.0f, b.delayedHpHold - dt);
+    } else if (b.delayedHp > (float)b.hp) {
+        const float drainSpeed = std::max(2.6f, (b.delayedHp - (float)b.hp) * 5.5f);
+        b.delayedHp = std::max((float)b.hp, b.delayedHp - drainSpeed * dt);
+    } else {
+        b.delayedHp = (float)b.hp;
+    }
 
     if (b.invulnTimer > 0.0f) b.invulnTimer = std::max(0.0f, b.invulnTimer - dt);
     if (b.hitFlashTimer > 0.0f) b.hitFlashTimer = std::max(0.0f, b.hitFlashTimer - dt);
@@ -974,7 +1019,7 @@ void World::UpdateInkBoss(float dt) {
             sw.active = false;
             continue;
         }
-        const float age = 2.6f - sw.life;
+        const float age = sw.maxLife - sw.life;
         if (age >= 0.06f && sw.life > 0.16f && !m_hero.dead && !m_levelComplete && b.state != InkBossState::Dying &&
             m_hero.invulnTimer <= 0.0f && !IsInkDashInvuln()) {
             if (Overlaps(sw.x - 10.0f, sw.y - 30.0f, sw.x + 10.0f, sw.y,
@@ -996,23 +1041,27 @@ void World::UpdateInkBoss(float dt) {
     const float hcy = m_hero.CenterY();
     const bool heroVuln = (!m_hero.dead && !m_levelComplete && m_hero.invulnTimer <= 0.0f && !IsInkDashInvuln());
 
-    // Advance hazard wire/whip lines (for Boss #11 Twins, lines are pure sightline telegraphs and never turn lethal!)
+    // Advance hazard wire/whip lines (for Boss #11 Twins & Boss #12 Drum, lines are pure sightline telegraphs;
+    // Boss #13 Mirror controls its own lines[0..3].lethal transitions explicitly!)
     for (int i = 0; i < 6; ++i) {
         InkBossHazardLine& ln = b.lines[i];
         if (!ln.active) continue;
         ln.timer -= dt;
-        if (b.bossType == 10) {
+        if (b.bossType == 10 || b.bossType == 11) {
             if (ln.timer <= 0.0f) ln.active = false;
             continue;
         }
         if (!ln.lethal) {
+            if (b.bossType == 12) {
+                continue;
+            }
             if (ln.timer <= 0.0f) {
                 ln.lethal = true;
                 const float lethalDur = (b.bossType == 9) ? 0.78f
                                       : ((b.bossType == 7) ? 0.38f : ((b.bossType == 5) ? 0.34f : 0.30f));
                 ln.maxTimer = lethalDur;
                 ln.timer = lethalDur;
-                m_audio.PlaySoundEffect(b.bossType == 9 ? "ink_boss_wave" : "ink_slash", 0.78f);
+                m_audio.PlaySoundEffectSpatial(b.bossType == 9 ? "ink_boss_wave" : "ink_slash", b.x, b.y, 0.78f);
             }
         } else {
             const float el = ln.maxTimer - ln.timer;
@@ -1042,7 +1091,7 @@ void World::UpdateInkBoss(float dt) {
                     : ((b.bossType == 6) ? Color4{ 1.0f, 0.56f, 0.18f, 1.0f }
                                          : Color4{ 0.90f, 0.34f, 1.0f, 1.0f });
                 SpawnInkBurstFx(pl.x, pl.floorY - 12.0f, 52.0f, burstCol);
-                m_audio.PlaySoundEffect("ink_boss_wave", 0.68f);
+                m_audio.PlaySoundEffectSpatial("ink_boss_wave", b.x, b.y, 0.68f);
             }
         } else {
             const float el = pl.maxTimer - pl.timer;
@@ -1081,7 +1130,7 @@ void World::UpdateInkBoss(float dt) {
                 if (bl.timer <= 0.0f) {
                     bl.falling = true;
                     bl.vy = (b.bossType == 7) ? 380.0f : 560.0f;
-                    m_audio.PlaySoundEffect("ink_dash", 0.45f);
+                    m_audio.PlaySoundEffectSpatial("ink_dash", b.x, b.y, 0.45f);
                 }
             } else {
                 bl.y += bl.vy * dt;
@@ -1101,7 +1150,7 @@ void World::UpdateInkBoss(float dt) {
                         ? Color4{ 0.14f, 0.96f, 1.0f, 1.0f }
                         : Color4{ 0.98f, 0.80f, 0.24f, 1.0f };
                     SpawnInkBurstFx(bl.x, b.floorY - 8.0f, 52.0f, landCol);
-                    m_audio.PlaySoundEffect("ink_clash", 0.65f);
+                    m_audio.PlaySoundEffectSpatial("ink_clash", b.x, b.y, 0.65f);
                     if (isJade) {
                         int activeWaves = 0;
                         for (int wi = 0; wi < 4; ++wi) if (b.waves[wi].active) activeWaves++;
@@ -1109,7 +1158,7 @@ void World::UpdateInkBoss(float dt) {
                             for (int wd = -1; wd <= 1; wd += 2) {
                                 for (int wi = 0; wi < 4; ++wi) {
                                     if (b.waves[wi].active) continue;
-                                    b.waves[wi] = InkShockwave{ true, bl.x, b.floorY, (float)wd * 230.0f, 2.6f };
+                                    b.waves[wi] = InkShockwave{ true, bl.x, b.floorY, (float)wd * 230.0f, 2.6f, 2.6f };
                                     break;
                                 }
                             }
@@ -1117,7 +1166,7 @@ void World::UpdateInkBoss(float dt) {
                             const float wd = (m_hero.CenterX() >= bl.x) ? 1.0f : -1.0f;
                             for (int wi = 0; wi < 4; ++wi) {
                                 if (b.waves[wi].active) continue;
-                                b.waves[wi] = InkShockwave{ true, bl.x, b.floorY, wd * 230.0f, 2.6f };
+                                b.waves[wi] = InkShockwave{ true, bl.x, b.floorY, wd * 230.0f, 2.6f, 2.6f };
                                 break;
                             }
                         }
@@ -1141,7 +1190,7 @@ void World::UpdateInkBoss(float dt) {
                 if (bounced) {
                     bl.rallyCount--;
                     SpawnInkBurstFx(bl.x, bl.y, 26.0f, { 1.0f, 0.44f, 0.68f, 0.90f });
-                    m_audio.PlaySoundEffect("ink_clash", 0.36f);
+                    m_audio.PlaySoundEffectSpatial("ink_clash", b.x, b.y, 0.36f);
                 }
                 if (bl.rallyCount < 0 || bl.timer <= 0.0f) {
                     SpawnInkBurstFx(bl.x, bl.y, 30.0f, { 1.0f, 0.44f, 0.68f, 0.88f });
@@ -1238,7 +1287,7 @@ void World::UpdateInkBoss(float dt) {
                         SpawnInkBurstFx(bl.x, bl.y - 24.0f, 76.0f, { 1.0f, 0.84f, 0.28f, 1.0f });
                         m_ink.parryFlash = 0.85f;
                         if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.048f);
-                        m_audio.PlaySoundEffect("ink_parry_perfect", 1.0f);
+                        m_audio.PlaySoundEffectSpatial("ink_parry_perfect", b.x, b.y, 1.0f);
                     } else {
                         SpawnInkBurstFx(bl.x, hitTwin ? tCY : (bl.y - 22.0f), 58.0f, { 0.14f, 0.98f, 1.0f, 1.0f });
                         bl.active = false;
@@ -1323,7 +1372,7 @@ void World::UpdateInkBoss(float dt) {
             }
             if (bl.y >= b.floorY - 6.0f || bl.timer <= 0.0f) {
                 SpawnInkBurstFx(bl.x, b.floorY - 10.0f, 52.0f, { 1.0f, 0.45f, 0.16f, 1.0f });
-                m_audio.PlaySoundEffect("ink_break", 0.72f);
+                m_audio.PlaySoundEffectSpatial("ink_break", b.x, b.y, 0.72f);
                 for (int pi = 0; pi < 6; ++pi) {
                     if (b.pillars[pi].active) continue;
                     InkBossPillar& pl = b.pillars[pi];
@@ -1363,7 +1412,7 @@ void World::UpdateInkBoss(float dt) {
                     bl.falling = true;
                     bl.maxTimer = 0.46f;
                     bl.timer = 0.46f;
-                    if (bl.rallyCount == 1) m_audio.PlaySoundEffect("ink_dash", 0.78f);
+                    if (bl.rallyCount == 1) m_audio.PlaySoundEffectSpatial("ink_dash", b.x, b.y, 0.78f);
                 }
             } else if (bl.rallyCount < 2) {
                 bl.timer -= dt;
@@ -1379,8 +1428,8 @@ void World::UpdateInkBoss(float dt) {
                     bl.x = bl.originX + sideSign * 13.0f;
                     if (bl.rallyCount == 1) {
                         SpawnInkBurstFx(bl.originX, bl.y, 92.0f, { 1.0f, 0.84f, 0.28f, 1.0f });
-                        m_audio.PlaySoundEffect("ink_clash", 0.92f);
-                        m_audio.PlaySoundEffect("ink_boss_wave", 0.90f);
+                        m_audio.PlaySoundEffectSpatial("ink_clash", b.x, b.y, 0.92f);
+                        m_audio.PlaySoundEffectSpatial("ink_boss_wave", b.x, b.y, 0.90f);
                         const float angs[4] = {
                             -38.0f * 0.0174532925f, -142.0f * 0.0174532925f,
                             -16.0f * 0.0174532925f, -164.0f * 0.0174532925f
@@ -1521,18 +1570,25 @@ void World::UpdateInkBoss(float dt) {
                 }
             }
         } else if (bl.kind == 12) {
-            // Pollen Orb (Boss #9 P2): drifts left undulating; cyan orbs (parryable) reflect back into Boss
+            // Pollen Orb (Boss #9 P2 undulating left) & Aimed Energy Orbs (Boss #12 Drum / Boss #13 Mirror)
             bl.timer -= dt;
             const float age = bl.maxTimer - bl.timer;
             if (!bl.reflected) {
                 bl.x += bl.vx * dt;
-                bl.y = bl.originY + std::sin(age * 4.5f) * 18.0f;
+                if (b.bossType == 11 || b.bossType == 12) {
+                    bl.y += bl.vy * dt;
+                } else {
+                    bl.y = bl.originY + std::sin(age * 4.5f) * 18.0f;
+                }
                 if (age >= 0.14f && heroVuln &&
                     Overlaps(bl.x - 10.0f, bl.y - 10.0f, bl.x + 10.0f, bl.y + 10.0f,
                              m_hero.x1 + 2.0f, m_hero.y1 + 2.0f, m_hero.x2 - 2.0f, m_hero.y2 - 2.0f)) {
                     KillHero("ink_death", 1);
                 }
-                if (bl.timer <= 0.0f || bl.x < b.arenaLeft - 40.0f) {
+                const bool outOfBounds = (bl.x < b.arenaLeft - 40.0f) ||
+                    ((b.bossType == 11 || b.bossType == 12) &&
+                     (bl.x > b.arenaRight + 40.0f || bl.y > b.floorY + 20.0f || bl.y < b.floorY - 340.0f));
+                if (bl.timer <= 0.0f || outOfBounds) {
                     SpawnInkBurstFx(bl.x, bl.y, 30.0f, (bl.rallyCount == 1) ? Color4{ 0.14f, 0.96f, 1.0f, 0.88f } : Color4{ 1.0f, 0.24f, 0.56f, 0.86f });
                     bl.active = false;
                 }
@@ -1573,10 +1629,10 @@ void World::UpdateInkBoss(float dt) {
                         bl.vy = -215.0f;
                         bl.rallyCount--;
                         SpawnInkBurstFx(bl.x, b.floorY - 6.0f, 34.0f, { 0.14f, 0.96f, 1.0f, 0.92f });
-                        m_audio.PlaySoundEffect("ink_clash", 0.50f);
+                        m_audio.PlaySoundEffectSpatial("ink_clash", b.x, b.y, 0.50f);
                     } else {
                         SpawnInkBurstFx(bl.x, b.floorY - 8.0f, 44.0f, { 1.0f, 0.42f, 0.18f, 0.96f });
-                        m_audio.PlaySoundEffect("ink_break", 0.62f);
+                        m_audio.PlaySoundEffectSpatial("ink_break", b.x, b.y, 0.62f);
                         bl.active = false;
                     }
                 } else if (bl.timer <= 0.0f || bl.x < b.arenaLeft - 60.0f) {
@@ -1614,7 +1670,7 @@ void World::UpdateInkBoss(float dt) {
                         bl.maxTimer = 4.4f;
                         bl.timer = 4.4f;
                         SpawnInkBurstFx(bl.x, b.floorY - 6.0f, 34.0f, bl.parryable ? Color4{ 0.14f, 0.96f, 1.0f, 0.92f } : Color4{ 1.0f, 0.24f, 0.36f, 0.88f });
-                        m_audio.PlaySoundEffect("ink_dash", 0.48f);
+                        m_audio.PlaySoundEffectSpatial("ink_dash", b.x, b.y, 0.48f);
                     }
                 } else {
                     bl.y = b.floorY - 16.0f;
@@ -1622,7 +1678,7 @@ void World::UpdateInkBoss(float dt) {
                         bl.falling = true;
                         bl.maxTimer = 4.4f;
                         bl.timer = 4.4f;
-                        m_audio.PlaySoundEffect("ink_dash", 0.56f);
+                        m_audio.PlaySoundEffectSpatial("ink_dash", b.x, b.y, 0.56f);
                     }
                 }
             } else {
@@ -1657,7 +1713,7 @@ void World::UpdateInkBoss(float dt) {
                         if (bl.rallyCount == 0) {
                             bl.rallyCount = 1;
                             SpawnInkBurstFx(hcx, hcy, 44.0f, { 0.14f, 0.98f, 1.0f, 1.0f });
-                            m_audio.PlaySoundEffect("ink_dash", 0.78f);
+                            m_audio.PlaySoundEffectSpatial("ink_dash", b.x, b.y, 0.78f);
                         }
                     } else if (heroVuln) {
                         KillHero("ink_death", 1);
@@ -1710,7 +1766,7 @@ void World::UpdateInkBoss(float dt) {
                     bl.vy = std::sin(bl.angleRad) * spd;
                     bl.maxTimer = 2.6f;
                     bl.timer = 2.6f;
-                    m_audio.PlaySoundEffect("ink_slash", 0.56f);
+                    m_audio.PlaySoundEffectSpatial("ink_slash", b.x, b.y, 0.56f);
                 }
             } else if (!bl.reflected) {
                 bl.x += bl.vx * dt;
@@ -1796,7 +1852,7 @@ void World::UpdateInkBoss(float dt) {
                         b.subTimer = 0.05f;
                         const float dir = b.facingRight ? 1.0f : -1.0f;
                         b.windPushVx = dir * (p2 ? 96.0f : 78.0f);
-                        m_audio.PlaySoundEffect("ink_boss_wave", 0.72f);
+                        m_audio.PlaySoundEffectSpatial("ink_boss_wave", b.x, b.y, 0.72f);
                     }
                 } else {
                     const float dir = b.facingRight ? 1.0f : -1.0f;
@@ -1820,7 +1876,7 @@ void World::UpdateInkBoss(float dt) {
                             break;
                         }
                         b.subWaveCount--;
-                        m_audio.PlaySoundEffect("ink_slash", 0.84f);
+                        m_audio.PlaySoundEffectSpatial("ink_slash", b.x, b.y, 0.84f);
                     }
                     b.stateTimer -= dt;
                     if (b.stateTimer <= 0.0f) {
@@ -1855,7 +1911,7 @@ void World::UpdateInkBoss(float dt) {
                         spawnDisc(dir * 285.0f, 210.0f);
                         if (p2) spawnDisc(dir * 250.0f, -185.0f);
                         SpawnInkBurstFx(b.x, b.y - 20.0f, 44.0f, { 1.0f, 0.34f, 0.58f, 1.0f });
-                        m_audio.PlaySoundEffect("ink_slash", 0.92f);
+                        m_audio.PlaySoundEffectSpatial("ink_slash", b.x, b.y, 0.92f);
                         b.comboStep = 1;
                         b.stateTimer = 0.42f;
                     }
@@ -1879,7 +1935,7 @@ void World::UpdateInkBoss(float dt) {
                     if (b.stateTimer <= 0.0f) {
                         b.comboStep = 1;
                         b.stateTimer = 0.58f;
-                        m_audio.PlaySoundEffect("ink_jump", 0.88f);
+                        m_audio.PlaySoundEffectSpatial("ink_jump", b.x, b.y, 0.88f);
                     }
                 } else {
                     b.stateTimer -= dt;
@@ -1889,7 +1945,7 @@ void World::UpdateInkBoss(float dt) {
                     if (b.stateTimer <= 0.0f) {
                         b.y = b.floorY;
                         SpawnInkLandBlot(b.x, b.floorY, true);
-                        m_audio.PlaySoundEffect("ink_boss_wave", 0.68f);
+                        m_audio.PlaySoundEffectSpatial("ink_boss_wave", b.x, b.y, 0.68f);
                         if (p2 && b.subWaveCount > 0) {
                             b.subWaveCount--;
                             const float dir = (hcx >= b.x) ? 1.0f : -1.0f;
@@ -1939,7 +1995,7 @@ void World::UpdateInkBoss(float dt) {
                             m_projectiles.push_back(proj);
                         }
                         SpawnInkBurstFx(b.x, b.y - 22.0f, 72.0f, { 1.0f, 0.34f, 0.58f, 1.0f });
-                        m_audio.PlaySoundEffect("ink_boss_wave", 0.90f);
+                        m_audio.PlaySoundEffectSpatial("ink_boss_wave", b.x, b.y, 0.90f);
                         b.comboStep = 1;
                         b.stateTimer = 0.38f;
                     }
@@ -2025,7 +2081,7 @@ void World::UpdateInkBoss(float dt) {
                             ln.maxTimer = maxT;
                             ln.timer = maxT;
                         }
-                        m_audio.PlaySoundEffect("ink_lantern", 0.72f);
+                        m_audio.PlaySoundEffectSpatial("ink_lantern", b.x, b.y, 0.72f);
                     }
                 }
                 b.stateTimer -= dt;
@@ -2051,7 +2107,7 @@ void World::UpdateInkBoss(float dt) {
                     bl.timer = bl.maxTimer;
                     b.state = InkBossState::NeedleThrow;
                     b.stateTimer = 1.45f;
-                    m_audio.PlaySoundEffect("ink_dash", 0.90f);
+                    m_audio.PlaySoundEffectSpatial("ink_dash", b.x, b.y, 0.90f);
                 }
                 break;
             case InkBossState::NeedleThrow: {
@@ -2096,7 +2152,7 @@ void World::UpdateInkBoss(float dt) {
                         m_projectiles.push_back(proj);
                     }
                     b.subWaveCount--;
-                    m_audio.PlaySoundEffect("ink_lantern", 0.58f);
+                    m_audio.PlaySoundEffectSpatial("ink_lantern", b.x, b.y, 0.58f);
                 }
                 b.stateTimer -= dt;
                 if (b.subWaveCount <= 0 && b.stateTimer <= 0.0f) {
@@ -2123,7 +2179,7 @@ void World::UpdateInkBoss(float dt) {
                             m_projectiles.push_back(proj);
                         }
                         SpawnInkBurstFx(b.x, b.y, 76.0f, { 0.90f, 0.38f, 1.0f, 1.0f });
-                        m_audio.PlaySoundEffect("ink_slash", 0.92f);
+                        m_audio.PlaySoundEffectSpatial("ink_slash", b.x, b.y, 0.92f);
                         if (b.subWaveCount > 0) {
                             b.subWaveCount--;
                             b.comboStep = 1;
@@ -2152,7 +2208,7 @@ void World::UpdateInkBoss(float dt) {
                             m_projectiles.push_back(proj);
                         }
                         SpawnInkBurstFx(b.x, b.y, 76.0f, { 0.18f, 0.96f, 1.0f, 1.0f });
-                        m_audio.PlaySoundEffect("ink_slash", 0.95f);
+                        m_audio.PlaySoundEffectSpatial("ink_slash", b.x, b.y, 0.95f);
                         b.state = InkBossState::Recover;
                         b.stateTimer = recDur + 0.16f;
                     }
@@ -2176,7 +2232,7 @@ void World::UpdateInkBoss(float dt) {
                 b.state = InkBossState::Idle; b.stateTimer = 0.55f;
                 break;
         }
-        if (heroVuln && b.state != InkBossState::Stagger && b.invulnTimer <= 0.0f) {
+        if (heroVuln && b.state != InkBossState::Stagger && b.invulnTimer <= 0.0f && b.contactGrace <= 0.0f) {
             if (Overlaps(b.x - 16.0f, b.y - 22.0f, b.x + 16.0f, b.y + 22.0f,
                          m_hero.x1 + 2.0f, m_hero.y1 + 2.0f, m_hero.x2 - 2.0f, m_hero.y2 - 2.0f)) {
                 KillHero("ink_death", 1);
@@ -2210,7 +2266,7 @@ void World::UpdateInkBoss(float dt) {
                 b.afterX[1] = b.afterX[0]; b.afterY[1] = b.afterY[0]; b.afterAlpha[1] = b.afterAlpha[0] * 0.7f;
                 b.afterX[0] = b.x; b.afterY[0] = b.y; b.afterAlpha[0] = 0.80f;
                 SpawnInkBurstFx(b.x, b.y - 24.0f, 52.0f, { 0.14f, 0.96f, 1.0f, 0.90f });
-                m_audio.PlaySoundEffect("ink_lantern", 0.72f);
+                m_audio.PlaySoundEffectSpatial("ink_lantern", b.x, b.y, 0.72f);
                 return;
             }
             StartInkBossMove(sel, false);
@@ -2235,7 +2291,7 @@ void World::UpdateInkBoss(float dt) {
                     b.facingRight = (hcx >= b.x);
                     b.contactGrace = 0.16f;
                     SpawnInkBurstFx(b.x, b.y - 24.0f, 64.0f, { 0.98f, 0.80f, 0.28f, 1.0f });
-                    m_audio.PlaySoundEffect("ink_clash", 0.78f);
+                    m_audio.PlaySoundEffectSpatial("ink_clash", b.x, b.y, 0.78f);
                     beginShogunMove(b.pendingMove, false);
                 }
                 break;
@@ -2258,7 +2314,7 @@ void World::UpdateInkBoss(float dt) {
                         bl.maxTimer = p2 ? 0.58f : 0.68f; bl.timer = bl.maxTimer;
                     }
                     b.subWaveCount--;
-                    m_audio.PlaySoundEffect("ink_clash", 0.72f);
+                    m_audio.PlaySoundEffectSpatial("ink_clash", b.x, b.y, 0.72f);
                 }
                 b.stateTimer -= dt;
                 if (b.stateTimer <= 0.0f) {
@@ -2278,7 +2334,7 @@ void World::UpdateInkBoss(float dt) {
                     const float dir = b.facingRight ? 1.0f : -1.0f;
                     b.vx = dir * (p2 ? 640.0f : 560.0f);
                     b.stateTimer = 0.22f;
-                    m_audio.PlaySoundEffect("ink_dash", 0.94f);
+                    m_audio.PlaySoundEffectSpatial("ink_dash", b.x, b.y, 0.94f);
                 }
                 break;
             case InkBossState::ComboSlash:
@@ -2310,7 +2366,7 @@ void World::UpdateInkBoss(float dt) {
                     bl.vy = 0.0f; bl.radius = 22.0f;
                     bl.maxTimer = 2.6f; bl.timer = 2.6f;
                     bl.rallyCount = 0;
-                    m_audio.PlaySoundEffect("ink_boss_wave", 0.90f);
+                    m_audio.PlaySoundEffectSpatial("ink_boss_wave", b.x, b.y, 0.90f);
                     b.state = InkBossState::Recover;
                     b.stateTimer = p2 ? 1.08f : 1.25f;
                 }
@@ -2332,14 +2388,14 @@ void World::UpdateInkBoss(float dt) {
                     }
                     b.state = InkBossState::StarBurstSlam;
                     b.vy = 540.0f;
-                    m_audio.PlaySoundEffect("ink_clash", 0.95f);
+                    m_audio.PlaySoundEffectSpatial("ink_clash", b.x, b.y, 0.95f);
                 }
                 break;
             case InkBossState::StarBurstSlam:
                 b.y = std::min(b.floorY, b.y + b.vy * dt);
                 if (b.y >= b.floorY) {
                     SpawnInkLandBlot(b.x, b.floorY, true);
-                    m_audio.PlaySoundEffect("ink_boss_wave", 0.92f);
+                    m_audio.PlaySoundEffectSpatial("ink_boss_wave", b.x, b.y, 0.92f);
                     b.state = InkBossState::Recover;
                     b.stateTimer = 0.95f;
                 }
@@ -2437,7 +2493,7 @@ void World::UpdateInkBoss(float dt) {
                         b.subWaveCount = p2 ? 10 : 8;
                         b.subTimer = 0.05f;
                         b.stateTimer = p2 ? 3.15f : 2.95f;
-                        m_audio.PlaySoundEffect("ink_lantern", 0.72f);
+                        m_audio.PlaySoundEffectSpatial("ink_lantern", b.x, b.y, 0.72f);
                     }
                 } else {
                     const float dir = b.facingRight ? 1.0f : -1.0f;
@@ -2457,7 +2513,7 @@ void World::UpdateInkBoss(float dt) {
                         bl.radius = 15.0f;
                         bl.maxTimer = 3.6f; bl.timer = 3.6f;
                         b.subWaveCount--;
-                        m_audio.PlaySoundEffect("ink_slash", 0.72f);
+                        m_audio.PlaySoundEffectSpatial("ink_slash", b.x, b.y, 0.72f);
                     }
                     b.stateTimer -= dt;
                     if (b.stateTimer <= 0.0f) {
@@ -2512,7 +2568,7 @@ void World::UpdateInkBoss(float dt) {
                         }
                     }
                     SpawnInkBurstFx(b.x, b.y, 68.0f, { 1.0f, 0.24f, 0.72f, 1.0f });
-                    m_audio.PlaySoundEffect("ink_clash", 0.90f);
+                    m_audio.PlaySoundEffectSpatial("ink_clash", b.x, b.y, 0.90f);
                     b.state = InkBossState::Recover;
                     b.stateTimer = p2 ? 0.80f : 1.02f;
                 }
@@ -2539,7 +2595,7 @@ void World::UpdateInkBoss(float dt) {
                         bl.rallyCount = (g == 0) ? 1 : 0;
                         bl.maxTimer = 0.62f; bl.timer = 0.62f;
                     }
-                    m_audio.PlaySoundEffect("ink_lantern", 0.82f);
+                    m_audio.PlaySoundEffectSpatial("ink_lantern", b.x, b.y, 0.82f);
                     b.state = InkBossState::Recover;
                     b.stateTimer = p2 ? 1.35f : 1.55f;
                 }
@@ -2560,7 +2616,7 @@ void World::UpdateInkBoss(float dt) {
                     proj.vx = std::cos(ang) * proj.speed; proj.vy = std::sin(ang) * proj.speed;
                     m_projectiles.push_back(proj);
                     b.subWaveCount--;
-                    m_audio.PlaySoundEffect("ink_slash", 0.52f);
+                    m_audio.PlaySoundEffectSpatial("ink_slash", b.x, b.y, 0.52f);
                 }
                 if (b.subWaveCount <= 0) {
                     b.state = InkBossState::Recover;
@@ -2657,7 +2713,7 @@ void World::UpdateInkBoss(float dt) {
                         b.vx = dir * (p2 ? 430.0f : 370.0f);
                         b.facingRight = (dir > 0.0f);
                         b.stateTimer = 2.6f;
-                        m_audio.PlaySoundEffect("ink_boss_wave", 0.88f);
+                        m_audio.PlaySoundEffectSpatial("ink_boss_wave", b.x, b.y, 0.88f);
                     }
                 } else {
                     b.x += b.vx * dt;
@@ -2719,7 +2775,7 @@ void World::UpdateInkBoss(float dt) {
                         m_projectiles.push_back(proj);
                     }
                     SpawnInkBurstFx(b.x, p3 ? b.y : (b.y - 52.0f), 62.0f, { 1.0f, 0.54f, 0.16f, 1.0f });
-                    m_audio.PlaySoundEffect("ink_boss_wave", 0.85f);
+                    m_audio.PlaySoundEffectSpatial("ink_boss_wave", b.x, b.y, 0.85f);
                     b.state = InkBossState::Recover;
                     b.stateTimer = p2 ? 0.92f : 1.15f;
                 }
@@ -2751,7 +2807,7 @@ void World::UpdateInkBoss(float dt) {
                             proj.vx = dir * proj.speed; proj.vy = 0.0f;
                             m_projectiles.push_back(proj);
                         }
-                        m_audio.PlaySoundEffect("ink_boss_wave", 0.86f);
+                        m_audio.PlaySoundEffectSpatial("ink_boss_wave", b.x, b.y, 0.86f);
                     }
                 } else {
                     const float dx = b.targetX - b.x;
@@ -2799,7 +2855,7 @@ void World::UpdateInkBoss(float dt) {
                         proj.vx = (dx / d) * proj.speed; proj.vy = (dy / d) * proj.speed;
                         m_projectiles.push_back(proj);
                         b.subWaveCount--;
-                        m_audio.PlaySoundEffect("ink_slash", 0.65f);
+                        m_audio.PlaySoundEffectSpatial("ink_slash", b.x, b.y, 0.65f);
                     }
                     b.stateTimer -= dt;
                     if (b.stateTimer <= 0.0f) {
@@ -2817,7 +2873,7 @@ void World::UpdateInkBoss(float dt) {
                     if (b.stateTimer <= 0.0f) {
                         b.comboStep = 3;
                         b.stateTimer = 0.85f;
-                        m_audio.PlaySoundEffect("ink_dash", 0.90f);
+                        m_audio.PlaySoundEffectSpatial("ink_dash", b.x, b.y, 0.90f);
                     }
                 } else {
                     b.stateTimer -= dt;
@@ -2937,7 +2993,7 @@ void World::UpdateInkBoss(float dt) {
                             proj.vx = (dx / d) * proj.speed; proj.vy = (dy / d) * proj.speed;
                             m_projectiles.push_back(proj);
                         }
-                        m_audio.PlaySoundEffect("ink_slash", 0.85f);
+                        m_audio.PlaySoundEffectSpatial("ink_slash", b.x, b.y, 0.85f);
                         if (act3) {
                             b.comboStep = 1;
                             b.stateTimer = 0.82f;
@@ -2953,11 +3009,11 @@ void World::UpdateInkBoss(float dt) {
                         for (int wd = -1; wd <= 1; wd += 2) {
                             for (int wi = 0; wi < 4; ++wi) {
                                 if (b.waves[wi].active) continue;
-                                b.waves[wi] = InkShockwave{ true, b.x, b.floorY, (float)wd * 200.0f, 2.6f };
+                                b.waves[wi] = InkShockwave{ true, b.x, b.floorY, (float)wd * 200.0f, 2.6f, 2.6f };
                                 break;
                             }
                         }
-                        m_audio.PlaySoundEffect("ink_boss_wave", 0.84f);
+                        m_audio.PlaySoundEffectSpatial("ink_boss_wave", b.x, b.y, 0.84f);
                         b.state = InkBossState::Recover;
                         b.stateTimer = 1.15f;
                     }
@@ -2984,7 +3040,7 @@ void World::UpdateInkBoss(float dt) {
                             bl.maxTimer = 5.0f; bl.timer = 5.0f;
                         }
                         SpawnInkBurstFx(b.x, b.y, 70.0f, { 0.24f, 0.96f, 0.68f, 1.0f });
-                        m_audio.PlaySoundEffect("ink_lantern", 0.86f);
+                        m_audio.PlaySoundEffectSpatial("ink_lantern", b.x, b.y, 0.86f);
                         b.comboStep = 1;
                         b.stateTimer = 2.35f;
                         b.subTimer = 0.85f;
@@ -3026,7 +3082,7 @@ void World::UpdateInkBoss(float dt) {
                             proj.vx = std::cos(baseAng) * proj.speed; proj.vy = std::sin(baseAng) * proj.speed;
                             m_projectiles.push_back(proj);
                         }
-                        m_audio.PlaySoundEffect("ink_slash", 0.65f);
+                        m_audio.PlaySoundEffectSpatial("ink_slash", b.x, b.y, 0.65f);
                     }
                     b.stateTimer -= dt;
                     if (b.stateTimer <= 0.0f) {
@@ -3068,7 +3124,7 @@ void World::UpdateInkBoss(float dt) {
                         ln.x2 = b.arenaRight; ln.y2 = b.floorY - 165.0f;
                         ln.maxTimer = 1.65f; ln.timer = 1.65f;
                     }
-                    m_audio.PlaySoundEffect("ink_clash", 0.82f);
+                    m_audio.PlaySoundEffectSpatial("ink_clash", b.x, b.y, 0.82f);
                     b.state = InkBossState::Recover;
                     b.stateTimer = act3 ? 1.50f : 1.70f;
                 }
@@ -3094,7 +3150,7 @@ void World::UpdateInkBoss(float dt) {
                                 proj.vx = dir * proj.speed; proj.vy = 0.0f;
                                 m_projectiles.push_back(proj);
                             }
-                            m_audio.PlaySoundEffect("ink_slash", 0.82f);
+                            m_audio.PlaySoundEffectSpatial("ink_slash", b.x, b.y, 0.82f);
                             b.comboStep = 1;
                             b.stateTimer = 0.62f;
                         } else {
@@ -3111,7 +3167,7 @@ void World::UpdateInkBoss(float dt) {
                                 m_projectiles.push_back(proj);
                             }
                             SpawnInkBurstFx(b.x, b.y, 76.0f, { 0.98f, 0.80f, 0.24f, 1.0f });
-                            m_audio.PlaySoundEffect("ink_boss_wave", 0.88f);
+                            m_audio.PlaySoundEffectSpatial("ink_boss_wave", b.x, b.y, 0.88f);
                             if (act3) {
                                 b.comboStep = 2;
                                 b.stateTimer = 0.64f;
@@ -3133,7 +3189,7 @@ void World::UpdateInkBoss(float dt) {
                         b.comboStep = 3;
                         b.stateTimer = 0.84f;
                         b.subWaveCount = 1;
-                        m_audio.PlaySoundEffect("ink_dash", 0.88f);
+                        m_audio.PlaySoundEffectSpatial("ink_dash", b.x, b.y, 0.88f);
                     }
                 } else {
                     b.stateTimer -= dt;
@@ -3154,7 +3210,7 @@ void World::UpdateInkBoss(float dt) {
                             proj.vx = std::cos(angs[k]) * proj.speed; proj.vy = std::sin(angs[k]) * proj.speed;
                             m_projectiles.push_back(proj);
                         }
-                        m_audio.PlaySoundEffect("ink_lantern", 0.80f);
+                        m_audio.PlaySoundEffectSpatial("ink_lantern", b.x, b.y, 0.80f);
                     }
                     if (b.stateTimer <= 0.0f) {
                         b.state = InkBossState::Recover;
@@ -3210,7 +3266,7 @@ void World::UpdateInkBoss(float dt) {
             b.state = InkBossState::ThornAwaken;
             b.stateTimer = 0.90f;
             b.comboStep = 0;
-            m_audio.PlaySoundEffect("ink_clash", 0.90f);
+            m_audio.PlaySoundEffectSpatial("ink_clash", b.x, b.y, 0.90f);
         }
         // P2 permanent floor thorn hazard (safe on all 3 elevated floating lotus platforms!)
         if (b.bossPhase >= 1 && heroVuln && m_hero.y2 >= b.floorY - 14.0f) {
@@ -3233,7 +3289,7 @@ void World::UpdateInkBoss(float dt) {
                 if (b.stateTimer <= 0.0f) {
                     b.bossPhase = 1;
                     SpawnInkBurstFx((b.arenaLeft + b.arenaRight) * 0.5f, b.floorY - 12.0f, 110.0f, { 0.96f, 0.16f, 0.36f, 1.0f });
-                    m_audio.PlaySoundEffect("ink_boss_wave", 0.92f);
+                    m_audio.PlaySoundEffectSpatial("ink_boss_wave", b.x, b.y, 0.92f);
                     b.state = InkBossState::Recover;
                     b.stateTimer = 0.75f;
                 }
@@ -3248,7 +3304,7 @@ void World::UpdateInkBoss(float dt) {
                     if (b.stateTimer <= 0.0f) {
                         b.comboStep = 1;
                         b.stateTimer = 0.36f;
-                        m_audio.PlaySoundEffect("ink_dash", 0.90f);
+                        m_audio.PlaySoundEffectSpatial("ink_dash", b.x, b.y, 0.90f);
                     }
                 } else if (b.comboStep == 1) {
                     b.stateTimer -= dt;
@@ -3301,7 +3357,7 @@ void World::UpdateInkBoss(float dt) {
                         bl.maxTimer = 0.50f; bl.timer = 0.50f;
                     }
                     SpawnInkBurstFx(b.x - 10.0f, b.floorY - 115.0f, 64.0f, { 0.18f, 0.96f, 0.52f, 1.0f });
-                    m_audio.PlaySoundEffect("ink_lantern", 0.88f);
+                    m_audio.PlaySoundEffectSpatial("ink_lantern", b.x, b.y, 0.88f);
                     b.state = InkBossState::Recover;
                     b.stateTimer = 1.45f;
                 }
@@ -3322,7 +3378,7 @@ void World::UpdateInkBoss(float dt) {
                     bl.vx = -250.0f;
                     bl.maxTimer = 6.5f; bl.timer = 6.5f;
                     SpawnInkBurstFx(bl.x, bl.y, 44.0f, { 1.0f, 0.24f, 0.56f, 0.96f });
-                    m_audio.PlaySoundEffect("ink_slash", 0.88f);
+                    m_audio.PlaySoundEffectSpatial("ink_slash", b.x, b.y, 0.88f);
                     b.state = InkBossState::Recover;
                     b.stateTimer = 1.35f;
                 }
@@ -3345,7 +3401,7 @@ void World::UpdateInkBoss(float dt) {
                                 break;
                             }
                         }
-                        m_audio.PlaySoundEffect("ink_boss_wave", 0.78f);
+                        m_audio.PlaySoundEffectSpatial("ink_boss_wave", b.x, b.y, 0.78f);
                         b.comboStep = 1;
                         b.stateTimer = 0.75f;
                     }
@@ -3368,7 +3424,7 @@ void World::UpdateInkBoss(float dt) {
                             bl.maxTimer = 5.6f; bl.timer = 5.6f;
                         }
                         SpawnInkBurstFx(b.x - 36.0f, b.floorY - 140.0f, 48.0f, { 0.14f, 0.96f, 1.0f, 0.90f });
-                        m_audio.PlaySoundEffect("ink_lantern", 0.80f);
+                        m_audio.PlaySoundEffectSpatial("ink_lantern", b.x, b.y, 0.80f);
                         b.state = InkBossState::Recover;
                         b.stateTimer = 1.35f;
                     }
@@ -3411,7 +3467,7 @@ void World::UpdateInkBoss(float dt) {
                 }
             }
             SpawnInkBurstFx(b.x, b.y - 60.0f, 118.0f, { 0.72f, 0.30f, 1.0f, 1.0f });
-            m_audio.PlaySoundEffect("ink_boss_wave", 0.94f);
+            m_audio.PlaySoundEffectSpatial("ink_boss_wave", b.x, b.y, 0.94f);
             b.targetX = b.arenaRight - 165.0f;
             b.targetY = b.hoverBaseY;
             b.state = InkBossState::MedusaGaze;
@@ -3462,7 +3518,7 @@ void World::UpdateInkBoss(float dt) {
                         bl.vy = -240.0f - (float)shotIdx * 18.0f;
                         bl.maxTimer = 4.6f; bl.timer = 4.6f;
                         SpawnInkBurstFx(bl.x, bl.y, 40.0f, bl.parryable ? Color4{ 0.14f, 0.96f, 1.0f, 1.0f } : Color4{ 1.0f, 0.48f, 0.16f, 1.0f });
-                        m_audio.PlaySoundEffect("ink_boss_wave", 0.80f);
+                        m_audio.PlaySoundEffectSpatial("ink_boss_wave", b.x, b.y, 0.80f);
                         b.subWaveCount--;
                         b.subTimer = 0.22f;
                     }
@@ -3499,7 +3555,7 @@ void World::UpdateInkBoss(float dt) {
                         bl.vx = -225.0f;
                         bl.maxTimer = 4.6f; bl.timer = 4.6f;
                         SpawnInkBurstFx(bl.x, b.floorY - 6.0f, 34.0f, bl.parryable ? Color4{ 0.14f, 0.96f, 1.0f, 0.94f } : Color4{ 1.0f, 0.24f, 0.36f, 0.90f });
-                        m_audio.PlaySoundEffect("ink_lantern", 0.72f);
+                        m_audio.PlaySoundEffectSpatial("ink_lantern", b.x, b.y, 0.72f);
                         b.subWaveCount--;
                         b.subTimer = 0.34f;
                     }
@@ -3522,7 +3578,7 @@ void World::UpdateInkBoss(float dt) {
                         bl.y = bl.originY;
                         bl.vx = -335.0f;
                         bl.maxTimer = 4.8f; bl.timer = 4.8f;
-                        m_audio.PlaySoundEffect("ink_clash", 0.76f);
+                        m_audio.PlaySoundEffectSpatial("ink_clash", b.x, b.y, 0.76f);
                         b.state = InkBossState::Recover;
                         b.stateTimer = p2 ? 0.95f : 1.05f;
                     }
@@ -3538,7 +3594,7 @@ void World::UpdateInkBoss(float dt) {
                         ln.x1 = b.x - 42.0f; ln.y1 = b.targetY;
                         ln.x2 = b.arenaLeft; ln.y2 = b.targetY;
                         ln.maxTimer = 0.82f; ln.timer = 0.82f;
-                        m_audio.PlaySoundEffect("ink_slash", 0.72f);
+                        m_audio.PlaySoundEffectSpatial("ink_slash", b.x, b.y, 0.72f);
                         b.comboStep = 1;
                         b.stateTimer = 1.62f;
                         b.subTimer = 0.72f;
@@ -3561,7 +3617,7 @@ void World::UpdateInkBoss(float dt) {
                         bl.vy = -255.0f;
                         bl.maxTimer = 4.6f; bl.timer = 4.6f;
                         SpawnInkBurstFx(bl.x, bl.y, 40.0f, { 1.0f, 0.34f, 0.16f, 1.0f });
-                        m_audio.PlaySoundEffect("ink_boss_wave", 0.78f);
+                        m_audio.PlaySoundEffectSpatial("ink_boss_wave", b.x, b.y, 0.78f);
                     }
                     b.stateTimer -= dt;
                     if (b.stateTimer <= 0.0f) {
@@ -3587,7 +3643,7 @@ void World::UpdateInkBoss(float dt) {
                         bl.vx = 245.0f;
                         bl.maxTimer = 3.6f; bl.timer = 3.6f;
                         SpawnInkBurstFx(b.x, b.y, 76.0f, { 0.72f, 0.30f, 1.0f, 1.0f });
-                        m_audio.PlaySoundEffect("ink_boss_wave", 0.92f);
+                        m_audio.PlaySoundEffectSpatial("ink_boss_wave", b.x, b.y, 0.92f);
                         b.comboStep = 1;
                         b.stateTimer = 1.05f;
                     }
@@ -3606,7 +3662,7 @@ void World::UpdateInkBoss(float dt) {
                         bl.vx = 260.0f;
                         bl.maxTimer = 3.6f; bl.timer = 3.6f;
                         SpawnInkBurstFx(b.x, b.y, 72.0f, { 0.14f, 0.96f, 1.0f, 1.0f });
-                        m_audio.PlaySoundEffect("ink_boss_wave", 0.88f);
+                        m_audio.PlaySoundEffectSpatial("ink_boss_wave", b.x, b.y, 0.88f);
                         b.state = InkBossState::Recover;
                         b.stateTimer = 0.90f;
                     }
@@ -3638,7 +3694,7 @@ void World::UpdateInkBoss(float dt) {
                         bl.vx = -220.0f - (float)ei * 12.0f;
                         bl.maxTimer = 4.8f; bl.timer = 4.8f;
                         SpawnInkBurstFx(bl.x, bl.y, 32.0f, bl.parryable ? Color4{ 0.14f, 0.96f, 1.0f, 0.92f } : Color4{ 0.72f, 0.30f, 1.0f, 0.90f });
-                        m_audio.PlaySoundEffect("ink_slash", 0.78f);
+                        m_audio.PlaySoundEffectSpatial("ink_slash", b.x, b.y, 0.78f);
                         b.subWaveCount--;
                         b.subTimer = 0.18f;
                     }
@@ -3708,7 +3764,7 @@ void World::UpdateInkBoss(float dt) {
             bl.angleRad = std::atan2(hcy - sy, hcx - sx);
             bl.radius = 12.0f; bl.maxTimer = 0.46f; bl.timer = 0.46f;
             SpawnInkBurstFx(sx, sy, 32.0f, parryable ? Color4{ 0.18f, 0.96f, 1.0f, 0.95f } : Color4{ 1.0f, 0.24f, 0.36f, 0.90f });
-            m_audio.PlaySoundEffect("ink_lantern", 0.72f);
+            m_audio.PlaySoundEffectSpatial("ink_lantern", b.x, b.y, 0.72f);
         };
         auto spawnParryCrescent = [&](float sx, float dirSign, float spd) {
             const int bi = AllocBossBlade(b, 3);
@@ -3720,7 +3776,7 @@ void World::UpdateInkBoss(float dt) {
             bl.vx = dirSign * spd; bl.vy = 0.0f;
             bl.radius = 16.0f; bl.maxTimer = 2.8f; bl.timer = 2.8f;
             SpawnInkBurstFx(bl.x, bl.y - 20.0f, 44.0f, { 0.18f, 0.96f, 1.0f, 0.95f });
-            m_audio.PlaySoundEffect("ink_slash", 0.84f);
+            m_audio.PlaySoundEffectSpatial("ink_slash", b.x, b.y, 0.84f);
         };
         auto nextTwinMove = [&]() {
             const int idx = b.attackIndex++;
@@ -3760,7 +3816,7 @@ void World::UpdateInkBoss(float dt) {
                         b.stateTimer = 0.60f;
                         b.subTimer = 0.0f;
                         setLine(0, b.x, b.floorY - 18.0f, b.iaiTargetX, b.floorY - 18.0f, 0.62f);
-                        m_audio.PlaySoundEffect("ink_lantern", 0.72f);
+                        m_audio.PlaySoundEffectSpatial("ink_lantern", b.x, b.y, 0.72f);
                     }
                 } else if (b.comboStep == 1) {
                     b.subTimer += dt;
@@ -3770,7 +3826,7 @@ void World::UpdateInkBoss(float dt) {
                         b.twinTargetY = b.floorY - 18.0f;
                         b.twinFacingRight = (b.twinTargetX >= b.twinX);
                         setLine(1, b.twinX, b.twinY, b.twinTargetX, b.twinTargetY, 0.66f);
-                        m_audio.PlaySoundEffect("ink_clash", 0.56f);
+                        m_audio.PlaySoundEffectSpatial("ink_clash", b.x, b.y, 0.56f);
                     }
                     b.stateTimer -= dt;
                     if (b.stateTimer <= 0.0f) {
@@ -3780,7 +3836,7 @@ void World::UpdateInkBoss(float dt) {
                         b.mainLethal = true;
                         b.twinLethal = false;
                         b.lines[0].active = false;
-                        m_audio.PlaySoundEffect("ink_dash", 0.92f);
+                        m_audio.PlaySoundEffectSpatial("ink_dash", b.x, b.y, 0.92f);
                     }
                 } else {
                     b.subTimer += dt;
@@ -3805,7 +3861,7 @@ void World::UpdateInkBoss(float dt) {
                         const float d = std::max(1.0f, std::hypot(dx, dy));
                         b.twinVx = (dx / d) * 600.0f;
                         b.twinVy = (dy / d) * 600.0f;
-                        m_audio.PlaySoundEffect("ink_slash", 0.88f);
+                        m_audio.PlaySoundEffectSpatial("ink_slash", b.x, b.y, 0.88f);
                     }
                     if ((b.twinBeatPhase & 2) != 0 && (b.twinBeatPhase & 4) == 0) {
                         b.twinX += b.twinVx * dt;
@@ -3818,7 +3874,7 @@ void World::UpdateInkBoss(float dt) {
                             b.twinLethal = false;
                             b.twinBeatPhase |= 4;
                             SpawnInkBurstFx(b.twinX, b.twinY, 44.0f, { 0.18f, 0.96f, 1.0f, 0.95f });
-                            m_audio.PlaySoundEffect("ink_clash", 0.65f);
+                            m_audio.PlaySoundEffectSpatial("ink_clash", b.x, b.y, 0.65f);
                         }
                     }
                     if ((b.twinBeatPhase & 5) == 5 || b.subTimer > 1.7f) {
@@ -3852,7 +3908,7 @@ void World::UpdateInkBoss(float dt) {
                         b.stateTimer = 0.62f;
                         setLine(0, b.x, b.floorY - 18.0f, midX, b.floorY - 18.0f, 0.64f);
                         setLine(1, b.twinX, midAirY, midX, midAirY, 0.64f);
-                        m_audio.PlaySoundEffect("ink_lantern", 0.78f);
+                        m_audio.PlaySoundEffectSpatial("ink_lantern", b.x, b.y, 0.78f);
                     }
                 } else if (b.comboStep == 1) {
                     b.stateTimer -= dt;
@@ -3862,7 +3918,7 @@ void World::UpdateInkBoss(float dt) {
                         b.mainLethal = true;
                         b.twinLethal = true;
                         b.lines[0].active = false; b.lines[1].active = false;
-                        m_audio.PlaySoundEffect("ink_dash", 0.94f);
+                        m_audio.PlaySoundEffectSpatial("ink_dash", b.x, b.y, 0.94f);
                     }
                 } else if (b.comboStep == 2) {
                     b.subTimer += dt;
@@ -3876,7 +3932,7 @@ void World::UpdateInkBoss(float dt) {
                     if ((reachedA && reachedB) || b.subTimer > 0.95f) {
                         b.mainLethal = false; b.twinLethal = false;
                         SpawnInkBurstFx(midX, b.floorY - 48.0f, 76.0f, { 1.0f, 0.86f, 0.36f, 1.0f });
-                        m_audio.PlaySoundEffect("ink_clash", 0.92f);
+                        m_audio.PlaySoundEffectSpatial("ink_clash", b.x, b.y, 0.92f);
                         b.iaiTargetX = midX - dirA * 115.0f;
                         b.twinTargetX = midX - dirB * 115.0f;
                         b.comboStep = 3;
@@ -3911,7 +3967,7 @@ void World::UpdateInkBoss(float dt) {
                         b.comboStep = 1;
                         b.stateTimer = 0.60f;
                         setLine(1, b.twinX, b.twinY, b.twinX, b.floorY, 0.62f);
-                        m_audio.PlaySoundEffect("ink_lantern", 0.74f);
+                        m_audio.PlaySoundEffectSpatial("ink_lantern", b.x, b.y, 0.74f);
                     }
                 } else if (b.comboStep == 1) {
                     b.stateTimer -= dt;
@@ -3921,7 +3977,7 @@ void World::UpdateInkBoss(float dt) {
                         b.twinBeatPhase = 0;
                         b.twinLethal = true;
                         b.lines[1].active = false;
-                        m_audio.PlaySoundEffect("ink_dash", 0.86f);
+                        m_audio.PlaySoundEffectSpatial("ink_dash", b.x, b.y, 0.86f);
                     }
                 } else {
                     b.subTimer += dt;
@@ -3933,7 +3989,7 @@ void World::UpdateInkBoss(float dt) {
                             b.twinLethal = false;
                             b.twinBeatPhase |= 1;
                             SpawnInkBurstFx(b.twinX, b.floorY - 10.0f, 56.0f, { 0.18f, 0.96f, 1.0f, 1.0f });
-                            m_audio.PlaySoundEffect("ink_boss_wave", 0.78f);
+                            m_audio.PlaySoundEffectSpatial("ink_boss_wave", b.x, b.y, 0.78f);
                             // Spawn 2 clean low floor ripples
                             for (int side = 0; side < 2; ++side) {
                                 InkShockwave& sw = b.waves[side];
@@ -3993,7 +4049,7 @@ void World::UpdateInkBoss(float dt) {
                         b.iaiTargetX = std::max(b.arenaLeft + 62.0f, std::min(b.arenaRight - 62.0f, b.x + dirA * 290.0f));
                         b.stateTimer = 0.52f;
                         setLine(0, b.x, b.floorY - 18.0f, b.iaiTargetX, b.floorY - 18.0f, 0.54f);
-                        m_audio.PlaySoundEffect("ink_lantern", 0.72f);
+                        m_audio.PlaySoundEffectSpatial("ink_lantern", b.x, b.y, 0.72f);
                     }
                 } else if (b.comboStep == 2) {
                     b.stateTimer -= dt;
@@ -4002,7 +4058,7 @@ void World::UpdateInkBoss(float dt) {
                         b.subTimer = 0.0f;
                         b.mainLethal = true;
                         b.lines[0].active = false;
-                        m_audio.PlaySoundEffect("ink_dash", 0.90f);
+                        m_audio.PlaySoundEffectSpatial("ink_dash", b.x, b.y, 0.90f);
                     }
                 } else {
                     b.subTimer += dt;
@@ -4029,7 +4085,7 @@ void World::UpdateInkBoss(float dt) {
                     const float sx = (b.mainHp > 0) ? b.x : b.twinX;
                     const float sy = (b.mainHp > 0) ? (b.y - 24.0f) : b.twinY;
                     SpawnInkBurstFx(sx, sy, 108.0f, { 1.0f, 0.86f, 0.36f, 1.0f });
-                    m_audio.PlaySoundEffect("ink_parry", 1.0f);
+                    m_audio.PlaySoundEffectSpatial("ink_parry", b.x, b.y, 1.0f);
                     b.attackIndex = 0;
                     nextTwinMove();
                 }
@@ -4047,7 +4103,7 @@ void World::UpdateInkBoss(float dt) {
                         b.comboStep = 1;
                         b.stateTimer = 0.48f;
                         setLine(0, b.x, b.floorY - 18.0f, b.iaiTargetX, b.floorY - 18.0f, 0.50f);
-                        m_audio.PlaySoundEffect("ink_lantern", 0.78f);
+                        m_audio.PlaySoundEffectSpatial("ink_lantern", b.x, b.y, 0.78f);
                     } else if (b.comboStep == 1 || b.comboStep == 3) {
                         b.stateTimer -= dt;
                         if (b.stateTimer <= 0.0f) {
@@ -4055,7 +4111,7 @@ void World::UpdateInkBoss(float dt) {
                             b.subTimer = 0.0f;
                             b.mainLethal = true;
                             b.lines[0].active = false;
-                            m_audio.PlaySoundEffect("ink_dash", 0.96f);
+                            m_audio.PlaySoundEffectSpatial("ink_dash", b.x, b.y, 0.96f);
                         }
                     } else {
                         b.subTimer += dt;
@@ -4072,7 +4128,7 @@ void World::UpdateInkBoss(float dt) {
                                 b.comboStep = 3;
                                 b.stateTimer = 0.40f;
                                 setLine(0, b.x, b.floorY - 18.0f, b.iaiTargetX, b.floorY - 18.0f, 0.42f);
-                                m_audio.PlaySoundEffect("ink_clash", 0.72f);
+                                m_audio.PlaySoundEffectSpatial("ink_clash", b.x, b.y, 0.72f);
                             } else {
                                 b.state = InkBossState::Recover;
                                 b.stateTimer = 0.68f;
@@ -4090,7 +4146,7 @@ void World::UpdateInkBoss(float dt) {
                         pl.maxTimer = 0.62f; pl.timer = 0.62f;
                         b.comboStep = 1;
                         b.stateTimer = 0.48f;
-                        m_audio.PlaySoundEffect("ink_lantern", 0.80f);
+                        m_audio.PlaySoundEffectSpatial("ink_lantern", b.x, b.y, 0.80f);
                     } else if (b.comboStep == 1) {
                         b.stateTimer -= dt;
                         if (b.stateTimer <= 0.0f) {
@@ -4120,7 +4176,7 @@ void World::UpdateInkBoss(float dt) {
                             setLine(1, b.twinX, b.twinY, b.twinTargetX, b.twinTargetY, 0.46f);
                             b.comboStep++;
                             b.stateTimer = 0.44f;
-                            m_audio.PlaySoundEffect("ink_clash", 0.66f);
+                            m_audio.PlaySoundEffectSpatial("ink_clash", b.x, b.y, 0.66f);
                         }
                     } else if (b.comboStep == 1 || b.comboStep == 3) {
                         b.stateTimer -= dt;
@@ -4133,7 +4189,7 @@ void World::UpdateInkBoss(float dt) {
                             b.lines[1].active = false;
                             b.subTimer = 0.0f;
                             b.comboStep = (b.comboStep == 1) ? 4 : 5;
-                            m_audio.PlaySoundEffect("ink_slash", 0.92f);
+                            m_audio.PlaySoundEffectSpatial("ink_slash", b.x, b.y, 0.92f);
                         }
                     } else {
                         b.subTimer += dt;
@@ -4146,7 +4202,7 @@ void World::UpdateInkBoss(float dt) {
                             b.twinVx = 0.0f; b.twinVy = 0.0f;
                             b.twinLethal = false;
                             SpawnInkBurstFx(b.twinX, b.twinY, 46.0f, { 0.18f, 0.96f, 1.0f, 0.95f });
-                            m_audio.PlaySoundEffect("ink_clash", 0.70f);
+                            m_audio.PlaySoundEffectSpatial("ink_clash", b.x, b.y, 0.70f);
                             if (b.comboStep == 4) {
                                 b.comboStep = 2;
                                 b.stateTimer = 0.34f;
@@ -4272,15 +4328,15 @@ void World::UpdateInkBoss(float dt) {
             const bool heavyDownbeat = (beatInBar == 0) || (p2 && beatInBar == 2);
             b.beatPulse = std::min(1.0f, (heavyDownbeat ? 0.92f : 0.78f) + 0.20f * bassBoost + 0.12f * downbeatPulse);
             // Subtle arena shockwave breathing in exact unison with Taiko downbeats & live bass
-            if (heavyDownbeat && m_vfxEnabled && m_shockTimer <= 0.02f) {
+            if (heavyDownbeat && (m_vfxEnabled || m_ink.active) && m_shockTimer <= 0.02f) {
                 const float shockStr = (p2 ? 0.17f : 0.12f) + 0.12f * bassBoost + 0.06f * downbeatPulse;
                 TriggerShockwave(b.x, b.y, shockStr, 0.24f,
                                  p2 ? Color4{ 1.0f, 0.34f, 0.24f, 1.0f } : Color4{ 0.98f, 0.78f, 0.24f, 1.0f });
             }
             // Synthesized percussion cues when Taiko BGM is muted/headless so rhythm remains readable
             if (!audioSynced) {
-                if ((beatInBar & 1) == 0) m_audio.PlaySoundEffect("ink_land_stone", 0.56f);
-                else                      m_audio.PlaySoundEffect("ink_clash", 0.36f);
+                if ((beatInBar & 1) == 0) m_audio.PlaySoundEffectSpatial("ink_land_stone", b.x, b.y, 0.56f);
+                else                      m_audio.PlaySoundEffectSpatial("ink_clash", b.x, b.y, 0.36f);
             }
         }
 
@@ -4290,14 +4346,14 @@ void World::UpdateInkBoss(float dt) {
             bl = InkBossBlade{};
             bl.active = true; bl.falling = true; bl.parryable = parryable; bl.reflected = false;
             bl.kind = 12; bl.rallyCount = parryable ? 1 : 0;
-            bl.x = sx; bl.y = sy;
+            bl.x = sx; bl.y = sy; bl.originX = sx; bl.originY = sy;
             const float dx = hcx - sx, dy = hcy - sy;
             const float d = std::max(1.0f, std::hypot(dx, dy));
             bl.vx = (dx / d) * spd;
             bl.vy = (dy / d) * spd;
             bl.radius = 12.0f; bl.maxTimer = 3.2f; bl.timer = 3.2f;
             SpawnInkBurstFx(sx, sy, 36.0f, parryable ? Color4{ 0.16f, 0.80f, 1.0f, 0.96f } : Color4{ 0.96f, 0.18f, 0.28f, 0.96f });
-            m_audio.PlaySoundEffect("ink_lantern", 0.72f);
+            m_audio.PlaySoundEffectSpatial("ink_lantern", b.x, b.y, 0.72f);
         };
 
         for (int k = 0; k < 3; ++k) b.afterAlpha[k] = std::max(0.0f, b.afterAlpha[k] - dt * 3.2f);
@@ -4367,7 +4423,7 @@ void World::UpdateInkBoss(float dt) {
                         ln.x1 = b.x; ln.y1 = b.y; ln.x2 = dstX; ln.y2 = b.y;
                         ln.maxTimer = 0.50f; ln.timer = 0.50f;
                         b.comboStep++;
-                        m_audio.PlaySoundEffect("ink_slash", 0.65f);
+                        m_audio.PlaySoundEffectSpatial("ink_slash", b.x, b.y, 0.65f);
                     }
                 } else if (b.comboStep == 1 || b.comboStep == 4) {
                     if (beatTick) {
@@ -4378,7 +4434,7 @@ void World::UpdateInkBoss(float dt) {
                         b.vx = dir * (p2 ? 1240.0f : 1080.0f);
                         b.vy = 0.0f;
                         SpawnInkBurstFx(b.x, b.y, 48.0f, { 1.0f, 0.78f, 0.24f, 0.96f });
-                        m_audio.PlaySoundEffect("ink_dash", 0.90f);
+                        m_audio.PlaySoundEffectSpatial("ink_dash", b.x, b.y, 0.90f);
                         b.comboStep++;
                     }
                 } else {
@@ -4481,7 +4537,7 @@ void World::UpdateInkBoss(float dt) {
             bl.radius = 12.5f;
             bl.maxTimer = 3.8f; bl.timer = 3.8f;
             SpawnInkBurstFx(ox, oy, 42.0f, parryable ? Color4{ 0.12f, 0.72f, 1.0f, 1.0f } : Color4{ 0.96f, 0.22f, 0.28f, 1.0f });
-            m_audio.PlaySoundEffect("ink_slash", 0.78f);
+            m_audio.PlaySoundEffectSpatial("ink_slash", b.x, b.y, 0.78f);
         };
 
         switch (b.state) {
@@ -4525,7 +4581,7 @@ void World::UpdateInkBoss(float dt) {
                         b.stateTimer = p2 ? 0.56f : 0.66f;
                         b.subTimer = 0.0f;
                         b.mainLethal = true; b.twinLethal = true;
-                        m_audio.PlaySoundEffect("ink_dash", 0.96f);
+                        m_audio.PlaySoundEffectSpatial("ink_dash", b.x, b.y, 0.96f);
                     }
                 } else {
                     const float dur = p2 ? 0.56f : 0.66f;
@@ -4590,7 +4646,7 @@ void World::UpdateInkBoss(float dt) {
                             b.lines[k].y2 = b.y + std::sin(a) * 440.0f;
                             b.lines[k].maxTimer = 0.72f; b.lines[k].timer = 0.72f;
                         }
-                        m_audio.PlaySoundEffect("ink_clash", 0.82f);
+                        m_audio.PlaySoundEffectSpatial("ink_clash", b.x, b.y, 0.82f);
                     }
                 } else {
                     const float rotSpd = (b.comboStep == 1) ? 0.14f : (p2 ? 0.58f : 0.44f);
@@ -4610,7 +4666,7 @@ void World::UpdateInkBoss(float dt) {
                             b.lines[k].maxTimer = b.stateTimer;
                             b.lines[k].timer = b.stateTimer;
                         }
-                        m_audio.PlaySoundEffect("ink_boss_wave", 0.90f);
+                        m_audio.PlaySoundEffectSpatial("ink_boss_wave", b.x, b.y, 0.90f);
                     } else if (b.comboStep == 2 && b.stateTimer <= 0.0f) {
                         for (int k = 0; k < 4; ++k) b.lines[k].active = false;
                         b.state = InkBossState::Recover;
@@ -4643,7 +4699,7 @@ void World::UpdateInkBoss(float dt) {
                             b.pillars[ci].floorY = b.floorY; b.pillars[ci].height = 240.0f;
                             b.pillars[ci].maxTimer = 0.58f; b.pillars[ci].timer = 0.58f;
                         }
-                        m_audio.PlaySoundEffect("ink_clash", 0.80f);
+                        m_audio.PlaySoundEffectSpatial("ink_clash", b.x, b.y, 0.80f);
                     }
                 } else if (b.comboStep == 1) {
                     b.stateTimer -= dt;
@@ -4651,7 +4707,7 @@ void World::UpdateInkBoss(float dt) {
                         b.comboStep = 2;
                         b.vy = 680.0f;
                         b.mainLethal = true;
-                        m_audio.PlaySoundEffect("ink_dash", 0.94f);
+                        m_audio.PlaySoundEffectSpatial("ink_dash", b.x, b.y, 0.94f);
                     }
                 } else {
                     b.y += b.vy * dt;
@@ -4668,8 +4724,8 @@ void World::UpdateInkBoss(float dt) {
                             spawned++;
                         }
                         SpawnInkLandBlot(b.x, b.floorY, true);
-                        if (m_vfxEnabled) TriggerShockwave(b.x, b.floorY - 12.0f, 0.34f, 0.28f, { 0.24f, 0.92f, 1.0f, 1.0f });
-                        m_audio.PlaySoundEffect("ink_boss_wave", 0.96f);
+                        if (m_vfxEnabled || m_ink.active) TriggerShockwave(b.x, b.floorY - 12.0f, 0.34f, 0.28f, { 0.24f, 0.92f, 1.0f, 1.0f });
+                        m_audio.PlaySoundEffectSpatial("ink_boss_wave", b.x, b.y, 0.96f);
                         b.state = InkBossState::Recover;
                         b.stateTimer = 1.05f;
                     }
@@ -4746,7 +4802,7 @@ void World::UpdateInkBoss(float dt) {
                 b.stateTimer = phase2 ? 0.34f : 0.44f;
                 b.orbsRemaining = phase2 ? 2 : 1;
                 b.orbShotTimer = 0.0f;
-                m_audio.PlaySoundEffect("ink_lantern", 0.62f);
+                m_audio.PlaySoundEffectSpatial("ink_lantern", b.x, b.y, 0.62f);
             } else if (moveSel == 1) {
                 const bool heroLeft = (heroCX < midX);
                 b.laserSweepStart = heroLeft ? 2.40f : 0.74f;
@@ -4754,12 +4810,12 @@ void World::UpdateInkBoss(float dt) {
                 b.laserAngle = b.laserSweepStart;
                 b.state = InkBossState::LaserTelegraph;
                 b.stateTimer = phase2 ? 0.52f : 0.65f;
-                m_audio.PlaySoundEffect("ink_clash", 0.68f);
+                m_audio.PlaySoundEffectSpatial("ink_clash", b.x, b.y, 0.68f);
             } else {
                 b.leapTargetX = std::max(b.arenaLeft + 56.0f, std::min(b.arenaRight - 56.0f, heroCX));
                 b.state = InkBossState::DiveTelegraph;
                 b.stateTimer = phase2 ? 0.46f : 0.55f;
-                m_audio.PlaySoundEffect("ink_clash", 0.58f);
+                m_audio.PlaySoundEffectSpatial("ink_clash", b.x, b.y, 0.58f);
             }
         };
 
@@ -4830,7 +4886,7 @@ void World::UpdateInkBoss(float dt) {
                         msl.vy = std::sin(baseAng) * msl.speed;
                         m_projectiles.push_back(msl);
                     }
-                    m_audio.PlaySoundEffect("ink_slash", 0.72f);
+                    m_audio.PlaySoundEffectSpatial("ink_slash", b.x, b.y, 0.72f);
                     if (b.orbsRemaining <= 0) {
                         trySummonDormantCrow();
                         b.state = InkBossState::Recover;
@@ -4852,7 +4908,7 @@ void World::UpdateInkBoss(float dt) {
                     b.state = InkBossState::LaserSweep;
                     b.stateTimer = phase2 ? 0.95f : 1.15f;
                     b.laserAngle = b.laserSweepStart;
-                    m_audio.PlaySoundEffect("ink_boss_wave", 0.78f);
+                    m_audio.PlaySoundEffectSpatial("ink_boss_wave", b.x, b.y, 0.78f);
                 }
                 break;
             }
@@ -4866,6 +4922,11 @@ void World::UpdateInkBoss(float dt) {
                 const float oy = b.y + 18.0f;
                 CastLaserRay(ox, oy, std::cos(b.laserAngle), std::sin(b.laserAngle), 720.0f, ex, ey);
                 m_lasers.push_back({ ox, oy, ex, ey, true, false });
+                if (!m_hero.dead && !m_levelComplete && m_hero.invulnTimer <= 0.0f && !IsInkDashInvuln() &&
+                    SegmentHitsBox(ox, oy, ex, ey,
+                                   m_hero.x1 + 2.0f, m_hero.y1 + 2.0f, m_hero.x2 - 2.0f, m_hero.y2 - 2.0f)) {
+                    KillHero("death_electric", 2);
+                }
                 if (b.stateTimer <= 0.0f) {
                     b.state = InkBossState::Recover;
                     b.stateTimer = phase2 ? 0.62f : 0.85f;
@@ -4899,7 +4960,7 @@ void World::UpdateInkBoss(float dt) {
                         spawned++;
                     }
                     SpawnInkBurstFx(b.x, b.floorY - 14.0f, 74.0f, { 1.0f, 0.28f, 0.44f, 1.0f });
-                    m_audio.PlaySoundEffect("ink_boss_wave", 0.92f);
+                    m_audio.PlaySoundEffectSpatial("ink_boss_wave", b.x, b.y, 0.92f);
                     b.state = InkBossState::DiveStun;
                     b.stateTimer = phase2 ? 1.05f : 1.35f;
                 }
@@ -4959,7 +5020,7 @@ void World::UpdateInkBoss(float dt) {
             b.iaiTargetX = std::max(b.arenaLeft + 28.0f, std::min(b.arenaRight - 28.0f, b.x + dir * 245.0f));
             b.state = InkBossState::IaiTelegraph;
             b.stateTimer = 0.62f / spdMul;
-            m_audio.PlaySoundEffect("ink_clash", 0.58f);
+            m_audio.PlaySoundEffectSpatial("ink_clash", b.x, b.y, 0.58f);
         } else if (moveSel == 1) {
             // Move 2: 召朱砂墨弹 (Cinnabar Orb Barrage — parry back to break seal!)
             b.y = b.floorY;
@@ -4967,13 +5028,13 @@ void World::UpdateInkBoss(float dt) {
             b.stateTimer = 0.44f / spdMul;
             b.orbsRemaining = (phase >= 3) ? 3 : ((phase >= 1) ? 2 : 1);
             b.orbShotTimer = 0.0f;
-            m_audio.PlaySoundEffect("ink_lantern", 0.62f);
+            m_audio.PlaySoundEffectSpatial("ink_lantern", b.x, b.y, 0.62f);
         } else {
             // Move 3: 跃空震地墨浪 (Leap Slam & Dual Ink Shockwaves)
             b.state = InkBossState::LeapRise;
             b.stateTimer = 0.36f / spdMul;
             b.leapTargetX = std::max(b.arenaLeft + 52.0f, std::min(b.arenaRight - 52.0f, heroCX));
-            m_audio.PlaySoundEffect("ink_jump", 0.85f);
+            m_audio.PlaySoundEffectSpatial("ink_jump", b.x, b.y, 0.85f);
         }
     };
 
@@ -4990,7 +5051,7 @@ void World::UpdateInkBoss(float dt) {
                 b.state = InkBossState::IaiDash;
                 b.stateTimer = 0.34f / spdMul;
                 b.vx = (b.iaiTargetX >= b.x ? 1.0f : -1.0f) * 560.0f * spdMul;
-                m_audio.PlaySoundEffect("ink_dash", 0.96f);
+                m_audio.PlaySoundEffectSpatial("ink_dash", b.x, b.y, 0.96f);
                 SpawnInkDashBrush(b.x, b.y - 22.0f, b.vx, 0.0f);
             }
             break;
@@ -5046,7 +5107,7 @@ void World::UpdateInkBoss(float dt) {
                     proj.vy = std::sin(ang) * proj.speed;
                     m_projectiles.push_back(proj);
                 }
-                m_audio.PlaySoundEffect("ink_slash", 0.72f);
+                m_audio.PlaySoundEffectSpatial("ink_slash", b.x, b.y, 0.72f);
                 if (b.orbsRemaining <= 0) {
                     b.state = InkBossState::Recover;
                     b.stateTimer = 0.92f / spdMul;
@@ -5062,7 +5123,7 @@ void World::UpdateInkBoss(float dt) {
             if (b.stateTimer <= 0.0f) {
                 b.state = InkBossState::LeapTelegraph;
                 b.stateTimer = 0.44f / spdMul;
-                m_audio.PlaySoundEffect("ink_clash", 0.62f);
+                m_audio.PlaySoundEffectSpatial("ink_clash", b.x, b.y, 0.62f);
             }
             break;
         }
@@ -5092,10 +5153,10 @@ void World::UpdateInkBoss(float dt) {
                     spawned++;
                 }
                 SpawnInkLandBlot(b.x, b.floorY, true);
-                if (m_vfxEnabled) {
+                if (m_vfxEnabled || m_ink.active) {
                     TriggerShockwave(b.x, b.floorY - 10.0f, 0.30f, 0.25f, { 0.94f, 0.24f, 0.14f, 1.0f });
                 }
-                m_audio.PlaySoundEffect("ink_boss_wave", 0.96f);
+                m_audio.PlaySoundEffectSpatial("ink_boss_wave", b.x, b.y, 0.96f);
                 b.state = InkBossState::Recover;
                 b.stateTimer = 0.92f / spdMul;
             }

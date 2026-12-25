@@ -13,6 +13,7 @@ add_executable(MiniDash WIN32
     src/engine/LevelData.cpp
     src/engine/AudioSystem.cpp
     src/engine/SaveSystem.cpp
+    src/engine/InputConfig.cpp
     src/game/GameRect.cpp
     src/game/ClassicHybridBuilder.cpp
     src/game/InkEngineRenderer.cpp
@@ -24,6 +25,7 @@ add_executable(MiniDash WIN32
     src/game/InkEdition.cpp
     src/game/WaterSurfaceSim.cpp
     src/game/InkRenderLabPanel.cpp
+    src/game/ControlsModal.cpp
     src/game/World.cpp
     src/game/WorldInkBoss.cpp
     src/game/WorldMechanics.cpp

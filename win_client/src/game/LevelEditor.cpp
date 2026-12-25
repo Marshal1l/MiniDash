@@ -952,7 +952,7 @@ std::string LevelEditor::GetCurrentLevelDisplayName() const {
     if (m_remixSourceLevel > 0) {
         return "REMIX_" + std::to_string(m_remixSourceLevel);
     }
-    return "UNSAVED";
+    return Loc::L("UNSAVED", "未保存");
 }
 
 void LevelEditor::CancelActiveGesture() {
@@ -4320,7 +4320,7 @@ void LevelEditor::Draw(SpriteAtlasManager& atlases, const HgeFont& font) {
             float sh = pr.Height();
             WinPlatform::DrawQuad(sx, sy, sw, sh, {0.35f, 0.88f, 1.0f, 0.22f});
             DrawRectOutline(sx, sy, sw, sh, 1.2f, {0.42f, 0.94f, 1.0f, 0.82f});
-            font.Render(sx + 2.0f, sy + 2.0f, "HID", 0.18f, {0.72f, 0.98f, 1.0f, 0.95f});
+            font.Render(sx + 2.0f, sy + 2.0f, Loc::L("HID", "隐"), 0.18f, {0.72f, 0.98f, 1.0f, 0.95f});
         }
     }
 
@@ -4432,7 +4432,7 @@ void LevelEditor::Draw(SpriteAtlasManager& atlases, const HgeFont& font) {
                 int wId = (int)GetWorldIdForLevel(GetThemeWorldLevel());
                 const TypeInfo* ti = LookupTypeInfo((WorldId)wId, raw.typeId);
                 if (!ti || ti->kind != RectKind::Decor) {
-                    drawWorldTag(sx, sy - 3.6f * zScale, "PASS", {1.0f, 0.84f, 0.36f, 1.0f}, {1.0f, 0.78f, 0.30f, 0.92f});
+                    drawWorldTag(sx, sy - 3.6f * zScale, Loc::L("PASS", "穿"), {1.0f, 0.84f, 0.36f, 1.0f}, {1.0f, 0.78f, 0.30f, 0.92f});
                 }
             }
         }
@@ -4567,8 +4567,7 @@ void LevelEditor::Draw(SpriteAtlasManager& atlases, const HgeFont& font) {
     int btnIdx = 0;
     const bool anyModal = (m_libraryOpen || m_templateOpen || m_bgPickerOpen);
     const bool isPaper = (UiTheme::GetSkin() == UiTheme::Paper);
-    const bool isInkWash = (UiTheme::GetSkin() == UiTheme::InkWash);
-    const bool isLightSemantic = (isPaper || isInkWash);
+    const bool isLightSemantic = UiTheme::IsLightSkin();
     const Color4 divCol = UiTheme::IsLightSkin() ? Color4{0.34f, 0.28f, 0.22f, 0.34f}
                                                  : Color4{0.62f, 0.78f, 0.96f, 0.26f};
     auto drawBtn = [&](const char* lbl,

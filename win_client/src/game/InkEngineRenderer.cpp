@@ -8,6 +8,8 @@ void InkEngineRenderer::Clear() {
     m_leftEdges.clear();
     m_rightEdges.clear();
     m_tufts.clear();
+    m_cutLeaves.clear();
+    m_cutFoliageCount = 0;
     m_corners.clear();
     m_facets.clear();
     m_vines.clear();
@@ -17,6 +19,101 @@ void InkEngineRenderer::Clear() {
     m_lastHeroPose.valid = false;
     m_bakedMood = -1;
     m_bakedDirty = true;
+}
+
+int InkEngineRenderer::CutFoliageInCircle(float wx, float wy, float radius, float dirX, float dirY) {
+    if (radius <= 0.5f || m_tufts.empty()) return 0;
+    float dLen = std::hypot(dirX, dirY);
+    float ndx = (dLen > 0.001f) ? (dirX / dLen) : 1.0f;
+    float ndy = (dLen > 0.001f) ? (dirY / dLen) : -0.35f;
+    int cutNow = 0;
+
+    for (auto& t : m_tufts) {
+        if (t.cut) continue;
+        float tx = t.x;
+        float ty = t.y - t.h * 0.45f;
+        if (t.kind == 2) {
+            const float pSide = (t.lean < 0.0f) ? -1.0f : 1.0f;
+            tx = t.x + pSide * t.h * 0.48f;
+            ty = t.y - 6.0f;
+        }
+        const float hitR = radius + std::min(16.0f, t.h * 0.45f);
+        const float dx = tx - wx;
+        const float dy = ty - wy;
+        if (dx * dx + dy * dy > hitR * hitR) continue;
+
+        t.cut = true;
+        t.cutDir = (ndx >= 0.0f) ? 1.0f : -1.0f;
+        ++cutNow;
+        ++m_cutFoliageCount;
+
+        const int spawnCount = (t.kind == 1) ? 6 : ((t.kind == 2) ? 5 : 4);
+        for (int k = 0; k < spawnCount; ++k) {
+            if (m_cutLeaves.size() >= 96u) {
+                m_cutLeaves.erase(m_cutLeaves.begin());
+            }
+            const uint32_t h = (uint32_t)(t.seed * 73856093) ^ (uint32_t)((k + 1) * 19349663) ^ (uint32_t)(m_cutFoliageCount * 83492791);
+            const float r0 = (float)(h & 255u) / 255.0f;
+            const float r1 = (float)((h >> 8) & 255u) / 255.0f;
+            const float r2 = (float)((h >> 16) & 255u) / 255.0f;
+
+            CutLeafParticle lp{};
+            lp.kind = t.kind;
+            const float fracH = 0.34f + (float)k / (float)spawnCount * 0.58f;
+            if (t.kind == 2) {
+                const float pSide = (t.lean < 0.0f) ? -1.0f : 1.0f;
+                lp.x = t.x + pSide * (t.h * fracH) + (r0 - 0.5f) * 5.0f;
+                lp.y = t.y - 4.0f - fracH * 7.0f + (r1 - 0.5f) * 4.0f;
+            } else {
+                lp.x = t.x + (r0 - 0.5f) * (t.kind == 1 ? 8.0f : 6.0f);
+                lp.y = t.y - t.h * fracH;
+            }
+            const float spd = 68.0f + r1 * 88.0f;
+            lp.vx = ndx * spd + (r0 - 0.5f) * 56.0f;
+            lp.vy = ndy * spd * 0.45f - (52.0f + r2 * 64.0f);
+            lp.rotDeg = r0 * 360.0f;
+            lp.rotSpd = ((h & 1u) ? 1.0f : -1.0f) * (165.0f + r2 * 210.0f);
+            lp.size = (t.kind == 1) ? (8.0f + r1 * 3.5f) : ((t.kind == 2) ? (6.2f + r1 * 2.8f) : (6.8f + r1 * 2.6f));
+            lp.maxLife = 0.68f + r2 * 0.44f;
+            lp.life = lp.maxLife;
+            lp.flutterPhase = r0 * 6.2831853f;
+            m_cutLeaves.push_back(lp);
+        }
+    }
+    return cutNow;
+}
+
+void InkEngineRenderer::ResetCutFoliage() {
+    for (auto& t : m_tufts) {
+        t.cut = false;
+        t.cutDir = 1.0f;
+    }
+    m_cutLeaves.clear();
+    m_cutFoliageCount = 0;
+}
+
+void InkEngineRenderer::UpdateCutFoliageParticles(float dt) {
+    if (m_cutLeaves.empty()) return;
+    const float cdt = std::max(0.0f, std::min(0.05f, dt));
+    if (cdt <= 0.0f) return;
+    const float drag = std::max(0.0f, 1.0f - 2.35f * cdt);
+    size_t writeIdx = 0;
+    for (size_t i = 0; i < m_cutLeaves.size(); ++i) {
+        CutLeafParticle& p = m_cutLeaves[i];
+        p.life -= cdt;
+        if (p.life <= 0.0f) continue;
+        p.vx *= drag;
+        p.vy = std::min(96.0f, p.vy + 158.0f * cdt);
+        const float flutterVx = std::sin(p.flutterPhase + p.life * 9.5f) * 24.0f;
+        p.x += (p.vx + flutterVx) * cdt;
+        p.y += p.vy * cdt;
+        p.rotDeg += p.rotSpd * cdt;
+        if (writeIdx != i) {
+            m_cutLeaves[writeIdx] = p;
+        }
+        ++writeIdx;
+    }
+    m_cutLeaves.resize(writeIdx);
 }
 
 bool InkEngineRenderer::IsStaticCliffRect(const GameRect& r) {
@@ -2358,7 +2455,7 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
         DrawPointedLeaf(lx2, ly2, 180.0f + side * 42.0f + windPush * 1.5f, 5.8f, 0.92f, vineBase, vineTip);
     }
 
-    // 1. Soft swaying ink grass tufts & slender bamboo shoots along safe cliff tops (wind-reactive, post-Sobel)
+    // 1. Soft swaying ink grass tufts, bamboo shoots & plum branches along cliff tops (cuttable 割草, post-Sobel)
     for (const auto& t : m_tufts) {
         float tx = t.x - camX;
         float ty = t.y - camY;
@@ -2368,56 +2465,121 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
         if (t.kind == 0) {
             const Color4 grassBase{ 0.12f, 0.25f, 0.20f, 0.80f };
             const Color4 grassTip{ 0.22f, 0.42f, 0.33f, 0.68f };
-            for (int b = -1; b <= 1; ++b) {
-                float bh = t.h * (b == 0 ? 1.05f : 0.80f);
-                float ang = std::max(-68.0f, std::min(68.0f, t.lean + sway + (float)b * 18.0f));
-                float rad = ang * kInkDegToRad;
-                float bx = tx + (float)b * 2.5f;
-                float tipX = bx + std::sin(rad) * bh;
-                float tipY = ty - std::cos(rad) * bh;
-                WinPlatform::DrawTriangle(bx - 1.05f, ty + 0.3f, grassBase,
-                                          bx + 1.05f, ty + 0.3f, grassBase,
-                                          tipX, tipY, grassTip);
+            if (t.cut) {
+                // Crisp diagonal-sliced ~28% stubble blades
+                const Color4 cutRim{ 0.62f, 0.84f, 0.56f, 0.78f };
+                for (int b = -1; b <= 1; ++b) {
+                    const float sh = std::max(2.2f, t.h * 0.28f * (b == 0 ? 1.08f : 0.82f));
+                    const float ang = std::max(-40.0f, std::min(40.0f, t.lean * 0.45f + (float)b * 14.0f + t.cutDir * 8.0f));
+                    const float rad = ang * kInkDegToRad;
+                    const float bx = tx + (float)b * 2.5f;
+                    const float topX = bx + std::sin(rad) * sh;
+                    const float topY = ty - std::cos(rad) * sh;
+                    WinPlatform::DrawPolyQuad(bx - 1.0f, ty + 0.3f, grassBase,
+                                              bx + 1.0f, ty + 0.3f, grassBase,
+                                              topX + 0.85f, topY - t.cutDir * 0.55f, grassTip,
+                                              topX - 0.85f, topY + t.cutDir * 0.55f, grassTip);
+                    WinPlatform::DrawRotatedQuad(topX, topY, 2.0f, 0.75f, ang - t.cutDir * 24.0f, cutRim);
+                }
+            } else {
+                for (int b = -1; b <= 1; ++b) {
+                    float bh = t.h * (b == 0 ? 1.05f : 0.80f);
+                    float ang = std::max(-68.0f, std::min(68.0f, t.lean + sway + (float)b * 18.0f));
+                    float rad = ang * kInkDegToRad;
+                    float bx = tx + (float)b * 2.5f;
+                    float tipX = bx + std::sin(rad) * bh;
+                    float tipY = ty - std::cos(rad) * bh;
+                    WinPlatform::DrawTriangle(bx - 1.05f, ty + 0.3f, grassBase,
+                                              bx + 1.05f, ty + 0.3f, grassBase,
+                                              tipX, tipY, grassTip);
+                }
             }
-        } else {
+        } else if (t.kind == 1) {
             const Color4 stalkCol{ 0.11f, 0.19f, 0.16f, 0.86f };
-            float ang = std::max(-48.0f, std::min(48.0f, t.lean * 0.5f + sway * 0.65f));
-            float rad = ang * kInkDegToRad;
-            float topX = tx + std::sin(rad) * t.h;
-            float topY = ty - std::cos(rad) * t.h;
-            WinPlatform::DrawRotatedQuad((tx + topX) * 0.5f, (ty + topY) * 0.5f, 2.0f, t.h, ang, stalkCol);
-            for (float f = 0.30f; f <= 0.80f; f += 0.26f) {
-                float nx = tx + (topX - tx) * f;
-                float ny = ty + (topY - ty) * f;
-                WinPlatform::DrawRotatedQuad(nx, ny, 3.0f, 0.85f, ang, { 0.88f, 0.90f, 0.84f, 0.58f });
+            if (t.cut) {
+                // Crisp diagonal-sliced ~28% bamboo culm stub with pale green pith slash bevel
+                const float stubH = std::max(5.5f, t.h * 0.28f);
+                const float ang = std::max(-28.0f, std::min(28.0f, t.lean * 0.35f + sway * 0.20f));
+                const float rad = ang * kInkDegToRad;
+                const float topX = tx + std::sin(rad) * stubH;
+                const float topY = ty - std::cos(rad) * stubH;
+                WinPlatform::DrawPolyQuad(tx - 1.15f, ty + 0.3f, stalkCol,
+                                          tx + 1.15f, ty + 0.3f, stalkCol,
+                                          topX + 1.05f, topY - t.cutDir * 1.35f, stalkCol,
+                                          topX - 1.05f, topY + t.cutDir * 1.35f, stalkCol);
+                WinPlatform::DrawRotatedQuad(topX, topY, 2.8f, 0.95f, ang - t.cutDir * 32.0f, { 0.82f, 0.90f, 0.74f, 0.82f });
+            } else {
+                float ang = std::max(-48.0f, std::min(48.0f, t.lean * 0.5f + sway * 0.65f));
+                float rad = ang * kInkDegToRad;
+                float topX = tx + std::sin(rad) * t.h;
+                float topY = ty - std::cos(rad) * t.h;
+                WinPlatform::DrawRotatedQuad((tx + topX) * 0.5f, (ty + topY) * 0.5f, 2.0f, t.h, ang, stalkCol);
+                for (float f = 0.30f; f <= 0.80f; f += 0.26f) {
+                    float nx = tx + (topX - tx) * f;
+                    float ny = ty + (topY - ty) * f;
+                    WinPlatform::DrawRotatedQuad(nx, ny, 3.0f, 0.85f, ang, { 0.88f, 0.90f, 0.84f, 0.58f });
+                }
+                float side = (t.seed & 1) ? 1.0f : -1.0f;
+                float nx1 = tx + (topX - tx) * 0.86f;
+                float ny1 = ty + (topY - ty) * 0.86f;
+                float nx2 = tx + (topX - tx) * 0.58f;
+                float ny2 = ty + (topY - ty) * 0.58f;
+                DrawBambooLeafCluster(nx1, ny1, side, ang, 0.92f, { 0.14f, 0.30f, 0.24f, 0.78f });
+                DrawBambooLeafCluster(nx2, ny2, -side, ang, 0.68f, { 0.18f, 0.36f, 0.28f, 0.64f });
             }
-            float side = (t.seed & 1) ? 1.0f : -1.0f;
-            float nx1 = tx + (topX - tx) * 0.86f;
-            float ny1 = ty + (topY - ty) * 0.86f;
-            float nx2 = tx + (topX - tx) * 0.58f;
-            float ny2 = ty + (topY - ty) * 0.58f;
-            DrawBambooLeafCluster(nx1, ny1, side, ang, 0.92f, { 0.14f, 0.30f, 0.24f, 0.78f });
-            DrawBambooLeafCluster(nx2, ny2, -side, ang, 0.68f, { 0.18f, 0.36f, 0.28f, 0.64f });
-        }
-        if (t.kind == 2) {
+        } else if (t.kind == 2) {
             // Gnarled cliffside plum/pine branch (崖梅) with tiny cinnabar-blush petals
             const float side = (t.lean < 0.0f) ? -1.0f : 1.0f;
-            const float brSway = std::sin(globalTime * 1.4f + t.x * 0.03f) * 1.4f + windDeg * 0.08f;
-            const float mx = tx + side * t.h * 0.55f;
-            const float my = ty - 6.0f + brSway * 0.5f;
-            const float ex = tx + side * t.h;
-            const float ey = ty - 11.0f + brSway;
             const Color4 barkCol{ 0.09f, 0.08f, 0.08f, 0.90f };
-            WinPlatform::DrawPolyQuad(tx, ty - 1.5f, barkCol, tx, ty + 1.5f, barkCol, mx, my + 1.2f, barkCol, mx, my - 1.2f, barkCol);
-            WinPlatform::DrawTriangle(mx, my - 1.1f, mx, my + 1.1f, ex, ey, barkCol);
-            const Color4 blossomCol = isNight ? Color4{ 0.94f, 0.38f, 0.36f, 0.86f }
-                                    : (isDusk ? Color4{ 0.98f, 0.44f, 0.24f, 0.92f }
-                                              : Color4{ 0.92f, 0.22f, 0.18f, 0.92f });
-            const Color4 blushCol{ 1.0f, 0.82f, 0.84f, 0.88f };
-            DrawInkSoftHalo(ex - side * 2.0f, ey - 1.0f, 3.2f, blossomCol, { blossomCol.r, blossomCol.g, blossomCol.b, 0.0f }, 8);
-            DrawInkSoftHalo(mx + side * 2.0f, my - 3.0f, 2.8f, blushCol, { blushCol.r, blushCol.g, blushCol.b, 0.0f }, 8);
-            DrawInkSoftHalo(mx - side * 1.0f, my + 2.5f, 2.4f, blossomCol, { blossomCol.r, blossomCol.g, blossomCol.b, 0.0f }, 8);
-            DrawInkSoftHalo(ex + side * 1.5f, ey + 2.0f, 2.2f, blushCol, { blushCol.r, blushCol.g, blushCol.b, 0.0f }, 8);
+            if (t.cut) {
+                const float sxEnd = tx + side * (t.h * 0.30f);
+                const float syEnd = ty - 3.2f;
+                WinPlatform::DrawPolyQuad(tx, ty - 1.5f, barkCol, tx, ty + 1.5f, barkCol,
+                                          sxEnd, syEnd + 1.2f, barkCol, sxEnd, syEnd - 1.2f, barkCol);
+                WinPlatform::DrawRotatedQuad(sxEnd, syEnd, 2.6f, 0.9f, side * -36.0f, { 0.78f, 0.68f, 0.56f, 0.80f });
+            } else {
+                const float brSway = std::sin(globalTime * 1.4f + t.x * 0.03f) * 1.4f + windDeg * 0.08f;
+                const float mx = tx + side * t.h * 0.55f;
+                const float my = ty - 6.0f + brSway * 0.5f;
+                const float ex = tx + side * t.h;
+                const float ey = ty - 11.0f + brSway;
+                WinPlatform::DrawPolyQuad(tx, ty - 1.5f, barkCol, tx, ty + 1.5f, barkCol, mx, my + 1.2f, barkCol, mx, my - 1.2f, barkCol);
+                WinPlatform::DrawTriangle(mx, my - 1.1f, mx, my + 1.1f, ex, ey, barkCol);
+                const Color4 blossomCol = isNight ? Color4{ 0.94f, 0.38f, 0.36f, 0.86f }
+                                        : (isDusk ? Color4{ 0.98f, 0.44f, 0.24f, 0.92f }
+                                                  : Color4{ 0.92f, 0.22f, 0.18f, 0.92f });
+                const Color4 blushCol{ 1.0f, 0.82f, 0.84f, 0.88f };
+                DrawInkSoftHalo(ex - side * 2.0f, ey - 1.0f, 3.2f, blossomCol, { blossomCol.r, blossomCol.g, blossomCol.b, 0.0f }, 8);
+                DrawInkSoftHalo(mx + side * 2.0f, my - 3.0f, 2.8f, blushCol, { blushCol.r, blushCol.g, blushCol.b, 0.0f }, 8);
+                DrawInkSoftHalo(mx - side * 1.0f, my + 2.5f, 2.4f, blossomCol, { blossomCol.r, blossomCol.g, blossomCol.b, 0.0f }, 8);
+                DrawInkSoftHalo(ex + side * 1.5f, ey + 2.0f, 2.2f, blushCol, { blushCol.r, blushCol.g, blushCol.b, 0.0f }, 8);
+            }
+        }
+    }
+
+    // 1b. Tumbling cut-foliage ink leaves & plum petals spawned by CutFoliageInCircle (割草 VFX)
+    for (const auto& lp : m_cutLeaves) {
+        const float lx = lp.x - camX;
+        const float ly = lp.y - camY;
+        if (lx < -32.0f || lx > viewW + 32.0f || ly < -32.0f || ly > viewH + 32.0f) continue;
+        const float lifeFrac = std::max(0.0f, std::min(1.0f, lp.life / std::max(0.05f, lp.maxLife)));
+        const float la = std::min(1.0f, lifeFrac / 0.35f) * 0.92f;
+        const float squash = 0.52f + 0.48f * std::fabs(std::cos(lp.flutterPhase + lp.life * 10.5f));
+        const Color4 leafTint = (lp.kind == 2)
+            ? Color4{ 0.96f, 0.38f, 0.42f, la }
+            : ((m_mood == 12) ? Color4{ 0.82f, 0.44f, 0.24f, la }
+             : (m_mood == 13) ? Color4{ 0.48f, 0.72f, 0.94f, la }
+             : (m_mood == 11) ? Color4{ 0.26f, 0.82f, 0.78f, la }
+                              : Color4{ 0.40f, 0.82f, 0.56f, la });
+        if (m_cutLeafTex != 0) {
+            const float dw = lp.size * 1.35f;
+            const float dh = lp.size * 1.35f * squash;
+            const Color4 texTint = (lp.kind == 2) ? Color4{ 1.00f, 0.54f, 0.58f, la } : Color4{ 0.94f, 1.00f, 0.96f, la };
+            WinPlatform::DrawTexturedQuad(m_cutLeafTex, lx - dw * 0.5f, ly - dh * 0.5f, dw, dh,
+                                          0.0f, 0.0f, 1.0f, 1.0f, texTint, lp.rotDeg);
+        } else {
+            const Color4 baseC = (lp.kind == 2) ? Color4{ 0.88f, 0.20f, 0.22f, la } : Color4{ 0.09f, 0.22f, 0.17f, la };
+            DrawPointedLeaf(lx, ly, lp.rotDeg, lp.size * 1.05f, std::max(0.85f, lp.size * 0.22f * squash), baseC, leafTint);
         }
     }
 
@@ -2645,6 +2807,112 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
                 WinPlatform::DrawTexturedQuad(m_splitPrismTex, mx - drawSz * 0.5f, my - drawSz * 0.5f, drawSz, drawSz,
                                               0.0f, 0.0f, 1.0f, 1.0f, prismTint, prismRot);
             }
+            continue;
+        }
+
+        // Wave 4 Hand-Painted HDR-Pass Gameplay Props: Seal Pearl, Yin-Yang Stele, Checkpoint, Pogo Drone, Dash Crystal
+        if (r.kind == RectKind::Collectible && m_pearlTex != 0) {
+            const float px = r.CenterX() - camX;
+            const float bob = std::sin(globalTime * 4.0f + (float)r.uid) * 2.5f;
+            const float py = r.CenterY() - camY + bob;
+            if (px < -48.0f || px > viewW + 48.0f || py < -48.0f || py > viewH + 48.0f) continue;
+            const float pulse = 1.0f + 0.06f * std::sin(globalTime * 5.2f + (float)r.uid);
+            // ink_prop_pearl.png already has crisp thick ink outline around scalloped gold medallion.
+            const float drawSz = 26.0f * pulse;
+            WinPlatform::DrawTexturedQuad(m_pearlTex, px - drawSz * 0.5f, py - drawSz * 0.5f, drawSz, drawSz,
+                                          0.0f, 0.0f, 1.0f, 1.0f, { 1.00f, 0.99f, 0.96f, a });
+            continue;
+        }
+        if (r.typeId == InkTid::kYinYangStele && m_steleTex != 0) {
+            const float sxS = r.CenterX() - camX;
+            const float botY = r.y2 - camY;
+            const float sh = r.Height();
+            if (sxS < -64.0f || sxS > viewW + 64.0f || botY < -64.0f || botY - sh > viewH + 64.0f) continue;
+            const bool isRed = r.mechOn;
+            const float flash = std::min(1.0f, r.mechTimer * 4.0f);
+            // ink_prop_stele.png: plinth base at y=240/256, Yin-Yang medallion at y=108/256, roof diamond finial at y=28/256.
+            const float drawSz = std::max(46.0f, sh * 1.24f) * (1.0f + 0.05f * flash);
+            const float drawY = botY - drawSz * (240.0f / 256.0f);
+            const Color4 phTint = isRed ? Color4{ 1.00f, 0.86f, 0.86f, a } : Color4{ 0.88f, 0.98f, 1.00f, a };
+            const Color4 orbCol = isRed ? Color4{ 0.96f, 0.22f, 0.30f, 0.96f * a } : Color4{ 0.16f, 0.82f, 1.00f, 0.96f * a };
+            WinPlatform::DrawTexturedQuad(m_steleTex, sxS - drawSz * 0.5f, drawY, drawSz, drawSz,
+                                          0.0f, 0.0f, 1.0f, 1.0f, phTint);
+            // Crisp glowing diamond over stele roof finial indicating active Red vs Blue phase clearly
+            const float finY = drawY + drawSz * (28.0f / 256.0f);
+            WinPlatform::DrawRotatedQuad(sxS, finY, 7.2f, 7.2f, 45.0f, { 0.04f, 0.05f, 0.08f, 0.92f * a });
+            WinPlatform::DrawRotatedQuad(sxS, finY, 4.8f, 4.8f, 45.0f, orbCol);
+            continue;
+        }
+        if (r.typeId == InkTid::kCheckpoint && m_checkpointTex != 0) {
+            const float cxS = r.CenterX() - camX;
+            const float botY = r.y2 - camY;
+            const float ch = r.Height();
+            if (cxS < -64.0f || cxS > viewW + 64.0f || botY < -64.0f || botY - ch > viewH + 64.0f) continue;
+            const bool lit = r.buttonPressed;
+            // ink_prop_checkpoint.png: plinth base at y=240/256, golden shoji lantern chamber at y=100/256.
+            const float drawSz = std::max(48.0f, ch * 1.24f);
+            const float drawY = botY - drawSz * (240.0f / 256.0f);
+            const float lampY = drawY + drawSz * (100.0f / 256.0f);
+            const Color4 cpTint = lit ? Color4{ 1.00f, 0.98f, 0.90f, a } : Color4{ 0.68f, 0.72f, 0.82f, a };
+            if (lit) {
+                WinPlatform::DrawGradientQuad(cxS - 4.5f, lampY - 26.0f, 9.0f, 28.0f,
+                                              { 0.16f, 0.96f, 1.00f, 0.0f }, { 1.00f, 0.88f, 0.40f, 0.22f * a });
+            }
+            WinPlatform::DrawTexturedQuad(m_checkpointTex, cxS - drawSz * 0.5f, drawY, drawSz, drawSz,
+                                          0.0f, 0.0f, 1.0f, 1.0f, cpTint);
+            for (int ok = 0; ok < 2; ++ok) {
+                const float oa = globalTime * (lit ? 2.6f : 1.3f) + (float)ok * kInkPi;
+                const float ox = cxS + std::cos(oa) * 12.5f;
+                const float oy = lampY + std::sin(oa) * 4.0f;
+                const Color4 rCol = lit ? Color4{ 1.00f, 0.88f, 0.34f, 0.90f * a } : Color4{ 0.76f, 0.26f, 0.34f, 0.68f * a };
+                WinPlatform::DrawRotatedQuad(ox, oy, 2.8f, 2.8f, 45.0f, rCol);
+            }
+            continue;
+        }
+        if (r.typeId == InkTid::kArmoredPogoDrone && m_droneTex != 0) {
+            float dCamX = camX;
+            float dCamY = camY;
+            if (alpha < 0.999f && !r.isFreeSize) {
+                const float ddx = r.x1 - r.renderPrevX1;
+                const float ddy = r.y1 - r.renderPrevY1;
+                if (std::fabs(ddx) < 80.0f && std::fabs(ddy) < 80.0f) {
+                    dCamX -= (alpha - 1.0f) * ddx;
+                    dCamY -= (alpha - 1.0f) * ddy;
+                }
+            }
+            const float dx = r.CenterX() - dCamX;
+            const float hitT = (r.mechTimer > 0.0f) ? std::min(1.0f, r.mechTimer / 0.18f) : 0.0f;
+            const float dy = r.CenterY() - dCamY + hitT * 3.0f;
+            const float dw = r.Width();
+            const float dh = r.Height();
+            if (dx < -72.0f || dx > viewW + 72.0f || dy < -72.0f || dy > viewH + 72.0f) continue;
+            const bool hitFlash = (hitT > 0.01f);
+            const float flick = 0.78f + 0.22f * std::sin(globalTime * 34.0f + (float)r.uid);
+            // ink_prop_drone.png is a 1:1 square canvas with drone occupying x~18..238, y~62..194 (keep 1:1 aspect!).
+            const float drawSz = std::max(dw * 1.18f, dh * 1.92f);
+            const float nozzleY = dy + drawSz * (62.0f / 256.0f);
+            // Animated crimson underside thruster fang flames directly below the 3 painted thruster bells
+            for (int fk = -1; fk <= 1; ++fk) {
+                const float fx = dx + (float)fk * (drawSz * (50.0f / 256.0f));
+                WinPlatform::DrawTriangle(fx - 3.6f, nozzleY - 2.0f, fx + 3.6f, nozzleY - 2.0f,
+                                          fx, nozzleY + 5.2f + 1.4f * flick, { 0.96f, 0.18f, 0.16f, 0.88f * flick * a });
+            }
+            const Color4 droneTint = hitFlash ? Color4{ 1.00f, 0.96f, 0.74f, a } : Color4{ 1.00f, 1.00f, 1.00f, a };
+            WinPlatform::DrawTexturedQuad(m_droneTex, dx - drawSz * 0.5f, dy - drawSz * 0.5f, drawSz, drawSz,
+                                          0.0f, 0.0f, 1.0f, 1.0f, droneTint);
+            continue;
+        }
+        if (r.typeId == InkTid::kDashCrystal && m_dashCrystalTex != 0) {
+            const float kx = r.CenterX() - camX;
+            const float bob = std::sin(globalTime * 4.8f + (float)r.uid) * 2.5f;
+            const float ky = r.CenterY() - camY + bob;
+            if (kx < -56.0f || kx > viewW + 56.0f || ky < -56.0f || ky > viewH + 56.0f) continue;
+            const float dim = std::min(r.Width(), r.Height());
+            const float pulse = 1.0f + 0.05f * std::sin(globalTime * 5.8f + (float)r.uid);
+            // ink_prop_dashcrystal.png has thick ink outline + open golden astral ring; draw cleanly with no box behind!
+            const float drawSz = std::max(30.0f, dim * 1.56f) * pulse;
+            WinPlatform::DrawTexturedQuad(m_dashCrystalTex, kx - drawSz * 0.5f, ky - drawSz * 0.5f, drawSz, drawSz,
+                                          0.0f, 0.0f, 1.0f, 1.0f, { 0.98f, 1.00f, 0.98f, a });
             continue;
         }
 
@@ -2983,10 +3251,13 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
     {
         WinPlatform::SetAdditiveBlending(true);
         auto drawVelvetBloom = [&](float bx, float by, float innerR, float outerR, const Color4& col, float inten) {
-            const float dayDim = (!isCyberDark && m_mood != 0 && m_mood != 10) ? 0.58f : 1.0f;
-            const float aOut = 0.24f * inten * dayDim;
-            const float aIn  = 0.42f * inten * dayDim;
-            const Color4 coreTint{ std::min(1.0f, col.r + 0.20f), std::min(1.0f, col.g + 0.20f), std::min(1.0f, col.b + 0.20f), aIn };
+            // Wave 4 Anti-Glare Comfort Calibration: velvety blooms on bright stages, dark-rimmed & eye-friendly
+            const bool ultraBrightMood = (m_mood == 4 || m_mood == 7 || m_mood == 8 || m_mood == 10);
+            const bool softDayMood = (m_mood == 0 || m_mood == 1 || m_mood == 5);
+            const float dayDim = ultraBrightMood ? 0.44f : (softDayMood ? 0.56f : 0.82f);
+            const float aOut = 0.21f * inten * dayDim;
+            const float aIn  = 0.34f * inten * dayDim;
+            const Color4 coreTint{ std::min(1.0f, col.r + 0.16f), std::min(1.0f, col.g + 0.16f), std::min(1.0f, col.b + 0.16f), aIn };
             if (m_lightHaloTex != 0) {
                 const float outSz = outerR * 2.35f;
                 const float inSz  = innerR * 2.30f;
@@ -3064,9 +3335,21 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
                                                   { 0.42f, 1.00f, 0.90f, 0.56f * fade }, -ringFrac * 56.0f);
                 }
             } else if (r.typeId == InkTid::kCheckpoint && r.buttonPressed) {
-                drawVelvetBloom(sx, r.y1 + 10.0f - camY, 18.0f, 48.0f, { 1.00f, 0.86f, 0.34f, 1.0f }, ra);
+                const float cpGlowY = (m_checkpointTex != 0)
+                    ? (r.y2 - std::max(48.0f, r.Height() * 1.24f) * (140.0f / 256.0f) - camY)
+                    : (r.y1 + 10.0f - camY);
+                drawVelvetBloom(sx, cpGlowY, 16.0f, 42.0f, { 1.00f, 0.86f, 0.34f, 1.0f }, 0.86f * ra);
             } else if (r.typeId == InkTid::kDashCrystal) {
-                drawVelvetBloom(sx, sy, 14.0f, 36.0f, kSafeJade, 0.85f * ra);
+                drawVelvetBloom(sx, sy, 13.0f, 32.0f, kSafeJade, 0.74f * ra);
+            } else if (r.kind == RectKind::Collectible && m_pearlTex != 0) {
+                const float pBob = std::sin(globalTime * 4.0f + (float)r.uid) * 2.5f;
+                drawVelvetBloom(sx, sy + pBob, 10.5f, 26.0f, { 1.00f, 0.72f, 0.26f, 1.0f }, 0.58f * ra);
+            } else if (r.typeId == InkTid::kYinYangStele && m_steleTex != 0) {
+                const Color4 stCol = r.mechOn ? Color4{ 0.96f, 0.24f, 0.32f, 1.0f } : Color4{ 0.16f, 0.82f, 1.00f, 1.0f };
+                const float medY = r.y2 - std::max(46.0f, r.Height() * 1.24f) * (132.0f / 256.0f) - camY;
+                drawVelvetBloom(sx, medY, 13.0f, 32.0f, stCol, (0.68f + 0.28f * std::min(1.0f, r.mechTimer * 4.0f)) * ra);
+            } else if (r.typeId == InkTid::kArmoredPogoDrone && m_droneTex != 0) {
+                drawVelvetBloom(sx, r.y2 + 2.0f - camY, 10.0f, 24.0f, { 0.98f, 0.18f, 0.22f, 1.0f }, 0.56f * ra);
             }
         }
         WinPlatform::SetAdditiveBlending(false);
@@ -3819,15 +4102,22 @@ void InkEngineRenderer::DrawInkHero(float hcx, float hcy, float heroW, float her
     }
 
     const bool spentAir = (!dashReady && !onSurface && !isDashing);
+    // Wave 4 Acting Micro-Pose drivers (clamped 0..1 from InkFrameContext)
+    const float skidT = onSurface ? std::max(0.0f, std::min(1.0f, m_ctx.heroSkidT)) : 0.0f;
+    const float sheatheT = (!isSlashing) ? std::max(0.0f, std::min(1.0f, m_ctx.heroSheatheT)) : 0.0f;
+    const float fastFallT = (!onSurface && !onWallVis) ? std::max(0.0f, std::min(1.0f, m_ctx.heroFastFallT)) : 0.0f;
+    const float wallChargeT = onWallVis ? std::max(0.0f, std::min(1.0f, m_ctx.heroWallChargeT)) : 0.0f;
+    const float fDirPre = onWallVis ? (lastWallNormal > 0 ? 1.0f : -1.0f) : (facingRight ? 1.0f : -1.0f);
+
     // 1. Dual-tail continuous flowing silk scarf (vermilion-gold when dash ready, muted slate-indigo when spent)
     if (scarfInit && compScale > 0.35f) {
         float px[7], py[7], nx[7], ny[7];
         float px2[7], py2[7];
         for (int i = 0; i < 7; ++i) {
-            px[i] = scarfX[i] - camX;
-            py[i] = scarfY[i] - camY;
             float t = (float)i / 6.0f;
-            float wave = std::sin(globalTime * 9.0f + (float)i * 1.1f) * (1.2f + t * 2.8f);
+            px[i] = scarfX[i] - camX + fDirPre * (t * 8.0f * skidT);
+            py[i] = scarfY[i] - camY - t * (6.8f * fastFallT) + t * (1.8f * wallChargeT);
+            float wave = std::sin(globalTime * 9.0f + (float)i * 1.1f) * (1.2f + t * (2.8f + 1.6f * fastFallT));
             px2[i] = px[i];
             py2[i] = py[i] + 2.4f + wave;
         }
@@ -3885,19 +4175,21 @@ void InkEngineRenderer::DrawInkHero(float hcx, float hcy, float heroW, float her
                                   hcx - dDir * 18.0f, hcy + 1.0f, { 0.99f, 0.96f, 0.88f, 0.58f });
     }
 
-    // 2. Orientation & squash/stretch transform
-    const float sxMag = sizeMul * squashX * compScale;
-    const float syMag = sizeMul * squashY * compScale;
-    const float fDir = onWallVis ? (lastWallNormal > 0 ? 1.0f : -1.0f) : (facingRight ? 1.0f : -1.0f);
+    // 2. Orientation & squash/stretch transform (with Wave 4 acting micro-poses)
+    const float fDir = fDirPre;
     const float ySign = (onSurface && onCeilVis) ? -1.0f : 1.0f;
+    const float sxMag = sizeMul * squashX * compScale * (1.0f + 0.08f * wallChargeT);
+    const float syMag = sizeMul * squashY * compScale * (1.0f - 0.10f * wallChargeT);
+    const float poseX = hcx - (onWallVis ? ((float)lastWallNormal * 2.2f * wallChargeT * sizeMul) : 0.0f);
+    const float poseY = hcy + (1.6f * skidT + 2.4f * wallChargeT) * sizeMul * ySign;
 
     float bodyAngDeg = 0.0f;
     if (onWallVis) {
-        bodyAngDeg = (lastWallNormal > 0) ? -10.0f : 10.0f;
+        bodyAngDeg = (lastWallNormal > 0) ? (-10.0f - 7.0f * wallChargeT) : (10.0f + 7.0f * wallChargeT);
     } else if (!onSurface) {
         bodyAngDeg = airAngleDeg * 0.35f - saltoSpinDir * saltoRemaining * kInkRadToDeg;
     } else {
-        bodyAngDeg = std::max(-9.0f, std::min(9.0f, vx * 0.025f));
+        bodyAngDeg = std::max(-9.0f, std::min(9.0f, vx * 0.025f)) - fDir * 14.0f * skidT;
     }
     if (isSlashing) {
         bodyAngDeg += std::cos(slashAngleRad) * 11.0f;
@@ -3916,58 +4208,80 @@ void InkEngineRenderer::DrawInkHero(float hcx, float hcy, float heroW, float her
                                                  : Color4{ 0.92f, 0.16f, 0.11f, 0.98f * alpha });
     const Color4 eyeCol{ 0.99f, 0.97f, 0.92f, 0.98f * alpha };
 
-    // Animated ink stride legs + crisp boots when moving on ground/ceiling
+    // Animated ink stride legs + acting micro-poses (skid braced leg, wall-charge braced kick foot)
     const float speedX = std::fabs(vx);
-    const float stride = (onSurface && speedX > 18.0f) ? std::sin(globalTime * 22.0f) * 4.5f * sxMag : 0.0f;
-    DrawRotPoint(0, 0, hcx, hcy, cosA, sinA, -2.6f * sxMag - stride, 8.2f * syMag * ySign, 3.0f * sxMag, 6.4f * syMag,
-                 onSurface ? (-stride * 5.0f) : 14.0f * fDir, bodyAngDeg, inkBody);
-    DrawRotPoint(0, 0, hcx, hcy, cosA, sinA, 2.6f * sxMag + stride, 8.2f * syMag * ySign, 3.0f * sxMag, 6.4f * syMag,
-                 onSurface ? (stride * 5.0f) : -12.0f * fDir, bodyAngDeg, inkBody);
-
-    // Sheathed Cyber-Katana scabbard angled across waist when not actively slashing (iconic ronin silhouette!)
-    if (!isSlashing && compScale > 0.45f) {
-        const float scAng = bodyAngDeg + fDir * -24.0f;
-        DrawRotPoint(0, 0, hcx, hcy, cosA, sinA, -fDir * 2.0f * sxMag, 2.2f * syMag * ySign,
-                     17.5f * sxMag, 2.2f * syMag, fDir * -24.0f, bodyAngDeg, { 0.09f, 0.11f, 0.14f, 0.96f * alpha });
-        DrawRotPoint(0, 0, hcx, hcy, cosA, sinA, fDir * 4.8f * sxMag, 0.0f * syMag * ySign,
-                     1.8f * sxMag, 4.4f * syMag, fDir * -24.0f, bodyAngDeg, { 0.98f, 0.82f, 0.30f, 0.96f * alpha });
-        DrawRotPoint(0, 0, hcx, hcy, cosA, sinA, fDir * 7.8f * sxMag, -1.2f * syMag * ySign,
-                     4.6f * sxMag, 1.8f * syMag, fDir * -24.0f, bodyAngDeg,
-                     spentAir ? Color4{ 0.34f, 0.42f, 0.50f, 0.88f * alpha } : Color4{ 0.14f, 0.94f, 1.0f, 0.96f * alpha });
-        (void)scAng;
-    }
-
-    // Cache hero pose so hand-painted Ronin upper silhouette renders full-color inside HDR Pass 2 (DrawDynamicRimHighlights)
-    if (m_heroRoninTex != 0) {
-        m_lastHeroPose.valid = true;
-        m_lastHeroPose.hcx = hcx;
-        m_lastHeroPose.hcy = hcy;
-        m_lastHeroPose.sxMag = sxMag;
-        m_lastHeroPose.syMag = syMag;
-        m_lastHeroPose.fDir = fDir;
-        m_lastHeroPose.ySign = ySign;
-        m_lastHeroPose.bodyAngDeg = bodyAngDeg;
-        m_lastHeroPose.alpha = alpha;
-        m_lastHeroPose.spentAir = spentAir;
-        m_lastHeroPose.isDashing = isDashing;
+    const float stride = (onSurface && speedX > 18.0f && skidT < 0.25f) ? std::sin(globalTime * 22.0f) * 4.5f * sxMag : 0.0f;
+    if (skidT > 0.15f) {
+        // Braced front boot planting forward against ground + rear knee tucked low
+        DrawRotPoint(0, 0, poseX, poseY, cosA, sinA, fDir * (4.2f * skidT + 1.2f) * sxMag, 8.2f * syMag * ySign,
+                     3.2f * sxMag, 6.8f * syMag, -fDir * 24.0f * skidT, bodyAngDeg, inkBody);
+        DrawRotPoint(0, 0, poseX, poseY, cosA, sinA, -fDir * 3.4f * sxMag, 7.2f * syMag * ySign,
+                     3.0f * sxMag, 5.6f * syMag, fDir * 18.0f * skidT, bodyAngDeg, inkBody);
+        // Subtle muted dry-ink heel skid puffs
+        const Color4 dustC{ 0.24f, 0.28f, 0.30f, 0.44f * skidT * alpha };
+        WinPlatform::DrawTriangle(poseX + fDir * 6.0f * sxMag, poseY + 11.0f * syMag * ySign,
+                                  poseX + fDir * 12.5f * sxMag, poseY + 9.2f * syMag * ySign,
+                                  poseX + fDir * 8.2f * sxMag, poseY + 6.4f * syMag * ySign, dustC);
+    } else if (wallChargeT > 0.15f) {
+        // Spring-loaded braced wall-kick feet planted firmly against wall face
+        DrawRotPoint(0, 0, poseX, poseY, cosA, sinA, -fDir * 4.2f * sxMag, 6.8f * syMag * ySign,
+                     3.2f * sxMag, 5.8f * syMag, fDir * 34.0f, bodyAngDeg, inkBody);
+        DrawRotPoint(0, 0, poseX, poseY, cosA, sinA, fDir * 1.4f * sxMag, 8.0f * syMag * ySign,
+                     3.0f * sxMag, 5.4f * syMag, -fDir * 18.0f, bodyAngDeg, inkBody);
     } else {
-        m_lastHeroPose.valid = false;
+        DrawRotPoint(0, 0, poseX, poseY, cosA, sinA, -2.6f * sxMag - stride, 8.2f * syMag * ySign, 3.0f * sxMag, 6.4f * syMag,
+                     onSurface ? (-stride * 5.0f) : 14.0f * fDir, bodyAngDeg, inkBody);
+        DrawRotPoint(0, 0, poseX, poseY, cosA, sinA, 2.6f * sxMag + stride, 8.2f * syMag * ySign, 3.0f * sxMag, 6.4f * syMag,
+                     onSurface ? (stride * 5.0f) : -12.0f * fDir, bodyAngDeg, inkBody);
     }
+
+    // Sheathed Cyber-Katana scabbard angled across waist when not actively slashing (animates smoothly on heroSheatheT!)
+    if (!isSlashing && compScale > 0.45f) {
+        const float sayaRot = fDir * (-24.0f - 16.0f * sheatheT);
+        const float hiltSlide = sheatheT * 4.2f;
+        DrawRotPoint(0, 0, poseX, poseY, cosA, sinA, -fDir * 2.0f * sxMag, (2.2f - 0.8f * sheatheT) * syMag * ySign,
+                     17.5f * sxMag, 2.2f * syMag, sayaRot, bodyAngDeg, { 0.09f, 0.11f, 0.14f, 0.96f * alpha });
+        DrawRotPoint(0, 0, poseX, poseY, cosA, sinA, fDir * (4.8f + hiltSlide) * sxMag, (-0.0f - 1.2f * sheatheT) * syMag * ySign,
+                     1.8f * sxMag, 4.4f * syMag, sayaRot, bodyAngDeg, { 0.98f, 0.82f, 0.30f, 0.96f * alpha });
+        DrawRotPoint(0, 0, poseX, poseY, cosA, sinA, fDir * (7.8f + hiltSlide) * sxMag, (-1.2f - 1.6f * sheatheT) * syMag * ySign,
+                     4.6f * sxMag, 1.8f * syMag, sayaRot, bodyAngDeg,
+                     spentAir ? Color4{ 0.34f, 0.42f, 0.50f, 0.88f * alpha } : Color4{ 0.14f, 0.94f, 1.0f, 0.96f * alpha });
+    }
+
+    // Always cache hero pose so Pass 2 renders painted Ronin (when loaded) + crisp 12px post-slash hilt-glint sparkle!
+    m_lastHeroPose.valid = (compScale > 0.40f);
+    m_lastHeroPose.hcx = poseX;
+    m_lastHeroPose.hcy = poseY;
+    m_lastHeroPose.sxMag = sxMag;
+    m_lastHeroPose.syMag = syMag;
+    m_lastHeroPose.fDir = fDir;
+    m_lastHeroPose.ySign = ySign;
+    m_lastHeroPose.bodyAngDeg = bodyAngDeg;
+    m_lastHeroPose.alpha = alpha;
+    m_lastHeroPose.spentAir = spentAir;
+    m_lastHeroPose.isDashing = isDashing;
+    m_lastHeroPose.isSlashing = isSlashing;
+    m_lastHeroPose.skidT = skidT;
+    m_lastHeroPose.sheatheT = sheatheT;
+    m_lastHeroPose.fastFallT = fastFallT;
+    m_lastHeroPose.wallChargeT = wallChargeT;
 
     // Tapered pine-soot Ronin haori cloak + head + conical hat (full procedural fallback when m_heroRoninTex == 0)
     if (m_heroRoninTex == 0) {
     const float hemSway = std::max(-5.0f, std::min(5.0f, -vx * 0.015f)) * sxMag;
+    const float hemBillowW = 2.6f * fastFallT * sxMag;
+    const float hemBillowY = -1.8f * fastFallT * syMag * ySign;
     float cx0, cy0, cx1, cy1, cx2, cy2, cx3, cy3;
-    ToHeroPt(hcx, hcy, cosA, sinA, -5.2f * sxMag, -4.4f * syMag * ySign, cx0, cy0);
-    ToHeroPt(hcx, hcy, cosA, sinA,  5.2f * sxMag, -4.4f * syMag * ySign, cx1, cy1);
-    ToHeroPt(hcx, hcy, cosA, sinA,  8.4f * sxMag + hemSway, 7.8f * syMag * ySign, cx2, cy2);
-    ToHeroPt(hcx, hcy, cosA, sinA, -8.4f * sxMag + hemSway, 7.8f * syMag * ySign, cx3, cy3);
+    ToHeroPt(poseX, poseY, cosA, sinA, -5.2f * sxMag, -4.4f * syMag * ySign, cx0, cy0);
+    ToHeroPt(poseX, poseY, cosA, sinA,  5.2f * sxMag, -4.4f * syMag * ySign, cx1, cy1);
+    ToHeroPt(poseX, poseY, cosA, sinA,  8.4f * sxMag + hemSway + hemBillowW, 7.8f * syMag * ySign + hemBillowY, cx2, cy2);
+    ToHeroPt(poseX, poseY, cosA, sinA, -8.4f * sxMag + hemSway - hemBillowW, 7.8f * syMag * ySign + hemBillowY, cx3, cy3);
     WinPlatform::DrawPolyQuad(cx0, cy0, inkBody, cx1, cy1, inkBody, cx2, cy2, inkBody, cx3, cy3, inkBody);
     // Clean vermilion/slate waist obi sash separating torso & pleated hakama hem
-    DrawRotPoint(0, 0, hcx, hcy, cosA, sinA, hemSway * 0.25f, 2.2f * syMag * ySign,
+    DrawRotPoint(0, 0, poseX, poseY, cosA, sinA, hemSway * 0.25f, 2.2f * syMag * ySign,
                  12.4f * sxMag, 2.2f * syMag, 0.0f, bodyAngDeg, knotRed);
     // Crisp white-cyan diagonal inner collar lapel (kimono V-fold)
-    DrawRotPoint(0, 0, hcx, hcy, cosA, sinA, fDir * 1.4f * sxMag, -2.0f * syMag * ySign,
+    DrawRotPoint(0, 0, poseX, poseY, cosA, sinA, fDir * 1.4f * sxMag, -2.0f * syMag * ySign,
                  1.6f * sxMag, 5.2f * syMag, fDir * 18.0f, bodyAngDeg, { 0.92f, 0.96f, 0.98f, 0.82f * alpha });
     const Color4 cyberTrim = spentAir ? Color4{ 0.36f, 0.46f, 0.56f, 0.65f * alpha }
                                       : Color4{ 0.10f, 0.96f, 1.0f, 0.90f * alpha };
@@ -3979,29 +4293,29 @@ void InkEngineRenderer::DrawInkHero(float hcx, float hcy, float heroW, float her
                               cx2, cy2, cyberTrim, cx3, cy3, cyberTrim);
 
     float sx0, sy0, sx1, sy1, sx2, sy2;
-    ToHeroPt(hcx, hcy, cosA, sinA, -fDir * 4.8f * sxMag, -3.6f * syMag * ySign, sx0, sy0);
-    ToHeroPt(hcx, hcy, cosA, sinA,  fDir * 1.6f * sxMag, -3.2f * syMag * ySign, sx1, sy1);
-    ToHeroPt(hcx, hcy, cosA, sinA, -fDir * 6.2f * sxMag + hemSway * 0.4f, 1.8f * syMag * ySign, sx2, sy2);
+    ToHeroPt(poseX, poseY, cosA, sinA, -fDir * 4.8f * sxMag, -3.6f * syMag * ySign, sx0, sy0);
+    ToHeroPt(poseX, poseY, cosA, sinA,  fDir * 1.6f * sxMag, -3.2f * syMag * ySign, sx1, sy1);
+    ToHeroPt(poseX, poseY, cosA, sinA, -fDir * 6.2f * sxMag + hemSway * 0.4f, 1.8f * syMag * ySign, sx2, sy2);
     WinPlatform::DrawTriangle(sx0, sy0, cloakHi, sx1, sy1, { cloakHi.r, cloakHi.g, cloakHi.b, 0.0f }, sx2, sy2, { cloakHi.r, cloakHi.g, cloakHi.b, 0.14f * alpha });
 
     // Head silhouette + crisp electric-cyan cyber-visor slit under kasa hat
-    DrawRotPoint(0, 0, hcx, hcy, cosA, sinA, 0.0f, -6.2f * syMag * ySign, 8.8f * sxMag, 7.6f * syMag,
+    DrawRotPoint(0, 0, poseX, poseY, cosA, sinA, 0.0f, -6.2f * syMag * ySign, 8.8f * sxMag, 7.6f * syMag,
                  0.0f, bodyAngDeg, inkBody);
     const float eyeH = (speedX > 220.0f) ? (1.35f * syMag) : (1.80f * syMag);
-    DrawRotPoint(0, 0, hcx, hcy, cosA, sinA, fDir * 2.8f * sxMag, -5.8f * syMag * ySign, 5.6f * sxMag, eyeH,
+    DrawRotPoint(0, 0, poseX, poseY, cosA, sinA, fDir * 2.8f * sxMag, -5.8f * syMag * ySign, 5.6f * sxMag, eyeH,
                  0.0f, bodyAngDeg, { 0.10f, 0.96f, 1.0f, 0.98f * alpha });
-    DrawRotPoint(0, 0, hcx, hcy, cosA, sinA, fDir * 3.1f * sxMag, -5.8f * syMag * ySign, 3.8f * sxMag, eyeH * 0.48f,
+    DrawRotPoint(0, 0, poseX, poseY, cosA, sinA, fDir * 3.1f * sxMag, -5.8f * syMag * ySign, 3.8f * sxMag, eyeH * 0.48f,
                  0.0f, bodyAngDeg, eyeCol);
 
-    // Sculpted sweeping conical bamboo hat (斜檐斗笠) + crisp woven rim highlight + cinnabar diamond knot
-    const float hatRad = (bodyAngDeg + fDir * 8.0f) * kInkDegToRad;
+    // Sculpted sweeping conical bamboo hat (斜檐斗笠) with Fast-Fall -10° wind lift!
+    const float hatRad = (bodyAngDeg + fDir * (8.0f - 10.0f * fastFallT)) * kInkDegToRad;
     const float hCos = std::cos(hatRad);
     const float hSin = std::sin(hatRad);
     auto hatPt = [&](float lx, float ly, float& ox, float& oy) {
         float pxLocal = lx * sxMag;
-        float pyLocal = (ly + 10.0f) * syMag * ySign;
+        float pyLocal = (ly + 10.0f - 1.4f * fastFallT) * syMag * ySign;
         float pivotX, pivotY;
-        ToHeroPt(hcx, hcy, cosA, sinA, 0.0f, -10.0f * syMag * ySign, pivotX, pivotY);
+        ToHeroPt(poseX, poseY, cosA, sinA, 0.0f, -10.0f * syMag * ySign, pivotX, pivotY);
         ox = pivotX + (pxLocal * hCos - pyLocal * hSin);
         oy = pivotY + (pxLocal * hSin + pyLocal * hCos);
     };
@@ -4300,45 +4614,45 @@ void InkEngineRenderer::DrawInkImpactCleave(float wx, float wy, float angleRad, 
     drawSpindle(fx, fy, rx, ry, halfLen * 1.05f, halfThick * 1.55f + 1.0f, inkMid, inkTip);
     drawSpindle(rx, ry, -fx, -fy, crossHalf * 1.05f, crossW * 1.55f + 0.8f, { 0.03f, 0.04f, 0.06f, 0.76f * alpha }, inkTip);
 
-    // 2. HDR Additive blazing directional cleave + perpendicular cross-glint star (triggers Bloom & Anamorphic streaks!)
-    const Color4 neonMid = heavy ? Color4{ 1.00f, 0.76f, 0.24f, 0.96f * alpha }
-                                 : Color4{ 0.14f, 0.96f, 1.00f, 0.94f * alpha };
+    // 2. HDR Additive blazing directional cleave + perpendicular cross-glint star (Wave 4 Anti-Glare softened ~25%)
+    const Color4 neonMid = heavy ? Color4{ 1.00f, 0.76f, 0.24f, 0.74f * alpha }
+                                 : Color4{ 0.14f, 0.96f, 1.00f, 0.72f * alpha };
     const Color4 neonRim = heavy ? Color4{ 1.00f, 0.24f, 0.42f, 0.0f }
                                  : Color4{ 0.12f, 0.92f, 1.00f, 0.0f };
-    const Color4 coreMid{ 1.00f, 0.99f, 0.95f, 1.00f * alpha };
+    const Color4 coreMid{ 1.00f, 0.98f, 0.93f, 0.75f * alpha };
     const Color4 coreTip{ 1.00f, 0.98f, 0.92f, 0.0f };
 
     WinPlatform::SetAdditiveBlending(true);
-    drawSpindle(fx, fy, rx, ry, halfLen, halfThick * 1.15f, neonMid, neonRim);
-    drawSpindle(fx, fy, rx, ry, halfLen * 0.92f, halfThick * 0.56f, coreMid, coreTip);
+    drawSpindle(fx, fy, rx, ry, halfLen, halfThick * 1.10f, neonMid, neonRim);
+    drawSpindle(fx, fy, rx, ry, halfLen * 0.90f, halfThick * 0.50f, coreMid, coreTip);
     // Perpendicular cross-glint star
-    drawSpindle(rx, ry, -fx, -fy, crossHalf, crossW * 1.15f, neonMid, neonRim);
-    drawSpindle(rx, ry, -fx, -fy, crossHalf * 0.88f, crossW * 0.52f, coreMid, coreTip);
+    drawSpindle(rx, ry, -fx, -fy, crossHalf, crossW * 1.10f, neonMid, neonRim);
+    drawSpindle(rx, ry, -fx, -fy, crossHalf * 0.86f, crossW * 0.48f, coreMid, coreTip);
 
     if (heavy) {
         const float dA = angleRad + 0.785398f;
         const float d1x = std::cos(dA), d1y = std::sin(dA);
-        drawSpindle(d1x, d1y, -d1y, d1x, crossHalf * 0.72f, crossW * 0.75f,
-                    { 1.00f, 0.34f, 0.52f, 0.82f * alpha }, neonRim);
-        drawSpindle(-d1y, d1x, -d1x, -d1y, crossHalf * 0.72f, crossW * 0.75f,
-                    { 1.00f, 0.34f, 0.52f, 0.82f * alpha }, neonRim);
+        drawSpindle(d1x, d1y, -d1y, d1x, crossHalf * 0.70f, crossW * 0.72f,
+                    { 1.00f, 0.34f, 0.52f, 0.62f * alpha }, neonRim);
+        drawSpindle(-d1y, d1x, -d1x, -d1y, crossHalf * 0.70f, crossW * 0.72f,
+                    { 1.00f, 0.34f, 0.52f, 0.62f * alpha }, neonRim);
     }
 
     if (m_lightHaloTex != 0) {
-        const float hSz = (heavy ? 54.0f : 34.0f) * (0.65f + 0.55f * lenFrac);
+        const float hSz = (heavy ? 44.0f : 28.0f) * (0.65f + 0.48f * lenFrac);
         WinPlatform::DrawTexturedQuad(m_lightHaloTex, cx - hSz * 0.5f, cy - hSz * 0.5f, hSz, hSz,
                                       0.0f, 0.0f, 1.0f, 1.0f,
-                                      { neonMid.r, neonMid.g, neonMid.b, (heavy ? 0.82f : 0.64f) * alpha },
+                                      { neonMid.r, neonMid.g, neonMid.b, (heavy ? 0.56f : 0.42f) * alpha },
                                       angleRad * kInkRadToDeg);
     } else {
-        DrawInkSoftHalo(cx, cy, (heavy ? 24.0f : 15.0f) * lenFrac,
-                        { neonMid.r, neonMid.g, neonMid.b, 0.65f * alpha }, neonRim, 10);
+        DrawInkSoftHalo(cx, cy, (heavy ? 20.0f : 13.0f) * lenFrac,
+                        { neonMid.r, neonMid.g, neonMid.b, 0.46f * alpha }, neonRim, 10);
     }
     if (heavy && m_shockRingTex != 0) {
-        const float rSz = (24.0f + 56.0f * progress);
+        const float rSz = (22.0f + 50.0f * progress);
         WinPlatform::DrawTexturedQuad(m_shockRingTex, cx - rSz * 0.5f, cy - rSz * 0.5f, rSz, rSz,
                                       0.0f, 0.0f, 1.0f, 1.0f,
-                                      { 1.00f, 0.90f, 0.56f, 0.68f * alpha }, progress * 48.0f);
+                                      { 1.00f, 0.90f, 0.56f, 0.50f * alpha }, progress * 48.0f);
     }
     WinPlatform::SetAdditiveBlending(false);
 }
@@ -4378,6 +4692,110 @@ void InkEngineRenderer::DrawInkProjectile(float px, float py, float vx, float vy
     DrawInkCircleApprox(sx, sy, radius * 0.82f, kParryBlueHi);
 }
 
+
+void InkEngineRenderer::DrawInkWipeTransition(float progress01, float viewW, float viewH) const {
+    if (progress01 <= 0.001f || progress01 >= 0.999f || viewW <= 1.0f || viewH <= 1.0f) return;
+    const float p = std::max(0.0f, std::min(1.0f, progress01));
+    const float slant = viewH * 0.14f;
+    const float bristleMax = std::max(36.0f, viewW * 0.10f);
+    const Color4 sumiInk{ 0.028f, 0.032f, 0.045f, 0.985f };
+    const Color4 sumiEdge{ 0.024f, 0.026f, 0.038f, 0.94f };
+    const Color4 sumiFade{ 0.024f, 0.026f, 0.038f, 0.0f };
+    const Color4 cinnabar{ 0.84f, 0.17f, 0.14f, 0.70f };
+    const Color4 goldEdge{ 0.94f, 0.78f, 0.36f, 0.42f };
+
+    constexpr int kBands = 14;
+    const float bandH = viewH / (float)kBands;
+    static const float kBristleWeights[kBands] = {
+        0.72f, 0.96f, 0.48f, 0.88f, 0.62f, 1.00f, 0.54f,
+        0.92f, 0.44f, 0.84f, 0.68f, 0.95f, 0.52f, 0.76f
+    };
+
+    if (p <= 0.5f) {
+        // Phase 1 (0 -> 0.5): Fast slanted sumi-ink calligraphic sweep covering screen left-to-right
+        const float u = p * 2.0f;
+        const float e = 1.0f - (1.0f - u) * (1.0f - u) * (1.0f - u);
+        const float leadTop = -slant - bristleMax * 0.4f + e * (viewW + slant * 2.0f + bristleMax * 1.4f);
+        const float leadBot = leadTop - slant;
+
+        // Main solid calligraphic ink curtain
+        WinPlatform::DrawPolyQuad(-8.0f, -2.0f, sumiInk,
+                                  leadTop, -2.0f, sumiInk,
+                                  leadBot, viewH + 2.0f, sumiInk,
+                                  -8.0f, viewH + 2.0f, sumiInk);
+
+        // Restrained thin cinnabar & gold calligraphic trailing edge accent (non-additive, eye-friendly)
+        const float accentFade = std::sin(std::min(1.0f, u) * kInkPi);
+        if (accentFade > 0.02f) {
+            const Color4 cCol{ cinnabar.r, cinnabar.g, cinnabar.b, cinnabar.a * accentFade };
+            const Color4 gCol{ goldEdge.r, goldEdge.g, goldEdge.b, goldEdge.a * accentFade };
+            WinPlatform::DrawPolyQuad(leadTop - 9.0f, -2.0f, cCol, leadTop - 5.2f, -2.0f, cCol,
+                                      leadBot - 5.2f, viewH + 2.0f, cCol, leadBot - 9.0f, viewH + 2.0f, cCol);
+            WinPlatform::DrawPolyQuad(leadTop - 11.2f, -2.0f, gCol, leadTop - 9.6f, -2.0f, gCol,
+                                      leadBot - 9.6f, viewH + 2.0f, gCol, leadBot - 11.2f, viewH + 2.0f, gCol);
+        }
+
+        // Ragged horsehair bristle streaks jutting forward along leading brush edge
+        for (int bi = 0; bi < kBands; ++bi) {
+            const float y0 = (float)bi * bandH;
+            const float y1 = y0 + bandH + 0.8f;
+            const float frac0 = y0 / viewH;
+            const float frac1 = y1 / viewH;
+            const float x0 = leadTop + (leadBot - leadTop) * frac0;
+            const float x1 = leadTop + (leadBot - leadTop) * frac1;
+            const float ext = bristleMax * kBristleWeights[bi];
+            const float ym = (y0 + y1) * 0.5f;
+            const float xm = (x0 + x1) * 0.5f;
+            WinPlatform::DrawPolyQuad(x0 - 2.0f, y0, sumiInk,
+                                      x0 + ext * 0.62f, y0, sumiEdge,
+                                      x1 + ext * 0.56f, y1, sumiEdge,
+                                      x1 - 2.0f, y1, sumiInk);
+            WinPlatform::DrawTriangle(x0 + ext * 0.58f, y0 + bandH * 0.14f, sumiEdge,
+                                      x1 + ext * 0.54f, y1 - bandH * 0.14f, sumiEdge,
+                                      xm + ext * 1.05f, ym, sumiFade);
+        }
+    } else {
+        // Phase 2 (0.5 -> 1.0): Brush curtain sweeps open left-to-right revealing freshly respawned hero
+        const float u = (p - 0.5f) * 2.0f;
+        const float e = u * u * (3.0f - 2.0f * u);
+        const float revTop = -slant - bristleMax + e * (viewW + slant * 2.0f + bristleMax * 1.4f);
+        const float revBot = revTop - slant;
+
+        // Remaining right-hand sumi-ink curtain
+        WinPlatform::DrawPolyQuad(revTop, -2.0f, sumiInk,
+                                  viewW + 8.0f, -2.0f, sumiInk,
+                                  viewW + 8.0f, viewH + 2.0f, sumiInk,
+                                  revBot, viewH + 2.0f, sumiInk);
+
+        // Subtle thin cinnabar trim trailing on the opening reveal edge
+        const float accentFade = std::sin(std::min(1.0f, u) * kInkPi);
+        if (accentFade > 0.02f) {
+            const Color4 cCol{ cinnabar.r, cinnabar.g, cinnabar.b, cinnabar.a * 0.85f * accentFade };
+            WinPlatform::DrawPolyQuad(revTop + 3.0f, -2.0f, cCol, revTop + 6.4f, -2.0f, cCol,
+                                      revBot + 6.4f, viewH + 2.0f, cCol, revBot + 3.0f, viewH + 2.0f, cCol);
+        }
+
+        // Trailing dry-brush bristle tails dragging leftward behind the opening curtain
+        for (int bi = 0; bi < kBands; ++bi) {
+            const float y0 = (float)bi * bandH;
+            const float y1 = y0 + bandH + 0.8f;
+            const float frac0 = y0 / viewH;
+            const float frac1 = y1 / viewH;
+            const float x0 = revTop + (revBot - revTop) * frac0;
+            const float x1 = revTop + (revBot - revTop) * frac1;
+            const float ext = bristleMax * 0.85f * kBristleWeights[(bi + 5) % kBands];
+            const float ym = (y0 + y1) * 0.5f;
+            const float xm = (x0 + x1) * 0.5f;
+            WinPlatform::DrawPolyQuad(x0 - ext * 0.52f, y0, sumiEdge,
+                                      x0 + 2.0f, y0, sumiInk,
+                                      x1 + 2.0f, y1, sumiInk,
+                                      x1 - ext * 0.56f, y1, sumiEdge);
+            WinPlatform::DrawTriangle(x0 - ext * 0.48f, y0 + bandH * 0.14f, sumiEdge,
+                                      x1 - ext * 0.52f, y1 - bandH * 0.14f, sumiEdge,
+                                      xm - ext * 0.98f, ym, sumiFade);
+        }
+    }
+}
 
 void InkEngineRenderer::DrawInkBurst(float x, float y, float size, float angleDeg, float alpha,
                                      const Color4& tint, float camX, float camY) const {

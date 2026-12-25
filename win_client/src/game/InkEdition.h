@@ -166,6 +166,10 @@ struct InkBossState {
     int bossType = 0; // 0..11 + 12=Mirror-Blade Saint / 镜剑 (951)
     int hp = 5;
     int maxHp = 5;
+    float delayedHp = 5.0f;
+    float delayedHpHold = 0.0f;
+    float introTimer = 0.0f;
+    float introMaxTimer = 1.35f;
     float x = 0.0f;
     float y = 0.0f;
     float spawnX = 0.0f;
@@ -328,6 +332,10 @@ struct InkBossState {
         for (int i = 0; i < 6; ++i) lines[i] = InkBossHazardLine{};
         for (int i = 0; i < 6; ++i) pillars[i] = InkBossPillar{};
         for (int i = 0; i < 10; ++i) blades[i] = InkBossBlade{};
+        delayedHp = (float)maxHp;
+        delayedHpHold = 0.0f;
+        introMaxTimer = 1.35f;
+        introTimer = 1.35f;
     }
 
     void Clear() {
@@ -381,6 +389,10 @@ struct InkGameplayState {
     float slashCooldown = 0.0f;
     float slashAngle = 0.0f;
     bool  slashSwingFlip = false;
+    float skidTimer = 0.0f;
+    float sheatheTimer = 0.0f;
+    float fastFallT = 0.0f;
+    float wallChargeT = 0.0f;
     float combatHeat = 0.0f;
     float combatIntensity = 0.0f;
     int   surfaceKind = 5;              // 0=Wood, 1=Wet, 2=Metal, 3=Ice, 4=Water, 5=Stone
@@ -433,6 +445,10 @@ struct InkGameplayState {
         slashTimer = 0.0f;
         slashCooldown = 0.0f;
         slashAngle = 0.0f;
+        skidTimer = 0.0f;
+        sheatheTimer = 0.0f;
+        fastFallT = 0.0f;
+        wallChargeT = 0.0f;
         combatHeat = 0.0f;
         combatIntensity = 0.0f;
         surfaceKind = 5;

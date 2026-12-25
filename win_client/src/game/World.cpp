@@ -93,6 +93,19 @@ void World::EnsureInkCyberTexturesLoaded() {
         "backgrounds/ink_prop_boostring.png",
         "backgrounds/ink_hero_ronin.png"
     };
+    static const char* kWave4SpritePaths[11] = {
+        "backgrounds/ink_boss_mask_spider.png",
+        "backgrounds/ink_boss_mask_shogun.png",
+        "backgrounds/ink_boss_mask_opera.png",
+        "backgrounds/ink_boss_mask_lotus.png",
+        "backgrounds/ink_boss_mask_drum.png",
+        "backgrounds/ink_prop_pearl.png",
+        "backgrounds/ink_prop_stele.png",
+        "backgrounds/ink_prop_checkpoint.png",
+        "backgrounds/ink_prop_drone.png",
+        "backgrounds/ink_prop_dashcrystal.png",
+        "backgrounds/ink_vfx_leaf_cut.png"
+    };
     bool allOk = true;
     for (int i = 0; i < 17; ++i) {
         if (const Texture* t = m_atlases.LoadStandalone(kPaths[i])) {
@@ -129,6 +142,12 @@ void World::EnsureInkCyberTexturesLoaded() {
             allOk = false;
         }
     }
+    for (int i = 0; i < 11; ++i) {
+        if (const Texture* t = m_atlases.LoadStandalone(kWave4SpritePaths[i])) {
+            m_inkWave4Sprites[i] = *t;
+        }
+        // Graceful optional load: keep id=0 if absent without failing allOk
+    }
     m_inkRenderer.SetCustomSprites(m_inkSprites[0].id, m_inkSprites[1].id,
                                    m_inkSprites[2].id, m_inkSprites[3].id);
     m_inkRenderer.SetEnhancedSprites(m_inkEnhancedSprites[0].id, m_inkEnhancedSprites[1].id,
@@ -139,6 +158,12 @@ void World::EnsureInkCyberTexturesLoaded() {
                                         m_inkBossMechSprites[4].id, m_inkBossMechSprites[5].id,
                                         m_inkBossMechSprites[6].id, m_inkBossMechSprites[7].id,
                                         m_inkBossMechSprites[8].id);
+    m_inkRenderer.SetWave4Sprites(m_inkWave4Sprites[0].id, m_inkWave4Sprites[1].id,
+                                  m_inkWave4Sprites[2].id, m_inkWave4Sprites[3].id,
+                                  m_inkWave4Sprites[4].id, m_inkWave4Sprites[5].id,
+                                  m_inkWave4Sprites[6].id, m_inkWave4Sprites[7].id,
+                                  m_inkWave4Sprites[8].id, m_inkWave4Sprites[9].id,
+                                  m_inkWave4Sprites[10].id);
     WinPlatform::SetMaterialTextures(m_inkMaterialTexs[0].id, m_inkMaterialTexs[1].id,
                                      m_inkMaterialTexs[2].id);
     m_inkCyberBgsLoaded = allOk;
@@ -172,6 +197,12 @@ const Texture& World::GetInkBossMechSprite(int idx) const {
     static const Texture kEmpty{};
     if (idx < 0 || idx >= 9) return kEmpty;
     return m_inkBossMechSprites[idx];
+}
+
+const Texture& World::GetInkWave4Sprite(int idx) const {
+    static const Texture kEmpty{};
+    if (idx < 0 || idx >= 11) return kEmpty;
+    return m_inkWave4Sprites[idx];
 }
 
 void World::SpawnInkBurstFx(float x, float y, float size, const Color4& tint) {
@@ -1215,6 +1246,7 @@ bool World::PlaceCheckpoint() {
     m_cpGravDir = m_hero.gravityDir;
     m_cpFacingRight = m_hero.facingRight;
     m_cpSwitchActivated = m_switchActivated;
+    m_cpYinYangPhase = m_ink.yinYangPhase;
     m_cpPhysTime = m_physTime;
     m_cpRectStates.resize(m_rects.size());
     for (size_t i = 0; i < m_rects.size(); ++i) {
@@ -1240,6 +1272,11 @@ bool World::PlaceCheckpoint() {
         st.rawY1 = r.rawY1;
         st.rawX2 = r.rawX2;
         st.rawY2 = r.rawY2;
+        st.param1 = r.param1;
+        st.crumbleTimer = r.crumbleTimer;
+        st.respawnTimer = r.respawnTimer;
+        st.vx = r.vx;
+        st.vy = r.vy;
     }
     SpawnBurst(m_hero.CenterX(), m_hero.CenterY(), 8, false);
     m_audio.PlaySoundEffect("take_secret", 0.75f);
@@ -1917,9 +1954,17 @@ bool World::LoadLevelFromData(const LevelFileData& data, int worldThemeLevelInde
     m_camPunchY = 0.0f;
     m_camPunchVx = 0.0f;
     m_camPunchVy = 0.0f;
+    m_camLookAheadX = 0.0f;
+    m_camBossFocusX = 0.0f;
+    m_camBossFocusY = 0.0f;
+    m_camPeekX = 0.0f;
+    m_camPeekY = 0.0f;
+    m_inkWipeTimer = 0.0f;
+    m_inkWipeRespawned = false;
     m_hitFlashTimer = 0.0f;
     m_ink.ClearStageCheckpoint();
     m_ink.ResetCombatState();
+    m_audio.SetEnvironmentFilter(0.0f, 0.0f);
     m_prevEffectiveZoom = GetEffectiveZoom();
     m_shockTimer = 0.0f;
     m_slowMoBlend = 0.0f;
@@ -1961,6 +2006,7 @@ bool World::LoadLevelFromData(const LevelFileData& data, int worldThemeLevelInde
     m_usedPracticeCheckpoint = false;
     m_cpFacingRight = true;
     m_cpSwitchActivated = false;
+    m_cpYinYangPhase = 0;
     m_cpPhysTime = 0.0f;
     m_cpRectStates.clear();
     m_afterimages.clear();
@@ -1979,6 +2025,7 @@ bool World::LoadLevelFromData(const LevelFileData& data, int worldThemeLevelInde
     }
     if (m_ink.active) {
         m_inkRenderer.RebuildGeometry(m_rects);
+        m_inkRenderer.ResetCutFoliage();
     }
     InitInkBossFromRects();
     RecordGhostSample();
@@ -2003,6 +2050,14 @@ void World::SetInkEngineStage(bool enabled) {
     m_camPunchY = 0.0f;
     m_camPunchVx = 0.0f;
     m_camPunchVy = 0.0f;
+    m_camLookAheadX = 0.0f;
+    m_camBossFocusX = 0.0f;
+    m_camBossFocusY = 0.0f;
+    m_camPeekX = 0.0f;
+    m_camPeekY = 0.0f;
+    m_inkWipeTimer = 0.0f;
+    m_inkWipeRespawned = false;
+    m_audio.SetEnvironmentFilter(0.0f, 0.0f);
     if (enabled) {
         EnsureInkCyberTexturesLoaded();
         m_ink.active = true;
@@ -2123,6 +2178,11 @@ void World::RestartLevel(bool clearStageCheckpoint) {
                 r.rawY1 = st.rawY1;
                 r.rawX2 = st.rawX2;
                 r.rawY2 = st.rawY2;
+                r.param1 = st.param1;
+                r.crumbleTimer = st.crumbleTimer;
+                r.respawnTimer = st.respawnTimer;
+                r.vx = st.vx;
+                r.vy = st.vy;
                 r.UpdateCoordinates();
                 r.prevX1 = r.x1;
                 r.prevY1 = r.y1;
@@ -2290,9 +2350,24 @@ void World::RestartLevel(bool clearStageCheckpoint) {
     m_camPunchY = 0.0f;
     m_camPunchVx = 0.0f;
     m_camPunchVy = 0.0f;
+    m_camLookAheadX = 0.0f;
+    m_camBossFocusX = 0.0f;
+    m_camBossFocusY = 0.0f;
+    m_camPeekX = 0.0f;
+    m_camPeekY = 0.0f;
+    if (clearStageCheckpoint) {
+        m_inkWipeTimer = 0.0f;
+        m_inkWipeRespawned = false;
+    } else {
+        m_inkWipeRespawned = true;
+    }
     m_hitFlashTimer = 0.0f;
     m_ink.ResetCombatState();
+    if (m_cpActive && m_ink.active) {
+        m_ink.yinYangPhase = m_cpYinYangPhase;
+    }
     if (m_ink.active) {
+        m_inkRenderer.ResetCutFoliage();
         InitInkBossFromRects();
     }
     m_prevEffectiveZoom = GetEffectiveZoom();
@@ -2530,7 +2605,14 @@ void World::KillHero(const char* sfxName, int deathKind) {
     m_hero.deathKind = deathKind;
     m_hero.deathAnimFrame = 0.0f;
     m_hero.dead = true;
-    m_hero.deadTimer = (deathKind == 2 || deathKind == 3) ? 0.50f : 0.44f;
+    if (m_ink.active) {
+        m_hero.deadTimer = 0.13f;
+        m_inkWipeDuration = 0.26f;
+        m_inkWipeTimer = m_inkWipeDuration;
+        m_inkWipeRespawned = false;
+    } else {
+        m_hero.deadTimer = (deathKind == 2 || deathKind == 3) ? 0.50f : 0.44f;
+    }
     if (deathKind == 1) {
         if (IsInkWashMode()) {
             SpawnInkDeathBloom(m_hero.CenterX(), m_hero.CenterY());
@@ -2594,6 +2676,7 @@ void World::KillHero(const char* sfxName, int deathKind) {
 
     if (m_ink.active) {
         m_audio.PlaySoundEffect("ink_death", 0.85f);
+        m_audio.PlaySoundEffect("ink_wipe_respawn", 0.72f);
         const float dLen = std::hypot(deathVx, deathVy);
         const float pDirX = (dLen > 25.0f) ? (-deathVx / dLen) : (m_hero.facingRight ? -1.0f : 1.0f);
         const float pDirY = (dLen > 25.0f) ? (-deathVy / dLen) : -0.35f;
