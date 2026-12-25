@@ -16,6 +16,7 @@ mkdir "%DIST%\userdata\ghosts"
 mkdir "%DIST%\userdata\levels"
 mkdir "%DIST%\userdata\ink_levels"
 mkdir "%DIST%\userdata\fonts"
+mkdir "%DIST%\userdata\music"
 
 copy /Y "build\MiniDash.exe" "%DIST%\MiniDash.exe" >nul
 if errorlevel 1 exit /b 1
