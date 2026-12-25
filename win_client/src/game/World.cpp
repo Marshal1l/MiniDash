@@ -1387,25 +1387,42 @@ void World::ClearCheckpoint() {
 
 void World::RebuildBuckets() {
     m_solidIndices.clear();
+    m_dynamicSolidIndices.clear();
+    m_staticSolidGrid.Clear();
     m_mechIndices.clear();
     m_triggerIndices.clear();
     m_waterSandIndices.clear();
     m_parentedIndices.clear();
     m_lightPropIndices.clear();
 
+    std::vector<size_t> staticSolids;
+    staticSolids.reserve(m_rects.size() / 2);
+    float sMinX = 1e9f, sMinY = 1e9f, sMaxX = -1e9f, sMaxY = -1e9f;
+
     for (size_t i = 0; i < m_rects.size(); ++i) {
         const GameRect& r = m_rects[i];
+        bool hasTrack = (r.moveDurationX > 0.01f || r.moveDurationY > 0.01f ||
+                         (std::fabs(r.orbitSpeed) > 0.001f && std::fabs(r.orbitRadius) > 0.5f));
         if (r.typeId == 70 || r.typeId == 74 || r.typeId == 258 || r.typeId == 185) {
             m_lightPropIndices.push_back(i);
         }
         if (r.isSolid || r.origSolid || r.mech == MechType::ToggleBlock || InkMechCatalog::IsDynamicSolidTid(r.typeId)) {
             m_solidIndices.push_back(i);
+            const bool isMovingOrDynamic = hasTrack || r.parentIdx >= 0 ||
+                                           r.kind == RectKind::MovingPlatform ||
+                                           r.kind == RectKind::CrumbleBlock ||
+                                           r.typeId == InkTid::kPushBlock;
+            if (isMovingOrDynamic) {
+                m_dynamicSolidIndices.push_back(i);
+            } else {
+                staticSolids.push_back(i);
+                sMinX = std::min(sMinX, r.x1); sMinY = std::min(sMinY, r.y1);
+                sMaxX = std::max(sMaxX, r.x2); sMaxY = std::max(sMaxY, r.y2);
+            }
         }
         if (r.parentIdx >= 0) {
             m_parentedIndices.push_back(i);
         }
-        bool hasTrack = (r.moveDurationX > 0.01f || r.moveDurationY > 0.01f ||
-                         (std::fabs(r.orbitSpeed) > 0.001f && std::fabs(r.orbitRadius) > 0.5f));
         if (hasTrack || r.mech != MechType::None || r.kind == RectKind::CrumbleBlock ||
             r.kind == RectKind::Portal || r.typeId == 488 ||
             InkMechCatalog::IsInkEngineMechTid(r.typeId)) {
@@ -1423,6 +1440,79 @@ void World::RebuildBuckets() {
             r.kind == RectKind::SecretItem || r.kind == RectKind::ExitDoor ||
             r.typeId == InkTid::kFlipPlatform) {
             m_triggerIndices.push_back(i);
+        }
+    }
+
+    if (!staticSolids.empty() && sMaxX >= sMinX && sMaxY >= sMinY) {
+        constexpr float kCell = SolidSpatialGrid::kCellSize;
+        const int minCx = (int)std::floor(sMinX / kCell);
+        const int minCy = (int)std::floor(sMinY / kCell);
+        const int maxCx = (int)std::floor(sMaxX / kCell);
+        const int maxCy = (int)std::floor(sMaxY / kCell);
+        const int cols = maxCx - minCx + 1;
+        const int rows = maxCy - minCy + 1;
+        if (cols > 0 && rows > 0 && (size_t)cols * (size_t)rows <= 65536) {
+            m_staticSolidGrid.minCx = minCx;
+            m_staticSolidGrid.minCy = minCy;
+            m_staticSolidGrid.cols = cols;
+            m_staticSolidGrid.rows = rows;
+            m_staticSolidGrid.cells.resize((size_t)cols * (size_t)rows);
+            for (size_t idx : staticSolids) {
+                const GameRect& r = m_rects[idx];
+                int cx0 = std::max(0, (int)std::floor(r.x1 / kCell) - minCx);
+                int cx1 = std::min(cols - 1, (int)std::floor(r.x2 / kCell) - minCx);
+                int cy0 = std::max(0, (int)std::floor(r.y1 / kCell) - minCy);
+                int cy1 = std::min(rows - 1, (int)std::floor(r.y2 / kCell) - minCy);
+                for (int cy = cy0; cy <= cy1; ++cy) {
+                    for (int cx = cx0; cx <= cx1; ++cx) {
+                        m_staticSolidGrid.cells[(size_t)cy * (size_t)cols + (size_t)cx].push_back(idx);
+                    }
+                }
+            }
+        } else {
+            // Extreme coordinates fallback: keep all solids in dynamic list
+            m_dynamicSolidIndices.insert(m_dynamicSolidIndices.end(), staticSolids.begin(), staticSolids.end());
+        }
+    }
+    m_solidQueryStamp.assign(m_rects.size(), 0);
+    m_solidQueryTick = 0;
+}
+
+void World::QuerySolidsInBox(float x1, float y1, float x2, float y2, std::vector<size_t>& out) const {
+    out.clear();
+    if (m_staticSolidGrid.cells.empty()) {
+        out = m_solidIndices;
+        return;
+    }
+    if (++m_solidQueryTick == 0) {
+        std::fill(m_solidQueryStamp.begin(), m_solidQueryStamp.end(), 0);
+        m_solidQueryTick = 1;
+    }
+    const uint32_t tick = m_solidQueryTick;
+    constexpr float kCell = SolidSpatialGrid::kCellSize;
+    int cx0 = (int)std::floor(x1 / kCell) - m_staticSolidGrid.minCx;
+    int cx1 = (int)std::floor(x2 / kCell) - m_staticSolidGrid.minCx;
+    int cy0 = (int)std::floor(y1 / kCell) - m_staticSolidGrid.minCy;
+    int cy1 = (int)std::floor(y2 / kCell) - m_staticSolidGrid.minCy;
+    if (cx1 >= 0 && cx0 < m_staticSolidGrid.cols && cy1 >= 0 && cy0 < m_staticSolidGrid.rows) {
+        cx0 = std::max(0, cx0); cx1 = std::min(m_staticSolidGrid.cols - 1, cx1);
+        cy0 = std::max(0, cy0); cy1 = std::min(m_staticSolidGrid.rows - 1, cy1);
+        for (int cy = cy0; cy <= cy1; ++cy) {
+            const size_t rowBase = (size_t)cy * (size_t)m_staticSolidGrid.cols;
+            for (int cx = cx0; cx <= cx1; ++cx) {
+                for (size_t idx : m_staticSolidGrid.cells[rowBase + (size_t)cx]) {
+                    if (m_solidQueryStamp[idx] != tick) {
+                        m_solidQueryStamp[idx] = tick;
+                        out.push_back(idx);
+                    }
+                }
+            }
+        }
+    }
+    for (size_t idx : m_dynamicSolidIndices) {
+        if (m_solidQueryStamp[idx] != tick) {
+            m_solidQueryStamp[idx] = tick;
+            out.push_back(idx);
         }
     }
 }
@@ -7613,7 +7703,11 @@ void World::DebugSnapCameraToHero() {
 
 void World::CastLaserRay(float ox, float oy, float dx, float dy, float maxDist, float& outX, float& outY) const {
     float bestT = maxDist;
-    for (size_t idx : m_solidIndices) {
+    const float ex = ox + dx * maxDist;
+    const float ey = oy + dy * maxDist;
+    QuerySolidsInBox(std::min(ox, ex) - 4.0f, std::min(oy, ey) - 4.0f,
+                     std::max(ox, ex) + 4.0f, std::max(oy, ey) + 4.0f, m_solidQueryBuf);
+    for (size_t idx : m_solidQueryBuf) {
         const auto& r = m_rects[idx];
         if (!r.active || !r.isSolid) continue;
         if (r.mech == MechType::Laser || r.mech == MechType::Gun || r.mech == MechType::RocketLauncher) continue;
@@ -11784,7 +11878,8 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
     m_hero.onWallRight = false;
     m_wallRectIdx = -1;
 
-    for (size_t i : m_solidIndices) {
+    QuerySolidsInBox(m_hero.x1 - 4.0f, m_hero.y1 - 4.0f, m_hero.x2 + 4.0f, m_hero.y2 + 4.0f, m_solidQueryBuf);
+    for (size_t i : m_solidQueryBuf) {
         auto& r = m_rects[i];
         if (!isSolidRect(r)) continue;
         if (Overlaps(m_hero.x1, m_hero.y1 + 0.5f, m_hero.x2, m_hero.y2 - 0.5f, r.x1, r.y1, r.x2, r.y2)) {
@@ -11864,7 +11959,8 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
         bool checkRight = moveRight;
         bool checkLeft  = moveLeft;
         if (checkRight || checkLeft) {
-            for (size_t i : m_solidIndices) {
+            QuerySolidsInBox(m_hero.x1 - 4.0f, m_hero.y1 - 4.0f, m_hero.x2 + 4.0f, m_hero.y2 + 4.0f, m_solidQueryBuf);
+            for (size_t i : m_solidQueryBuf) {
                 auto& r = m_rects[i];
                 if (!isSolidRect(r)) continue;
                 if (checkRight && Overlaps(m_hero.x2, m_hero.y1 + 2.0f, m_hero.x2 + 1.5f, m_hero.y2 - 2.0f,
@@ -11936,7 +12032,8 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
     m_standingRectIdx = -1;
     m_ceilingRectIdx = -1;
 
-    for (size_t i : m_solidIndices) {
+    QuerySolidsInBox(m_hero.x1 - 4.0f, m_hero.y1 - 4.0f, m_hero.x2 + 4.0f, m_hero.y2 + 4.0f, m_solidQueryBuf);
+    for (size_t i : m_solidQueryBuf) {
         auto& r = m_rects[i];
         if (!isSolidRect(r)) continue;
         if (Overlaps(m_hero.x1 + 0.5f, m_hero.y1, m_hero.x2 - 0.5f, m_hero.y2, r.x1, r.y1, r.x2, r.y2)) {

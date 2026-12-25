@@ -245,6 +245,10 @@ void InkEngineRenderer::Clear() {
     m_facets.clear();
     m_vines.clear();
     m_eaves.clear();
+    m_terrainChunks.clear();
+    m_animCircuits.clear();
+    m_bakedMood = -1;
+    m_bakedDirty = true;
 }
 
 bool InkEngineRenderer::IsStaticCliffRect(const GameRect& r) {
@@ -855,13 +859,20 @@ void InkEngineRenderer::DrawMergedCliffs(const std::vector<GameRect>& rects,
     (void)globalTime;
 }
 
-void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
-                                           float camX, float camY, float viewW, float viewH,
-                                           float globalTime, float alpha) const {
-    constexpr float kCullPad = 160.0f;
+void InkEngineRenderer::RebuildStaticTerrainCache(const std::vector<GameRect>& rects) const {
+    m_terrainChunks.clear();
+    m_animCircuits.clear();
+    m_bakedMood = m_mood;
+    m_bakedDirty = false;
+    if (m_staticSolidIndices.empty() && m_topEdges.empty() && m_botEdges.empty() &&
+        m_leftEdges.empty() && m_rightEdges.empty()) {
+        return;
+    }
+
     const bool isDusk = (m_mood == 1);
     const bool isNight = (m_mood == 2);
     const bool isBloodMoon = (m_mood == 3);
+    const bool isCyberDark = (m_mood == 1 || m_mood == 2 || m_mood == 3 || m_mood == 6 || m_mood == 9);
     const Color4 mossGrad = (m_mood == 9) ? Color4{ 0.72f, 0.32f, 0.94f, 0.34f }
                           : (m_mood == 8) ? Color4{ 0.96f, 0.76f, 0.30f, 0.30f }
                           : (m_mood == 7) ? Color4{ 0.42f, 0.88f, 0.98f, 0.30f }
@@ -892,32 +903,6 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
                           : (isNight      ? Color4{ 0.10f, 0.96f, 1.0f, 0.80f }
                           : (isDusk       ? Color4{ 1.0f, 0.28f, 0.58f, 0.72f }
                                           : Color4{ 0.08f, 0.88f, 0.96f, 0.60f }));
-
-    // Helper: deterministic fast integer hash for masonry/rain/circuit variation
-    auto hash2i = [](int x, int y) -> uint32_t {
-        uint32_t h = (uint32_t)(x * 374761393) ^ (uint32_t)(y * 668265263);
-        h = (h ^ (h >> 13)) * 1274126177u;
-        return h ^ (h >> 16);
-    };
-
-    // Helper: query vertical slab thickness directly beneath a world point on a top edge
-    auto querySlabThickness = [&](float wx, float topY) -> float {
-        float maxThick = 0.0f;
-        for (size_t idx : m_staticSolidIndices) {
-            const GameRect& r = rects[idx];
-            if (!r.active || !r.visible || r.rectColor.a <= 0.002f) continue;
-            if (wx >= r.x1 - 2.0f && wx <= r.x2 + 2.0f &&
-                topY >= r.y1 - 3.0f && topY <= r.y2 - 2.0f) {
-                float t = r.y2 - topY;
-                if (t > maxThick) maxThick = t;
-            }
-        }
-        return maxThick;
-    };
-
-    // 0a. Solid architectural interior stonework, staggered masonry courses & cyber/Song inlays
-    // Replaces flat translucent cliff fills with tactile opaque depth (Nine Sols / Dead Cells / Celeste style)
-    const bool isCyberDark = (m_mood == 1 || m_mood == 2 || m_mood == 3 || m_mood == 6 || m_mood == 9);
     const Color4 coreTop = (m_mood == 9) ? Color4{ 0.14f, 0.09f, 0.24f, 0.86f }
                          : (m_mood == 8) ? Color4{ 0.60f, 0.50f, 0.37f, 0.76f }
                          : (m_mood == 7) ? Color4{ 0.46f, 0.58f, 0.69f, 0.74f }
@@ -952,128 +937,6 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
                              : (isNight      ? Color4{ 0.12f, 0.92f, 1.00f, 0.32f }
                              : (isDusk       ? Color4{ 1.00f, 0.38f, 0.56f, 0.28f }
                                              : Color4{ 0.28f, 0.74f, 0.68f, 0.26f }));
-
-    constexpr float kBlockW = 48.0f;
-    constexpr float kBlockH = 24.0f;
-    for (size_t idx : m_staticSolidIndices) {
-        const GameRect& r = rects[idx];
-        if (!r.active || !r.visible || r.rectColor.a <= 0.002f) continue;
-        const float w = r.Width();
-        const float h = r.Height();
-        if (w < 12.0f || h < 10.0f) continue;
-        const float sx = r.x1 - camX;
-        const float sy = r.y1 - camY;
-        if (sx + w < -kCullPad || sx > viewW + kCullPad || sy + h < -kCullPad || sy > viewH + kCullPad) continue;
-
-        const float ra = r.rectColor.a;
-        const float inX1 = r.x1 - 0.5f;
-        const float inX2 = r.x2 + 0.5f;
-        const float inY1 = r.y1 - 0.5f;
-        const float inY2 = r.y2 + 0.5f;
-        if (inX2 <= inX1 + 2.0f || inY2 <= inY1 + 2.0f) continue;
-
-        // Opaque vertical depth fill inside solid cliff body
-        Color4 cTop = coreTop; cTop.a *= ra;
-        Color4 cBot = coreBot; cBot.a *= ra;
-        WinPlatform::DrawGradientQuad(inX1 - camX, inY1 - camY, inX2 - inX1, inY2 - inY1, cTop, cBot);
-
-        // Staggered world-locked masonry courses (strictly culled to visible screen intersection)
-        const float visX1 = std::max(inX1, camX - 24.0f);
-        const float visX2 = std::min(inX2, camX + viewW + 24.0f);
-        const float visY1 = std::max(inY1, camY - 24.0f);
-        const float visY2 = std::min(inY2, camY + viewH + 24.0f);
-        if (visX2 > visX1 + 2.0f && visY2 > visY1 + 2.0f && h >= 18.0f) {
-            const int rowStart = (int)std::floor(visY1 / kBlockH);
-            const int rowEnd = (int)std::floor(visY2 / kBlockH);
-            for (int row = rowStart; row <= rowEnd; ++row) {
-                const float rawBy1 = (float)row * kBlockH;
-                const float rawBy2 = rawBy1 + kBlockH;
-                const float by1 = std::max(inY1, rawBy1);
-                const float by2 = std::min(inY2, rawBy2);
-                const float bh = by2 - by1;
-                if (bh < 3.0f) continue;
-                const float rowOff = ((row & 1) != 0) ? (kBlockW * 0.5f) : 0.0f;
-                const int colStart = (int)std::floor((visX1 - rowOff) / kBlockW);
-                const int colEnd = (int)std::floor((visX2 - rowOff) / kBlockW);
-
-                // Horizontal mortar seam along top of course (skip very top outer edge)
-                if (rawBy1 > inY1 + 3.0f && rawBy1 < inY2 - 2.0f) {
-                    Color4 mCol = mortarCol; mCol.a *= ra;
-                    WinPlatform::DrawQuad(visX1 - camX, rawBy1 - camY, visX2 - visX1, 1.4f, mCol);
-                    if (rawBy1 + 2.4f < inY2) {
-                        Color4 gCol = brickGlint; gCol.a *= ra;
-                        WinPlatform::DrawQuad(visX1 - camX, rawBy1 + 1.4f - camY, visX2 - visX1, 1.0f, gCol);
-                    }
-                }
-
-                for (int col = colStart; col <= colEnd; ++col) {
-                    const float rawBx1 = (float)col * kBlockW + rowOff;
-                    const float rawBx2 = rawBx1 + kBlockW;
-                    const float bx1 = std::max(inX1, rawBx1);
-                    const float bx2 = std::min(inX2, rawBx2);
-                    const float bw = bx2 - bx1;
-                    if (bw < 3.0f) continue;
-
-                    const uint32_t hv = hash2i(col, row);
-                    const int tone = (int)(hv % 5u);
-                    if (tone == 0) {
-                        WinPlatform::DrawQuad(bx1 - camX, by1 - camY, bw, bh,
-                                              { 1.0f, 1.0f, 1.0f, (isCyberDark ? 0.036f : 0.065f) * ra });
-                    } else if (tone == 1) {
-                        WinPlatform::DrawQuad(bx1 - camX, by1 - camY, bw, bh,
-                                              { 0.0f, 0.0f, 0.0f, (isCyberDark ? 0.14f : 0.085f) * ra });
-                    }
-
-                    // Vertical staggered mortar joint
-                    if (rawBx1 > inX1 + 3.0f && rawBx1 < inX2 - 2.0f) {
-                        Color4 mCol = mortarCol; mCol.a *= ra;
-                        WinPlatform::DrawQuad(rawBx1 - camX, by1 - camY, 1.3f, bh, mCol);
-                    }
-
-                    // Deep architectural inlays (away from top coping strip)
-                    if (by1 > r.y1 + 16.0f && bw >= 22.0f && bh >= 14.0f) {
-                        if (isCyberDark && (hv & 7u) == 0u) {
-                            // Subtle recessed cyber-circuit conduit + breathing energy pulse + glowing micro-via
-                            const float cx = bx1 + bw * 0.22f - camX;
-                            const float cy = by1 + bh * 0.52f - camY;
-                            const float len = bw * 0.50f;
-                            const float elbow = ((hv & 8u) != 0u) ? -4.5f : 4.5f;
-                            const float pPhase = (float)((hv >> 12) & 255u) / 256.0f;
-                            const float pCycle = std::fmod(globalTime * 0.44f + pPhase * 3.4f, 3.4f);
-                            const float nodeGlow = 0.72f + 0.28f * std::sin(globalTime * 2.4f + pPhase * 6.283f);
-                            Color4 tr = inlayAccent; tr.a *= ra;
-                            WinPlatform::DrawQuad(cx, cy, len, 1.2f, tr);
-                            WinPlatform::DrawQuad(cx + len - 1.2f, std::min(cy, cy + elbow), 1.2f, std::fabs(elbow) + 1.2f, tr);
-                            if (pCycle < 1.0f) {
-                                const float px = cx + len * pCycle;
-                                WinPlatform::DrawQuad(px - 3.0f, cy - 0.5f, 6.0f, 2.2f,
-                                                      { std::min(1.0f, tr.r + 0.28f), std::min(1.0f, tr.g + 0.28f), std::min(1.0f, tr.b + 0.28f),
-                                                        0.62f * std::sin(pCycle * kInkPi) * ra });
-                            }
-                            Color4 nd = inlayAccent; nd.a = std::min(1.0f, nd.a * 1.75f * nodeGlow) * ra;
-                            WinPlatform::DrawQuad(cx + len - 2.0f, cy + elbow - 1.2f, 2.6f, 2.6f, nd);
-                        } else if (!isCyberDark && (hv & 7u) == 2u) {
-                            // Carved Song ashlar cornice notch & subtle mineral chisel highlight
-                            const float cx = bx1 + 6.0f - camX;
-                            const float cy = by1 + 5.0f - camY;
-                            Color4 tr = inlayAccent; tr.a *= ra;
-                            WinPlatform::DrawQuad(cx, cy, bw - 12.0f, 1.1f, tr);
-                            WinPlatform::DrawQuad(cx, cy + bh - 10.0f, (bw - 12.0f) * 0.62f, 1.0f, { 0.08f, 0.10f, 0.12f, 0.16f * ra });
-                            if ((m_mood == 4 || m_mood == 5 || m_mood == 8) && (hv & 15u) == 10u && bw >= 34.0f && bh >= 18.0f) {
-                                // Subtle carved palace fretwork diamond relief medallion
-                                const float mx = bx1 + bw * 0.5f - camX;
-                                const float my = by1 + bh * 0.52f - camY;
-                                WinPlatform::DrawRotatedQuad(mx, my, 6.2f, 6.2f, 45.0f, { tr.r, tr.g, tr.b, 0.28f * ra });
-                                WinPlatform::DrawRotatedQuad(mx, my, 3.0f, 3.0f, 45.0f, { 1.0f, 0.96f, 0.86f, 0.24f * ra });
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // 0b. Beveled Top Coping Capstones (thick stone ledge overhang + underside Contact AO) & neon/gold trims
     const Color4 capCol = (m_mood == 9) ? Color4{ 0.25f, 0.18f, 0.40f, 0.94f }
                         : (m_mood == 8) ? Color4{ 0.80f, 0.70f, 0.52f, 0.92f }
                         : (m_mood == 7) ? Color4{ 0.68f, 0.80f, 0.90f, 0.90f }
@@ -1084,173 +947,6 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
                         : (isNight      ? Color4{ 0.16f, 0.22f, 0.30f, 0.94f }
                         : (isDusk       ? Color4{ 0.27f, 0.18f, 0.20f, 0.92f }
                                         : Color4{ 0.22f, 0.34f, 0.33f, 0.90f }));
-    for (const auto& e : m_topEdges) {
-        float x0 = e.a - camX;
-        float x1 = e.b - camX;
-        float sy = e.fixedCoord - camY;
-        if (x1 < -kCullPad || x0 > viewW + kCullPad || sy + 28.0f < -kCullPad || sy - 6.0f > viewH + kCullPad) continue;
-        float w = x1 - x0;
-        if (w <= 4.0f) continue;
-
-        const float midX = (e.a + e.b) * 0.5f;
-        const float slabH = querySlabThickness(midX, e.fixedCoord + 2.0f);
-        const float capH = std::max(4.5f, std::min(10.5f, (slabH > 4.0f) ? (slabH * 0.45f) : 8.0f));
-
-        // Thick carved coping stone slab
-        WinPlatform::DrawGradientQuad(x0 + 1.5f, sy + 1.4f, w - 3.0f, capH,
-                                      capCol, { capCol.r * 0.76f, capCol.g * 0.76f, capCol.b * 0.80f, capCol.a });
-
-        // Coping vertical stone joint ticks snapped to world grid (34px blocks)
-        const float cVisX1 = std::max(e.a + 4.0f, camX - 16.0f);
-        const float cVisX2 = std::min(e.b - 4.0f, camX + viewW + 16.0f);
-        const int jStart = (int)std::floor(cVisX1 / 34.0f);
-        const int jEnd = (int)std::floor(cVisX2 / 34.0f);
-        for (int j = jStart; j <= jEnd; ++j) {
-            const float jx = (float)j * 34.0f;
-            if (jx <= e.a + 3.0f || jx >= e.b - 3.0f) continue;
-            WinPlatform::DrawQuad(jx - camX, sy + 2.0f, 1.3f, capH - 0.8f, { 0.02f, 0.03f, 0.05f, isCyberDark ? 0.62f : 0.34f });
-            WinPlatform::DrawQuad(jx + 1.3f - camX, sy + 2.2f, 1.0f, capH - 1.4f, { 1.0f, 1.0f, 1.0f, isCyberDark ? 0.09f : 0.18f });
-        }
-
-        // Crisp underside Contact AO lip directly beneath coping overhang
-        const float aoH = std::min(6.5f, std::max(0.0f, slabH - capH - 2.0f));
-        if (aoH > 1.0f) {
-            WinPlatform::DrawGradientQuad(x0 + 1.5f, sy + 1.4f + capH, w - 3.0f, aoH,
-                                          { 0.01f, 0.015f, 0.025f, isCyberDark ? 0.68f : 0.38f },
-                                          { 0.01f, 0.015f, 0.025f, 0.0f });
-        }
-
-        // Mood tinted rim wash & sleek Cyber-Ink neon/gold top lip + velvety soft emissive bloom strip
-        WinPlatform::DrawGradientQuad(x0 + 1.5f, sy + 1.8f, w - 3.0f, std::min(16.0f, std::max(6.0f, slabH - 2.0f)),
-                                      mossGrad, { mossGrad.r, mossGrad.g, mossGrad.b, 0.0f });
-        WinPlatform::DrawQuad(x0 + 1.5f, sy + 1.4f, w - 3.0f, 2.0f, mossLip);
-        WinPlatform::DrawQuad(x0 + 2.0f, sy + 0.3f, w - 4.0f, 1.4f, neonRim);
-        WinPlatform::SetAdditiveBlending(true);
-        WinPlatform::DrawGradientQuad(x0 + 2.0f, sy - 4.5f, w - 4.0f, 5.0f,
-                                      { neonRim.r, neonRim.g, neonRim.b, 0.0f },
-                                      { neonRim.r, neonRim.g, neonRim.b, isCyberDark ? 0.16f : 0.10f });
-        WinPlatform::SetAdditiveBlending(false);
-        if (isBloodMoon && w > 24.0f) {
-            WinPlatform::DrawQuad(x0 + 8.0f, sy + 2.8f, std::min(24.0f, w * 0.22f), 1.0f, { 0.12f, 0.94f, 1.0f, 0.72f });
-        }
-
-        // Biome Surface Storytelling along exposed top ledges (Aurora snow overhangs, Dawn/Gorge moss drapes, Sakura resting petals)
-        {
-            const float visA = std::max(e.a + 4.0f, camX - 24.0f);
-            const float visB = std::min(e.b - 4.0f, camX + viewW + 24.0f);
-            const int yKey = (int)std::round(e.fixedCoord);
-            if (m_mood == 7 && w > 18.0f) {
-                // Aurora Peak (Celeste Ch.1 style): soft white snowdrift blanket + scalloped snow overhangs
-                WinPlatform::DrawGradientQuad(x0 + 2.0f, sy - 2.2f, w - 4.0f, 4.4f,
-                                              { 0.96f, 0.99f, 1.00f, 0.94f }, { 0.78f, 0.92f, 0.98f, 0.88f });
-                const int sStart = (int)std::floor(visA / 24.0f);
-                const int sEnd = (int)std::floor(visB / 24.0f);
-                for (int si = sStart; si <= sEnd; ++si) {
-                    const uint32_t hv = hash2i(si, yKey + 13);
-                    const float wx = (float)si * 24.0f + 12.0f;
-                    if (wx <= e.a + 8.0f || wx >= e.b - 8.0f) continue;
-                    const float sw = 9.0f + (float)(hv % 7u);
-                    const float drop = 3.5f + (float)((hv >> 5) % 6u);
-                    const float sx = wx - camX;
-                    WinPlatform::DrawTriangle(sx - sw, sy + 2.0f, { 0.56f, 0.74f, 0.86f, 0.34f },
-                                              sx + sw, sy + 2.0f, { 0.56f, 0.74f, 0.86f, 0.34f },
-                                              sx, sy + 3.2f + drop, { 0.56f, 0.74f, 0.86f, 0.0f });
-                    WinPlatform::DrawTriangle(sx - sw * 0.92f, sy + 1.4f, { 0.94f, 0.98f, 1.00f, 0.94f },
-                                              sx + sw * 0.92f, sy + 1.4f, { 0.90f, 0.96f, 1.00f, 0.92f },
-                                              sx, sy + 1.8f + drop, { 0.82f, 0.93f, 0.99f, 0.88f });
-                }
-            } else if ((m_mood == 0 || m_mood == 6 || m_mood == 9) && w > 28.0f) {
-                // Draped moss / glowing crystal-moss edge cushions hugging patches of stone tops
-                const Color4 mCol = (m_mood == 9) ? Color4{ 0.56f, 0.24f, 0.78f, 0.74f }
-                                  : (m_mood == 6) ? Color4{ 0.14f, 0.58f, 0.48f, 0.78f }
-                                                  : Color4{ 0.16f, 0.38f, 0.30f, 0.76f };
-                const Color4 mHi  = (m_mood == 9) ? Color4{ 0.86f, 0.46f, 1.00f, 0.58f }
-                                                  : Color4{ 0.28f, 0.74f, 0.56f, 0.55f };
-                const int mStart = (int)std::floor(visA / 36.0f);
-                const int mEnd = (int)std::floor(visB / 36.0f);
-                for (int mi = mStart; mi <= mEnd; ++mi) {
-                    const uint32_t hv = hash2i(mi, yKey + 29);
-                    if ((hv & 1u) != 0u) continue;
-                    const float wx = (float)mi * 36.0f + 16.0f;
-                    if (wx <= e.a + 10.0f || wx >= e.b - 10.0f) continue;
-                    const float mw = 10.0f + (float)(hv % 9u);
-                    const float drop = 4.5f + (float)((hv >> 6) % 7u);
-                    const float sx = wx - camX;
-                    WinPlatform::DrawTriangle(sx - mw, sy + 1.5f, mCol, sx + mw, sy + 1.5f, mCol, sx + (float)((int)(hv % 5u) - 2), sy + 2.0f + drop, { mCol.r * 0.7f, mCol.g * 0.7f, mCol.b * 0.7f, 0.45f });
-                    WinPlatform::DrawQuad(sx - mw * 0.75f, sy + 0.4f, mw * 1.5f, 1.6f, mHi);
-                }
-            } else if (m_mood == 5 && w > 24.0f) {
-                // Sakura Day: tiny resting fallen pink-white cherry petals scattered along stone tops
-                const int pStart = (int)std::floor(visA / 28.0f);
-                const int pEnd = (int)std::floor(visB / 28.0f);
-                for (int pi = pStart; pi <= pEnd; ++pi) {
-                    const uint32_t hv = hash2i(pi, yKey + 53);
-                    if ((hv % 3u) != 0u) continue;
-                    const float wx = (float)pi * 28.0f + 6.0f + (float)(hv % 16u);
-                    if (wx <= e.a + 5.0f || wx >= e.b - 5.0f) continue;
-                    const float sx = wx - camX;
-                    WinPlatform::DrawRotatedQuad(sx, sy - 0.5f, 4.2f, 2.0f, (float)((int)(hv % 30u) - 15),
-                                                 (hv & 4u) ? Color4{ 1.00f, 0.74f, 0.82f, 0.90f } : Color4{ 1.00f, 0.92f, 0.94f, 0.92f });
-                }
-            }
-        }
-
-        // Concave inner wall-meets-floor Contact AO triangles
-        const Color4 cAoDark{ 0.01f, 0.015f, 0.025f, isCyberDark ? 0.62f : 0.34f };
-        const Color4 cAoZero{ 0.01f, 0.015f, 0.025f, 0.0f };
-        if (IsInsideStaticCliff(e.a - 4.0f, e.fixedCoord - 8.0f, rects, m_staticSolidIndices)) {
-            WinPlatform::DrawTriangle(x0, sy, cAoDark, x0 + 18.0f, sy, cAoZero, x0, sy - 18.0f, cAoZero);
-            WinPlatform::DrawTriangle(x0, sy, cAoDark, x0 + 14.0f, sy, cAoZero, x0, sy + std::min(14.0f, slabH - 2.0f), cAoZero);
-        }
-        if (IsInsideStaticCliff(e.b + 4.0f, e.fixedCoord - 8.0f, rects, m_staticSolidIndices)) {
-            WinPlatform::DrawTriangle(x1, sy, cAoDark, x1 - 18.0f, sy, cAoZero, x1, sy - 18.0f, cAoZero);
-            WinPlatform::DrawTriangle(x1, sy, cAoDark, x1 - 14.0f, sy, cAoZero, x1, sy + std::min(14.0f, slabH - 2.0f), cAoZero);
-        }
-    }
-    // Carved architectural corner pilasters on convex top corners + wind-swaying hanging talismans/bells on bottom overhangs
-    for (const auto& c : m_corners) {
-        float cx = c.x - camX;
-        float cy = c.y - camY;
-        if (cx < -32.0f || cx > viewW + 32.0f || cy < -32.0f || cy > viewH + 40.0f) continue;
-        if (c.cornerType == 0 || c.cornerType == 1) {
-            const float ix = (c.cornerType == 0) ? 1.0f : -1.0f;
-            WinPlatform::DrawTriangle(cx + ix * 1.2f, cy + 1.4f, mossGrad,
-                                      cx + ix * 11.0f, cy + 1.4f, { mossGrad.r, mossGrad.g, mossGrad.b, 0.0f },
-                                      cx + ix * 1.2f, cy + 12.0f, { mossGrad.r, mossGrad.g, mossGrad.b, 0.0f });
-            // Subtle handcrafted protruding stone corner clasp / iron bracket breaking sharp 90° rectangle corners
-            const float bx = (c.cornerType == 0) ? (cx - 3.2f) : (cx - 4.8f);
-            WinPlatform::DrawQuad(bx, cy + 0.6f, 8.0f, 5.2f, { capCol.r * 0.88f, capCol.g * 0.88f, capCol.b * 0.92f, 0.94f });
-            WinPlatform::DrawQuad(bx, cy + 0.6f, 8.0f, 1.2f, { 1.0f, 1.0f, 1.0f, isCyberDark ? 0.18f : 0.34f });
-            WinPlatform::DrawQuad(bx, cy + 5.8f, 8.0f, 2.4f, { 0.01f, 0.015f, 0.025f, isCyberDark ? 0.56f : 0.28f });
-        } else {
-            // Bottom outer corners (cornerType 2=BL, 3=BR): occasional delicate wind-swaying prayer slip / miniature temple bell
-            const uint32_t hc = hash2i((int)std::round(c.x), (int)std::round(c.y));
-            if ((hc % 3u) != 0u) continue;
-            if (IsInsideStaticCliff(c.x, c.y + 18.0f, rects, m_staticSolidIndices)) continue;
-            const float cordLen = 14.0f + (float)(hc % 12u);
-            const float sway = std::sin(globalTime * 2.1f + c.x * 0.03f) * 3.2f;
-            const float ex = cx + sway;
-            const float ey = cy + cordLen;
-            WinPlatform::DrawPolyQuad(cx - 0.6f, cy, { 0.14f, 0.14f, 0.16f, 0.78f },
-                                      cx + 0.6f, cy, { 0.14f, 0.14f, 0.16f, 0.78f },
-                                      ex + 0.5f, ey, { 0.14f, 0.14f, 0.16f, 0.62f },
-                                      ex - 0.5f, ey, { 0.14f, 0.14f, 0.16f, 0.62f });
-            if ((hc & 1u) == 0u) {
-                // Tiny glowing paper prayer talisman slip
-                const Color4 slipCol = (m_mood == 2 || m_mood == 6 || m_mood == 7)
-                    ? Color4{ 0.42f, 0.92f, 1.00f, 0.82f }
-                    : Color4{ 0.96f, 0.32f, 0.22f, 0.84f };
-                WinPlatform::DrawRotatedQuad(ex + sway * 0.2f, ey + 4.5f, 3.4f, 9.0f, sway * -2.2f, slipCol);
-                WinPlatform::DrawRotatedQuad(ex + sway * 0.2f, ey + 2.0f, 3.6f, 1.6f, sway * -2.2f, { 1.0f, 0.86f, 0.34f, 0.92f });
-            } else {
-                // Miniature brass temple bell
-                WinPlatform::DrawTriangle(ex - 3.2f, ey + 4.8f, ex + 3.2f, ey + 4.8f, ex, ey - 0.6f, { 0.94f, 0.76f, 0.30f, 0.88f });
-                WinPlatform::DrawQuad(ex - 0.8f, ey + 4.6f, 1.6f, 2.0f, { 1.0f, 0.94f, 0.62f, 0.90f });
-            }
-        }
-    }
-
-    // Deep Contact AO + Chiseled Underside Rock Teeth (breaks flat 90° bottom!) + Global Bounce Light + Biome Overhangs
     const Color4 bounceCol = (m_mood == 9) ? Color4{ 0.84f, 0.40f, 1.00f, 0.24f }
                            : (m_mood == 8) ? Color4{ 1.00f, 0.86f, 0.48f, 0.24f }
                            : (m_mood == 7) ? Color4{ 0.58f, 0.94f, 1.00f, 0.22f }
@@ -1261,37 +957,322 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
                            : (m_mood == 2) ? Color4{ 0.26f, 0.74f, 1.00f, 0.24f }
                            : (m_mood == 1) ? Color4{ 1.00f, 0.54f, 0.30f, 0.22f }
                                            : Color4{ 0.78f, 0.94f, 0.88f, 0.20f };
-    for (const auto& e : m_botEdges) {
-        float x0 = e.a - camX;
-        float x1 = e.b - camX;
-        float sy = e.fixedCoord - camY;
-        if (x1 < -kCullPad || x0 > viewW + kCullPad || sy + 56.0f < -kCullPad || sy - 24.0f > viewH + kCullPad) continue;
-        float w = x1 - x0;
-        if (w > 4.0f) {
-            WinPlatform::DrawGradientQuad(x0 + 1.5f, sy - 18.0f, w - 3.0f, 16.5f,
-                                          { 0.02f, 0.03f, 0.05f, 0.0f },
-                                          { 0.02f, 0.03f, 0.05f, isCyberDark ? 0.56f : 0.36f });
+
+    auto hash2i = [](int x, int y) -> uint32_t {
+        uint32_t h = (uint32_t)(x * 374761393) ^ (uint32_t)(y * 668265263);
+        h = (h ^ (h >> 13)) * 1274126177u;
+        return h ^ (h >> 16);
+    };
+
+    float worldMinX = 1e9f, worldMaxX = -1e9f;
+    for (size_t idx : m_staticSolidIndices) {
+        const GameRect& r = rects[idx];
+        if (!r.active || !r.visible || r.rectColor.a <= 0.002f) continue;
+        worldMinX = std::min(worldMinX, r.x1);
+        worldMaxX = std::max(worldMaxX, r.x2);
+    }
+    if (worldMaxX <= worldMinX) return;
+
+    constexpr float kChunkW = 512.0f;
+    const int numChunks = std::max(1, (int)std::ceil((worldMaxX - worldMinX + 64.0f) / kChunkW));
+    m_terrainChunks.resize((size_t)numChunks);
+    for (int ci = 0; ci < numChunks; ++ci) {
+        m_terrainChunks[(size_t)ci].minX = 1e9f;
+        m_terrainChunks[(size_t)ci].maxX = -1e9f;
+        m_terrainChunks[(size_t)ci].minY = 1e9f;
+        m_terrainChunks[(size_t)ci].maxY = -1e9f;
+    }
+
+    auto chunkForX = [&](float wx) -> StaticTerrainChunk& {
+        int ci = (int)std::floor((wx - worldMinX) / kChunkW);
+        ci = std::max(0, std::min(numChunks - 1, ci));
+        return m_terrainChunks[(size_t)ci];
+    };
+    auto pushQuadTo = [&](StaticTerrainChunk& ch, bool additive, const PrebakedQuad& q) {
+        float qMinX = std::min(std::min(q.x0, q.x1), std::min(q.x2, q.x3));
+        float qMaxX = std::max(std::max(q.x0, q.x1), std::max(q.x2, q.x3));
+        float qMinY = std::min(std::min(q.y0, q.y1), std::min(q.y2, q.y3));
+        float qMaxY = std::max(std::max(q.y0, q.y1), std::max(q.y2, q.y3));
+        ch.minX = std::min(ch.minX, qMinX); ch.maxX = std::max(ch.maxX, qMaxX);
+        ch.minY = std::min(ch.minY, qMinY); ch.maxY = std::max(ch.maxY, qMaxY);
+        if (additive) ch.addQuads.push_back(q);
+        else ch.opaqueQuads.push_back(q);
+    };
+    auto emitRect = [&](float x, float y, float w, float h, const Color4& c, bool additive = false) {
+        if (w <= 0.0f || h <= 0.0f) return;
+        StaticTerrainChunk& ch = chunkForX(x + w * 0.5f);
+        pushQuadTo(ch, additive, { x, y, x + w, y, x + w, y + h, x, y + h, c, c, c, c });
+    };
+    auto emitGradV = [&](float x, float y, float w, float h, const Color4& topC, const Color4& botC, bool additive = false) {
+        if (w <= 0.0f || h <= 0.0f) return;
+        StaticTerrainChunk& ch = chunkForX(x + w * 0.5f);
+        pushQuadTo(ch, additive, { x, y, x + w, y, x + w, y + h, x, y + h, topC, topC, botC, botC });
+    };
+    auto emitGradH = [&](float x, float y, float w, float h, const Color4& lC, const Color4& rC, bool additive = false) {
+        if (w <= 0.0f || h <= 0.0f) return;
+        StaticTerrainChunk& ch = chunkForX(x + w * 0.5f);
+        pushQuadTo(ch, additive, { x, y, x + w, y, x + w, y + h, x, y + h, lC, rC, rC, lC });
+    };
+    auto emitTri = [&](float x0, float y0, const Color4& c0, float x1, float y1, const Color4& c1, float x2, float y2, const Color4& c2) {
+        StaticTerrainChunk& ch = chunkForX((x0 + x1 + x2) * (1.0f / 3.0f));
+        pushQuadTo(ch, false, { x0, y0, x1, y1, x2, y2, x2, y2, c0, c1, c2, c2 });
+    };
+    auto emitRotQuad = [&](float cx, float cy, float w, float h, float deg, const Color4& c) {
+        const float rad = deg * kInkDegToRad;
+        const float cs = std::cos(rad), sn = std::sin(rad);
+        const float hw = w * 0.5f, hh = h * 0.5f;
+        const float ax = -hw * cs + hh * sn, ay = -hw * sn - hh * cs;
+        const float bx =  hw * cs + hh * sn, by =  hw * sn - hh * cs;
+        StaticTerrainChunk& ch = chunkForX(cx);
+        pushQuadTo(ch, false, { cx + ax, cy + ay, cx + bx, cy + by, cx - ax, cy - ay, cx - bx, cy - by, c, c, c, c });
+    };
+
+    auto querySlabThickness = [&](float wx, float topY) -> float {
+        float maxThick = 0.0f;
+        for (size_t idx : m_staticSolidIndices) {
+            const GameRect& r = rects[idx];
+            if (!r.active || !r.visible || r.rectColor.a <= 0.002f) continue;
+            if (wx >= r.x1 - 2.0f && wx <= r.x2 + 2.0f && topY >= r.y1 - 3.0f && topY <= r.y2 - 2.0f) {
+                maxThick = std::max(maxThick, r.y2 - topY);
+            }
+        }
+        return maxThick;
+    };
+
+    // 0a. Pre-bake solid cliff interior stonework, masonry courses & static inlays
+    constexpr float kBlockW = 48.0f;
+    constexpr float kBlockH = 24.0f;
+    for (size_t idx : m_staticSolidIndices) {
+        const GameRect& r = rects[idx];
+        if (!r.active || !r.visible || r.rectColor.a <= 0.002f) continue;
+        const float w = r.Width(), h = r.Height();
+        if (w < 12.0f || h < 10.0f) continue;
+        const float ra = r.rectColor.a;
+        const float inX1 = r.x1 - 0.5f, inX2 = r.x2 + 0.5f;
+        const float inY1 = r.y1 - 0.5f, inY2 = r.y2 + 0.5f;
+        if (inX2 <= inX1 + 2.0f || inY2 <= inY1 + 2.0f) continue;
+
+        Color4 cTop = coreTop; cTop.a *= ra;
+        Color4 cBot = coreBot; cBot.a *= ra;
+        // Split wide solid fills across 512px chunk boundaries so culling stays tight
+        for (float sx = inX1; sx < inX2; ) {
+            const float nextBound = worldMinX + (std::floor((sx - worldMinX) / kChunkW) + 1.0f) * kChunkW;
+            const float segX2 = std::min(inX2, std::max(sx + 64.0f, nextBound));
+            emitGradV(sx, inY1, segX2 - sx, inY2 - inY1, cTop, cBot);
+            sx = segX2;
         }
 
-        // Chiseled Undercut Hanging Rock Teeth (Hollow Knight / Ori / Dead Cells style — purely visual, zero hitbox change)
-        if (w > 22.0f && !IsInsideStaticCliff((e.a + e.b) * 0.5f, e.fixedCoord + 16.0f, rects, m_staticSolidIndices)) {
-            // Query slab thickness above bottom edge to scale teeth cleanly (sleek corbels on thin ledges, deep crags on thick slabs)
+        if (h >= 18.0f) {
+            const int rowStart = (int)std::floor(inY1 / kBlockH);
+            const int rowEnd = (int)std::floor(inY2 / kBlockH);
+            for (int row = rowStart; row <= rowEnd; ++row) {
+                const float rawBy1 = (float)row * kBlockH;
+                const float by1 = std::max(inY1, rawBy1);
+                const float by2 = std::min(inY2, rawBy1 + kBlockH);
+                const float bh = by2 - by1;
+                if (bh < 3.0f) continue;
+
+                if (rawBy1 > inY1 + 3.0f && rawBy1 < inY2 - 2.0f) {
+                    Color4 mCol = mortarCol; mCol.a *= ra;
+                    Color4 gCol = brickGlint; gCol.a *= ra;
+                    for (float sx = inX1; sx < inX2; ) {
+                        const float nextBound = worldMinX + (std::floor((sx - worldMinX) / kChunkW) + 1.0f) * kChunkW;
+                        const float segX2 = std::min(inX2, std::max(sx + 64.0f, nextBound));
+                        emitRect(sx, rawBy1, segX2 - sx, 1.4f, mCol);
+                        if (rawBy1 + 2.4f < inY2) emitRect(sx, rawBy1 + 1.4f, segX2 - sx, 1.0f, gCol);
+                        sx = segX2;
+                    }
+                }
+
+                const float rowOff = ((row & 1) != 0) ? (kBlockW * 0.5f) : 0.0f;
+                const int colStart = (int)std::floor((inX1 - rowOff) / kBlockW);
+                const int colEnd = (int)std::floor((inX2 - rowOff) / kBlockW);
+                for (int col = colStart; col <= colEnd; ++col) {
+                    const float rawBx1 = (float)col * kBlockW + rowOff;
+                    const float bx1 = std::max(inX1, rawBx1);
+                    const float bx2 = std::min(inX2, rawBx1 + kBlockW);
+                    const float bw = bx2 - bx1;
+                    if (bw < 3.0f) continue;
+
+                    const uint32_t hv = hash2i(col, row);
+                    const int tone = (int)(hv % 5u);
+                    if (tone == 0) {
+                        emitRect(bx1, by1, bw, bh, { 1.0f, 1.0f, 1.0f, (isCyberDark ? 0.036f : 0.065f) * ra });
+                    } else if (tone == 1) {
+                        emitRect(bx1, by1, bw, bh, { 0.0f, 0.0f, 0.0f, (isCyberDark ? 0.14f : 0.085f) * ra });
+                    }
+                    if (rawBx1 > inX1 + 3.0f && rawBx1 < inX2 - 2.0f) {
+                        Color4 mCol = mortarCol; mCol.a *= ra;
+                        emitRect(rawBx1, by1, 1.3f, bh, mCol);
+                    }
+                    if (by1 > r.y1 + 16.0f && bw >= 22.0f && bh >= 14.0f) {
+                        if (isCyberDark && (hv & 7u) == 0u) {
+                            const float cx = bx1 + bw * 0.22f;
+                            const float cy = by1 + bh * 0.52f;
+                            const float len = bw * 0.50f;
+                            const float elbow = ((hv & 8u) != 0u) ? -4.5f : 4.5f;
+                            const float pPhase = (float)((hv >> 12) & 255u) / 256.0f;
+                            Color4 tr = inlayAccent; tr.a *= ra;
+                            emitRect(cx, cy, len, 1.2f, tr);
+                            emitRect(cx + len - 1.2f, std::min(cy, cy + elbow), 1.2f, std::fabs(elbow) + 1.2f, tr);
+                            m_animCircuits.push_back({ cx, cy, len, elbow, pPhase, ra });
+                        } else if (!isCyberDark && (hv & 7u) == 2u) {
+                            const float cx = bx1 + 6.0f;
+                            const float cy = by1 + 5.0f;
+                            Color4 tr = inlayAccent; tr.a *= ra;
+                            emitRect(cx, cy, bw - 12.0f, 1.1f, tr);
+                            emitRect(cx, cy + bh - 10.0f, (bw - 12.0f) * 0.62f, 1.0f, { 0.08f, 0.10f, 0.12f, 0.16f * ra });
+                            if ((m_mood == 4 || m_mood == 5 || m_mood == 8) && (hv & 15u) == 10u && bw >= 34.0f && bh >= 18.0f) {
+                                const float mx = bx1 + bw * 0.5f;
+                                const float my = by1 + bh * 0.52f;
+                                emitRotQuad(mx, my, 6.2f, 6.2f, 45.0f, { tr.r, tr.g, tr.b, 0.28f * ra });
+                                emitRotQuad(mx, my, 3.0f, 3.0f, 45.0f, { 1.0f, 0.96f, 0.86f, 0.24f * ra });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 0b. Pre-bake top coping stones, joints, contact AO, biome surface overhangs & additive neon glow strips
+    for (const auto& e : m_topEdges) {
+        const float w = e.b - e.a;
+        if (w <= 4.0f) continue;
+        const float sy = e.fixedCoord;
+        const float slabH = querySlabThickness((e.a + e.b) * 0.5f, sy + 2.0f);
+        const float capH = std::max(4.5f, std::min(10.5f, (slabH > 4.0f) ? (slabH * 0.45f) : 8.0f));
+        const float aoH = std::min(6.5f, std::max(0.0f, slabH - capH - 2.0f));
+
+        emitGradV(e.a + 1.5f, sy + 1.4f, w - 3.0f, capH,
+                  capCol, { capCol.r * 0.76f, capCol.g * 0.76f, capCol.b * 0.80f, capCol.a });
+
+        const int jStart = (int)std::floor((e.a + 4.0f) / 34.0f);
+        const int jEnd = (int)std::floor((e.b - 4.0f) / 34.0f);
+        for (int j = jStart; j <= jEnd; ++j) {
+            const float jx = (float)j * 34.0f;
+            if (jx <= e.a + 3.0f || jx >= e.b - 3.0f) continue;
+            emitRect(jx, sy + 2.0f, 1.3f, capH - 0.8f, { 0.02f, 0.03f, 0.05f, isCyberDark ? 0.62f : 0.34f });
+            emitRect(jx + 1.3f, sy + 2.2f, 1.0f, capH - 1.4f, { 1.0f, 1.0f, 1.0f, isCyberDark ? 0.09f : 0.18f });
+        }
+
+        if (aoH > 1.0f) {
+            emitGradV(e.a + 1.5f, sy + 1.4f + capH, w - 3.0f, aoH,
+                      { 0.01f, 0.015f, 0.025f, isCyberDark ? 0.68f : 0.38f },
+                      { 0.01f, 0.015f, 0.025f, 0.0f });
+        }
+        emitGradV(e.a + 1.5f, sy + 1.8f, w - 3.0f, std::min(16.0f, std::max(6.0f, slabH - 2.0f)),
+                  mossGrad, { mossGrad.r, mossGrad.g, mossGrad.b, 0.0f });
+        emitRect(e.a + 1.5f, sy + 1.4f, w - 3.0f, 2.0f, mossLip);
+        emitRect(e.a + 2.0f, sy + 0.3f, w - 4.0f, 1.4f, neonRim);
+        emitGradV(e.a + 2.0f, sy - 4.5f, w - 4.0f, 5.0f,
+                  { neonRim.r, neonRim.g, neonRim.b, 0.0f },
+                  { neonRim.r, neonRim.g, neonRim.b, isCyberDark ? 0.16f : 0.10f }, true);
+        if (isBloodMoon && w > 24.0f) {
+            emitRect(e.a + 8.0f, sy + 2.8f, std::min(24.0f, w * 0.22f), 1.0f, { 0.12f, 0.94f, 1.0f, 0.72f });
+        }
+
+        const int yKey = (int)std::round(sy);
+        if (m_mood == 7 && w > 18.0f) {
+            emitGradV(e.a + 2.0f, sy - 2.2f, w - 4.0f, 4.4f,
+                      { 0.96f, 0.99f, 1.00f, 0.94f }, { 0.78f, 0.92f, 0.98f, 0.88f });
+            const int sStart = (int)std::floor((e.a + 4.0f) / 24.0f);
+            const int sEnd = (int)std::floor((e.b - 4.0f) / 24.0f);
+            for (int si = sStart; si <= sEnd; ++si) {
+                const uint32_t hv = hash2i(si, yKey + 13);
+                const float wx = (float)si * 24.0f + 12.0f;
+                if (wx <= e.a + 8.0f || wx >= e.b - 8.0f) continue;
+                const float sw = 9.0f + (float)(hv % 7u);
+                const float drop = 3.5f + (float)((hv >> 5) % 6u);
+                emitTri(wx - sw, sy + 2.0f, { 0.56f, 0.74f, 0.86f, 0.34f },
+                        wx + sw, sy + 2.0f, { 0.56f, 0.74f, 0.86f, 0.34f },
+                        wx, sy + 3.2f + drop, { 0.56f, 0.74f, 0.86f, 0.0f });
+                emitTri(wx - sw * 0.92f, sy + 1.4f, { 0.94f, 0.98f, 1.00f, 0.94f },
+                        wx + sw * 0.92f, sy + 1.4f, { 0.90f, 0.96f, 1.00f, 0.92f },
+                        wx, sy + 1.8f + drop, { 0.82f, 0.93f, 0.99f, 0.88f });
+            }
+        } else if ((m_mood == 0 || m_mood == 6 || m_mood == 9) && w > 28.0f) {
+            const Color4 mCol = (m_mood == 9) ? Color4{ 0.56f, 0.24f, 0.78f, 0.74f }
+                              : (m_mood == 6) ? Color4{ 0.14f, 0.58f, 0.48f, 0.78f }
+                                              : Color4{ 0.16f, 0.38f, 0.30f, 0.76f };
+            const Color4 mHi  = (m_mood == 9) ? Color4{ 0.86f, 0.46f, 1.00f, 0.58f }
+                                              : Color4{ 0.28f, 0.74f, 0.56f, 0.55f };
+            const int mStart = (int)std::floor((e.a + 4.0f) / 36.0f);
+            const int mEnd = (int)std::floor((e.b - 4.0f) / 36.0f);
+            for (int mi = mStart; mi <= mEnd; ++mi) {
+                const uint32_t hv = hash2i(mi, yKey + 29);
+                if ((hv & 1u) != 0u) continue;
+                const float wx = (float)mi * 36.0f + 16.0f;
+                if (wx <= e.a + 10.0f || wx >= e.b - 10.0f) continue;
+                const float mw = 10.0f + (float)(hv % 9u);
+                const float drop = 4.5f + (float)((hv >> 6) % 7u);
+                emitTri(wx - mw, sy + 1.5f, mCol, wx + mw, sy + 1.5f, mCol,
+                        wx + (float)((int)(hv % 5u) - 2), sy + 2.0f + drop,
+                        { mCol.r * 0.7f, mCol.g * 0.7f, mCol.b * 0.7f, 0.45f });
+                emitRect(wx - mw * 0.75f, sy + 0.4f, mw * 1.5f, 1.6f, mHi);
+            }
+        } else if (m_mood == 5 && w > 24.0f) {
+            const int pStart = (int)std::floor((e.a + 4.0f) / 28.0f);
+            const int pEnd = (int)std::floor((e.b - 4.0f) / 28.0f);
+            for (int pi = pStart; pi <= pEnd; ++pi) {
+                const uint32_t hv = hash2i(pi, yKey + 53);
+                if ((hv % 3u) != 0u) continue;
+                const float wx = (float)pi * 28.0f + 6.0f + (float)(hv % 16u);
+                if (wx <= e.a + 5.0f || wx >= e.b - 5.0f) continue;
+                emitRotQuad(wx, sy - 0.5f, 4.2f, 2.0f, (float)((int)(hv % 30u) - 15),
+                            (hv & 4u) ? Color4{ 1.00f, 0.74f, 0.82f, 0.90f } : Color4{ 1.00f, 0.92f, 0.94f, 0.92f });
+            }
+        }
+
+        const Color4 cAoDark{ 0.01f, 0.015f, 0.025f, isCyberDark ? 0.62f : 0.34f };
+        const Color4 cAoZero{ 0.01f, 0.015f, 0.025f, 0.0f };
+        if (IsInsideStaticCliff(e.a - 4.0f, sy - 8.0f, rects, m_staticSolidIndices)) {
+            emitTri(e.a, sy, cAoDark, e.a + 18.0f, sy, cAoZero, e.a, sy - 18.0f, cAoZero);
+            emitTri(e.a, sy, cAoDark, e.a + 14.0f, sy, cAoZero, e.a, sy + std::min(14.0f, slabH - 2.0f), cAoZero);
+        }
+        if (IsInsideStaticCliff(e.b + 4.0f, sy - 8.0f, rects, m_staticSolidIndices)) {
+            emitTri(e.b, sy, cAoDark, e.b - 18.0f, sy, cAoZero, e.b, sy - 18.0f, cAoZero);
+            emitTri(e.b, sy, cAoDark, e.b - 14.0f, sy, cAoZero, e.b, sy + std::min(14.0f, slabH - 2.0f), cAoZero);
+        }
+    }
+
+    // Convex top corner clasps
+    for (const auto& c : m_corners) {
+        if (c.cornerType != 0 && c.cornerType != 1) continue;
+        const float ix = (c.cornerType == 0) ? 1.0f : -1.0f;
+        emitTri(c.x + ix * 1.2f, c.y + 1.4f, mossGrad,
+                c.x + ix * 11.0f, c.y + 1.4f, { mossGrad.r, mossGrad.g, mossGrad.b, 0.0f },
+                c.x + ix * 1.2f, c.y + 12.0f, { mossGrad.r, mossGrad.g, mossGrad.b, 0.0f });
+        const float bx = (c.cornerType == 0) ? (c.x - 3.2f) : (c.x - 4.8f);
+        emitRect(bx, c.y + 0.6f, 8.0f, 5.2f, { capCol.r * 0.88f, capCol.g * 0.88f, capCol.b * 0.92f, 0.94f });
+        emitRect(bx, c.y + 0.6f, 8.0f, 1.2f, { 1.0f, 1.0f, 1.0f, isCyberDark ? 0.18f : 0.34f });
+        emitRect(bx, c.y + 5.8f, 8.0f, 2.4f, { 0.01f, 0.015f, 0.025f, isCyberDark ? 0.56f : 0.28f });
+    }
+
+    // Bottom edge AO, chiseled rock teeth, Aurora icicles & additive upward bounce light
+    for (const auto& e : m_botEdges) {
+        const float w = e.b - e.a;
+        const float sy = e.fixedCoord;
+        if (w > 4.0f) {
+            emitGradV(e.a + 1.5f, sy - 18.0f, w - 3.0f, 16.5f,
+                      { 0.02f, 0.03f, 0.05f, 0.0f },
+                      { 0.02f, 0.03f, 0.05f, isCyberDark ? 0.56f : 0.36f });
+        }
+        if (w > 22.0f && !IsInsideStaticCliff((e.a + e.b) * 0.5f, sy + 16.0f, rects, m_staticSolidIndices)) {
             float aboveH = 0.0f;
             const float midX = (e.a + e.b) * 0.5f;
             for (size_t idx : m_staticSolidIndices) {
                 const GameRect& rr = rects[idx];
                 if (!rr.active || !rr.visible) continue;
-                if (midX >= rr.x1 - 2.0f && midX <= rr.x2 + 2.0f && e.fixedCoord >= rr.y1 + 4.0f && e.fixedCoord <= rr.y2 + 3.0f) {
-                    aboveH = std::max(aboveH, e.fixedCoord - rr.y1);
+                if (midX >= rr.x1 - 2.0f && midX <= rr.x2 + 2.0f && sy >= rr.y1 + 4.0f && sy <= rr.y2 + 3.0f) {
+                    aboveH = std::max(aboveH, sy - rr.y1);
                 }
             }
             const bool thickSlab = (aboveH >= 38.0f);
             const float step = thickSlab ? 26.0f : 22.0f;
-            const float visA = std::max(e.a + 4.0f, camX - 32.0f);
-            const float visB = std::min(e.b - 4.0f, camX + viewW + 32.0f);
-            const int tStart = (int)std::floor(visA / step);
-            const int tEnd = (int)std::floor(visB / step);
-            const int yKey = (int)std::round(e.fixedCoord);
+            const int tStart = (int)std::floor((e.a + 4.0f) / step);
+            const int tEnd = (int)std::floor((e.b - 4.0f) / step);
+            const int yKey = (int)std::round(sy);
             const Color4 toothDark{ coreBot.r * 0.84f, coreBot.g * 0.84f, coreBot.b * 0.88f, 0.94f };
             const Color4 toothEdge{ std::min(1.0f, coreBot.r * 0.72f + bounceCol.r * 0.32f),
                                     std::min(1.0f, coreBot.g * 0.72f + bounceCol.g * 0.32f),
@@ -1304,60 +1285,21 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
                 const float depth = thickSlab ? (5.0f + (float)(hv % 11u)) : (2.2f + (float)(hv % 4u));
                 const float peakU = 0.28f + (float)((hv >> 6) & 7u) * 0.06f;
                 const float px = lx + (rx - lx) * peakU;
-                const float sx0 = lx - camX, sx1 = rx - camX, spx = px - camX;
-                WinPlatform::DrawTriangle(sx0, sy - 0.6f, toothDark,
-                                          sx1, sy - 0.6f, toothDark,
-                                          spx, sy + depth, toothEdge);
-                // Crisp subtle dark shadow facet on right slope for sculptural chisel volume
-                WinPlatform::DrawTriangle(spx, sy - 0.6f, { 0.01f, 0.015f, 0.025f, 0.28f },
-                                          sx1, sy - 0.6f, { 0.01f, 0.015f, 0.025f, 0.22f },
-                                          spx, sy + depth, { 0.01f, 0.015f, 0.025f, 0.34f });
+                emitTri(lx, sy - 0.6f, toothDark, rx, sy - 0.6f, toothDark, px, sy + depth, toothEdge);
+                emitTri(px, sy - 0.6f, { 0.01f, 0.015f, 0.025f, 0.28f },
+                        rx, sy - 0.6f, { 0.01f, 0.015f, 0.025f, 0.22f },
+                        px, sy + depth, { 0.01f, 0.015f, 0.025f, 0.34f });
             }
         }
-
-        // Global Upward Bounce Light along exposed cliff undersides (subtle ambient reflection from cloud sea/abyss below)
         if (w > 12.0f) {
-            WinPlatform::SetAdditiveBlending(true);
-            WinPlatform::DrawGradientQuad(x0 + 2.0f, sy - 11.0f, w - 4.0f, 11.0f,
-                                          { bounceCol.r, bounceCol.g, bounceCol.b, 0.0f },
-                                          { bounceCol.r, bounceCol.g, bounceCol.b, bounceCol.a * 0.85f });
-            WinPlatform::SetAdditiveBlending(false);
+            emitGradV(e.a + 2.0f, sy - 11.0f, w - 4.0f, 11.0f,
+                      { bounceCol.r, bounceCol.g, bounceCol.b, 0.0f },
+                      { bounceCol.r, bounceCol.g, bounceCol.b, bounceCol.a * 0.85f }, true);
         }
-
-        // Underside water/crystal shimmering caustics (Moods 2, 3, 6, 7, 9)
-        if ((m_mood == 2 || m_mood == 3 || m_mood == 6 || m_mood == 7 || m_mood == 9) && w > 28.0f) {
-            const Color4 caustCol = (m_mood == 9) ? Color4{ 0.88f, 0.46f, 1.00f, 0.24f }
-                                  : (m_mood == 7) ? Color4{ 0.62f, 0.96f, 1.00f, 0.26f }
-                                  : (m_mood == 6) ? Color4{ 0.26f, 0.98f, 0.80f, 0.28f }
-                                  : (m_mood == 3) ? Color4{ 0.98f, 0.34f, 0.42f, 0.20f }
-                                                  : Color4{ 0.32f, 0.84f, 1.00f, 0.24f };
-            const float visA = std::max(e.a + 6.0f, camX - 24.0f);
-            const float visB = std::min(e.b - 6.0f, camX + viewW + 24.0f);
-            const int segStart = (int)std::floor(visA / 28.0f);
-            const int segEnd = (int)std::floor(visB / 28.0f);
-            WinPlatform::SetAdditiveBlending(true);
-            for (int si = segStart; si <= segEnd; ++si) {
-                const float wx = (float)si * 28.0f + 14.0f;
-                if (wx <= e.a + 8.0f || wx >= e.b - 8.0f) continue;
-                const float wave = 0.5f + 0.5f * std::sin(wx * 0.055f + globalTime * 2.6f + (float)(si & 3));
-                const float wave2 = 0.5f + 0.5f * std::cos(wx * 0.085f - globalTime * 1.9f);
-                const float lum = wave * wave2;
-                if (lum < 0.18f) continue;
-                const float cw = 10.0f + lum * 14.0f;
-                WinPlatform::DrawGradientQuad(wx - cw * 0.5f - camX, sy - 7.5f, cw, 6.5f,
-                                              { caustCol.r, caustCol.g, caustCol.b, 0.0f },
-                                              { caustCol.r, caustCol.g, caustCol.b, caustCol.a * lum });
-            }
-            WinPlatform::SetAdditiveBlending(false);
-        }
-
-        // Biome 7 (Aurora Peak): shimmering translucent icicles hanging beneath exposed undersides
         if (m_mood == 7 && w > 24.0f) {
-            const float visA = std::max(e.a + 6.0f, camX - 20.0f);
-            const float visB = std::min(e.b - 6.0f, camX + viewW + 20.0f);
-            const int icStart = (int)std::floor(visA / 22.0f);
-            const int icEnd = (int)std::floor(visB / 22.0f);
-            const int yKey = (int)std::round(e.fixedCoord);
+            const int icStart = (int)std::floor((e.a + 6.0f) / 22.0f);
+            const int icEnd = (int)std::floor((e.b - 6.0f) / 22.0f);
+            const int yKey = (int)std::round(sy);
             for (int ic = icStart; ic <= icEnd; ++ic) {
                 const uint32_t hv = hash2i(ic, yKey);
                 if ((hv & 3u) == 0u) continue;
@@ -1365,26 +1307,154 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
                 if (wx <= e.a + 5.0f || wx >= e.b - 5.0f) continue;
                 const float len = 5.5f + (float)((hv >> 8) % 11u);
                 const float hw = 1.6f + (float)((hv >> 14) % 3u) * 0.55f;
-                const float sx = wx - camX;
-                WinPlatform::DrawTriangle(sx - hw, sy - 0.5f, { 0.68f, 0.90f, 0.98f, 0.78f },
-                                          sx + hw, sy - 0.5f, { 0.42f, 0.72f, 0.88f, 0.72f },
-                                          sx, sy + len, { 0.94f, 0.99f, 1.00f, 0.90f });
-                WinPlatform::DrawTriangle(sx - hw * 0.55f, sy - 0.5f, { 0.96f, 0.99f, 1.00f, 0.70f },
-                                          sx, sy - 0.5f, { 0.82f, 0.96f, 1.00f, 0.45f },
-                                          sx - hw * 0.1f, sy + len * 0.75f, { 1.0f, 1.0f, 1.0f, 0.0f });
+                emitTri(wx - hw, sy - 0.5f, { 0.68f, 0.90f, 0.98f, 0.78f },
+                        wx + hw, sy - 0.5f, { 0.42f, 0.72f, 0.88f, 0.72f },
+                        wx, sy + len, { 0.94f, 0.99f, 1.00f, 0.90f });
+                emitTri(wx - hw * 0.55f, sy - 0.5f, { 0.96f, 0.99f, 1.00f, 0.70f },
+                        wx, sy - 0.5f, { 0.82f, 0.96f, 1.00f, 0.45f },
+                        wx - hw * 0.1f, sy + len * 0.75f, { 1.0f, 1.0f, 1.0f, 0.0f });
             }
         }
+    }
 
-        // Rainy / Gorge biomes (Moods 2, 3, 6): slow dripping roof water droplets detaching from overhangs
-        if ((m_mood == 2 || m_mood == 3 || m_mood == 6) && w > 32.0f) {
+    // Left & right edge contact AO gradients & gilded palace pilaster trims
+    for (const auto& e : m_leftEdges) {
+        const float h = e.b - e.a;
+        if (h <= 4.0f) continue;
+        emitGradH(e.fixedCoord + 1.5f, e.a + 1.5f, 13.0f, h - 3.0f,
+                  { 0.02f, 0.04f, 0.06f, isCyberDark ? 0.44f : 0.28f },
+                  { 0.02f, 0.04f, 0.06f, 0.0f });
+        if ((m_mood == 4 || m_mood == 8) && h > 42.0f) {
+            emitRect(e.fixedCoord + 4.5f, e.a + 12.0f, 1.3f, h - 22.0f, { 0.98f, 0.82f, 0.34f, 0.34f });
+        }
+    }
+    for (const auto& e : m_rightEdges) {
+        const float h = e.b - e.a;
+        if (h <= 4.0f) continue;
+        emitGradH(e.fixedCoord - 14.5f, e.a + 1.5f, 13.0f, h - 3.0f,
+                  { 0.02f, 0.04f, 0.06f, 0.0f },
+                  { 0.02f, 0.04f, 0.06f, isCyberDark ? 0.44f : 0.28f });
+        if ((m_mood == 4 || m_mood == 8) && h > 42.0f) {
+            emitRect(e.fixedCoord - 5.8f, e.a + 12.0f, 1.3f, h - 22.0f, { 0.98f, 0.82f, 0.34f, 0.34f });
+        }
+    }
+}
+
+void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
+                                           float camX, float camY, float viewW, float viewH,
+                                           float globalTime, float alpha) const {
+    constexpr float kCullPad = 160.0f;
+    const bool isDusk = (m_mood == 1);
+    const bool isNight = (m_mood == 2);
+    const bool isBloodMoon = (m_mood == 3);
+    const bool isCyberDark = (m_mood == 1 || m_mood == 2 || m_mood == 3 || m_mood == 6 || m_mood == 9);
+    const Color4 inlayAccent = (m_mood == 9) ? Color4{ 0.88f, 0.38f, 1.00f, 0.34f }
+                             : (m_mood == 8) ? Color4{ 0.98f, 0.78f, 0.28f, 0.32f }
+                             : (m_mood == 7) ? Color4{ 0.42f, 0.94f, 1.00f, 0.28f }
+                             : (m_mood == 4) ? Color4{ 0.96f, 0.82f, 0.36f, 0.28f }
+                             : (m_mood == 5) ? Color4{ 0.98f, 0.56f, 0.68f, 0.26f }
+                             : (m_mood == 6) ? Color4{ 0.18f, 0.96f, 0.74f, 0.32f }
+                             : isBloodMoon   ? Color4{ 0.98f, 0.20f, 0.34f, 0.32f }
+                             : (isNight      ? Color4{ 0.12f, 0.92f, 1.00f, 0.32f }
+                             : (isDusk       ? Color4{ 1.00f, 0.38f, 0.56f, 0.28f }
+                                             : Color4{ 0.28f, 0.74f, 0.68f, 0.26f }));
+
+    auto hash2i = [](int x, int y) -> uint32_t {
+        uint32_t h = (uint32_t)(x * 374761393) ^ (uint32_t)(y * 668265263);
+        h = (h ^ (h >> 13)) * 1274126177u;
+        return h ^ (h >> 16);
+    };
+
+    auto querySlabThickness = [&](float wx, float topY) -> float {
+        float maxThick = 0.0f;
+        for (size_t idx : m_staticSolidIndices) {
+            const GameRect& r = rects[idx];
+            if (!r.active || !r.visible || r.rectColor.a <= 0.002f) continue;
+            if (wx >= r.x1 - 2.0f && wx <= r.x2 + 2.0f &&
+                topY >= r.y1 - 3.0f && topY <= r.y2 - 2.0f) {
+                float t = r.y2 - topY;
+                if (t > maxThick) maxThick = t;
+            }
+        }
+        return maxThick;
+    };
+
+    if (m_bakedDirty || m_bakedMood != m_mood) {
+        RebuildStaticTerrainCache(rects);
+    }
+
+    // 0a+0b. Stream pre-baked chunked static cliff masonry, coping, AO, biome overhangs, rock teeth & icicles
+    const float vMinX = camX - kCullPad, vMaxX = camX + viewW + kCullPad;
+    const float vMinY = camY - kCullPad, vMaxY = camY + viewH + kCullPad;
+    for (const auto& ch : m_terrainChunks) {
+        if (ch.opaqueQuads.empty()) continue;
+        if (ch.maxX < vMinX || ch.minX > vMaxX || ch.maxY < vMinY || ch.minY > vMaxY) continue;
+        WinPlatform::DrawPrebakedQuadsOffset(ch.opaqueQuads.data(), ch.opaqueQuads.size(), -camX, -camY);
+    }
+
+    // Dynamic sparse cyber-circuit energy pulses + breathing nodes (only visible nodes)
+    if (isCyberDark && !m_animCircuits.empty()) {
+        for (const auto& cn : m_animCircuits) {
+            const float cx = cn.x - camX;
+            const float cy = cn.y - camY;
+            if (cx + cn.len < -16.0f || cx > viewW + 16.0f || cy < -16.0f || cy > viewH + 16.0f) continue;
+            const float pCycle = std::fmod(globalTime * 0.44f + cn.phase * 3.4f, 3.4f);
+            const float nodeGlow = 0.72f + 0.28f * std::sin(globalTime * 2.4f + cn.phase * 6.283f);
+            if (pCycle < 1.0f) {
+                const float px = cx + cn.len * pCycle;
+                WinPlatform::DrawQuad(px - 3.0f, cy - 0.5f, 6.0f, 2.2f,
+                                      { std::min(1.0f, inlayAccent.r + 0.28f), std::min(1.0f, inlayAccent.g + 0.28f),
+                                        std::min(1.0f, inlayAccent.b + 0.28f),
+                                        0.62f * std::sin(pCycle * kInkPi) * cn.alpha });
+            }
+            Color4 nd = inlayAccent; nd.a = std::min(1.0f, nd.a * 1.75f * nodeGlow) * cn.alpha;
+            WinPlatform::DrawQuad(cx + cn.len - 2.0f, cy + cn.elbow - 1.2f, 2.6f, 2.6f, nd);
+        }
+    }
+
+    // Wind-swaying hanging prayer talismans & temple bells on bottom outer corners
+    for (const auto& c : m_corners) {
+        if (c.cornerType == 0 || c.cornerType == 1) continue;
+        float cx = c.x - camX;
+        float cy = c.y - camY;
+        if (cx < -32.0f || cx > viewW + 32.0f || cy < -32.0f || cy > viewH + 40.0f) continue;
+        const uint32_t hc = hash2i((int)std::round(c.x), (int)std::round(c.y));
+        if ((hc % 3u) != 0u) continue;
+        if (IsInsideStaticCliff(c.x, c.y + 18.0f, rects, m_staticSolidIndices)) continue;
+        const float cordLen = 14.0f + (float)(hc % 12u);
+        const float sway = std::sin(globalTime * 2.1f + c.x * 0.03f) * 3.2f;
+        const float ex = cx + sway;
+        const float ey = cy + cordLen;
+        WinPlatform::DrawPolyQuad(cx - 0.6f, cy, { 0.14f, 0.14f, 0.16f, 0.78f },
+                                  cx + 0.6f, cy, { 0.14f, 0.14f, 0.16f, 0.78f },
+                                  ex + 0.5f, ey, { 0.14f, 0.14f, 0.16f, 0.62f },
+                                  ex - 0.5f, ey, { 0.14f, 0.14f, 0.16f, 0.62f });
+        if ((hc & 1u) == 0u) {
+            const Color4 slipCol = (m_mood == 2 || m_mood == 6 || m_mood == 7)
+                ? Color4{ 0.42f, 0.92f, 1.00f, 0.82f }
+                : Color4{ 0.96f, 0.32f, 0.22f, 0.84f };
+            WinPlatform::DrawRotatedQuad(ex + sway * 0.2f, ey + 4.5f, 3.4f, 9.0f, sway * -2.2f, slipCol);
+            WinPlatform::DrawRotatedQuad(ex + sway * 0.2f, ey + 2.0f, 3.6f, 1.6f, sway * -2.2f, { 1.0f, 0.86f, 0.34f, 0.92f });
+        } else {
+            WinPlatform::DrawTriangle(ex - 3.2f, ey + 4.8f, ex + 3.2f, ey + 4.8f, ex, ey - 0.6f, { 0.94f, 0.76f, 0.30f, 0.88f });
+            WinPlatform::DrawQuad(ex - 0.8f, ey + 4.6f, 1.6f, 2.0f, { 1.0f, 0.94f, 0.62f, 0.90f });
+        }
+    }
+
+    // Rainy / Gorge biomes (Moods 2, 3, 6): slow dripping roof water droplets detaching from overhangs
+    if (m_mood == 2 || m_mood == 3 || m_mood == 6) {
+        const Color4 dripCol = (m_mood == 6) ? Color4{ 0.48f, 1.00f, 0.86f, 0.80f }
+                             : (m_mood == 3) ? Color4{ 1.00f, 0.66f, 0.74f, 0.76f }
+                                             : Color4{ 0.68f, 0.94f, 1.00f, 0.82f };
+        for (const auto& e : m_botEdges) {
+            float x0 = e.a - camX, x1 = e.b - camX, sy = e.fixedCoord - camY;
+            if (x1 < -kCullPad || x0 > viewW + kCullPad || sy + 72.0f < -kCullPad || sy - 16.0f > viewH + kCullPad) continue;
+            if (x1 - x0 <= 32.0f) continue;
             const float visA = std::max(e.a + 12.0f, camX - 24.0f);
             const float visB = std::min(e.b - 12.0f, camX + viewW + 24.0f);
             const int dStart = (int)std::floor(visA / 92.0f);
             const int dEnd = (int)std::floor(visB / 92.0f);
             const int yKey = (int)std::round(e.fixedCoord);
-            const Color4 dripCol = (m_mood == 6) ? Color4{ 0.48f, 1.00f, 0.86f, 0.80f }
-                                 : (m_mood == 3) ? Color4{ 1.00f, 0.66f, 0.74f, 0.76f }
-                                                 : Color4{ 0.68f, 0.94f, 1.00f, 0.82f };
             for (int di = dStart; di <= dEnd; ++di) {
                 const uint32_t hv = hash2i(di, yKey + 77);
                 if ((hv & 1u) != 0u) continue;
@@ -1395,13 +1465,11 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
                 const float u = std::fmod(globalTime + ph * period, period) / period;
                 const float sx = wx - camX;
                 if (u < 0.42f) {
-                    // Droplet swelling slowly under the ledge
                     const float g = u / 0.42f;
                     const float r = 0.8f + g * 1.4f;
                     WinPlatform::DrawQuad(sx - r * 0.65f, sy - 0.5f, r * 1.3f, r * 1.6f,
                                           { dripCol.r, dripCol.g, dripCol.b, dripCol.a * (0.4f + 0.6f * g) });
                 } else if (u < 0.76f) {
-                    // Free-falling stretched tear droplet fading into the chasm
                     const float ft = (u - 0.42f) / 0.34f;
                     const float dy = ft * ft * 64.0f;
                     const float fa = (1.0f - ft) * dripCol.a;
@@ -1411,36 +1479,44 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
             }
         }
     }
-    for (const auto& e : m_leftEdges) {
-        float sx = e.fixedCoord - camX;
-        float y0 = e.a - camY;
-        float y1 = e.b - camY;
-        if (sx + 18.0f < -kCullPad || sx - 6.0f > viewW + kCullPad || y1 < -kCullPad || y0 > viewH + kCullPad) continue;
-        float h = y1 - y0;
-        if (h > 4.0f) {
-            WinPlatform::DrawGradientQuadH(sx + 1.5f, y0 + 1.5f, 13.0f, h - 3.0f,
-                                           { 0.02f, 0.04f, 0.06f, isCyberDark ? 0.44f : 0.28f },
-                                           { 0.02f, 0.04f, 0.06f, 0.0f });
-            if ((m_mood == 4 || m_mood == 8) && h > 42.0f) {
-                // Carved Palace gilded vertical pilaster trim line
-                WinPlatform::DrawQuad(sx + 4.5f, y0 + 12.0f, 1.3f, h - 22.0f, { 0.98f, 0.82f, 0.34f, 0.34f });
+
+    // ONE batched additive pass for ALL ledge neon glows, underside upward bounce lights & shimmering caustics!
+    {
+        WinPlatform::SetAdditiveBlending(true);
+        for (const auto& ch : m_terrainChunks) {
+            if (ch.addQuads.empty()) continue;
+            if (ch.maxX < vMinX || ch.minX > vMaxX || ch.maxY < vMinY || ch.minY > vMaxY) continue;
+            WinPlatform::DrawPrebakedQuadsOffset(ch.addQuads.data(), ch.addQuads.size(), -camX, -camY);
+        }
+        if (m_mood == 2 || m_mood == 3 || m_mood == 6 || m_mood == 7 || m_mood == 9) {
+            const Color4 caustCol = (m_mood == 9) ? Color4{ 0.88f, 0.46f, 1.00f, 0.24f }
+                                  : (m_mood == 7) ? Color4{ 0.62f, 0.96f, 1.00f, 0.26f }
+                                  : (m_mood == 6) ? Color4{ 0.26f, 0.98f, 0.80f, 0.28f }
+                                  : (m_mood == 3) ? Color4{ 0.98f, 0.34f, 0.42f, 0.20f }
+                                                  : Color4{ 0.32f, 0.84f, 1.00f, 0.24f };
+            for (const auto& e : m_botEdges) {
+                float x0 = e.a - camX, x1 = e.b - camX, sy = e.fixedCoord - camY;
+                if (x1 < -kCullPad || x0 > viewW + kCullPad || sy + 24.0f < -kCullPad || sy - 24.0f > viewH + kCullPad) continue;
+                if (x1 - x0 <= 28.0f) continue;
+                const float visA = std::max(e.a + 6.0f, camX - 24.0f);
+                const float visB = std::min(e.b - 6.0f, camX + viewW + 24.0f);
+                const int segStart = (int)std::floor(visA / 28.0f);
+                const int segEnd = (int)std::floor(visB / 28.0f);
+                for (int si = segStart; si <= segEnd; ++si) {
+                    const float wx = (float)si * 28.0f + 14.0f;
+                    if (wx <= e.a + 8.0f || wx >= e.b - 8.0f) continue;
+                    const float wave = 0.5f + 0.5f * std::sin(wx * 0.055f + globalTime * 2.6f + (float)(si & 3));
+                    const float wave2 = 0.5f + 0.5f * std::cos(wx * 0.085f - globalTime * 1.9f);
+                    const float lum = wave * wave2;
+                    if (lum < 0.18f) continue;
+                    const float cw = 10.0f + lum * 14.0f;
+                    WinPlatform::DrawGradientQuad(wx - cw * 0.5f - camX, sy - 7.5f, cw, 6.5f,
+                                                  { caustCol.r, caustCol.g, caustCol.b, 0.0f },
+                                                  { caustCol.r, caustCol.g, caustCol.b, caustCol.a * lum });
+                }
             }
         }
-    }
-    for (const auto& e : m_rightEdges) {
-        float sx = e.fixedCoord - camX;
-        float y0 = e.a - camY;
-        float y1 = e.b - camY;
-        if (sx + 6.0f < -kCullPad || sx - 18.0f > viewW + kCullPad || y1 < -kCullPad || y0 > viewH + kCullPad) continue;
-        float h = y1 - y0;
-        if (h > 4.0f) {
-            WinPlatform::DrawGradientQuadH(sx - 14.5f, y0 + 1.5f, 13.0f, h - 3.0f,
-                                           { 0.02f, 0.04f, 0.06f, 0.0f },
-                                           { 0.02f, 0.04f, 0.06f, isCyberDark ? 0.44f : 0.28f });
-            if ((m_mood == 4 || m_mood == 8) && h > 42.0f) {
-                WinPlatform::DrawQuad(sx - 5.8f, y0 + 12.0f, 1.3f, h - 22.0f, { 0.98f, 0.82f, 0.34f, 0.34f });
-            }
-        }
+        WinPlatform::SetAdditiveBlending(false);
     }
 
     // 0b2. Wet / Polished Floor Real-Time Reflections (Katana ZERO / Kingdom / Replaced style)
@@ -1958,6 +2034,8 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
     }
 
     // 2. Post-Sobel swaying Ink Bamboo Groves (tid=316..319), Ink Swallows & Nano Banana Cyber-Ink sprites (907, 911, 912)
+    const GameRect* visPortals[24]{};
+    int visPortalCount = 0;
     for (const auto& r : rects) {
         if (!r.active || !r.visible || r.collected) continue;
         const float a = r.rectColor.a;
@@ -2021,28 +2099,8 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
             const int pid = std::max(0, std::min(3, (int)std::round(r.param1)));
             const Color4 pc = kPairCols[pid];
             const float pulse = 1.0f + 0.07f * std::sin(globalTime * 4.5f + (float)r.uid);
-            const float outerSz = 56.0f * pulse;
-            const float innerSz = 42.0f * pulse;
             DrawInkSoftHalo(cx, cy, 36.0f * pulse, { pc.r, pc.g, pc.b, 0.30f * a }, { pc.r, pc.g, pc.b, 0.0f }, 16);
-            // Counter-rotating outer runic diamond frame + orbiting focal sparks
-            WinPlatform::SetAdditiveBlending(true);
-            for (int k = 0; k < 4; ++k) {
-                const float ra = globalTime * 1.45f + (float)k * (kInkPi * 0.5f);
-                const float px = cx + std::cos(ra) * 23.0f * pulse;
-                const float py = cy + std::sin(ra) * 23.0f * pulse;
-                WinPlatform::DrawRotatedQuad(px, py, 4.4f, 4.4f, ra * kInkRadToDeg + 45.0f, { pc.r, pc.g, pc.b, 0.76f * a });
-            }
-            if (m_portalTex != 0) {
-                WinPlatform::DrawTexturedQuad(m_portalTex, cx - outerSz * 0.5f, cy - outerSz * 0.5f, outerSz, outerSz,
-                                              0.0f, 0.0f, 1.0f, 1.0f, { pc.r, pc.g, pc.b, 0.80f * a }, globalTime * 95.0f);
-                WinPlatform::DrawTexturedQuad(m_portalTex, cx - innerSz * 0.5f, cy - innerSz * 0.5f, innerSz, innerSz,
-                                              0.0f, 0.0f, 1.0f, 1.0f, { 0.96f, 0.98f, 1.0f, 0.88f * a }, -globalTime * 145.0f);
-            } else {
-                WinPlatform::DrawRotatedQuad(cx, cy, 34.0f, 34.0f, globalTime * 110.0f, { pc.r, pc.g, pc.b, 0.65f * a });
-                DrawInkCircleApprox(cx, cy, 18.0f, { pc.r, pc.g, pc.b, 0.85f * a });
-            }
-            DrawInkSoftHalo(cx, cy, 10.0f * pulse, { 1.0f, 0.99f, 1.0f, 0.75f * a }, { pc.r, pc.g, pc.b, 0.0f }, 10);
-            WinPlatform::SetAdditiveBlending(false);
+            if (visPortalCount < 24) visPortals[visPortalCount++] = &r;
             continue;
         }
 
@@ -2115,6 +2173,45 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
                 DrawBambooLeafCluster(nx2, ny2, -side, ang, 0.82f, leafSub);
             }
         }
+    }
+
+    // Batched additive pass for all visible Warp Portals (tid=911)
+    if (visPortalCount > 0) {
+        static const Color4 kPairCols[4] = {
+            { 0.18f, 0.98f, 1.0f, 1.0f },
+            { 1.0f, 0.24f, 0.72f, 1.0f },
+            { 1.0f, 0.84f, 0.22f, 1.0f },
+            { 0.22f, 1.0f, 0.56f, 1.0f }
+        };
+        WinPlatform::SetAdditiveBlending(true);
+        for (int pi = 0; pi < visPortalCount; ++pi) {
+            const GameRect& r = *visPortals[pi];
+            const float a = r.rectColor.a;
+            const float cx = r.CenterX() - camX;
+            const float cy = r.CenterY() - camY;
+            const int pid = std::max(0, std::min(3, (int)std::round(r.param1)));
+            const Color4 pc = kPairCols[pid];
+            const float pulse = 1.0f + 0.07f * std::sin(globalTime * 4.5f + (float)r.uid);
+            const float outerSz = 56.0f * pulse;
+            const float innerSz = 42.0f * pulse;
+            for (int k = 0; k < 4; ++k) {
+                const float ra = globalTime * 1.45f + (float)k * (kInkPi * 0.5f);
+                const float px = cx + std::cos(ra) * 23.0f * pulse;
+                const float py = cy + std::sin(ra) * 23.0f * pulse;
+                WinPlatform::DrawRotatedQuad(px, py, 4.4f, 4.4f, ra * kInkRadToDeg + 45.0f, { pc.r, pc.g, pc.b, 0.76f * a });
+            }
+            if (m_portalTex != 0) {
+                WinPlatform::DrawTexturedQuad(m_portalTex, cx - outerSz * 0.5f, cy - outerSz * 0.5f, outerSz, outerSz,
+                                              0.0f, 0.0f, 1.0f, 1.0f, { pc.r, pc.g, pc.b, 0.80f * a }, globalTime * 95.0f);
+                WinPlatform::DrawTexturedQuad(m_portalTex, cx - innerSz * 0.5f, cy - innerSz * 0.5f, innerSz, innerSz,
+                                              0.0f, 0.0f, 1.0f, 1.0f, { 0.96f, 0.98f, 1.0f, 0.88f * a }, -globalTime * 145.0f);
+            } else {
+                WinPlatform::DrawRotatedQuad(cx, cy, 34.0f, 34.0f, globalTime * 110.0f, { pc.r, pc.g, pc.b, 0.65f * a });
+                DrawInkCircleApprox(cx, cy, 18.0f, { pc.r, pc.g, pc.b, 0.85f * a });
+            }
+            DrawInkSoftHalo(cx, cy, 10.0f * pulse, { 1.0f, 0.99f, 1.0f, 0.75f * a }, { pc.r, pc.g, pc.b, 0.0f }, 10);
+        }
+        WinPlatform::SetAdditiveBlending(false);
     }
 
     // 2b. Distant Living Ambient Silhouettes (gliding sky birds on bright moods / subtle skyline beacons on cyber nights)

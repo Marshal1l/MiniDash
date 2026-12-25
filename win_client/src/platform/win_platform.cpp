@@ -162,8 +162,9 @@ namespace {
     float g_dt = 1.0f / 60.0f;
     float g_fps = 60.0f;
     float g_frameTimeMs = 16.67f;
-    uint32_t g_boundTexId = 0;
-    bool g_boundNearest = false;
+    constexpr int kMaxTexSlots = 8;
+    uint32_t g_boundTexSlots[kMaxTexSlots] = { UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX,
+                                               UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX };
     int g_fpsFrameCount = 0;
     double g_fpsAccumSec = 0.0;
     int g_displayHz = 60;
@@ -420,11 +421,12 @@ namespace {
         g_gpPrevSlow    = slowNow;
     }
 
-    // Direct3D 11 2D SpriteBatch + Ring Dynamic Vertex Buffer + Embedded HLSL Post-FX Shaders
+    // Direct3D 11 2D Multi-Texture SpriteBatch (8 slots) + Ring Dynamic Vertex Buffer + Embedded HLSL Post-FX Shaders
     struct BatchVertex {
         float x, y;
         float u, v;
         float r, g, b, a;
+        float texSlot;
     };
     struct CbOrtho {
         float scaleX, scaleY, pad0, pad1;
@@ -449,42 +451,84 @@ namespace {
     static_assert(sizeof(CbBlur) % 16 == 0, "CbBlur must be 16-byte aligned");
     static_assert(sizeof(CbPost) == 784, "CbPost 16-byte alignment");
 
-    constexpr int kMaxBatchQuads = 1024;
-    constexpr int kRingMaxQuads = 8192;
+    constexpr int kMaxBatchQuads = 4096;
+    constexpr int kRingMaxQuads = 32768;
     BatchVertex g_batchVerts[kMaxBatchQuads * 4];
     int g_ringCursorQuads = 0;
     int g_batchQuadCount = 0;
-    uint32_t g_batchTexId = 0;
-    bool g_batchTextured = false;
+    uint32_t g_batchTexSlots[kMaxTexSlots] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+    int g_batchTexSlotCount = 1; // slot 0 reserved for untextured solid quads
     bool g_orthoValid = false;
     float g_orthoW = 0.0f;
     float g_orthoH = 0.0f;
+    float g_lastCbOrthoW = -1.0f;
+    float g_lastCbOrthoH = -1.0f;
+    float g_lastCbEmissive = -1.0f;
+    RenderFrameStats g_curFrameStats{};
+    RenderFrameStats g_lastFrameStats{};
 
     constexpr const char* kHlslSpriteSrc = R"(
 cbuffer CbOrtho : register(b0) {
     float4 uOrtho; // x = 2/vw, y = -2/vh, z = emissiveMul
 };
 struct VSIn {
-    float2 pos : POSITION;
-    float2 uv  : TEXCOORD0;
-    float4 col : COLOR0;
+    float2 pos     : POSITION;
+    float2 uv      : TEXCOORD0;
+    float4 col     : COLOR0;
+    float  texSlot : TEXCOORD1;
 };
 struct PSIn {
-    float4 pos : SV_POSITION;
-    float2 uv  : TEXCOORD0;
-    float4 col : COLOR0;
+    float4 pos     : SV_POSITION;
+    float2 uv      : TEXCOORD0;
+    float4 col     : COLOR0;
+    float  texSlot : TEXCOORD1;
 };
 PSIn VS_Sprite(VSIn i) {
     PSIn o;
     o.pos = float4(i.pos.x * uOrtho.x - 1.0f, i.pos.y * uOrtho.y + 1.0f, 0.0f, 1.0f);
     o.uv = i.uv;
     o.col = i.col;
+    o.texSlot = i.texSlot;
     return o;
 }
-Texture2D gTex : register(t0);
-SamplerState gSamp : register(s0);
+Texture2D gTex0 : register(t0);
+Texture2D gTex1 : register(t1);
+Texture2D gTex2 : register(t2);
+Texture2D gTex3 : register(t3);
+Texture2D gTex4 : register(t4);
+Texture2D gTex5 : register(t5);
+Texture2D gTex6 : register(t6);
+Texture2D gTex7 : register(t7);
+SamplerState gSampLin : register(s0);
+SamplerState gSampPt  : register(s1);
+float4 SampleSlot(int s, float2 uv, bool usePt) {
+    if (usePt) {
+        if (s == 1) return gTex1.Sample(gSampPt, uv);
+        if (s == 2) return gTex2.Sample(gSampPt, uv);
+        if (s == 3) return gTex3.Sample(gSampPt, uv);
+        if (s == 4) return gTex4.Sample(gSampPt, uv);
+        if (s == 5) return gTex5.Sample(gSampPt, uv);
+        if (s == 6) return gTex6.Sample(gSampPt, uv);
+        if (s == 7) return gTex7.Sample(gSampPt, uv);
+        return float4(1.0f, 1.0f, 1.0f, 1.0f);
+    }
+    if (s == 1) return gTex1.Sample(gSampLin, uv);
+    if (s == 2) return gTex2.Sample(gSampLin, uv);
+    if (s == 3) return gTex3.Sample(gSampLin, uv);
+    if (s == 4) return gTex4.Sample(gSampLin, uv);
+    if (s == 5) return gTex5.Sample(gSampLin, uv);
+    if (s == 6) return gTex6.Sample(gSampLin, uv);
+    if (s == 7) return gTex7.Sample(gSampLin, uv);
+    return float4(1.0f, 1.0f, 1.0f, 1.0f);
+}
 float4 PS_Sprite(PSIn i) : SV_TARGET {
-    float4 c = gTex.Sample(gSamp, i.uv) * i.col;
+    int raw = (int)(i.texSlot + 0.5f);
+    if (raw <= 0) {
+        return float4(i.col.rgb * uOrtho.z, i.col.a);
+    }
+    bool usePt = (raw >= 8);
+    int slot = usePt ? (raw - 8) : raw;
+    float4 c = SampleSlot(slot, i.uv, usePt) * i.col;
     return float4(c.rgb * uOrtho.z, c.a);
 }
 )";
@@ -1387,15 +1431,24 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
 
     void ApplyOrthoCB(float vw, float vh) {
         if (!g_ctx || !g_cbOrtho) return;
+        const float emissiveMul = (g_inScenePass && g_additiveBlend) ? 1.55f : 1.0f;
+        if (vw == g_lastCbOrthoW && vh == g_lastCbOrthoH && emissiveMul == g_lastCbEmissive) return;
         D3D11_MAPPED_SUBRESOURCE ms{};
         if (SUCCEEDED(g_ctx->Map(g_cbOrtho.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
             CbOrtho* cb = (CbOrtho*)ms.pData;
             cb->scaleX = (vw > 0.001f) ? (2.0f / vw) : 1.0f;
             cb->scaleY = (vh > 0.001f) ? (-2.0f / vh) : -1.0f;
-            cb->pad0 = (g_inScenePass && g_additiveBlend) ? 1.55f : 1.0f; // emissiveMul
+            cb->pad0 = emissiveMul;
             cb->pad1 = 0.0f;
             g_ctx->Unmap(g_cbOrtho.Get(), 0);
+            g_lastCbOrthoW = vw;
+            g_lastCbOrthoH = vh;
+            g_lastCbEmissive = emissiveMul;
         }
+    }
+
+    void ResetBoundTexSlots() {
+        for (int s = 0; s < kMaxTexSlots; ++s) g_boundTexSlots[s] = UINT32_MAX;
     }
 
     void BindSpritePipeline() {
@@ -1415,9 +1468,9 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
         g_ctx->RSSetState(g_rasterState.Get());
         g_ctx->OMSetDepthStencilState(g_depthState.Get(), 0);
         g_ctx->OMSetBlendState(g_additiveBlend ? g_blendAdditive.Get() : g_blendAlpha.Get(), nullptr, 0xFFFFFFFF);
-        ID3D11SamplerState* samp = g_boundNearest ? g_samplerPoint.Get() : g_samplerLinear.Get();
-        g_ctx->PSSetSamplers(0, 1, &samp);
-        g_boundTexId = UINT32_MAX;
+        ID3D11SamplerState* samps[2] = { g_samplerLinear.Get(), g_samplerPoint.Get() };
+        g_ctx->PSSetSamplers(0, 2, samps);
+        ResetBoundTexSlots();
     }
 
     bool InitD3D11() {
@@ -1507,12 +1560,13 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
         if (FAILED(g_device->CreateVertexShader(vsSpBlob->GetBufferPointer(), vsSpBlob->GetBufferSize(), nullptr, &g_vsSprite))) return false;
         if (FAILED(g_device->CreatePixelShader(psSpBlob->GetBufferPointer(), psSpBlob->GetBufferSize(), nullptr, &g_psSprite))) return false;
 
-        D3D11_INPUT_ELEMENT_DESC ied[3] = {
+        D3D11_INPUT_ELEMENT_DESC ied[4] = {
             { "POSITION", 0, DXGI_FORMAT_R32G32_FLOAT,       0, 0,  D3D11_INPUT_PER_VERTEX_DATA, 0 },
             { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT,       0, 8,  D3D11_INPUT_PER_VERTEX_DATA, 0 },
-            { "COLOR",    0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 16, D3D11_INPUT_PER_VERTEX_DATA, 0 }
+            { "COLOR",    0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 16, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+            { "TEXCOORD", 1, DXGI_FORMAT_R32_FLOAT,          0, 32, D3D11_INPUT_PER_VERTEX_DATA, 0 }
         };
-        if (FAILED(g_device->CreateInputLayout(ied, 3, vsSpBlob->GetBufferPointer(), vsSpBlob->GetBufferSize(), &g_spriteLayout))) return false;
+        if (FAILED(g_device->CreateInputLayout(ied, 4, vsSpBlob->GetBufferPointer(), vsSpBlob->GetBufferSize(), &g_spriteLayout))) return false;
 
         std::string postSrc = std::string(kHlslPostSrcA) + kHlslPostSrcB + kHlslPostSrcC + kHlslPostSrcD;
         g_shadersReady =
@@ -1666,25 +1720,29 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
     void FlushBatchInternal() {
         if (g_batchQuadCount <= 0 || !g_ctx || !g_vb) return;
         const int numQuads = g_batchQuadCount;
-        const bool wantTex = g_batchTextured && g_batchTexId > 0 && g_batchTexId < g_textures.size() && g_textures[g_batchTexId].alive;
-        const uint32_t effectiveId = wantTex ? g_batchTexId : 0;
 
-        if (effectiveId != g_boundTexId) {
-            ID3D11ShaderResourceView* srv = wantTex ? g_textures[effectiveId].srv.Get() : g_whiteSRV.Get();
-            g_ctx->PSSetShaderResources(0, 1, &srv);
-            bool wantNearest = wantTex ? g_textures[effectiveId].nearest : false;
-            if (wantNearest != g_boundNearest || g_boundTexId == UINT32_MAX) {
-                ID3D11SamplerState* samp = wantNearest ? g_samplerPoint.Get() : g_samplerLinear.Get();
-                g_ctx->PSSetSamplers(0, 1, &samp);
-                g_boundNearest = wantNearest;
+        bool needBind = false;
+        ID3D11ShaderResourceView* srvs[kMaxTexSlots]{};
+        for (int s = 0; s < kMaxTexSlots; ++s) {
+            uint32_t tid = (s > 0 && s < g_batchTexSlotCount) ? g_batchTexSlots[s] : 0;
+            bool valid = (tid > 0 && tid < g_textures.size() && g_textures[tid].alive);
+            uint32_t eff = valid ? tid : 0;
+            srvs[s] = valid ? g_textures[eff].srv.Get() : g_whiteSRV.Get();
+            if (eff != g_boundTexSlots[s]) {
+                needBind = true;
+                g_boundTexSlots[s] = eff;
             }
-            g_boundTexId = effectiveId;
+        }
+        if (needBind) {
+            g_ctx->PSSetShaderResources(0, kMaxTexSlots, srvs);
+            g_curFrameStats.texSwitches++;
         }
 
         D3D11_MAP mapType = D3D11_MAP_WRITE_NO_OVERWRITE;
         if (g_ringCursorQuads + numQuads > kRingMaxQuads) {
             g_ringCursorQuads = 0;
             mapType = D3D11_MAP_WRITE_DISCARD;
+            g_curFrameStats.vbDiscards++;
         }
         D3D11_MAPPED_SUBRESOURCE ms{};
         if (SUCCEEDED(g_ctx->Map(g_vb.Get(), 0, mapType, 0, &ms))) {
@@ -1693,8 +1751,11 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
             g_ctx->Unmap(g_vb.Get(), 0);
             g_ctx->DrawIndexed((UINT)(numQuads * 6), 0, g_ringCursorQuads * 4);
             g_ringCursorQuads += numQuads;
+            g_curFrameStats.drawCalls++;
+            g_curFrameStats.quadsSubmitted += (uint32_t)numQuads;
         }
         g_batchQuadCount = 0;
+        g_batchTexSlotCount = 1;
     }
 
     void RunBlurPass(ID3D11ShaderResourceView* srcSRV, ID3D11RenderTargetView* dstRTV,
@@ -1721,6 +1782,30 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
         g_ctx->PSSetConstantBuffers(0, 1, &cb);
         g_ctx->PSSetShaderResources(0, 1, &srcSRV);
         g_ctx->Draw(3, 0);
+        g_curFrameStats.postPasses++;
+    }
+
+    float AcquireTexSlot(bool textured, uint32_t texId) {
+        if (!textured || texId == 0 || texId >= g_textures.size() || !g_textures[texId].alive) {
+            if (g_batchQuadCount >= kMaxBatchQuads) FlushBatchInternal();
+            return 0.0f;
+        }
+        int found = -1;
+        for (int s = 1; s < g_batchTexSlotCount; ++s) {
+            if (g_batchTexSlots[s] == texId) { found = s; break; }
+        }
+        if (found < 0) {
+            if (g_batchTexSlotCount >= kMaxTexSlots || g_batchQuadCount >= kMaxBatchQuads) {
+                FlushBatchInternal();
+            }
+            found = g_batchTexSlotCount++;
+            g_batchTexSlots[found] = texId;
+        } else if (g_batchQuadCount >= kMaxBatchQuads) {
+            FlushBatchInternal();
+            found = g_batchTexSlotCount++;
+            g_batchTexSlots[found] = texId;
+        }
+        return (float)(g_textures[texId].nearest ? (found + 8) : found);
     }
 
     void PushQuadToBatch(bool textured, uint32_t texId,
@@ -1728,33 +1813,26 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
                          float x2, float y2, float x3, float y3,
                          float u0, float v0, float u1, float v1,
                          const Color4& col) {
-        if (g_batchQuadCount > 0 &&
-            (g_batchTextured != textured || (textured && g_batchTexId != texId) || g_batchQuadCount >= kMaxBatchQuads)) {
-            FlushBatchInternal();
-        }
-        g_batchTextured = textured;
-        g_batchTexId = textured ? texId : 0;
+        const float ts = AcquireTexSlot(textured, texId);
         BatchVertex* v = &g_batchVerts[g_batchQuadCount * 4];
-        v[0] = { x0, y0, u0, v0, col.r, col.g, col.b, col.a };
-        v[1] = { x1, y1, u1, v0, col.r, col.g, col.b, col.a };
-        v[2] = { x2, y2, u1, v1, col.r, col.g, col.b, col.a };
-        v[3] = { x3, y3, u0, v1, col.r, col.g, col.b, col.a };
+        v[0] = { x0, y0, u0, v0, col.r, col.g, col.b, col.a, ts };
+        v[1] = { x1, y1, u1, v0, col.r, col.g, col.b, col.a, ts };
+        v[2] = { x2, y2, u1, v1, col.r, col.g, col.b, col.a, ts };
+        v[3] = { x3, y3, u0, v1, col.r, col.g, col.b, col.a, ts };
         g_batchQuadCount++;
     }
 
     void PushGradientQuadToBatch(float x, float y, float w, float h,
                                  const Color4& c0, const Color4& c1,
                                  const Color4& c2, const Color4& c3) {
-        if (g_batchQuadCount > 0 && (g_batchTextured || g_batchQuadCount >= kMaxBatchQuads)) {
+        if (g_batchQuadCount >= kMaxBatchQuads) {
             FlushBatchInternal();
         }
-        g_batchTextured = false;
-        g_batchTexId = 0;
         BatchVertex* v = &g_batchVerts[g_batchQuadCount * 4];
-        v[0] = { x,     y,     0.0f, 0.0f, c0.r, c0.g, c0.b, c0.a };
-        v[1] = { x + w, y,     0.0f, 0.0f, c1.r, c1.g, c1.b, c1.a };
-        v[2] = { x + w, y + h, 0.0f, 0.0f, c2.r, c2.g, c2.b, c2.a };
-        v[3] = { x,     y + h, 0.0f, 0.0f, c3.r, c3.g, c3.b, c3.a };
+        v[0] = { x,     y,     0.0f, 0.0f, c0.r, c0.g, c0.b, c0.a, 0.0f };
+        v[1] = { x + w, y,     0.0f, 0.0f, c1.r, c1.g, c1.b, c1.a, 0.0f };
+        v[2] = { x + w, y + h, 0.0f, 0.0f, c2.r, c2.g, c2.b, c2.a, 0.0f };
+        v[3] = { x,     y + h, 0.0f, 0.0f, c3.r, c3.g, c3.b, c3.a, 0.0f };
         g_batchQuadCount++;
     }
 
@@ -1762,16 +1840,14 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
                                 float x1, float y1, const Color4& c1,
                                 float x2, float y2, const Color4& c2,
                                 float x3, float y3, const Color4& c3) {
-        if (g_batchQuadCount > 0 && (g_batchTextured || g_batchQuadCount >= kMaxBatchQuads)) {
+        if (g_batchQuadCount >= kMaxBatchQuads) {
             FlushBatchInternal();
         }
-        g_batchTextured = false;
-        g_batchTexId = 0;
         BatchVertex* v = &g_batchVerts[g_batchQuadCount * 4];
-        v[0] = { x0, y0, 0.0f, 0.0f, c0.r, c0.g, c0.b, c0.a };
-        v[1] = { x1, y1, 0.0f, 0.0f, c1.r, c1.g, c1.b, c1.a };
-        v[2] = { x2, y2, 0.0f, 0.0f, c2.r, c2.g, c2.b, c2.a };
-        v[3] = { x3, y3, 0.0f, 0.0f, c3.r, c3.g, c3.b, c3.a };
+        v[0] = { x0, y0, 0.0f, 0.0f, c0.r, c0.g, c0.b, c0.a, 0.0f };
+        v[1] = { x1, y1, 0.0f, 0.0f, c1.r, c1.g, c1.b, c1.a, 0.0f };
+        v[2] = { x2, y2, 0.0f, 0.0f, c2.r, c2.g, c2.b, c2.a, 0.0f };
+        v[3] = { x3, y3, 0.0f, 0.0f, c3.r, c3.g, c3.b, c3.a, 0.0f };
         g_batchQuadCount++;
     }
 
@@ -2443,7 +2519,10 @@ void Shutdown() {
     g_device.Reset();
     g_shadersReady = false;
     g_orthoValid = false;
-    g_boundTexId = 0;
+    g_lastCbOrthoW = -1.0f;
+    g_lastCbOrthoH = -1.0f;
+    g_lastCbEmissive = -1.0f;
+    ResetBoundTexSlots();
 
     if (g_hwnd) {
         DestroyWindow(g_hwnd);
@@ -2509,7 +2588,9 @@ bool PollEvents() {
 
 void BeginFrame(float r, float g, float b) {
     g_frameIndex++;
+    g_curFrameStats = RenderFrameStats{};
     g_batchQuadCount = 0;
+    g_batchTexSlotCount = 1;
     g_inScenePass = false;
     if (g_hwnd && !IsIconic(g_hwnd)) {
         RECT cr{};
@@ -2569,6 +2650,7 @@ void BeginFrame(float r, float g, float b) {
 void EndFrame() {
     if (g_inScenePass) EndScenePass();
     FlushBatchInternal();
+    g_lastFrameStats = g_curFrameStats;
     if (g_swapChain) {
         UINT syncInterval = g_vsyncEnabled ? 1u : 0u;
         UINT presentFlags = (!g_vsyncEnabled && g_allowTearing) ? DXGI_PRESENT_ALLOW_TEARING : 0u;
@@ -2645,6 +2727,7 @@ void SetAdditiveBlending(bool additive) {
     if (g_additiveBlend == additive) return;
     FlushBatchInternal();
     g_additiveBlend = additive;
+    g_curFrameStats.blendSwitches++;
     if (g_ctx) {
         g_ctx->OMSetBlendState(additive ? g_blendAdditive.Get() : g_blendAlpha.Get(), nullptr, 0xFFFFFFFF);
         ApplyOrthoCB(g_virtW, g_virtH);
@@ -3135,12 +3218,14 @@ void FreeTexture(Texture& tex) {
     if (tex.id) {
         FlushBatchInternal();
         if (tex.id < g_textures.size() && g_textures[tex.id].alive) {
-            if (g_boundTexId == tex.id) {
-                g_boundTexId = UINT32_MAX;
-                if (g_ctx) {
-                    ID3D11ShaderResourceView* nullSrv = nullptr;
-                    g_ctx->PSSetShaderResources(0, 1, &nullSrv);
-                }
+            bool wasBound = false;
+            for (int s = 0; s < kMaxTexSlots; ++s) {
+                if (g_boundTexSlots[s] == tex.id) { g_boundTexSlots[s] = UINT32_MAX; wasBound = true; }
+            }
+            if (wasBound && g_ctx) {
+                ID3D11ShaderResourceView* nullSrvs[kMaxTexSlots]{};
+                g_ctx->PSSetShaderResources(0, kMaxTexSlots, nullSrvs);
+                ResetBoundTexSlots();
             }
             g_textures[tex.id].srv.Reset();
             g_textures[tex.id].tex.Reset();
@@ -3186,6 +3271,29 @@ void DrawPolyQuad(float x0, float y0, const Color4& c0,
                   float x2, float y2, const Color4& c2,
                   float x3, float y3, const Color4& c3) {
     PushColoredQuadToBatch(x0, y0, c0, x1, y1, c1, x2, y2, c2, x3, y3, c3);
+}
+
+void DrawPrebakedQuadsOffset(const PrebakedQuad* quads, size_t count, float offX, float offY) {
+    if (!quads || count == 0) return;
+    size_t i = 0;
+    while (i < count) {
+        if (g_batchQuadCount >= kMaxBatchQuads) {
+            FlushBatchInternal();
+        }
+        const size_t avail = (size_t)(kMaxBatchQuads - g_batchQuadCount);
+        const size_t take = std::min(avail, count - i);
+        BatchVertex* dst = &g_batchVerts[g_batchQuadCount * 4];
+        for (size_t k = 0; k < take; ++k) {
+            const PrebakedQuad& q = quads[i + k];
+            dst[0] = { q.x0 + offX, q.y0 + offY, 0.0f, 0.0f, q.c0.r, q.c0.g, q.c0.b, q.c0.a, 0.0f };
+            dst[1] = { q.x1 + offX, q.y1 + offY, 0.0f, 0.0f, q.c1.r, q.c1.g, q.c1.b, q.c1.a, 0.0f };
+            dst[2] = { q.x2 + offX, q.y2 + offY, 0.0f, 0.0f, q.c2.r, q.c2.g, q.c2.b, q.c2.a, 0.0f };
+            dst[3] = { q.x3 + offX, q.y3 + offY, 0.0f, 0.0f, q.c3.r, q.c3.g, q.c3.b, q.c3.a, 0.0f };
+            dst += 4;
+        }
+        g_batchQuadCount += (int)take;
+        i += take;
+    }
 }
 
 void DrawTriangle(float x0, float y0, const Color4& c0,
@@ -3259,12 +3367,16 @@ bool IsShaderPipelineReady() {
     return g_shadersReady && (g_sceneRTV != nullptr);
 }
 
+RenderFrameStats GetLastFrameStats() {
+    return g_lastFrameStats;
+}
+
 void BeginScenePass(float r, float g, float b, float a) {
     if (!g_postFx.masterEnabled || !g_shadersReady || !g_ctx) return;
     if (!EnsureSceneAndBloomTargets(g_vpW, g_vpH)) return;
     FlushBatchInternal();
-    ID3D11ShaderResourceView* nullSrvs[3] = { nullptr, nullptr, nullptr };
-    g_ctx->PSSetShaderResources(0, 3, nullSrvs);
+    ID3D11ShaderResourceView* nullSrvs[kMaxTexSlots]{};
+    g_ctx->PSSetShaderResources(0, kMaxTexSlots, nullSrvs);
     ID3D11RenderTargetView* rtv = g_sceneRTV.Get();
     g_ctx->OMSetRenderTargets(1, &rtv, nullptr);
     const float clearCol[4] = { r, g, b, a };
@@ -3272,7 +3384,7 @@ void BeginScenePass(float r, float g, float b, float a) {
     D3D11_VIEWPORT vp{ 0.0f, 0.0f, (float)g_rtVpW, (float)g_rtVpH, 0.0f, 1.0f };
     g_ctx->RSSetViewports(1, &vp);
     g_inScenePass = true;
-    g_boundTexId = UINT32_MAX;
+    ResetBoundTexSlots();
     ApplyOrthoCB(g_virtW, g_virtH);
 }
 
@@ -3285,8 +3397,8 @@ void EndScenePass() {
     g_inScenePass = false;
 
     // Setup fullscreen triangle pass state
-    ID3D11ShaderResourceView* nullSrvs[4] = { nullptr, nullptr, nullptr, nullptr };
-    g_ctx->PSSetShaderResources(0, 4, nullSrvs);
+    ID3D11ShaderResourceView* nullSrvs[kMaxTexSlots]{};
+    g_ctx->PSSetShaderResources(0, kMaxTexSlots, nullSrvs);
     g_ctx->IASetInputLayout(nullptr);
     g_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     g_ctx->VSSetShader(g_vsFullscreen.Get(), nullptr, 0);

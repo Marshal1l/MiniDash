@@ -531,6 +531,17 @@ private:
 
     // Pre-built category buckets rebuilt on LoadLevel (skips static Decor during 360Hz substeps!)
     std::vector<size_t> m_solidIndices;
+    std::vector<size_t> m_dynamicSolidIndices;
+    struct SolidSpatialGrid {
+        static constexpr float kCellSize = 128.0f;
+        int minCx = 0, minCy = 0, cols = 0, rows = 0;
+        std::vector<std::vector<size_t>> cells;
+        void Clear() { minCx = minCy = cols = rows = 0; cells.clear(); }
+    } m_staticSolidGrid;
+    mutable std::vector<size_t> m_solidQueryBuf;
+    mutable std::vector<uint32_t> m_solidQueryStamp;
+    mutable uint32_t m_solidQueryTick = 0;
+    void QuerySolidsInBox(float x1, float y1, float x2, float y2, std::vector<size_t>& out) const;
     std::vector<size_t> m_mechIndices;
     std::vector<size_t> m_triggerIndices;
     std::vector<size_t> m_waterSandIndices;

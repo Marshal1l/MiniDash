@@ -53,6 +53,20 @@ struct ShaderHeatZone {
     float u0 = 0.0f, v0 = 0.0f, u1 = 0.0f, v1 = 0.0f;
 };
 
+struct RenderFrameStats {
+    uint32_t drawCalls = 0;
+    uint32_t quadsSubmitted = 0;
+    uint32_t vbDiscards = 0;
+    uint32_t texSwitches = 0;
+    uint32_t blendSwitches = 0;
+    uint32_t postPasses = 0;
+};
+
+struct PrebakedQuad {
+    float x0, y0, x1, y1, x2, y2, x3, y3;
+    Color4 c0, c1, c2, c3;
+};
+
 struct PostFxParams {
     bool  masterEnabled = true;
     float bloomStrength = 0.55f;      // 0.00 .. 1.50
@@ -159,6 +173,7 @@ namespace WinPlatform {
                       float x1, float y1, const Color4& c1,
                       float x2, float y2, const Color4& c2,
                       float x3, float y3, const Color4& c3);
+    void DrawPrebakedQuadsOffset(const PrebakedQuad* quads, size_t count, float offX, float offY);
     void DrawTexturedQuad(uint32_t texId, float x, float y, float w, float h,
                           float u0, float v0, float u1, float v1,
                           const Color4& col = {1,1,1,1}, float angleDeg = 0.0f);
@@ -169,6 +184,7 @@ namespace WinPlatform {
     void EndScenePass();
     const char* GetRendererBackendName();
     bool IsShaderPipelineReady();
+    RenderFrameStats GetLastFrameStats();
     bool SaveFramebufferBMP(const std::string& path);
     bool OpenFileDialog(const char* title, const char* filter, std::string& outPath);
     bool SaveFileDialog(const char* title, const char* filter, const char* defaultExt,

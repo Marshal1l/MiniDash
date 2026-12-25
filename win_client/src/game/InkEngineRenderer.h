@@ -1,5 +1,6 @@
 #pragma once
 #include "game/GameRect.h"
+#include "platform/win_platform.h"
 #include <cstddef>
 #include <vector>
 
@@ -166,6 +167,24 @@ public:
                       const Color4& tint, float camX, float camY) const;
 
 private:
+    struct StaticTerrainChunk {
+        float minX = 0.0f;
+        float maxX = 0.0f;
+        float minY = 0.0f;
+        float maxY = 0.0f;
+        std::vector<PrebakedQuad> opaqueQuads;
+        std::vector<PrebakedQuad> addQuads;
+    };
+
+    struct AnimCircuitNode {
+        float x = 0.0f;
+        float y = 0.0f;
+        float len = 0.0f;
+        float elbow = 0.0f;
+        float phase = 0.0f;
+        float alpha = 1.0f;
+    };
+
     int m_mood = 0; // 0=Dawn Celadon, 1=Dusk Vermilion, 2=Storm Night
     uint32_t m_boss2Tex = 0;
     uint32_t m_turretTex = 0;
@@ -182,7 +201,12 @@ private:
     std::vector<CliffFacet> m_facets;
     std::vector<CliffVine> m_vines;
     std::vector<CliffEave> m_eaves;
+    mutable int m_bakedMood = -1;
+    mutable bool m_bakedDirty = true;
+    mutable std::vector<StaticTerrainChunk> m_terrainChunks;
+    mutable std::vector<AnimCircuitNode> m_animCircuits;
     InkFrameContext m_ctx;
+    void RebuildStaticTerrainCache(const std::vector<GameRect>& rects) const;
     bool FindFloorBelow(float wx, float footY, float maxDist, float& outFloorY, float* outEdgeA = nullptr, float* outEdgeB = nullptr) const;
     bool ComputeRimLight(float wx, float wy, bool skipHeroSelf, float& outDirX, float& outDirY, Color4& outCol, float& outStrength) const;
 };

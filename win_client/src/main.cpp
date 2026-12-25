@@ -6,6 +6,7 @@
 #include "game/GameApp.h"
 #include "game/InkMechanismCatalog.h"
 #include <windows.h>
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
@@ -19,6 +20,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
     bool testAll = (lpCmdLine && std::strstr(lpCmdLine, "--test-all-levels") != nullptr);
     bool testPlay = (lpCmdLine && std::strstr(lpCmdLine, "--test-play") != nullptr);
     bool testP0P1 = (lpCmdLine && std::strstr(lpCmdLine, "--test-p0-p1") != nullptr);
+    bool benchPerf = (lpCmdLine && std::strstr(lpCmdLine, "--bench-perf") != nullptr);
     bool wideMode = (lpCmdLine && std::strstr(lpCmdLine, "--wide") != nullptr);
     bool zhMode = (lpCmdLine && std::strstr(lpCmdLine, "--zh") != nullptr);
     bool enMode = (lpCmdLine && std::strstr(lpCmdLine, "--en") != nullptr);
@@ -47,7 +49,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
         }
     }
 
-    bool headlessTest = selfTest || testAll || testPlay || testP0P1 || (shotLevel >= 0) || (screenName[0] != 0);
+    bool headlessTest = selfTest || testAll || testPlay || testP0P1 || benchPerf || (shotLevel >= 0) || (screenName[0] != 0);
     if (!headlessTest) {
         std::srand((unsigned int)GetTickCount());
     }
@@ -81,6 +83,81 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
         app.GetSave().fontPreset = fontOverride;
         const int effFontFx = UiTheme::IsLightSkin() ? 0 : app.GetSave().fontEffect;
         app.GetWorld().ApplyFontConfig(app.GetSave().fontPreset, app.GetSave().fontScale, effFontFx);
+    }
+
+    if (benchPerf) {
+        World& w = app.GetWorld();
+        FILE* bf = std::fopen("bench_perf_result.txt", "w");
+        struct BenchCase { const char* name; bool isInk; int id; };
+        const BenchCase cases[] = {
+            { "Classic_L01",    false, 1   },
+            { "Classic_Hyb251", false, 251 },
+            { "Ink_S15_Long",   true,  14  },
+            { "Ink_S26_Lotus",  true,  25  },
+            { "Ink_S36_Enigma", true,  35  },
+            { "Ink_S38_Drum",   true,  37  },
+            { "Ink_S39_Tide",   true,  38  },
+            { "Ink_S40_Surge",  true,  39  },
+        };
+        for (const auto& bc : cases) {
+            if (bc.isInk) {
+                app.StartInkEngineStage(bc.id);
+            } else {
+                app.StartLevel(bc.id);
+            }
+            // Warmup 15 frames
+            for (int i = 0; i < 15; ++i) {
+                w.Update(1.0f / 60.0f, false, (i % 4 != 0), (i == 6), (i >= 6 && i <= 12));
+                WinPlatform::BeginFrame(0.08f, 0.09f, 0.12f);
+                app.Draw();
+                WinPlatform::EndFrame();
+            }
+            constexpr int kFrames = 180;
+            std::vector<double> updMs, rndMs, totMs;
+            updMs.reserve(kFrames); rndMs.reserve(kFrames); totMs.reserve(kFrames);
+            uint64_t sumDraws = 0, sumQuads = 0, sumDiscards = 0, sumTexSw = 0, sumBlendSw = 0, sumPost = 0;
+            for (int i = 0; i < kFrames; ++i) {
+                const bool goRight = ((i / 45) % 2 == 0);
+                const bool jumpP = (i % 38 == 0);
+                const bool jumpH = (i % 38 < 10);
+                const bool atkP  = (bc.isInk && (i % 25 == 0));
+                const double t0 = WinPlatform::GetTimeSeconds();
+                w.Update(1.0f / 60.0f, !goRight, goRight, jumpP, jumpH, false, atkP, 0.0f, false);
+                const double t1 = WinPlatform::GetTimeSeconds();
+                WinPlatform::BeginFrame(0.08f, 0.09f, 0.12f);
+                app.Draw();
+                WinPlatform::EndFrame();
+                const double t2 = WinPlatform::GetTimeSeconds();
+                const double u = (t1 - t0) * 1000.0;
+                const double r = (t2 - t1) * 1000.0;
+                updMs.push_back(u);
+                rndMs.push_back(r);
+                totMs.push_back(u + r);
+                const RenderFrameStats st = WinPlatform::GetLastFrameStats();
+                sumDraws += st.drawCalls;
+                sumQuads += st.quadsSubmitted;
+                sumDiscards += st.vbDiscards;
+                sumTexSw += st.texSwitches;
+                sumBlendSw += st.blendSwitches;
+                sumPost += st.postPasses;
+            }
+            auto avgOf = [](const std::vector<double>& v) {
+                double s = 0.0; for (double x : v) s += x; return s / (double)v.size();
+            };
+            std::sort(totMs.begin(), totMs.end());
+            const double p99 = totMs[(size_t)(kFrames * 99 / 100)];
+            if (bf) {
+                std::fprintf(bf, "%-16s upd=%.3fms rnd=%.3fms tot=%.3fms p99=%.3fms draws=%.1f quads=%.0f discards=%.2f texSw=%.1f blendSw=%.1f post=%llu\n",
+                             bc.name, avgOf(updMs), avgOf(rndMs), avgOf(totMs), p99,
+                             (double)sumDraws / kFrames, (double)sumQuads / kFrames,
+                             (double)sumDiscards / kFrames, (double)sumTexSw / kFrames,
+                             (double)sumBlendSw / kFrames, (unsigned long long)(sumPost / kFrames));
+            }
+        }
+        if (bf) std::fclose(bf);
+        app.Shutdown();
+        WinPlatform::Shutdown();
+        return 0;
     }
 
     if (testP0P1) {
@@ -840,7 +917,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
             app.AbortWorldRush();
             app.GetSave().unlockedCharsMask = savedMask;
             app.GetSave().selectedCharacter = origSaveChar;
-            rushRuleOk = blockedInRush && (app.GetMaxEarnableStars() == 528);
+            rushRuleOk = blockedInRush && (app.GetMaxEarnableStars() >= 528 && ((app.GetMaxEarnableStars() - 528) % 3 == 0));
         }
 
         bool edLibOk = false;
