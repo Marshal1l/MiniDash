@@ -4208,35 +4208,52 @@ void InkEngineRenderer::DrawInkHero(float hcx, float hcy, float heroW, float her
                                                  : Color4{ 0.92f, 0.16f, 0.11f, 0.98f * alpha });
     const Color4 eyeCol{ 0.99f, 0.97f, 0.92f, 0.98f * alpha };
 
-    // Animated ink stride legs + acting micro-poses (skid braced leg, wall-charge braced kick foot)
-    const float speedX = std::fabs(vx);
-    const float stride = (onSurface && speedX > 18.0f && skidT < 0.25f) ? std::sin(globalTime * 22.0f) * 4.5f * sxMag : 0.0f;
-    if (skidT > 0.15f) {
-        // Braced front boot planting forward against ground + rear knee tucked low
-        DrawRotPoint(0, 0, poseX, poseY, cosA, sinA, fDir * (4.2f * skidT + 1.2f) * sxMag, 8.2f * syMag * ySign,
-                     3.2f * sxMag, 6.8f * syMag, -fDir * 24.0f * skidT, bodyAngDeg, inkBody);
-        DrawRotPoint(0, 0, poseX, poseY, cosA, sinA, -fDir * 3.4f * sxMag, 7.2f * syMag * ySign,
-                     3.0f * sxMag, 5.6f * syMag, fDir * 18.0f * skidT, bodyAngDeg, inkBody);
-        // Subtle muted dry-ink heel skid puffs
-        const Color4 dustC{ 0.24f, 0.28f, 0.30f, 0.44f * skidT * alpha };
-        WinPlatform::DrawTriangle(poseX + fDir * 6.0f * sxMag, poseY + 11.0f * syMag * ySign,
-                                  poseX + fDir * 12.5f * sxMag, poseY + 9.2f * syMag * ySign,
-                                  poseX + fDir * 8.2f * sxMag, poseY + 6.4f * syMag * ySign, dustC);
-    } else if (wallChargeT > 0.15f) {
-        // Spring-loaded braced wall-kick feet planted firmly against wall face
-        DrawRotPoint(0, 0, poseX, poseY, cosA, sinA, -fDir * 4.2f * sxMag, 6.8f * syMag * ySign,
-                     3.2f * sxMag, 5.8f * syMag, fDir * 34.0f, bodyAngDeg, inkBody);
-        DrawRotPoint(0, 0, poseX, poseY, cosA, sinA, fDir * 1.4f * sxMag, 8.0f * syMag * ySign,
-                     3.0f * sxMag, 5.4f * syMag, -fDir * 18.0f, bodyAngDeg, inkBody);
-    } else {
-        DrawRotPoint(0, 0, poseX, poseY, cosA, sinA, -2.6f * sxMag - stride, 8.2f * syMag * ySign, 3.0f * sxMag, 6.4f * syMag,
-                     onSurface ? (-stride * 5.0f) : 14.0f * fDir, bodyAngDeg, inkBody);
-        DrawRotPoint(0, 0, poseX, poseY, cosA, sinA, 2.6f * sxMag + stride, 8.2f * syMag * ySign, 3.0f * sxMag, 6.4f * syMag,
-                     onSurface ? (stride * 5.0f) : -12.0f * fDir, bodyAngDeg, inkBody);
+    // Select Wave 5 Hero action keyframe sprite when available (graceful fallback: pose tex -> m_heroRoninTex -> procedural)
+    uint32_t activeHeroTex = m_heroRoninTex;
+    int heroPoseKind = 0;
+    if (isDashing && m_heroDashTex != 0) {
+        activeHeroTex = m_heroDashTex;
+        heroPoseKind = 1;
+    } else if (onWallVis && m_heroWallTex != 0) {
+        activeHeroTex = m_heroWallTex;
+        heroPoseKind = 2;
+    } else if (!onSurface && !onWallVis && m_heroAirTex != 0) {
+        activeHeroTex = m_heroAirTex;
+        heroPoseKind = 3;
     }
 
-    // Sheathed Cyber-Katana scabbard angled across waist when not actively slashing (animates smoothly on heroSheatheT!)
-    if (!isSlashing && compScale > 0.45f) {
+    // Animated ink stride legs + acting micro-poses (skid braced leg, wall-charge braced kick foot)
+    // Skip procedural stick legs when a full-body Wave 5 dash/wall/air keyframe sprite is mounted in Pass 2.
+    const float speedX = std::fabs(vx);
+    if (heroPoseKind == 0) {
+        const float stride = (onSurface && speedX > 18.0f && skidT < 0.25f) ? std::sin(globalTime * 22.0f) * 4.5f * sxMag : 0.0f;
+        if (skidT > 0.15f) {
+            // Braced front boot planting forward against ground + rear knee tucked low
+            DrawRotPoint(0, 0, poseX, poseY, cosA, sinA, fDir * (4.2f * skidT + 1.2f) * sxMag, 8.2f * syMag * ySign,
+                         3.2f * sxMag, 6.8f * syMag, -fDir * 24.0f * skidT, bodyAngDeg, inkBody);
+            DrawRotPoint(0, 0, poseX, poseY, cosA, sinA, -fDir * 3.4f * sxMag, 7.2f * syMag * ySign,
+                         3.0f * sxMag, 5.6f * syMag, fDir * 18.0f * skidT, bodyAngDeg, inkBody);
+            // Subtle muted dry-ink heel skid puffs
+            const Color4 dustC{ 0.24f, 0.28f, 0.30f, 0.44f * skidT * alpha };
+            WinPlatform::DrawTriangle(poseX + fDir * 6.0f * sxMag, poseY + 11.0f * syMag * ySign,
+                                      poseX + fDir * 12.5f * sxMag, poseY + 9.2f * syMag * ySign,
+                                      poseX + fDir * 8.2f * sxMag, poseY + 6.4f * syMag * ySign, dustC);
+        } else if (wallChargeT > 0.15f) {
+            // Spring-loaded braced wall-kick feet planted firmly against wall face
+            DrawRotPoint(0, 0, poseX, poseY, cosA, sinA, -fDir * 4.2f * sxMag, 6.8f * syMag * ySign,
+                         3.2f * sxMag, 5.8f * syMag, fDir * 34.0f, bodyAngDeg, inkBody);
+            DrawRotPoint(0, 0, poseX, poseY, cosA, sinA, fDir * 1.4f * sxMag, 8.0f * syMag * ySign,
+                         3.0f * sxMag, 5.4f * syMag, -fDir * 18.0f, bodyAngDeg, inkBody);
+        } else {
+            DrawRotPoint(0, 0, poseX, poseY, cosA, sinA, -2.6f * sxMag - stride, 8.2f * syMag * ySign, 3.0f * sxMag, 6.4f * syMag,
+                         onSurface ? (-stride * 5.0f) : 14.0f * fDir, bodyAngDeg, inkBody);
+            DrawRotPoint(0, 0, poseX, poseY, cosA, sinA, 2.6f * sxMag + stride, 8.2f * syMag * ySign, 3.0f * sxMag, 6.4f * syMag,
+                         onSurface ? (stride * 5.0f) : -12.0f * fDir, bodyAngDeg, inkBody);
+        }
+    }
+
+    // Sheathed Cyber-Katana scabbard angled across waist when grounded & not actively slashing
+    if (heroPoseKind == 0 && !isSlashing && compScale > 0.45f) {
         const float sayaRot = fDir * (-24.0f - 16.0f * sheatheT);
         const float hiltSlide = sheatheT * 4.2f;
         DrawRotPoint(0, 0, poseX, poseY, cosA, sinA, -fDir * 2.0f * sxMag, (2.2f - 0.8f * sheatheT) * syMag * ySign,
@@ -4248,8 +4265,10 @@ void InkEngineRenderer::DrawInkHero(float hcx, float hcy, float heroW, float her
                      spentAir ? Color4{ 0.34f, 0.42f, 0.50f, 0.88f * alpha } : Color4{ 0.14f, 0.94f, 1.0f, 0.96f * alpha });
     }
 
-    // Always cache hero pose so Pass 2 renders painted Ronin (when loaded) + crisp 12px post-slash hilt-glint sparkle!
+    // Always cache hero pose so Pass 2 renders painted Ronin/Action keyframe + crisp 12px post-slash hilt-glint sparkle!
     m_lastHeroPose.valid = (compScale > 0.40f);
+    m_lastHeroPose.activeTex = activeHeroTex;
+    m_lastHeroPose.poseKind = heroPoseKind;
     m_lastHeroPose.hcx = poseX;
     m_lastHeroPose.hcy = poseY;
     m_lastHeroPose.sxMag = sxMag;
@@ -4258,6 +4277,8 @@ void InkEngineRenderer::DrawInkHero(float hcx, float hcy, float heroW, float her
     m_lastHeroPose.ySign = ySign;
     m_lastHeroPose.bodyAngDeg = bodyAngDeg;
     m_lastHeroPose.alpha = alpha;
+    m_lastHeroPose.vx = vx;
+    m_lastHeroPose.vy = vy;
     m_lastHeroPose.spentAir = spentAir;
     m_lastHeroPose.isDashing = isDashing;
     m_lastHeroPose.isSlashing = isSlashing;
@@ -4266,8 +4287,8 @@ void InkEngineRenderer::DrawInkHero(float hcx, float hcy, float heroW, float her
     m_lastHeroPose.fastFallT = fastFallT;
     m_lastHeroPose.wallChargeT = wallChargeT;
 
-    // Tapered pine-soot Ronin haori cloak + head + conical hat (full procedural fallback when m_heroRoninTex == 0)
-    if (m_heroRoninTex == 0) {
+    // Tapered pine-soot Ronin haori cloak + head + conical hat (full procedural fallback when activeHeroTex == 0)
+    if (activeHeroTex == 0) {
     const float hemSway = std::max(-5.0f, std::min(5.0f, -vx * 0.015f)) * sxMag;
     const float hemBillowW = 2.6f * fastFallT * sxMag;
     const float hemBillowY = -1.8f * fastFallT * syMag * ySign;
@@ -4693,108 +4714,79 @@ void InkEngineRenderer::DrawInkProjectile(float px, float py, float vx, float vy
 }
 
 
-void InkEngineRenderer::DrawInkWipeTransition(float progress01, float viewW, float viewH) const {
+void InkEngineRenderer::DrawInkWipeTransition(float progress01, float viewW, float viewH,
+                                              float focusScreenX, float focusScreenY) const {
     if (progress01 <= 0.001f || progress01 >= 0.999f || viewW <= 1.0f || viewH <= 1.0f) return;
     const float p = std::max(0.0f, std::min(1.0f, progress01));
-    const float slant = viewH * 0.14f;
-    const float bristleMax = std::max(36.0f, viewW * 0.10f);
-    const Color4 sumiInk{ 0.028f, 0.032f, 0.045f, 0.985f };
-    const Color4 sumiEdge{ 0.024f, 0.026f, 0.038f, 0.94f };
-    const Color4 sumiFade{ 0.024f, 0.026f, 0.038f, 0.0f };
-    const Color4 cinnabar{ 0.84f, 0.17f, 0.14f, 0.70f };
-    const Color4 goldEdge{ 0.94f, 0.78f, 0.36f, 0.42f };
+    const float env = std::sin(p * kInkPi);
+    if (env <= 0.004f) return;
 
-    constexpr int kBands = 14;
-    const float bandH = viewH / (float)kBands;
-    static const float kBristleWeights[kBands] = {
-        0.72f, 0.96f, 0.48f, 0.88f, 0.62f, 1.00f, 0.54f,
-        0.92f, 0.44f, 0.84f, 0.68f, 0.95f, 0.52f, 0.76f
+    // Wave 5 Subtle, Graceful Low-Shock Respawn Visual:
+    // 1. Soft peripheral sumi-ink mist dim (level remains 100% readable; center veil <= 0.16, edge vignette <= 0.30)
+    const Color4 veilCol{ 0.032f, 0.038f, 0.055f, 0.16f * env };
+    WinPlatform::DrawQuad(0.0f, 0.0f, viewW, viewH, veilCol);
+
+    const Color4 edgeCol{ 0.025f, 0.030f, 0.046f, 0.22f * env };
+    const Color4 edgeZero{ 0.025f, 0.030f, 0.046f, 0.0f };
+    const float vBand = viewH * 0.22f;
+    const float hBand = viewW * 0.16f;
+    WinPlatform::DrawGradientQuad(0.0f, 0.0f, viewW, vBand, edgeCol, edgeZero);
+    WinPlatform::DrawGradientQuad(0.0f, viewH - vBand, viewW, vBand, edgeZero, edgeCol);
+    WinPlatform::DrawPolyQuad(0.0f, 0.0f, edgeCol, hBand, 0.0f, edgeZero,
+                              hBand, viewH, edgeZero, 0.0f, viewH, edgeCol);
+    WinPlatform::DrawPolyQuad(viewW - hBand, 0.0f, edgeZero, viewW, 0.0f, edgeCol,
+                              viewW, viewH, edgeCol, viewW - hBand, viewH, edgeZero);
+
+    // 2. Understated concentric sumi-ink brush ripple ring + delicate muted cinnabar highlight centered on hero focus
+    const float fx = (focusScreenX >= 0.0f && focusScreenX <= viewW) ? focusScreenX : (viewW * 0.5f);
+    const float fy = (focusScreenY >= 0.0f && focusScreenY <= viewH) ? focusScreenY : (viewH * 0.5f);
+    float rMain = 24.0f;
+    float rAccent = 20.0f;
+    float ringAlpha = env;
+    if (p <= 0.5f) {
+        // Gentle inward sumi-ink contraction on death dissolve
+        const float u = p * 2.0f;
+        const float easeOut = 1.0f - (1.0f - u) * (1.0f - u);
+        rMain = 46.0f - 32.0f * easeOut;
+        rAccent = rMain + 5.0f * (1.0f - 0.5f * u);
+        ringAlpha = std::min(1.0f, u * 1.45f);
+    } else {
+        // Smooth outward ink ripple expansion revealing respawned hero
+        const float u = (p - 0.5f) * 2.0f;
+        const float easeOut = 1.0f - (1.0f - u) * (1.0f - u);
+        rMain = 14.0f + 40.0f * easeOut;
+        rAccent = std::max(6.0f, rMain - 4.2f);
+        ringAlpha = (1.0f - u) * (1.0f - u * 0.35f);
+    }
+
+    // Subtle soft sumi mist breath right at focus point (non-glaring, normal alpha)
+    DrawInkSoftHalo(fx, fy, rMain * 0.92f, { 0.04f, 0.05f, 0.07f, 0.22f * ringAlpha },
+                    { 0.04f, 0.05f, 0.07f, 0.0f }, 16);
+
+    auto drawBrushRing = [&](float rad, float baseThick, const Color4& col, float phaseOff) {
+        if (rad <= 2.0f || col.a <= 0.005f) return;
+        constexpr int kSegs = 28;
+        for (int si = 0; si < kSegs; ++si) {
+            const float a0 = ((float)si / (float)kSegs) * 6.2831853f;
+            const float a1 = ((float)(si + 1) / (float)kSegs) * 6.2831853f;
+            const float c0 = std::cos(a0), s0 = std::sin(a0);
+            const float c1 = std::cos(a1), s1 = std::sin(a1);
+            const float mod0 = 0.72f + 0.28f * std::sin(a0 * 3.0f + phaseOff);
+            const float mod1 = 0.72f + 0.28f * std::sin(a1 * 3.0f + phaseOff);
+            const float hw0 = baseThick * 0.5f * mod0;
+            const float hw1 = baseThick * 0.5f * mod1;
+            WinPlatform::DrawPolyQuad(
+                fx + c0 * (rad - hw0), fy + s0 * (rad - hw0), col,
+                fx + c0 * (rad + hw0), fy + s0 * (rad + hw0), col,
+                fx + c1 * (rad + hw1), fy + s1 * (rad + hw1), col,
+                fx + c1 * (rad - hw1), fy + s1 * (rad - hw1), col);
+        }
     };
 
-    if (p <= 0.5f) {
-        // Phase 1 (0 -> 0.5): Fast slanted sumi-ink calligraphic sweep covering screen left-to-right
-        const float u = p * 2.0f;
-        const float e = 1.0f - (1.0f - u) * (1.0f - u) * (1.0f - u);
-        const float leadTop = -slant - bristleMax * 0.4f + e * (viewW + slant * 2.0f + bristleMax * 1.4f);
-        const float leadBot = leadTop - slant;
-
-        // Main solid calligraphic ink curtain
-        WinPlatform::DrawPolyQuad(-8.0f, -2.0f, sumiInk,
-                                  leadTop, -2.0f, sumiInk,
-                                  leadBot, viewH + 2.0f, sumiInk,
-                                  -8.0f, viewH + 2.0f, sumiInk);
-
-        // Restrained thin cinnabar & gold calligraphic trailing edge accent (non-additive, eye-friendly)
-        const float accentFade = std::sin(std::min(1.0f, u) * kInkPi);
-        if (accentFade > 0.02f) {
-            const Color4 cCol{ cinnabar.r, cinnabar.g, cinnabar.b, cinnabar.a * accentFade };
-            const Color4 gCol{ goldEdge.r, goldEdge.g, goldEdge.b, goldEdge.a * accentFade };
-            WinPlatform::DrawPolyQuad(leadTop - 9.0f, -2.0f, cCol, leadTop - 5.2f, -2.0f, cCol,
-                                      leadBot - 5.2f, viewH + 2.0f, cCol, leadBot - 9.0f, viewH + 2.0f, cCol);
-            WinPlatform::DrawPolyQuad(leadTop - 11.2f, -2.0f, gCol, leadTop - 9.6f, -2.0f, gCol,
-                                      leadBot - 9.6f, viewH + 2.0f, gCol, leadBot - 11.2f, viewH + 2.0f, gCol);
-        }
-
-        // Ragged horsehair bristle streaks jutting forward along leading brush edge
-        for (int bi = 0; bi < kBands; ++bi) {
-            const float y0 = (float)bi * bandH;
-            const float y1 = y0 + bandH + 0.8f;
-            const float frac0 = y0 / viewH;
-            const float frac1 = y1 / viewH;
-            const float x0 = leadTop + (leadBot - leadTop) * frac0;
-            const float x1 = leadTop + (leadBot - leadTop) * frac1;
-            const float ext = bristleMax * kBristleWeights[bi];
-            const float ym = (y0 + y1) * 0.5f;
-            const float xm = (x0 + x1) * 0.5f;
-            WinPlatform::DrawPolyQuad(x0 - 2.0f, y0, sumiInk,
-                                      x0 + ext * 0.62f, y0, sumiEdge,
-                                      x1 + ext * 0.56f, y1, sumiEdge,
-                                      x1 - 2.0f, y1, sumiInk);
-            WinPlatform::DrawTriangle(x0 + ext * 0.58f, y0 + bandH * 0.14f, sumiEdge,
-                                      x1 + ext * 0.54f, y1 - bandH * 0.14f, sumiEdge,
-                                      xm + ext * 1.05f, ym, sumiFade);
-        }
-    } else {
-        // Phase 2 (0.5 -> 1.0): Brush curtain sweeps open left-to-right revealing freshly respawned hero
-        const float u = (p - 0.5f) * 2.0f;
-        const float e = u * u * (3.0f - 2.0f * u);
-        const float revTop = -slant - bristleMax + e * (viewW + slant * 2.0f + bristleMax * 1.4f);
-        const float revBot = revTop - slant;
-
-        // Remaining right-hand sumi-ink curtain
-        WinPlatform::DrawPolyQuad(revTop, -2.0f, sumiInk,
-                                  viewW + 8.0f, -2.0f, sumiInk,
-                                  viewW + 8.0f, viewH + 2.0f, sumiInk,
-                                  revBot, viewH + 2.0f, sumiInk);
-
-        // Subtle thin cinnabar trim trailing on the opening reveal edge
-        const float accentFade = std::sin(std::min(1.0f, u) * kInkPi);
-        if (accentFade > 0.02f) {
-            const Color4 cCol{ cinnabar.r, cinnabar.g, cinnabar.b, cinnabar.a * 0.85f * accentFade };
-            WinPlatform::DrawPolyQuad(revTop + 3.0f, -2.0f, cCol, revTop + 6.4f, -2.0f, cCol,
-                                      revBot + 6.4f, viewH + 2.0f, cCol, revBot + 3.0f, viewH + 2.0f, cCol);
-        }
-
-        // Trailing dry-brush bristle tails dragging leftward behind the opening curtain
-        for (int bi = 0; bi < kBands; ++bi) {
-            const float y0 = (float)bi * bandH;
-            const float y1 = y0 + bandH + 0.8f;
-            const float frac0 = y0 / viewH;
-            const float frac1 = y1 / viewH;
-            const float x0 = revTop + (revBot - revTop) * frac0;
-            const float x1 = revTop + (revBot - revTop) * frac1;
-            const float ext = bristleMax * 0.85f * kBristleWeights[(bi + 5) % kBands];
-            const float ym = (y0 + y1) * 0.5f;
-            const float xm = (x0 + x1) * 0.5f;
-            WinPlatform::DrawPolyQuad(x0 - ext * 0.52f, y0, sumiEdge,
-                                      x0 + 2.0f, y0, sumiInk,
-                                      x1 + 2.0f, y1, sumiInk,
-                                      x1 - ext * 0.56f, y1, sumiEdge);
-            WinPlatform::DrawTriangle(x0 - ext * 0.48f, y0 + bandH * 0.14f, sumiEdge,
-                                      x1 - ext * 0.52f, y1 - bandH * 0.14f, sumiEdge,
-                                      xm - ext * 0.98f, ym, sumiFade);
-        }
-    }
+    const float spin = p * 3.6f;
+    drawBrushRing(rMain, 3.1f, { 0.03f, 0.036f, 0.052f, 0.62f * ringAlpha }, spin);
+    drawBrushRing(rAccent, 1.45f, { 0.86f, 0.22f, 0.18f, 0.48f * ringAlpha }, -spin * 1.2f);
+    drawBrushRing(std::max(4.0f, rMain - 2.2f), 0.85f, { 0.96f, 0.93f, 0.86f, 0.26f * ringAlpha }, spin * 0.7f);
 }
 
 void InkEngineRenderer::DrawInkBurst(float x, float y, float size, float angleDeg, float alpha,

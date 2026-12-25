@@ -44,7 +44,7 @@ bool World::Init(const std::string& assetsRoot) {
 
 void World::EnsureInkCyberTexturesLoaded() {
     if (m_inkCyberBgsLoaded) return;
-    static const char* kPaths[17] = {
+    static const char* kPaths[20] = {
         "backgrounds/ink_cyber_dawn.jpg",
         "backgrounds/ink_cyber_dusk.jpg",
         "backgrounds/ink_cyber_storm.jpg",
@@ -61,7 +61,10 @@ void World::EnsureInkCyberTexturesLoaded() {
         "backgrounds/ink_bg_bamboo_mist.jpg",
         "backgrounds/ink_bg_sunken_shrine.jpg",
         "backgrounds/ink_bg_volcanic_forge.jpg",
-        "backgrounds/ink_bg_astral_observatory.jpg"
+        "backgrounds/ink_bg_astral_observatory.jpg",
+        "backgrounds/ink_bg_ink_ukiyoe_coast.jpg",
+        "backgrounds/ink_bg_ink_sumie_pagoda.jpg",
+        "backgrounds/ink_bg_ink_cel_sanctuary.jpg"
     };
     static const char* kSpritePaths[4] = {
         "backgrounds/ink_sprite_boss2.png",
@@ -81,6 +84,10 @@ void World::EnsureInkCyberTexturesLoaded() {
         "backgrounds/ink_tex_stone_albedo.png",
         "backgrounds/ink_tex_caustics.png",
         "backgrounds/ink_tex_cloud_noise.png"
+    };
+    static const char* kExtraMaterialTexPaths[2] = {
+        "backgrounds/ink_tex_wood_albedo.png",
+        "backgrounds/ink_tex_metal_albedo.png"
     };
     static const char* kBossMechSpritePaths[9] = {
         "backgrounds/ink_boss_mask_sword.png",
@@ -106,11 +113,19 @@ void World::EnsureInkCyberTexturesLoaded() {
         "backgrounds/ink_prop_dashcrystal.png",
         "backgrounds/ink_vfx_leaf_cut.png"
     };
+    static const char* kWave5SpritePaths[6] = {
+        "backgrounds/ink_boss_mask_archon.png",
+        "backgrounds/ink_boss_mask_drake.png",
+        "backgrounds/ink_boss_mask_galleon.png",
+        "backgrounds/ink_hero_dash.png",
+        "backgrounds/ink_hero_air.png",
+        "backgrounds/ink_hero_wall.png"
+    };
     bool allOk = true;
-    for (int i = 0; i < 17; ++i) {
+    for (int i = 0; i < 20; ++i) {
         if (const Texture* t = m_atlases.LoadStandalone(kPaths[i])) {
             m_inkCyberBgs[i] = *t;
-        } else {
+        } else if (i < 17) {
             allOk = false;
         }
     }
@@ -135,6 +150,12 @@ void World::EnsureInkCyberTexturesLoaded() {
             allOk = false;
         }
     }
+    for (int i = 0; i < 2; ++i) {
+        if (const Texture* t = m_atlases.LoadStandalone(kExtraMaterialTexPaths[i])) {
+            m_inkExtraMaterialTexs[i] = *t;
+        }
+        // Graceful optional load: keep id=0 if absent without failing allOk
+    }
     for (int i = 0; i < 9; ++i) {
         if (const Texture* t = m_atlases.LoadStandalone(kBossMechSpritePaths[i])) {
             m_inkBossMechSprites[i] = *t;
@@ -145,6 +166,12 @@ void World::EnsureInkCyberTexturesLoaded() {
     for (int i = 0; i < 11; ++i) {
         if (const Texture* t = m_atlases.LoadStandalone(kWave4SpritePaths[i])) {
             m_inkWave4Sprites[i] = *t;
+        }
+        // Graceful optional load: keep id=0 if absent without failing allOk
+    }
+    for (int i = 0; i < 6; ++i) {
+        if (const Texture* t = m_atlases.LoadStandalone(kWave5SpritePaths[i])) {
+            m_inkWave5Sprites[i] = *t;
         }
         // Graceful optional load: keep id=0 if absent without failing allOk
     }
@@ -164,14 +191,18 @@ void World::EnsureInkCyberTexturesLoaded() {
                                   m_inkWave4Sprites[6].id, m_inkWave4Sprites[7].id,
                                   m_inkWave4Sprites[8].id, m_inkWave4Sprites[9].id,
                                   m_inkWave4Sprites[10].id);
+    m_inkRenderer.SetWave5Sprites(m_inkWave5Sprites[0].id, m_inkWave5Sprites[1].id,
+                                  m_inkWave5Sprites[2].id, m_inkWave5Sprites[3].id,
+                                  m_inkWave5Sprites[4].id, m_inkWave5Sprites[5].id);
     WinPlatform::SetMaterialTextures(m_inkMaterialTexs[0].id, m_inkMaterialTexs[1].id,
                                      m_inkMaterialTexs[2].id);
+    WinPlatform::SetExtraMaterialTextures(m_inkExtraMaterialTexs[0].id, m_inkExtraMaterialTexs[1].id);
     m_inkCyberBgsLoaded = allOk;
 }
 
 const Texture& World::GetInkCyberBg(int idx) const {
     static const Texture kEmpty{};
-    if (idx < 0 || idx >= 17) return kEmpty;
+    if (idx < 0 || idx >= 20) return kEmpty;
     return m_inkCyberBgs[idx];
 }
 
@@ -193,6 +224,12 @@ const Texture& World::GetInkMaterialTex(int idx) const {
     return m_inkMaterialTexs[idx];
 }
 
+const Texture& World::GetInkExtraMaterialTex(int idx) const {
+    static const Texture kEmpty{};
+    if (idx < 0 || idx >= 2) return kEmpty;
+    return m_inkExtraMaterialTexs[idx];
+}
+
 const Texture& World::GetInkBossMechSprite(int idx) const {
     static const Texture kEmpty{};
     if (idx < 0 || idx >= 9) return kEmpty;
@@ -203,6 +240,12 @@ const Texture& World::GetInkWave4Sprite(int idx) const {
     static const Texture kEmpty{};
     if (idx < 0 || idx >= 11) return kEmpty;
     return m_inkWave4Sprites[idx];
+}
+
+const Texture& World::GetInkWave5Sprite(int idx) const {
+    static const Texture kEmpty{};
+    if (idx < 0 || idx >= 6) return kEmpty;
+    return m_inkWave5Sprites[idx];
 }
 
 void World::SpawnInkBurstFx(float x, float y, float size, const Color4& tint) {
@@ -1961,6 +2004,8 @@ bool World::LoadLevelFromData(const LevelFileData& data, int worldThemeLevelInde
     m_camPeekY = 0.0f;
     m_inkWipeTimer = 0.0f;
     m_inkWipeRespawned = false;
+    m_inkDeathFocusX = 0.0f;
+    m_inkDeathFocusY = 0.0f;
     m_hitFlashTimer = 0.0f;
     m_ink.ClearStageCheckpoint();
     m_ink.ResetCombatState();
@@ -2042,7 +2087,7 @@ void World::SetInkStageMood(int mood) {
 }
 
 void World::SetInkStageBgIdx(int idx) {
-    m_ink.bgIdx = std::max(0, std::min(16, idx));
+    m_ink.bgIdx = std::max(0, std::min(19, idx));
 }
 
 void World::SetInkEngineStage(bool enabled) {
@@ -2057,6 +2102,8 @@ void World::SetInkEngineStage(bool enabled) {
     m_camPeekY = 0.0f;
     m_inkWipeTimer = 0.0f;
     m_inkWipeRespawned = false;
+    m_inkDeathFocusX = 0.0f;
+    m_inkDeathFocusY = 0.0f;
     m_audio.SetEnvironmentFilter(0.0f, 0.0f);
     if (enabled) {
         EnsureInkCyberTexturesLoaded();
@@ -2358,8 +2405,12 @@ void World::RestartLevel(bool clearStageCheckpoint) {
     if (clearStageCheckpoint) {
         m_inkWipeTimer = 0.0f;
         m_inkWipeRespawned = false;
+        m_inkDeathFocusX = 0.0f;
+        m_inkDeathFocusY = 0.0f;
     } else {
         m_inkWipeRespawned = true;
+        m_inkDeathFocusX = m_hero.CenterX();
+        m_inkDeathFocusY = m_hero.CenterY();
     }
     m_hitFlashTimer = 0.0f;
     m_ink.ResetCombatState();
@@ -2606,10 +2657,12 @@ void World::KillHero(const char* sfxName, int deathKind) {
     m_hero.deathAnimFrame = 0.0f;
     m_hero.dead = true;
     if (m_ink.active) {
-        m_hero.deadTimer = 0.13f;
-        m_inkWipeDuration = 0.26f;
+        m_hero.deadTimer = 0.11f;
+        m_inkWipeDuration = 0.22f;
         m_inkWipeTimer = m_inkWipeDuration;
         m_inkWipeRespawned = false;
+        m_inkDeathFocusX = m_hero.CenterX();
+        m_inkDeathFocusY = m_hero.CenterY();
     } else {
         m_hero.deadTimer = (deathKind == 2 || deathKind == 3) ? 0.50f : 0.44f;
     }

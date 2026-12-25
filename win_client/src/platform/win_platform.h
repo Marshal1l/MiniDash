@@ -211,6 +211,7 @@ namespace WinPlatform {
     void SetPostFxParams(const PostFxParams& params);
     const PostFxParams& GetPostFxParams();
     void SetMaterialTextures(uint32_t stoneTexId, uint32_t causticTexId, uint32_t cloudNoiseTexId);
+    void SetExtraMaterialTextures(uint32_t woodTexId, uint32_t metalTexId);
     void BeginOccluderPass();
     void EndOccluderPass();
     void BeginScenePass(float r = 0.08f, float g = 0.09f, float b = 0.12f, float a = 1.0f);

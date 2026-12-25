@@ -454,7 +454,7 @@ void World::Draw(bool debugOverlay) {
         fx.inkDashFlash = m_ink.dashFlash;
         fx.inkParryFlash = m_ink.parryFlash;
         fx.inkImpactFrame = std::max(0.0f, std::min(1.0f, m_ink.impactFrameTimer / 0.065f));
-        const int bgIdx = std::max(0, std::min(16, m_ink.bgIdx));
+        const int bgIdx = std::max(0, std::min(19, m_ink.bgIdx));
         fx.inkBgTexId = m_inkCyberBgs[bgIdx].id;
         fx.inkCyberAmount = 1.0f;
     } else {
@@ -1299,12 +1299,16 @@ void World::Draw(bool debugOverlay) {
         WinPlatform::DrawQuad(0.0f, 0.0f, baseW, baseH, fc);
     }
 
-    // Wave 4 Cyber-Ink Boss calligraphic intro scroll card & 0.26s sumi-ink wipe respawn curtain
+    // Wave 5 Cyber-Ink minimalist Boss title pill & subtle hero-centered ink-ripple respawn transition
     if (inkStage && m_ink.boss.active && m_ink.boss.introTimer > 0.0f) {
         m_inkRenderer.DrawInkBossIntroCard(m_ink.boss, baseW, baseH, m_font);
     }
     if (inkStage && m_inkWipeTimer > 0.0f) {
-        m_inkRenderer.DrawInkWipeTransition(GetInkWipeProgress(), baseW, baseH);
+        const float focusWX = m_hero.dead ? m_inkDeathFocusX : m_hero.CenterX();
+        const float focusWY = m_hero.dead ? m_inkDeathFocusY : m_hero.CenterY();
+        const float focusSX = std::max(0.0f, std::min(baseW, (focusWX - drawCamX) * camZoom));
+        const float focusSY = std::max(0.0f, std::min(baseH, (focusWY - drawCamY) * camZoom));
+        m_inkRenderer.DrawInkWipeTransition(GetInkWipeProgress(), baseW, baseH, focusSX, focusSY);
     }
 
     const float uiOffX = (baseW - 480.0f) * 0.5f;

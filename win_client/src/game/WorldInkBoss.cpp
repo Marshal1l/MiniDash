@@ -693,7 +693,7 @@ void World::InitInkBossFromRects() {
     if (m_ink.boss.active) {
         m_ink.boss.delayedHp = (float)m_ink.boss.hp;
         m_ink.boss.delayedHpHold = 0.0f;
-        m_ink.boss.introMaxTimer = 1.35f;
+        m_ink.boss.introMaxTimer = 1.05f;
         // Skip replaying Boss intro scroll on quick death retries for zero friction
         m_ink.boss.introTimer = (m_deaths > 0) ? 0.0f : m_ink.boss.introMaxTimer;
     }

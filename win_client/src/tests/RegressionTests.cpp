@@ -3390,7 +3390,7 @@ int RunTestP0P1(GameApp& app) {
 
             app.StartInkEngineStage(0);
             bool cyberTexOk = true;
-            for (int ti = 0; ti < 17; ++ti) {
+            for (int ti = 0; ti < 20; ++ti) {
                 if (w.GetInkCyberBg(ti).id == 0) cyberTexOk = false;
             }
             for (int si = 0; si < 4; ++si) {
@@ -4302,13 +4302,56 @@ int RunTestP0P1(GameApp& app) {
                 }
             }
 
+            // 19. Wave 5 Systems Check: 20 HD Backdrops (incl. 17..19), 2 seamless wood/metal GPU material textures,
+            //     6 Wave 5 Nano Banana Boss/Hero sprites, 1.05s compact Boss intro, & InkLevelEditor kBgCount == 20.
+            bool wave5Ok = true;
+            {
+                app.StartInkEngineStage(44);
+                bool w5BgOk = (InkLevelEditor::kBgCount == 20);
+                for (int bi = 0; bi < 20; ++bi) {
+                    if (w.GetInkCyberBg(bi).id == 0) w5BgOk = false;
+                }
+                w.SetInkStageBgIdx(17); if (w.GetInkBgIdx() != 17) w5BgOk = false;
+                WinPlatform::BeginFrame(0.06f, 0.08f, 0.12f); app.Draw(); WinPlatform::EndFrame();
+                app.StartInkEngineStage(45);
+                w.SetInkStageBgIdx(18); if (w.GetInkBgIdx() != 18) w5BgOk = false;
+                WinPlatform::BeginFrame(0.06f, 0.08f, 0.12f); app.Draw(); WinPlatform::EndFrame();
+                app.StartInkEngineStage(47);
+                w.SetInkStageBgIdx(19); if (w.GetInkBgIdx() != 19) w5BgOk = false;
+                WinPlatform::BeginFrame(0.06f, 0.08f, 0.12f); app.Draw(); WinPlatform::EndFrame();
+
+                const bool w5MatOk = (w.GetInkExtraMaterialTex(0).id != 0) && (w.GetInkExtraMaterialTex(1).id != 0);
+                bool w5SprOk = true;
+                for (int si = 0; si < 6; ++si) {
+                    if (w.GetInkWave5Sprite(si).id == 0) w5SprOk = false;
+                }
+                app.StartInkEngineStage(9); // Boss #2 Archon: 1.05s compact intro banner
+                const bool w5BannerOk = (w.GetInkState().boss.introMaxTimer <= 1.10f) &&
+                                        (w.GetInkState().boss.introTimer > 0.90f);
+                WinPlatform::BeginFrame(0.06f, 0.08f, 0.12f); app.Draw(); WinPlatform::EndFrame();
+
+                // Verify subtle death ripple finishes cleanly within <= 0.24s (14 frames = 0.233s)
+                app.StartInkEngineStage(44);
+                w.ResetTuning();
+                for (int f = 0; f < 8; ++f) w.Update(1.0f / 60.0f, false, false, false, false);
+                w.DebugKillHero();
+                for (int f = 0; f < 14; ++f) w.Update(1.0f / 60.0f, false, false, false, false);
+                const bool w5QuickWipeOk = !w.IsHeroDead() && (w.GetInkWipeProgress() <= 0.02f);
+
+                wave5Ok = w5BgOk && w5MatOk && w5SprOk && w5BannerOk && w5QuickWipeOk;
+                if (!wave5Ok && rf) {
+                    std::fprintf(rf, "FAIL wave5: bg=%d mat=%d spr=%d ban=%d qw=%d\n",
+                                 w5BgOk ? 1 : 0, w5MatOk ? 1 : 0, w5SprOk ? 1 : 0, w5BannerOk ? 1 : 0, w5QuickWipeOk ? 1 : 0);
+                }
+            }
+
             pzl33Ok = st33Ok && st37Ok && st41BoostOk;
             if (!pzl33Ok && rf) {
                 std::fprintf(rf, "FAIL pzl33: st33=%d st37=%d st41Boost=%d\n", st33Ok?1:0, st37Ok?1:0, st41BoostOk?1:0);
             }
             pzl34Ok = st34Ok && st38Ok && st42BellOk;
             pzl35Ok = st35Ok && st39Ok && st43SplitOk;
-            pzl36Ok = st36Ok && st40Ok && st44Ok && stRushOk && st45to48Ok && wave2Ok && wave3Ok && wave4Ok;
+            pzl36Ok = st36Ok && st40Ok && st44Ok && stRushOk && st45to48Ok && wave2Ok && wave3Ok && wave4Ok && wave5Ok;
             inkPuzzleOk = pzlHubOk && pzlPrismOk && pzlBlkOk && pzlYyOk && pzlVltOk &&
                           pzl33Ok && pzl34Ok && pzl35Ok && pzl36Ok;
             app.SetScreen(AppScreen::MainMenu);

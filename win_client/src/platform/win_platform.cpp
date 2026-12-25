@@ -185,12 +185,14 @@ namespace {
     float g_frameTimeHist[kFrameHistoryCount]{};
     int   g_frameTimeHistHead = 0;
     constexpr int kMaxTexSlots = 8;
-    constexpr int kMaxPostSrvs = 9;
+    constexpr int kMaxPostSrvs = 11;
     uint32_t g_boundTexSlots[kMaxTexSlots] = { UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX,
                                                UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX };
     uint32_t g_matStoneTexId = 0;
     uint32_t g_matCausticTexId = 0;
     uint32_t g_matCloudTexId = 0;
+    uint32_t g_matWoodTexId = 0;
+    uint32_t g_matMetalTexId = 0;
     int g_fpsFrameCount = 0;
     double g_fpsAccumSec = 0.0;
     int g_displayHz = 60;
@@ -660,6 +662,8 @@ Texture2D gOccluder : register(t5);
 Texture2D gStoneTex : register(t6);
 Texture2D gCausticTex : register(t7);
 Texture2D gCloudTex : register(t8);
+Texture2D gWoodTex : register(t9);
+Texture2D gMetalTex : register(t10);
 SamplerState gLinear : register(s0);
 SamplerState gWrap : register(s2);
 
@@ -727,7 +731,7 @@ struct GpuReflectPlane {
 
 cbuffer CbLighting : register(b1) {
     float4 uL0; // x=viewW, y=viewH, z=hasOccluder, w=enableShadows
-    float4 uL1; // x=enableGodRays, y=reflCount, z=isCyberInk, w=flags (b0..5 + artStyle<<8)
+    float4 uL1; // x=enableGodRays, y=reflCount, z=isCyberInk, w=flags (b0..5, b6=wood, b7=metal, artStyle<<8)
     GpuReflectPlane uReflPlanes[24];
 };
 
@@ -2126,6 +2130,8 @@ float4 PS_LightingAndSSR(FSPosUV i) : SV_TARGET {
     bool enableSsr      = ((matFlags & 8) != 0);
     bool enableCaustics = ((matFlags & 16) != 0);
     bool enableContactAO= ((matFlags & 32) != 0);
+    bool hasWoodTex     = ((matFlags & 64) != 0);
+    bool hasMetalTex    = ((matFlags & 128) != 0);
 
     bool isDusk              = (inkMood >= 0.5f  && inkMood < 1.5f);
     bool isNight             = (inkMood >= 1.5f  && inkMood < 3.5f);
@@ -2217,14 +2223,58 @@ float4 PS_LightingAndSSR(FSPosUV i) : SV_TARGET {
     float stoneMask = saturate(occSample.g);
     float2 wPos = float2(scrollX, uP7.y) + sampleUv * uL0.xy;
 
-    // World-space 4-family biome procedural normal + real hand-painted stone micro-detail (gStoneTex on t6)
+    // World-space 4-family biome procedural normal + dedicated cedar wood / gunmetal steel / slate stone GPU maps (t9/t10/t6)
     int archFam = GetBiomeArchFamily(inkMood);
+    bool isTimberMood = (inkMood < 0.5f || isSakuraDay || isBambooMist);
+    bool isSteelMood  = (isDusk || (isNight && !isBloodMoon) || isVolcanicForge);
     float mortarMask = 1.0f;
     float roughVar = 0.75f;
     float3 stoneN = float3(0.0f, 0.0f, 1.0f);
     if (stoneMask > 0.08f) {
         stoneN = ComputeStoneNormal(wPos, inkMood, mortarMask, roughVar);
-        if (hasStoneTex) {
+        float maskBlend = smoothstep(0.08f, 0.42f, stoneMask);
+        if (isTimberMood && hasWoodTex) {
+            // Rotate UV 90 deg so vertical cedar planks align horizontally with Timber & Shoji architecture
+            float2 wUv1 = float2(wPos.y, wPos.x) * 0.0046f;
+            float2 wUv2 = float2(wPos.y, wPos.x) * 0.0110f + float2(0.29f, 0.43f);
+            float l1 = dot(gWoodTex.SampleLevel(gWrap, wUv1, 0).rgb, float3(0.299f, 0.587f, 0.114f));
+            float l2 = dot(gWoodTex.SampleLevel(gWrap, wUv2, 0).rgb, float3(0.299f, 0.587f, 0.114f));
+            // Normalize dark lacquered cedar (~0.10..0.38 lum) cleanly into 0..1 grain range
+            float wG1 = saturate((l1 - 0.10f) / 0.28f);
+            float wG2 = saturate((l2 - 0.10f) / 0.28f);
+            float woodGrain = saturate(wG1 * 0.76f + wG2 * 0.24f);
+
+            float du = 0.0040f;
+            float l1X = dot(gWoodTex.SampleLevel(gWrap, wUv1 + float2(0.0f, du), 0).rgb, float3(0.299f, 0.587f, 0.114f));
+            float l1Y = dot(gWoodTex.SampleLevel(gWrap, wUv1 + float2(du, 0.0f), 0).rgb, float3(0.299f, 0.587f, 0.114f));
+            float2 woodGrad = float2((l1 - l1X) * 4.2f, (l1 - l1Y) * 4.8f);
+            stoneN = normalize(float3(stoneN.xy + woodGrad * (0.34f * mortarMask), stoneN.z));
+            roughVar = saturate(roughVar * (0.82f + 0.34f * woodGrain));
+
+            float3 woodMod = lerp(float3(1.0f, 1.0f, 1.0f),
+                                  lerp(0.86f, 1.14f, woodGrain) * lerp(float3(1.0f, 1.0f, 1.0f), float3(1.05f, 0.99f, 0.93f), woodGrain * 0.28f),
+                                  maskBlend);
+            col = lerp(col * woodMod, col, emissiveMask);
+        } else if (isSteelMood && hasMetalTex) {
+            float2 mUv1 = wPos * 0.0052f;
+            float2 mUv2 = wPos * 0.0125f + float2(0.41f, 0.17f);
+            float m1 = dot(gMetalTex.SampleLevel(gWrap, mUv1, 0).rgb, float3(0.299f, 0.587f, 0.114f));
+            float m2 = dot(gMetalTex.SampleLevel(gWrap, mUv2, 0).rgb, float3(0.299f, 0.587f, 0.114f));
+            // Normalize forged dark gunmetal steel (~0.12..0.42 lum) cleanly into 0..1 plate/rivet range
+            float mG1 = saturate((m1 - 0.12f) / 0.30f);
+            float mG2 = saturate((m2 - 0.12f) / 0.30f);
+            float metalGrain = saturate(mG1 * 0.78f + mG2 * 0.22f);
+
+            float du = 0.0038f;
+            float m1X = dot(gMetalTex.SampleLevel(gWrap, mUv1 + float2(du, 0.0f), 0).rgb, float3(0.299f, 0.587f, 0.114f));
+            float m1Y = dot(gMetalTex.SampleLevel(gWrap, mUv1 + float2(0.0f, du), 0).rgb, float3(0.299f, 0.587f, 0.114f));
+            float2 metalGrad = float2((m1 - m1X) * 4.8f, (m1 - m1Y) * 4.8f);
+            stoneN = normalize(float3(stoneN.xy + metalGrad * (0.42f * mortarMask), stoneN.z));
+            roughVar = saturate(roughVar * (0.76f + 0.46f * metalGrain));
+
+            float metalMod = lerp(1.0f, lerp(0.84f, 1.16f, metalGrain), maskBlend);
+            col = lerp(col * metalMod, col, emissiveMask);
+        } else if (hasStoneTex) {
             float2 stUv1 = wPos * 0.0055f;
             float2 stUv2 = wPos * 0.013f + float2(0.37f, 0.19f);
             float g1 = dot(gStoneTex.SampleLevel(gWrap, stUv1, 0).rgb, float3(0.299f, 0.587f, 0.114f));
@@ -2242,10 +2292,12 @@ float4 PS_LightingAndSSR(FSPosUV i) : SV_TARGET {
             stoneN = normalize(float3(stoneN.xy + chiselGrad * (chiselStr * mortarMask), stoneN.z));
             roughVar = saturate(roughVar * (0.78f + 0.44f * stoneGrain));
 
-            float albedoMod = lerp(1.0f, lerp(0.84f, 1.18f, stoneGrain), smoothstep(0.08f, 0.42f, stoneMask));
+            float albedoMod = lerp(1.0f, lerp(0.84f, 1.18f, stoneGrain), maskBlend);
             col = lerp(col * albedoMod, col, emissiveMask);
         }
     }
+)";
+    constexpr const char* kHlslPostSrcG1b = R"(
     bool isWetMood = (isNight || isBloodMoon || isJadeGorge || isCrystalCavern || isAuroraPeak ||
                       isBambooMist || isSunkenShrine || isVolcanicForge || isAstralObservatory);
     float wetSpecPow = (archFam == 0) ? 13.0f
@@ -3005,7 +3057,7 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
         };
         if (FAILED(g_device->CreateInputLayout(ied, 4, vsSpBlob->GetBufferPointer(), vsSpBlob->GetBufferSize(), &g_spriteLayout))) return false;
 
-        std::string postSrc = std::string(kHlslPostSrcA) + kHlslPostSrcA2 + kHlslPostSrcA2b + kHlslPostSrcA3 + kHlslPostSrcB + kHlslPostSrcC + kHlslPostSrcD + kHlslPostSrcE + kHlslPostSrcF + kHlslPostSrcF2 + kHlslPostSrcG + kHlslPostSrcG2 + kHlslPostSrcH + kHlslPostSrcH2;
+        std::string postSrc = std::string(kHlslPostSrcA) + kHlslPostSrcA2 + kHlslPostSrcA2b + kHlslPostSrcA3 + kHlslPostSrcB + kHlslPostSrcC + kHlslPostSrcD + kHlslPostSrcE + kHlslPostSrcF + kHlslPostSrcF2 + kHlslPostSrcG + kHlslPostSrcG1b + kHlslPostSrcG2 + kHlslPostSrcH + kHlslPostSrcH2;
         ComPtr<ID3DBlob> psInkResBlob, psLightBlob, psToneBlob;
         g_shadersReady =
             CompileHlsl(postSrc.c_str(), "VS_Fullscreen", "vs_4_0", vsFsBlob) &&
@@ -3969,6 +4021,8 @@ void Shutdown() {
     g_matStoneTexId = 0;
     g_matCausticTexId = 0;
     g_matCloudTexId = 0;
+    g_matWoodTexId = 0;
+    g_matMetalTexId = 0;
     g_cbLight.Reset();
     g_cbPost.Reset();
     g_cbBlur.Reset();
@@ -4737,6 +4791,8 @@ void FreeTexture(Texture& tex) {
         if (g_matStoneTexId == tex.id) g_matStoneTexId = 0;
         if (g_matCausticTexId == tex.id) g_matCausticTexId = 0;
         if (g_matCloudTexId == tex.id) g_matCloudTexId = 0;
+        if (g_matWoodTexId == tex.id) g_matWoodTexId = 0;
+        if (g_matMetalTexId == tex.id) g_matMetalTexId = 0;
         if (tex.id < g_textures.size() && g_textures[tex.id].alive) {
             bool wasBound = false;
             for (int s = 0; s < kMaxTexSlots; ++s) {
@@ -4885,6 +4941,11 @@ void SetMaterialTextures(uint32_t stoneTexId, uint32_t causticTexId, uint32_t cl
     g_matCloudTexId = cloudNoiseTexId;
 }
 
+void SetExtraMaterialTextures(uint32_t woodTexId, uint32_t metalTexId) {
+    g_matWoodTexId = woodTexId;
+    g_matMetalTexId = metalTexId;
+}
+
 static ID3D11ShaderResourceView* ResolveMaterialTextureSRV(uint32_t texId, bool* outValid = nullptr) {
     if (texId > 0 && texId < g_textures.size() && g_textures[texId].alive && g_textures[texId].srv != nullptr) {
         if (outValid) *outValid = true;
@@ -5013,10 +5074,12 @@ static void UploadPostAndLightCBs(int retroMode, int darkMode, float bloomStr, b
         int rc = std::max(0, std::min(24, g_postFx.reflectPlaneCount));
         cl->reflCountF = (float)rc;
         cl->isCyberInk = isCyberInk ? 1.0f : 0.0f;
-        bool hasStone = false, hasCaustic = false, hasCloud = false;
+        bool hasStone = false, hasCaustic = false, hasCloud = false, hasWood = false, hasMetal = false;
         ResolveMaterialTextureSRV(g_matStoneTexId, &hasStone);
         ResolveMaterialTextureSRV(g_matCausticTexId, &hasCaustic);
         ResolveMaterialTextureSRV(g_matCloudTexId, &hasCloud);
+        ResolveMaterialTextureSRV(g_matWoodTexId, &hasWood);
+        ResolveMaterialTextureSRV(g_matMetalTexId, &hasMetal);
         const int artStyle = std::max(0, std::min(4, g_postFx.inkArtStyle));
         const int matFlags = (hasStone ? 1 : 0) |
                              (hasCaustic ? 2 : 0) |
@@ -5024,6 +5087,8 @@ static void UploadPostAndLightCBs(int retroMode, int darkMode, float bloomStr, b
                              (g_postFx.enableSSR ? 8 : 0) |
                              (g_postFx.enableCaustics ? 16 : 0) |
                              (g_postFx.enableContactAO ? 32 : 0) |
+                             (hasWood ? 64 : 0) |
+                             (hasMetal ? 128 : 0) |
                              ((artStyle & 7) << 8);
         cl->pad0 = (float)matFlags;
         for (int i = 0; i < 24; ++i) {
@@ -5170,7 +5235,9 @@ void EndHdrLightingAndCompositePass() {
         g_occluderSRV.Get(),
         ResolveMaterialTextureSRV(g_matStoneTexId),
         ResolveMaterialTextureSRV(g_matCausticTexId),
-        ResolveMaterialTextureSRV(g_matCloudTexId)
+        ResolveMaterialTextureSRV(g_matCloudTexId),
+        ResolveMaterialTextureSRV(g_matWoodTexId),
+        ResolveMaterialTextureSRV(g_matMetalTexId)
     };
     g_ctx->PSSetShaderResources(0, kMaxPostSrvs, litSrvs);
     g_ctx->Draw(3, 0);
@@ -5272,7 +5339,9 @@ void EndScenePass() {
         g_occluderSRV.Get(),
         ResolveMaterialTextureSRV(g_matStoneTexId),
         ResolveMaterialTextureSRV(g_matCausticTexId),
-        ResolveMaterialTextureSRV(g_matCloudTexId)
+        ResolveMaterialTextureSRV(g_matCloudTexId),
+        ResolveMaterialTextureSRV(g_matWoodTexId),
+        ResolveMaterialTextureSRV(g_matMetalTexId)
     };
     g_ctx->PSSetShaderResources(0, kMaxPostSrvs, srvs);
     g_ctx->Draw(3, 0);

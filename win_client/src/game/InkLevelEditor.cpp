@@ -101,9 +101,12 @@ namespace {
         { "Citadel",  "金殿", 8 },
         { "Crystal",  "紫晶", 9 },
         { "MistSea",  "竹海", 10 },
-        { "Shrine",   "沉祠", 11 },
-        { "Forge",    "熔渊", 12 },
-        { "Astral",   "星仪", 13 }
+        { "Shrine",        "沉祠",       11 },
+        { "Forge",         "熔渊",       12 },
+        { "Astral",        "星仪",       13 },
+        { "UKIYO-E COAST", "浮世绘海岸",  0 },
+        { "SUMI-E PAGODA", "水墨云峰",   10 },
+        { "CEL SANCTUARY", "九日圣殿",    8 }
     };
 
     const char* kTabEn[kTabCount] = { "TERRAIN", "PARKOUR", "HAZARDS", "GIZMOS", "FOES" };
@@ -649,6 +652,9 @@ void InkLevelEditor::RebuildPreview(World& world) {
                                       world.GetInkWave4Sprite(6).id, world.GetInkWave4Sprite(7).id,
                                       world.GetInkWave4Sprite(8).id, world.GetInkWave4Sprite(9).id,
                                       world.GetInkWave4Sprite(10).id);
+    m_previewRenderer.SetWave5Sprites(world.GetInkWave5Sprite(0).id, world.GetInkWave5Sprite(1).id,
+                                      world.GetInkWave5Sprite(2).id, world.GetInkWave5Sprite(3).id,
+                                      world.GetInkWave5Sprite(4).id, world.GetInkWave5Sprite(5).id);
     m_previewRenderer.SetMood(m_mood);
     m_previewRenderer.RebuildGeometry(m_previewRects);
 }
@@ -1931,7 +1937,7 @@ void InkLevelEditor::UpdateSceneModal(float dt, World& world) {
     const float baseW = WinPlatform::GetBaseVirtualWidth();
     const float baseH = WinPlatform::GetBaseVirtualHeight();
     const float mx0 = (baseW - 436.0f) * 0.5f;
-    const float my0 = (baseH - 252.0f) * 0.5f;
+    const float my0 = (baseH - 264.0f) * 0.5f;
     float mx = 0.0f, my = 0.0f;
     WinPlatform::GetMousePos(mx, my);
     bool clicked = WinPlatform::WasMousePressed(0);
@@ -1944,7 +1950,7 @@ void InkLevelEditor::UpdateSceneModal(float dt, World& world) {
     for (int i = 0; i < kMoodCount; ++i) {
         int col = i % 7, row = i / 7;
         float x = mx0 + 10.0f + (float)col * 59.5f;
-        float y = my0 + 25.0f + (float)row * 18.0f;
+        float y = my0 + 24.0f + (float)row * 18.0f;
         if (PointInRect(mx, my, x, y, 57.0f, 16.0f)) {
             int nextBg = m_syncMoodWithBg ? kMoods[i].defaultBg : m_bgIdx;
             SetScene(i, nextBg, world);
@@ -1952,16 +1958,16 @@ void InkLevelEditor::UpdateSceneModal(float dt, World& world) {
         }
     }
     for (int i = 0; i < kBgCount; ++i) {
-        int col = i % 6, row = i / 6;
-        float x = mx0 + 10.0f + (float)col * 69.5f;
-        float y = my0 + 68.0f + (float)row * 50.0f;
-        if (PointInRect(mx, my, x, y, 66.0f, 46.0f)) {
+        int col = i % 5, row = i / 5;
+        float x = mx0 + 10.0f + (float)col * 84.0f;
+        float y = my0 + 64.0f + (float)row * 41.0f;
+        if (PointInRect(mx, my, x, y, 80.0f, 38.0f)) {
             int nextMood = m_syncMoodWithBg ? kBgs[i].recMood : m_mood;
             SetScene(nextMood, i, world);
             return;
         }
     }
-    if (PointInRect(mx, my, mx0 + 344.0f, my0 + 226.0f, 80.0f, 18.0f)) {
+    if (PointInRect(mx, my, mx0 + 344.0f, my0 + 236.0f, 80.0f, 18.0f)) {
         SetScenePickerOpen(false);
     }
 }
@@ -3224,11 +3230,11 @@ void InkLevelEditor::DrawTemplateModal(World& world, const HgeFont& font, float 
 void InkLevelEditor::DrawSceneModal(World& world, const HgeFont& font, float baseW, float baseH, float mx, float my) {
     WinPlatform::DrawQuad(0.0f, 0.0f, baseW, baseH, UiTheme::GetPalette().scrim);
     const float mx0 = (baseW - 436.0f) * 0.5f;
-    const float my0 = (baseH - 252.0f) * 0.5f;
-    WinPlatform::DrawQuad(mx0, my0, 436.0f, 252.0f, kUiBorder);
-    WinPlatform::DrawGradientQuad(mx0 + 1.2f, my0 + 1.2f, 433.6f, 249.6f, kUiBgTop, kUiBgBot);
+    const float my0 = (baseH - 264.0f) * 0.5f;
+    WinPlatform::DrawQuad(mx0, my0, 436.0f, 264.0f, kUiBorder);
+    WinPlatform::DrawGradientQuad(mx0 + 1.2f, my0 + 1.2f, 433.6f, 261.6f, kUiBgTop, kUiBgBot);
     DrawTextFitLeft(font, mx0 + 10.0f, my0 + 4.0f, 280.0f, 18.0f,
-                    Loc::L("SCENE: 14 MOODS & 17 BACKDROPS", "场景: 14种光影氛围 & 17张背景"), 0.21f, kJade);
+                    Loc::L("SCENE: 14 MOODS & 20 BACKDROPS", "场景: 14种光影氛围 & 20张背景"), 0.21f, kJade);
     DrawCyberBtn(mx0 + 298.0f, my0 + 4.0f, 106.0f, 16.0f, m_syncMoodWithBg, PointInRect(mx, my, mx0 + 298.0f, my0 + 4.0f, 106.0f, 16.0f));
     DrawTextFitCentered(font, mx0 + 298.0f, my0 + 4.0f, 106.0f, 16.0f,
                         m_syncMoodWithBg ? Loc::L("SYNC MOOD: ON", "联动氛围: 开") : Loc::L("SYNC MOOD: OFF", "联动氛围: 关"),
@@ -3239,7 +3245,7 @@ void InkLevelEditor::DrawSceneModal(World& world, const HgeFont& font, float bas
     for (int i = 0; i < kMoodCount; ++i) {
         int col = i % 7, row = i / 7;
         float x = mx0 + 10.0f + (float)col * 59.5f;
-        float y = my0 + 25.0f + (float)row * 18.0f;
+        float y = my0 + 24.0f + (float)row * 18.0f;
         bool act = (i == m_mood);
         DrawCyberBtn(x, y, 57.0f, 16.0f, act, PointInRect(mx, my, x, y, 57.0f, 16.0f), act ? kJade : kUiBorder);
         DrawTextFitCentered(font, x, y, 57.0f, 16.0f, Loc::L(kMoods[i].nameEn, kMoods[i].nameZh), 0.15f,
@@ -3247,17 +3253,17 @@ void InkLevelEditor::DrawSceneModal(World& world, const HgeFont& font, float bas
     }
 
     for (int i = 0; i < kBgCount; ++i) {
-        int col = i % 6, row = i / 6;
-        float x = mx0 + 10.0f + (float)col * 69.5f;
-        float y = my0 + 68.0f + (float)row * 50.0f;
+        int col = i % 5, row = i / 5;
+        float x = mx0 + 10.0f + (float)col * 84.0f;
+        float y = my0 + 64.0f + (float)row * 41.0f;
         bool act = (i == m_bgIdx);
-        WinPlatform::DrawQuad(x, y, 66.0f, 46.0f, act ? kSelCrimson : kUiBorder);
+        WinPlatform::DrawQuad(x, y, 80.0f, 38.0f, act ? kSelCrimson : kUiBorder);
         const Texture& tex = world.GetInkCyberBg(i);
         if (tex.id != 0) {
-            WinPlatform::DrawTexturedQuad(tex.id, x + 1.5f, y + 1.5f, 63.0f, 43.0f, 0.0f, 0.0f, 1.0f, 1.0f, {1.0f, 1.0f, 1.0f, 0.96f});
+            WinPlatform::DrawTexturedQuad(tex.id, x + 1.5f, y + 1.5f, 77.0f, 35.0f, 0.0f, 0.0f, 1.0f, 1.0f, {1.0f, 1.0f, 1.0f, 0.96f});
         }
-        WinPlatform::DrawGradientQuad(x + 1.5f, y + 27.0f, 63.0f, 17.5f, {0.02f, 0.04f, 0.08f, 0.12f}, {0.02f, 0.04f, 0.08f, 0.86f});
-        DrawTextFitCentered(font, x + 2.0f, y + 29.0f, 62.0f, 15.0f, Loc::L(kBgs[i].nameEn, kBgs[i].nameZh), 0.145f,
+        WinPlatform::DrawGradientQuad(x + 1.5f, y + 22.0f, 77.0f, 14.5f, {0.02f, 0.04f, 0.08f, 0.12f}, {0.02f, 0.04f, 0.08f, 0.86f});
+        DrawTextFitCentered(font, x + 2.0f, y + 23.0f, 76.0f, 13.5f, Loc::L(kBgs[i].nameEn, kBgs[i].nameZh), 0.145f,
                             act ? Color4{1.0f, 0.92f, 0.42f, 1.0f} : Color4{0.96f, 0.98f, 1.0f, 1.0f});
     }
 
@@ -3265,9 +3271,9 @@ void InkLevelEditor::DrawSceneModal(World& world, const HgeFont& font, float bas
     std::snprintf(summary, sizeof(summary), "%s: %s  /  %s: %s",
                   Loc::L("MOOD", "氛围"), Loc::L(kMoods[m_mood].nameEn, kMoods[m_mood].nameZh),
                   Loc::L("BG", "背景"), Loc::L(kBgs[m_bgIdx].nameEn, kBgs[m_bgIdx].nameZh));
-    DrawTextFitLeft(font, mx0 + 12.0f, my0 + 226.0f, 324.0f, 18.0f, summary, 0.175f, kJade);
-    DrawCyberBtn(mx0 + 344.0f, my0 + 226.0f, 80.0f, 18.0f, true, PointInRect(mx, my, mx0 + 344.0f, my0 + 226.0f, 80.0f, 18.0f));
-    DrawTextFitCentered(font, mx0 + 344.0f, my0 + 226.0f, 80.0f, 18.0f, Loc::L("DONE", "完成"), 0.185f, UiTheme::GetPalette().primaryText);
+    DrawTextFitLeft(font, mx0 + 12.0f, my0 + 236.0f, 324.0f, 18.0f, summary, 0.175f, kJade);
+    DrawCyberBtn(mx0 + 344.0f, my0 + 236.0f, 80.0f, 18.0f, true, PointInRect(mx, my, mx0 + 344.0f, my0 + 236.0f, 80.0f, 18.0f));
+    DrawTextFitCentered(font, mx0 + 344.0f, my0 + 236.0f, 80.0f, 18.0f, Loc::L("DONE", "完成"), 0.185f, UiTheme::GetPalette().primaryText);
 }
 
 void InkLevelEditor::Draw(World& world, const HgeFont& font) {
@@ -3288,6 +3294,9 @@ void InkLevelEditor::Draw(World& world, const HgeFont& font) {
                                       world.GetInkWave4Sprite(6).id, world.GetInkWave4Sprite(7).id,
                                       world.GetInkWave4Sprite(8).id, world.GetInkWave4Sprite(9).id,
                                       world.GetInkWave4Sprite(10).id);
+    m_previewRenderer.SetWave5Sprites(world.GetInkWave5Sprite(0).id, world.GetInkWave5Sprite(1).id,
+                                      world.GetInkWave5Sprite(2).id, world.GetInkWave5Sprite(3).id,
+                                      world.GetInkWave5Sprite(4).id, world.GetInkWave5Sprite(5).id);
     const float baseW = WinPlatform::GetBaseVirtualWidth();
     const float baseH = WinPlatform::GetBaseVirtualHeight();
     const float worldViewW = baseW / m_zoom;

@@ -157,6 +157,15 @@ public:
         m_dashCrystalTex = dashCrystalTex;
         m_cutLeafTex = cutLeafTex;
     }
+    void SetWave5Sprites(uint32_t archonMaskTex, uint32_t drakeMaskTex, uint32_t galleonMaskTex,
+                         uint32_t heroDashTex, uint32_t heroAirTex, uint32_t heroWallTex) {
+        m_archonMaskTex = archonMaskTex;
+        m_drakeMaskTex = drakeMaskTex;
+        m_galleonMaskTex = galleonMaskTex;
+        m_heroDashTex = heroDashTex;
+        m_heroAirTex = heroAirTex;
+        m_heroWallTex = heroWallTex;
+    }
     int CutFoliageInCircle(float wx, float wy, float radius, float dirX, float dirY);
     void ResetCutFoliage();
     void UpdateCutFoliageParticles(float dt);
@@ -225,7 +234,8 @@ public:
     void DrawInkBossPost(const InkBossState& boss, float globalTime, float camX, float camY) const;
     void DrawDynamicRimHighlights(float camX, float camY, float globalTime) const;
     void DrawInkBossKillFlash(const InkBossState& boss, float camX, float camY, float viewW, float viewH) const;
-    void DrawInkWipeTransition(float progress01, float viewW, float viewH) const;
+    void DrawInkWipeTransition(float progress01, float viewW, float viewH,
+                               float focusScreenX = -1.0f, float focusScreenY = -1.0f) const;
     void DrawInkBossIntroCard(const InkBossState& boss, float baseW, float baseH, const HgeFont& font) const;
     void DrawInkBurst(float x, float y, float size, float angleDeg, float alpha,
                       const Color4& tint, float camX, float camY) const;
@@ -251,6 +261,8 @@ private:
 
     struct HeroRoninPose {
         bool valid = false;
+        uint32_t activeTex = 0;
+        int poseKind = 0; // 0=grounded/ronin, 1=dash, 2=wall, 3=air
         float hcx = 0.0f;
         float hcy = 0.0f;
         float sxMag = 1.0f;
@@ -259,6 +271,8 @@ private:
         float ySign = 1.0f;
         float bodyAngDeg = 0.0f;
         float alpha = 1.0f;
+        float vx = 0.0f;
+        float vy = 0.0f;
         bool spentAir = false;
         bool isDashing = false;
         bool isSlashing = false;
@@ -313,6 +327,12 @@ private:
     uint32_t m_droneTex = 0;
     uint32_t m_dashCrystalTex = 0;
     uint32_t m_cutLeafTex = 0;
+    uint32_t m_archonMaskTex = 0;
+    uint32_t m_drakeMaskTex = 0;
+    uint32_t m_galleonMaskTex = 0;
+    uint32_t m_heroDashTex = 0;
+    uint32_t m_heroAirTex = 0;
+    uint32_t m_heroWallTex = 0;
     mutable HeroRoninPose m_lastHeroPose{};
     mutable uint32_t m_grainTex = 0;
     std::vector<size_t> m_staticSolidIndices;

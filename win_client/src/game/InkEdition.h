@@ -169,7 +169,7 @@ struct InkBossState {
     float delayedHp = 5.0f;
     float delayedHpHold = 0.0f;
     float introTimer = 0.0f;
-    float introMaxTimer = 1.35f;
+    float introMaxTimer = 1.05f;
     float x = 0.0f;
     float y = 0.0f;
     float spawnX = 0.0f;
@@ -334,8 +334,8 @@ struct InkBossState {
         for (int i = 0; i < 10; ++i) blades[i] = InkBossBlade{};
         delayedHp = (float)maxHp;
         delayedHpHold = 0.0f;
-        introMaxTimer = 1.35f;
-        introTimer = 1.35f;
+        introMaxTimer = 1.05f;
+        introTimer = 1.05f;
     }
 
     void Clear() {

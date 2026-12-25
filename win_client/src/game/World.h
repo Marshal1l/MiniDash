@@ -356,8 +356,10 @@ public:
     const Texture& GetInkSprite(int idx) const;
     const Texture& GetInkEnhancedSprite(int idx) const;
     const Texture& GetInkMaterialTex(int idx) const;
+    const Texture& GetInkExtraMaterialTex(int idx) const;
     const Texture& GetInkBossMechSprite(int idx) const;
     const Texture& GetInkWave4Sprite(int idx) const;
+    const Texture& GetInkWave5Sprite(int idx) const;
     void EnsureInkCyberTexturesLoaded();
     WaterSurfaceSim& GetWaterSim() { return m_waterSim; }
     const WaterSurfaceSim& GetWaterSim() const { return m_waterSim; }
@@ -478,12 +480,14 @@ private:
     HgeFont m_font;
     AudioSystem m_audio;
     Texture m_bgTex{};
-    Texture m_inkCyberBgs[17]{};
+    Texture m_inkCyberBgs[20]{};
     Texture m_inkSprites[4]{};
     Texture m_inkEnhancedSprites[6]{};
     Texture m_inkMaterialTexs[3]{};
+    Texture m_inkExtraMaterialTexs[2]{};
     Texture m_inkBossMechSprites[9]{};
     Texture m_inkWave4Sprites[11]{};
+    Texture m_inkWave5Sprites[6]{};
     bool m_inkCyberBgsLoaded = false;
     int m_bgId = 10;
     Color4 m_bgTint{ 1.0f, 1.0f, 1.0f, 1.0f };
@@ -513,8 +517,10 @@ private:
     float m_camPeekX = 0.0f;
     float m_camPeekY = 0.0f;
     float m_inkWipeTimer = 0.0f;
-    float m_inkWipeDuration = 0.26f;
+    float m_inkWipeDuration = 0.22f;
     bool  m_inkWipeRespawned = false;
+    float m_inkDeathFocusX = 0.0f;
+    float m_inkDeathFocusY = 0.0f;
     float m_hitFlashTimer = 0.0f;
     float m_hitFlashMax = 0.12f;
     Color4 m_hitFlashColor{ 1.0f, 0.18f, 0.12f, 0.28f };

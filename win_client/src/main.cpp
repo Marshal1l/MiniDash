@@ -1252,6 +1252,72 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
             app.GetWorld().Update(1.0f / 60.0f, false, false, false, false, false, true, -0.22f, true);
             app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
         }
+        // Wave 5 material textures, 3 new backdrops, 6 final sprites, subtle death, compact Boss banner & 20-BG editor presets.
+        if (std::strcmp(screenName, "w5_wood_mat_bamboo") == 0) {
+            app.StartInkEngineStage(44);
+            app.GetWorld().DebugTeleportHero(4985.0f, 5048.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            for (int i = 0; i < 20; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "w5_metal_mat_forge") == 0) {
+            app.StartInkEngineStage(45);
+            app.GetWorld().DebugTeleportHero(5015.0f, 5048.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            for (int i = 0; i < 20; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "w5_bg_ukiyoe_coast") == 0) {
+            app.StartInkEngineStage(44);
+            app.GetWorld().SetInkStageBgIdx(17);
+            app.GetWorld().DebugTeleportHero(4985.0f, 5048.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            for (int i = 0; i < 20; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "w5_bg_sumie_pagoda") == 0) {
+            app.StartInkEngineStage(44);
+            app.GetWorld().SetInkStageBgIdx(18);
+            app.GetWorld().DebugTeleportHero(4985.0f, 5048.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            for (int i = 0; i < 20; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "w5_bg_cel_sanctuary") == 0) {
+            app.StartInkEngineStage(44);
+            app.GetWorld().SetInkStageBgIdx(19);
+            app.GetWorld().DebugTeleportHero(4985.0f, 5048.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            for (int i = 0; i < 20; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "w5_boss_drake_banner") == 0) {
+            app.StartInkEngineStage(23);
+            for (int i = 0; i < 24; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugTeleportHero(app.GetWorld().GetInkBossX() - 125.0f, app.GetWorld().GetHeroY());
+            app.GetWorld().DebugSnapCameraToHero();
+            app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "w5_boss_galleon_banner") == 0) {
+            app.StartInkEngineStage(26);
+            for (int i = 0; i < 24; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugTeleportHero(app.GetWorld().GetInkBossX() - 130.0f, app.GetWorld().GetHeroY());
+            app.GetWorld().DebugSnapCameraToHero();
+            app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "w5_boss_archon") == 0) {
+            app.StartInkEngineStage(9);
+            for (int i = 0; i < 22; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugTeleportHero(app.GetWorld().GetInkBossX() - 110.0f, app.GetWorld().GetHeroY());
+            app.GetWorld().DebugSnapCameraToHero();
+            app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "w5_hero_poses") == 0) {
+            app.StartInkEngineStage(44);
+            app.GetWorld().DebugTeleportHero(4945.0f, 5048.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            for (int i = 0; i < 12; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().Update(1.0f / 60.0f, false, true, false, false, true, false);
+            for (int i = 0; i < 2; ++i) app.GetWorld().Update(1.0f / 60.0f, false, true, false, false);
+        } else if (std::strcmp(screenName, "w5_subtle_death") == 0) {
+            app.StartInkEngineStage(44);
+            app.GetWorld().DebugTeleportHero(4985.0f, 5048.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            for (int i = 0; i < 16; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugKillHero();
+            for (int i = 0; i < 6; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "w5_editor_20bgs") == 0) {
+            app.SetScreen(AppScreen::InkLevelEditor);
+            app.GetInkEditor().SetScene(10, 17, app.GetWorld());
+            app.GetInkEditor().SetScenePickerOpen(true);
+        }
         if (skinOverride >= 0) {
             app.SetUiSkin(skinOverride);
             app.SetLauncherUiSkin(skinOverride);
