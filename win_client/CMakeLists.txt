@@ -6,6 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 add_executable(MiniDash WIN32
     src/main.cpp
+    src/tests/RegressionTests.cpp
     src/platform/win_platform.cpp
     src/engine/SpriteAtlas.cpp
     src/engine/HgeFont.cpp
@@ -15,9 +16,15 @@ add_executable(MiniDash WIN32
     src/game/GameRect.cpp
     src/game/ClassicHybridBuilder.cpp
     src/game/InkEngineRenderer.cpp
+    src/game/InkRendererEntities.cpp
+    src/game/InkRendererBosses.cpp
     src/game/InkStageBuilder.cpp
     src/game/InkEdition.cpp
     src/game/World.cpp
+    src/game/WorldInkBoss.cpp
+    src/game/WorldMechanics.cpp
+    src/game/WorldHeroPhysics.cpp
+    src/game/WorldRender.cpp
     src/game/LevelEditor.cpp
     src/game/InkLevelEditor.cpp
     src/game/GameApp.cpp

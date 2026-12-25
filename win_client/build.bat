@@ -14,6 +14,7 @@ if errorlevel 1 exit /b 1
 cl /nologo /MT /EHsc /O2 /GL /Gy /Gw /fp:precise /MP /std:c++17 /W4 /utf-8 /D_CRT_SECURE_NO_WARNINGS ^
   /Isrc ^
   src\main.cpp ^
+  src\tests\RegressionTests.cpp ^
   src\platform\win_platform.cpp ^
   src\engine\SpriteAtlas.cpp ^
   src\engine\HgeFont.cpp ^
@@ -23,9 +24,15 @@ cl /nologo /MT /EHsc /O2 /GL /Gy /Gw /fp:precise /MP /std:c++17 /W4 /utf-8 /D_CR
   src\game\GameRect.cpp ^
   src\game\ClassicHybridBuilder.cpp ^
   src\game\InkEngineRenderer.cpp ^
+  src\game\InkRendererEntities.cpp ^
+  src\game\InkRendererBosses.cpp ^
   src\game\InkStageBuilder.cpp ^
   src\game\InkEdition.cpp ^
   src\game\World.cpp ^
+  src\game\WorldInkBoss.cpp ^
+  src\game\WorldMechanics.cpp ^
+  src\game\WorldHeroPhysics.cpp ^
+  src\game\WorldRender.cpp ^
   src\game\LevelEditor.cpp ^
   src\game\InkLevelEditor.cpp ^
   src\game\GameApp.cpp ^
