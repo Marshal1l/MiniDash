@@ -626,6 +626,39 @@ void InkEngineRenderer::DrawMergedCliffs(const std::vector<GameRect>& rects,
     (void)globalTime;
 }
 
+void InkEngineRenderer::DrawOccluderGeometry(const std::vector<GameRect>& rects,
+                                             float camX, float camY, float viewW, float viewH) const {
+    constexpr float kCullPad = 140.0f;
+    // Pass 1: Active dynamic solid platforms / gates / yin-yang solids (R=1.0 shadow caster, G=0.28 subtle metallic relief)
+    const Color4 dynOccCol{ 1.0f, 0.28f, 0.0f, 1.0f };
+    for (const auto& r : rects) {
+        if (!r.active || !r.visible || !r.isSolid || r.rectColor.a <= 0.25f) continue;
+        if (IsStaticCliffRect(r)) continue;
+        const float sx = r.x1 - camX;
+        const float sy = r.y1 - camY;
+        const float w = r.Width();
+        const float h = r.Height();
+        if (w < 6.0f || h < 6.0f) continue;
+        if (sx + w < -kCullPad || sx > viewW + kCullPad || sy + h < -kCullPad || sy > viewH + kCullPad) continue;
+        const float topInset = std::min(2.0f, h * 0.2f);
+        WinPlatform::DrawQuad(sx, sy + topInset, w, h - topInset, dynOccCol);
+    }
+    // Pass 2: Cached static cliff masonry (R=1.0 full shadow/god-ray blocker, G=1.0 world-space brick-bevel normal + wet specular)
+    const Color4 cliffOccCol{ 1.0f, 1.0f, 0.0f, 1.0f };
+    for (size_t idx : m_staticSolidIndices) {
+        const GameRect& r = rects[idx];
+        if (!r.active || !r.visible || r.rectColor.a <= 0.25f) continue;
+        const float sx = r.x1 - camX;
+        const float sy = r.y1 - camY;
+        const float w = r.Width();
+        const float h = r.Height();
+        if (w < 4.0f || h < 4.0f) continue;
+        if (sx + w < -kCullPad || sx > viewW + kCullPad || sy + h < -kCullPad || sy > viewH + kCullPad) continue;
+        const float topInset = std::min(2.2f, h * 0.18f);
+        WinPlatform::DrawQuad(sx, sy + topInset, w, h - topInset, cliffOccCol);
+    }
+}
+
 void InkEngineRenderer::RebuildStaticTerrainCache(const std::vector<GameRect>& rects) const {
     m_terrainChunks.clear();
     m_animCircuits.clear();

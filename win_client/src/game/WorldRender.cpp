@@ -230,6 +230,13 @@ void World::Draw(bool debugOverlay) {
                 if (m_ink.boss.twinActive && m_ink.boss.twinHp > 0 && fx.lightCount < 16) {
                     pushLight(m_ink.boss.twinX, m_ink.boss.twinY, 185.0f, 0.96f, 0.20f, 0.96f, 1.12f);
                 }
+            } else if (m_ink.boss.bossType == 11) {
+                // Boss #12 Drum Demon: rhythmic crimson-gold war drum glow synced to 120 BPM pulse
+                const float beatPulse = 0.88f + 0.30f * std::pow(0.5f + 0.5f * std::sin(m_globalTime * 12.566f), 4.0f);
+                pushLight(m_ink.boss.x, m_ink.boss.y - 18.0f, 235.0f * beatPulse, 1.24f * beatPulse, 1.38f, 0.42f, 0.22f);
+            } else if (m_ink.boss.bossType == 12) {
+                // Boss #13 Mirror Saint: luminous cyan-gold crystalline radiance
+                pushLight(m_ink.boss.x, m_ink.boss.y - 22.0f, 225.0f, 1.12f, 0.42f, 1.12f, 1.32f);
             } else {
                 pushLight(m_ink.boss.x, m_ink.boss.y - 24.0f, 180.0f, 0.96f, 1.12f, 0.30f, 0.20f);
             }
@@ -308,6 +315,12 @@ void World::Draw(bool debugOverlay) {
                 pushLight(r.centerX, m_hero.CenterY(), 220.0f, 1.40f, 1.50f, 0.20f, 0.30f);
             } else if (r.typeId == 913 && r.mechOn) {
                 pushLight(r.centerX, r.centerY, 140.0f, 1.16f, 1.40f, 0.52f, 0.18f);
+            } else if (r.typeId == 948) {
+                pushLight(r.centerX, r.centerY, 145.0f, 1.12f, 0.18f, 1.24f, 1.32f);
+            } else if (r.typeId == 949) {
+                pushLight(r.centerX, r.centerY, 130.0f, 1.05f, 0.42f, 1.18f, 1.38f);
+            } else if (r.typeId == 950) {
+                pushLight(r.centerX, r.centerY, 140.0f, 1.08f, 1.32f, 0.92f, 0.30f);
             }
         }
         // 10. Mushrooms & SecretItems using remaining slots
@@ -447,7 +460,39 @@ void World::Draw(bool debugOverlay) {
     fx.viewW = worldViewW;
     fx.viewH = worldViewH;
     fx.hasOccluderMask = false;
+    fx.enableRaymarchShadows = true;
+    fx.enableGodRays = inkStage;
     fx.reflectPlaneCount = 0;
+
+    // Pass 0: Half-res R8G8 Occluder & Material Mask (1 batched draw call)
+    // Powers 2D raymarched soft shadows, procedural brick-bevel normals & occluded volumetric god-rays!
+    const bool needOccluder = fx.masterEnabled && WinPlatform::IsShaderPipelineReady() && (inkStage || lightsActive);
+    if (needOccluder) {
+        WinPlatform::SetPostFxParams(fx);
+        WinPlatform::BeginOccluderPass();
+        WinPlatform::SetOrthoProjection(worldViewW, worldViewH);
+        if (inkStage) {
+            m_inkRenderer.DrawOccluderGeometry(m_rects, drawCamX, drawCamY, worldViewW, worldViewH);
+        } else {
+            // Classic dark levels (Bonus 6 Only One / Dim / Deep): R=1.0 shadow blocker, G=0.0 (no stone brick normals)
+            constexpr float kOccPad = 140.0f;
+            const Color4 clsOcc{ 1.0f, 0.0f, 0.0f, 1.0f };
+            for (const auto& r : m_rects) {
+                if (!r.active || !r.visible || !r.isSolid || r.rectColor.a <= 0.25f) continue;
+                if (r.kind != RectKind::Solid) continue;
+                const float sx = r.x1 - drawCamX;
+                const float sy = r.y1 - drawCamY;
+                const float w = r.Width(), h = r.Height();
+                if (w < 6.0f || h < 6.0f) continue;
+                if (sx + w < -kOccPad || sx > worldViewW + kOccPad || sy + h < -kOccPad || sy > worldViewH + kOccPad) continue;
+                const float topInset = std::min(2.5f, h * 0.20f);
+                WinPlatform::DrawQuad(sx, sy + topInset, w, h - topInset, clsOcc);
+            }
+        }
+        WinPlatform::EndOccluderPass();
+        fx.hasOccluderMask = true;
+    }
+
     WinPlatform::SetPostFxParams(fx);
     WinPlatform::BeginScenePass(inkWash ? 0.955f : 0.08f, inkWash ? 0.945f : 0.09f,
                                 inkWash ? 0.905f : 0.12f, inkWash ? 0.0f : 1.0f);

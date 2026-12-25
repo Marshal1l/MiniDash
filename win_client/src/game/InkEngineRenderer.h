@@ -128,6 +128,9 @@ public:
                           float camX, float camY, float viewW, float viewH,
                           float globalTime) const;
 
+    void DrawOccluderGeometry(const std::vector<GameRect>& rects,
+                              float camX, float camY, float viewW, float viewH) const;
+
     void DrawPostAtmosphere(const std::vector<GameRect>& rects,
                             float camX, float camY, float viewW, float viewH,
                             float globalTime, float alpha) const;

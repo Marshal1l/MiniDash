@@ -679,6 +679,98 @@ float ComputeSobelEdge(float2 uv, float2 texel) {
     float cGrad = max(length(float2(gx.r, gy.r)), max(length(float2(gx.g, gy.g)), length(float2(gx.b, gy.b))));
     return max(lGrad, cGrad * 0.72f);
 }
+)";
+    constexpr const char* kHlslPostSrcA2 = R"(
+// Jorge Jimenez Interleaved Gradient Noise (eliminates raymarch banding in 2D shadows & god-rays)
+float InterleavedGradNoise(float2 px) {
+    return frac(52.9829189f * frac(dot(px, float2(0.06711056f, 0.00583715f))));
+}
+
+// Wave R2: 14-step 2D soft-penumbra shadow raymarch through half-res gOccluder.r
+float ComputeShadow2D(float2 uv, float2 lightUv, float selfOcc) {
+    if (uL0.z < 0.5f || uL0.w < 0.5f) return 1.0f;
+    float2 dir = lightUv - uv;
+    float dist = length(dir);
+    if (dist < 0.015f) return 1.0f;
+    float startT = (selfOcc > 0.45f) ? min(0.26f, 0.022f / max(dist, 0.022f)) : 0.06f;
+    float endT = 0.94f;
+    float jit = InterleavedGradNoise(uv * uP4.xy);
+    float occAccum = 0.0f;
+    const int kSteps = 14;
+    [unroll]
+    for (int s = 0; s < kSteps; ++s) {
+        float fracS = ((float)s + jit) / (float)kSteps;
+        float t = lerp(startT, endT, fracS);
+        float2 p = uv + dir * t;
+        if (p.x >= 0.0f && p.x <= 1.0f && p.y >= 0.0f && p.y <= 1.0f) {
+            float o = gOccluder.SampleLevel(gLinear, p, 0).r;
+            float w = 1.25f - 0.50f * fracS;
+            occAccum += o * w;
+        }
+    }
+    float sh = 1.0f - saturate(occAccum * 0.25f);
+    return lerp(selfOcc > 0.45f ? 0.22f : 0.18f, 1.0f, sh * sh);
+}
+
+// Wave R2: World-space procedural 48x24px staggered ashlar brick-bevel normal + mortar mask
+float3 ComputeStoneNormal(float2 wPos, out float mortarMask, out float roughVar) {
+    float rowF = floor(wPos.y / 24.0f);
+    float rowOdd = abs(fmod(rowF, 2.0f));
+    float rowOff = (rowOdd > 0.5f) ? 24.0f : 0.0f;
+    float colF = floor((wPos.x - rowOff) / 48.0f);
+    float lx = (wPos.x - rowOff) - colF * 48.0f;
+    float ly = wPos.y - rowF * 24.0f;
+
+    float mx = smoothstep(0.0f, 1.8f, lx) * smoothstep(48.0f, 46.2f, lx);
+    float my = smoothstep(0.0f, 1.8f, ly) * smoothstep(24.0f, 22.2f, ly);
+    mortarMask = mx * my;
+
+    float bevL = 1.0f - smoothstep(1.2f, 5.2f, lx);
+    float bevR = smoothstep(42.8f, 46.8f, lx);
+    float bevT = 1.0f - smoothstep(1.2f, 4.6f, ly);
+    float bevB = smoothstep(19.4f, 22.8f, ly);
+
+    float bh = Hash21(float2(colF + 19.3f, rowF + 7.1f));
+    float bh2 = Hash21(float2(colF * 1.7f + 3.1f, rowF * 2.3f + 11.7f));
+    roughVar = 0.55f + 0.45f * bh;
+    float nA = ValueNoise2D(wPos * 0.16f);
+    float nB = ValueNoise2D(wPos * 0.16f + float2(0.8f, 0.0f));
+    float nC = ValueNoise2D(wPos * 0.16f + float2(0.0f, 0.8f));
+    float2 micro = float2(nA - nB, nA - nC) * 1.40f;
+
+    float nx = (bevR - bevL) * 0.62f + (bh - 0.5f) * 0.14f + micro.x * 0.24f;
+    float ny = (bevB - bevT) * 0.68f + (bh2 - 0.5f) * 0.12f + micro.y * 0.24f;
+    return normalize(float3(nx, ny, 0.76f));
+}
+
+// Wave R2: 12-step radial occluded volumetric god-rays streaming around solid cliffs & floating platforms
+float ComputeGodRays2D(float2 uv, float2 sunUv, float selfOcc, float timeSec, float scrollX) {
+    if (uL0.z < 0.5f || uL1.x < 0.5f) return 0.0f;
+    if (selfOcc > 0.62f) return 0.0f;
+    float2 delta = sunUv - uv;
+    float dist = length(delta * float2(max(0.5f, uP0.y), 1.0f));
+    float accum = 0.0f;
+    float weight = 1.0f;
+    float jit = InterleavedGradNoise(uv * uP4.xy + float2(17.3f, 9.1f));
+    const int kSteps = 12;
+    [unroll]
+    for (int s = 0; s < kSteps; ++s) {
+        float fracS = ((float)s + jit) / (float)kSteps;
+        float2 p = uv + delta * (fracS * 0.74f);
+        float vis = 1.0f;
+        if (p.x >= 0.0f && p.x <= 1.0f && p.y >= 0.0f && p.y <= 1.0f) {
+            vis = 1.0f - gOccluder.SampleLevel(gLinear, p, 0).r;
+        }
+        accum += vis * weight;
+        weight *= 0.88f;
+    }
+    float normVis = accum / 6.55f;
+    float ang = atan2(delta.y, delta.x * max(0.5f, uP0.y));
+    float rays = 0.68f + 0.32f * sin(ang * 14.0f + scrollX * 0.0008f + timeSec * 0.24f) *
+                                 cos(ang * 23.0f - timeSec * 0.17f);
+    float radFall = exp(-dist * 1.10f) * smoothstep(0.98f, 0.12f, uv.y);
+    return saturate(normVis * normVis) * rays * radFall * (1.0f - selfOcc * 0.85f);
+}
 
 float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
     float timeSec = uP0.x;
@@ -837,12 +929,13 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
         }
     }
 
-    // 5. Dynamic 2D dark lighting (Bonus 6 Only One AUTO, or forced DIM / DEEP) + storm lightning flash
+    // 5. Dynamic 2D dark lighting with Real 2D Soft-Penumbra Raymarched Shadows (Bonus 6 Only One, DIM / DEEP)
     if (darkMode > 0) {
-        float3 amb = (darkMode == 2) ? float3(0.34f, 0.38f, 0.50f) : float3(0.58f, 0.62f, 0.72f);
+        float3 amb = (darkMode == 2) ? float3(0.32f, 0.36f, 0.48f) : float3(0.56f, 0.60f, 0.70f);
         if (lightningFlash > 0.001f) {
             amb = lerp(amb, float3(1.22f, 1.28f, 1.42f), saturate(lightningFlash * 1.15f));
         }
+        float clsSelfOcc = (uL0.z > 0.5f) ? gOccluder.SampleLevel(gLinear, sampleUv, 0).r : 0.0f;
         float3 lightAcc = amb;
         float3 hazeAcc = float3(0.0f, 0.0f, 0.0f);
         [loop]
@@ -856,11 +949,12 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
             if (d < lrad) {
                 float t = 1.0f - d / lrad;
                 float att = t * t * (0.35f + 0.65f * t) * lint;
-                lightAcc += lcol * att;
-                hazeAcc += lcol * (t * t * t * lint * 0.06f);
+                float shad = ComputeShadow2D(sampleUv, lpos, clsSelfOcc);
+                lightAcc += lcol * (att * shad);
+                hazeAcc += lcol * (t * t * t * lint * shad * 0.065f);
             }
         }
-        col = col * min(lightAcc, float3(1.45f, 1.45f, 1.45f)) + hazeAcc;
+        col = col * min(lightAcc, float3(1.48f, 1.48f, 1.48f)) + hazeAcc;
         if (lightningFlash > 0.001f) {
             col += float3(0.24f, 0.30f, 0.46f) * lightningFlash * (1.0f - uv.y * 0.55f);
         }
@@ -1704,12 +1798,60 @@ float4 PS_LightingAndSSR(FSPosUV i) : SV_TARGET {
     // Preserve self-lit HDR emissives (>1.0) so neon ledges, slashes & Boss glows stay radiant!
     float peakC = max(col.r, max(col.g, col.b));
     float emissiveMask = smoothstep(0.95f, 1.32f, peakC);
-    float2 occSample = (uL0.z > 0.5f) ? gOccluder.Sample(gLinear, sampleUv).rg : float2(0.0f, 0.0f);
+    float2 occSample = (uL0.z > 0.5f) ? gOccluder.SampleLevel(gLinear, sampleUv, 0).rg : float2(0.0f, 0.0f);
+    float selfOcc = saturate(occSample.r);
     float stoneMask = saturate(occSample.g);
 
-    // Multi-mood 16-light HDR illumination (Wave R2 upgrades this with 2D shadow raymarching + brick normals + god-rays)
+    // Wave R2: World-space procedural 48x24px ashlar brick-bevel normal + wet-stone specular materiality
+    float mortarMask = 1.0f;
+    float roughVar = 0.75f;
+    float3 stoneN = float3(0.0f, 0.0f, 1.0f);
+    if (stoneMask > 0.08f) {
+        float2 wPos = float2(scrollX, uP7.y) + sampleUv * uL0.xy;
+        stoneN = ComputeStoneNormal(wPos, mortarMask, roughVar);
+    }
+    bool isWetMood = (isNight || isBloodMoon || isJadeGorge || isCrystalCavern || isAuroraPeak);
+    float wetSpecPow = isWetMood ? 26.0f : 15.0f;
+    float wetSpecGain = isWetMood ? 0.38f : 0.22f;
+
+    // Key atmospheric sun/moon origin per mood (drives BOTH directional masonry relief AND occluded volumetric god-rays!)
+    float2 sunUv = isJadeGorge     ? float2(0.32f, -0.18f)
+                 : (isSkyPalace    ? float2(0.74f, -0.16f)
+                 : (isGoldenCitadel? float2(0.24f, -0.16f)
+                 : (isSakuraDay    ? float2(0.76f, -0.14f)
+                 : (isAuroraPeak   ? float2(0.50f, -0.18f)
+                 : (isCrystalCavern? float2(0.50f, -0.12f)
+                 : (isBloodMoon    ? float2(0.66f,  0.22f)
+                 : (isNight        ? float2(0.36f, -0.16f)
+                 : (isDusk         ? float2(0.78f,  0.16f)
+                                   : float2(0.76f, -0.14f)))))))));
+    float3 sunTint = isGoldenCitadel ? float3(1.00f, 0.86f, 0.52f)
+                   : (isSakuraDay    ? float3(1.00f, 0.86f, 0.90f)
+                   : (isAuroraPeak   ? float3(0.44f, 0.96f, 1.00f)
+                   : (isJadeGorge    ? float3(0.76f, 1.00f, 0.88f)
+                   : (isSkyPalace    ? float3(1.00f, 0.96f, 0.86f)
+                   : (isCrystalCavern? float3(0.78f, 0.44f, 1.00f)
+                   : (isBloodMoon    ? float3(0.98f, 0.24f, 0.32f)
+                   : (isNight        ? float3(0.28f, 0.80f, 1.00f)
+                   : (isDusk         ? float3(1.00f, 0.56f, 0.32f)
+                                     : float3(0.96f, 0.94f, 0.82f)))))))));
+
+    // Subtle directional key-sun masonry chisel bevel relief on static cliffs (gives bright & dark walls tactile 3D blocks)
+    if (stoneMask > 0.12f) {
+        float2 sunDir2 = normalize((sunUv - sampleUv) * float2(aspect, 1.0f));
+        float3 sunDir3 = normalize(float3(sunDir2.x * 0.65f, sunDir2.y * 0.65f, 0.72f));
+        float sunNdl = saturate(dot(stoneN, sunDir3));
+        float3 sunH = normalize(sunDir3 + float3(0.0f, 0.0f, 1.0f));
+        float sunSpec = pow(saturate(dot(stoneN, sunH)), isWetMood ? 20.0f : 14.0f) * mortarMask * roughVar;
+        float reliefAmt = isBrightAlt ? 0.16f : 0.22f;
+        float bevelMod = lerp(1.0f, (0.86f + 0.34f * sunNdl) * lerp(0.88f, 1.0f, mortarMask), stoneMask * reliefAmt * 4.0f);
+        col = lerp(col * bevelMod + sunTint * (sunSpec * stoneMask * (isBrightAlt ? 0.085f : 0.055f)), col, emissiveMask);
+    }
+
+    // Wave R2: 16-light Volumetric Illumination with 2D Soft-Penumbra Raymarched Shadows + Brick-Bevel Normals & Wet Specular
     if (lightCount > 0) {
         float3 lightAcc = float3(0.0f, 0.0f, 0.0f);
+        float3 specAcc = float3(0.0f, 0.0f, 0.0f);
         float3 hazeAcc = float3(0.0f, 0.0f, 0.0f);
         [loop]
         for (int li = 0; li < lightCount && li < 16; ++li) {
@@ -1717,59 +1859,74 @@ float4 PS_LightingAndSSR(FSPosUV i) : SV_TARGET {
             float lrad = max(0.02f, uLights[li].posRadInt.z);
             float lint = uLights[li].posRadInt.w;
             float3 lcol = uLights[li].colPad.xyz;
-            float d = length((sampleUv - lpos) * float2(aspect, 1.0f));
+            float2 delta = (sampleUv - lpos) * float2(aspect, 1.0f);
+            float d = length(delta);
             if (d < lrad) {
                 float t = saturate(1.0f - d / lrad);
                 float att = t * t * (0.35f + 0.65f * t) * lint;
-                lightAcc += lcol * att;
-                hazeAcc += lcol * (t * t * t * lint);
+                float shad = ComputeShadow2D(sampleUv, lpos, selfOcc);
+                float diffFactor = 1.0f;
+                if (stoneMask > 0.08f) {
+                    float3 ldir = normalize(float3(-delta.x, -delta.y, 0.15f));
+                    float ndl = saturate(dot(stoneN, ldir));
+                    diffFactor = lerp(1.0f, (0.50f + 0.88f * ndl) * lerp(0.75f, 1.0f, mortarMask), stoneMask);
+                    float3 hvec = normalize(ldir + float3(0.0f, 0.0f, 1.0f));
+                    float sp = pow(saturate(dot(stoneN, hvec)), wetSpecPow) * mortarMask * roughVar;
+                    specAcc += lcol * (sp * att * shad * wetSpecGain * stoneMask);
+                }
+                lightAcc += lcol * (att * shad * diffFactor);
+                hazeAcc += lcol * (t * t * t * lint * (0.28f + 0.72f * shad));
             }
         }
         float3 baseLit = col;
         if (isNight) {
-            float3 nightAmb = float3(0.46f, 0.52f, 0.65f);
+            float3 nightAmb = float3(0.44f, 0.50f, 0.64f);
             if (lightningFlash > 0.001f) nightAmb = lerp(nightAmb, float3(0.78f, 0.86f, 1.02f), saturate(lightningFlash * 0.90f));
-            float3 effAmb = lerp(nightAmb, float3(0.74f, 0.78f, 0.86f), stoneMask * 0.58f);
-            baseLit = col * min(effAmb + lightAcc * 0.86f, float3(1.42f, 1.42f, 1.42f)) + hazeAcc * 0.090f;
+            float3 effAmb = lerp(nightAmb, float3(0.70f, 0.75f, 0.84f), stoneMask * 0.54f);
+            baseLit = col * min(effAmb + lightAcc * 0.94f, float3(1.46f, 1.46f, 1.46f)) + specAcc * 0.85f + hazeAcc * 0.088f;
             if (lightningFlash > 0.001f) baseLit += float3(0.10f, 0.14f, 0.24f) * lightningFlash * (1.0f - uv.y * 0.55f);
         } else if (isBloodMoon) {
-            float3 bmAmb = lerp(float3(0.75f, 0.67f, 0.71f), float3(0.84f, 0.78f, 0.80f), stoneMask * 0.50f);
-            baseLit = col * min(bmAmb + lightAcc * 0.52f, float3(1.26f, 1.24f, 1.26f)) + hazeAcc * 0.065f;
+            float3 bmAmb = lerp(float3(0.72f, 0.64f, 0.68f), float3(0.80f, 0.74f, 0.78f), stoneMask * 0.48f);
+            baseLit = col * min(bmAmb + lightAcc * 0.62f, float3(1.30f, 1.28f, 1.30f)) + specAcc * 0.78f + hazeAcc * 0.062f;
         } else if (isCrystalCavern) {
-            float3 ccAmb = lerp(float3(0.75f, 0.69f, 0.83f), float3(0.84f, 0.80f, 0.90f), stoneMask * 0.50f);
-            baseLit = col * min(ccAmb + lightAcc * 0.54f, float3(1.26f, 1.24f, 1.30f)) + hazeAcc * 0.068f;
+            float3 ccAmb = lerp(float3(0.72f, 0.66f, 0.82f), float3(0.80f, 0.76f, 0.88f), stoneMask * 0.48f);
+            baseLit = col * min(ccAmb + lightAcc * 0.64f, float3(1.30f, 1.28f, 1.34f)) + specAcc * 0.82f + hazeAcc * 0.066f;
         } else if (isDusk) {
-            float3 duskAmb = lerp(float3(0.88f, 0.84f, 0.85f), float3(0.92f, 0.90f, 0.90f), stoneMask * 0.45f);
-            baseLit = col * min(duskAmb + lightAcc * 0.30f, float3(1.14f, 1.12f, 1.12f)) + hazeAcc * 0.040f;
+            float3 duskAmb = lerp(float3(0.86f, 0.82f, 0.84f), float3(0.90f, 0.88f, 0.88f), stoneMask * 0.45f);
+            baseLit = col * min(duskAmb + lightAcc * 0.36f, float3(1.16f, 1.14f, 1.14f)) + specAcc * 0.52f + hazeAcc * 0.040f;
         } else {
-            float dayScale = (isAuroraPeak || isSkyPalace || isJadeGorge) ? 0.34f : 0.62f;
-            baseLit = col * min(float3(1.0f, 1.0f, 1.0f) + lightAcc * (0.05f * dayScale), float3(1.06f, 1.06f, 1.06f)) + hazeAcc * (0.020f * dayScale);
+            // Bright Daylight, Jade Gorge, Sky Palace & Golden Citadel: rich specular glints on wet stone without white blowout!
+            float dayScale = (isAuroraPeak || isSkyPalace || isJadeGorge) ? 0.38f : 0.62f;
+            baseLit = col * min(float3(1.0f, 1.0f, 1.0f) + lightAcc * (0.08f * dayScale), float3(1.09f, 1.09f, 1.09f))
+                    + specAcc * (isJadeGorge ? 0.52f : 0.34f) + hazeAcc * (0.022f * dayScale);
         }
         col = lerp(baseLit, max(col, baseLit), emissiveMask);
     } else if (isNight) {
-        float3 nightAmb = lerp(float3(0.46f, 0.52f, 0.65f), float3(0.74f, 0.78f, 0.86f), stoneMask * 0.58f);
+        float3 nightAmb = lerp(float3(0.44f, 0.50f, 0.64f), float3(0.70f, 0.75f, 0.84f), stoneMask * 0.54f);
         col = lerp(col * nightAmb, col, emissiveMask);
     }
 
-    // Subtle open-sky shafts / abyssal under-mist (upgraded to occluded 2D god-rays in Wave R2)
-    float skyOpen = 1.0f - saturate(occSample.r);
-    if (isBrightAlt && !isCrystalCavern) {
-        float rayCoord = (uv.x * 1.15f - uv.y * 0.62f) * 6.5f + scrollX * 0.00018f;
-        float rayWave = 0.55f * sin(rayCoord + timeSec * 0.22f) + 0.45f * sin(rayCoord * 2.13f - timeSec * 0.15f + 1.4f);
-        float rayBeam = smoothstep(0.35f, 0.92f, rayWave) * smoothstep(0.88f, 0.06f, uv.y) * skyOpen;
-        float3 rayTint = isGoldenCitadel ? float3(1.00f, 0.88f, 0.56f)
-                       : (isSakuraDay    ? float3(1.00f, 0.86f, 0.90f)
-                       : (isAuroraPeak   ? float3(0.54f, 0.96f, 1.00f)
-                       : (isJadeGorge    ? float3(0.76f, 1.00f, 0.90f)
-                                         : float3(1.00f, 0.96f, 0.86f))));
-        col += rayTint * (rayBeam * 0.052f);
-    } else if (isNight || isBloodMoon || isCrystalCavern) {
-        float lowFog = smoothstep(0.72f, 1.00f, uv.y) * skyOpen;
+    // Wave R2: True 12-step 2D Occluded Volumetric God-Rays streaming around floating platforms & towers!
+    float godRay = ComputeGodRays2D(uv, sunUv, selfOcc, timeSec, scrollX);
+    if (godRay > 0.001f) {
+        float rayStr = isJadeGorge     ? 0.115f
+                     : (isBloodMoon    ? 0.115f
+                     : (isCrystalCavern? 0.105f
+                     : (isAuroraPeak   ? 0.105f
+                     : (isGoldenCitadel? 0.095f
+                     : (isNight        ? (0.088f + lightningFlash * 0.10f)
+                     : (isDusk         ? 0.092f
+                     : (isSkyPalace    ? 0.082f
+                     : (isSakuraDay    ? 0.082f : 0.072f))))))));
+        col += sunTint * (godRay * rayStr);
+    }
+    if (isNight || isBloodMoon || isCrystalCavern) {
+        float lowFog = smoothstep(0.72f, 1.00f, uv.y) * (1.0f - selfOcc);
         float fogN = ValueNoise2D(float2(uv.x * 5.2f + timeSec * 0.06f + scrollX * 0.00022f, uv.y * 8.0f));
         float3 fogCol = isBloodMoon ? float3(0.46f, 0.08f, 0.14f)
                       : (isCrystalCavern ? float3(0.32f, 0.16f, 0.52f)
                                          : float3(0.06f, 0.24f, 0.34f));
-        col += fogCol * (lowFog * (0.045f + 0.040f * fogN));
+        col += fogCol * (lowFog * (0.048f + 0.042f * fogN));
     }
     if (ringGlow > 0.001f) col += shockTint * ringGlow;
     if (heatMask > 0.001f) {
@@ -1778,7 +1935,8 @@ float4 PS_LightingAndSSR(FSPosUV i) : SV_TARGET {
     }
     return float4(max(col, 0.0f), 1.0f);
 }
-
+)";
+    constexpr const char* kHlslPostSrcH = R"(
 float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
     float2 uv = i.uv;
     float bloomStr = uP0.z;
@@ -2093,7 +2251,7 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
         };
         if (FAILED(g_device->CreateInputLayout(ied, 4, vsSpBlob->GetBufferPointer(), vsSpBlob->GetBufferSize(), &g_spriteLayout))) return false;
 
-        std::string postSrc = std::string(kHlslPostSrcA) + kHlslPostSrcB + kHlslPostSrcC + kHlslPostSrcD + kHlslPostSrcE + kHlslPostSrcF + kHlslPostSrcG;
+        std::string postSrc = std::string(kHlslPostSrcA) + kHlslPostSrcA2 + kHlslPostSrcB + kHlslPostSrcC + kHlslPostSrcD + kHlslPostSrcE + kHlslPostSrcF + kHlslPostSrcG + kHlslPostSrcH;
         ComPtr<ID3DBlob> psInkResBlob, psLightBlob, psToneBlob;
         g_shadersReady =
             CompileHlsl(postSrc.c_str(), "VS_Fullscreen", "vs_4_0", vsFsBlob) &&
