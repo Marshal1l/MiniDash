@@ -328,7 +328,7 @@ void GameRect::InitFromRaw(const RawGameRectData& raw, int worldId, SpriteAtlasM
                typeId != 928 && typeId != 929 && typeId != 930 &&
                typeId != 931 && typeId != 932 && typeId != 933 &&
                typeId != 934 && typeId != 935 && typeId != 936 &&
-               typeId != InkTid::kBoss12);
+               typeId != InkTid::kBoss12 && typeId != InkTid::kBoss13);
     crumbleTimer = -1.0f;
 
     SetupSpriteAndKind(worldId, atlases);
@@ -449,7 +449,7 @@ void GameRect::ResetMechanicState() {
                typeId != 928 && typeId != 929 && typeId != 930 &&
                typeId != 931 && typeId != 932 && typeId != 933 &&
                typeId != 934 && typeId != 935 && typeId != 936 &&
-               typeId != InkTid::kBoss12);
+               typeId != InkTid::kBoss12 && typeId != InkTid::kBoss13);
     crumbleTimer = -1.0f;
     rawX1 = spawnRawX1; rawY1 = spawnRawY1;
     rawX2 = spawnRawX2; rawY2 = spawnRawY2;
@@ -500,7 +500,7 @@ void GameRect::ResetMechanicState() {
     if (typeId == InkTid::kRhythmBlock || typeId == InkTid::kYinYangBlock || typeId == InkTid::kHiddenBridge) {
         isSolid = mechOn;
     }
-    if (typeId == InkTid::kPrismMirror) {
+    if (typeId == InkTid::kPrismMirror || typeId == InkTid::kSplitPrism) {
         param1 = aimAngle;
         mechTimer = 0.0f;
     }
@@ -575,7 +575,10 @@ void GameRect::ResetMechanicState() {
                typeId == InkTid::kYinYangBlock ||
                typeId == InkTid::kHiddenBridge ||
                typeId == InkTid::kGravityField ||
-               typeId == InkTid::kInkTide) {
+               typeId == InkTid::kInkTide ||
+               typeId == InkTid::kBoostRing ||
+               typeId == InkTid::kSplitPrism ||
+               typeId == InkTid::kResonanceBell) {
         mechTimer = 0.0f;
     } else if (mech == MechType::ToggleBlock) {
         // Exact UpdateParametersAfterLoad (0x000566e2) & ProcessCustom (0x000591da..0x00059210):
@@ -969,6 +972,45 @@ void GameRect::SetupSpriteAndKind(int worldId, SpriteAtlasManager& atlases) {
         isSolid = false;
         origSolid = false;
         mechOn = false;
+        mechTimer = 0.0f;
+        return;
+    }
+    if (typeId == InkTid::kBoostRing) {
+        mech = MechType::None;
+        kind = RectKind::Decor;
+        isSolid = false;
+        origSolid = false;
+        mechOn = true;
+        mechTimer = 0.0f;
+        return;
+    }
+    if (typeId == InkTid::kSplitPrism) {
+        mech = MechType::None;
+        kind = RectKind::Decor;
+        isSolid = false;
+        origSolid = false;
+        aimAngle = param1;
+        curAimAngle = param1;
+        mechOn = false;
+        mechTimer = 0.0f;
+        return;
+    }
+    if (typeId == InkTid::kResonanceBell) {
+        mech = MechType::None;
+        kind = RectKind::Decor;
+        isSolid = false;
+        origSolid = false;
+        mechOn = false;
+        mechTimer = 0.0f;
+        portalCooldown = 0.0f;
+        return;
+    }
+    if (typeId == InkTid::kBoss13) {
+        mech = MechType::None;
+        kind = RectKind::Decor;
+        isSolid = false;
+        origSolid = false;
+        visible = false;
         mechTimer = 0.0f;
         return;
     }

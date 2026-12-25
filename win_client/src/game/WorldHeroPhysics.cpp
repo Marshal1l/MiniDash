@@ -472,6 +472,37 @@ void World::UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jump
                             inGravField ? Color4{ 0.72f, 0.44f, 1.0f, 0.95f } : Color4{ 0.20f, 0.92f, 1.0f, 0.95f });
             m_audio.PlaySoundEffect("ink_lantern", 0.68f);
         }
+
+        // Gale Boost Ring (kBoostRing = 948): directional kinetic burst + full jump & dash refresh!
+        for (size_t bi : m_mechIndices) {
+            GameRect& br = m_rects[bi];
+            if (!br.active || br.typeId != InkTid::kBoostRing || br.mechTimer > 0.0f) continue;
+            if (Overlaps(m_hero.x1 - 2.0f, m_hero.y1 - 2.0f, m_hero.x2 + 2.0f, m_hero.y2 + 2.0f,
+                         br.x1 - 2.0f, br.y1 - 2.0f, br.x2 + 2.0f, br.y2 + 2.0f)) {
+                br.mechTimer = 0.28f;
+                const float angRad = br.param1 * (kPi / 180.0f);
+                const float spd = (br.param2 > 80.0f) ? br.param2 : 460.0f;
+                const float dx = std::cos(angRad);
+                const float dy = std::sin(angRad);
+                m_hero.vx = dx * spd;
+                // Add subtle buoyancy when launching horizontally so long abyss spans glide effortlessly
+                m_hero.vy = dy * spd + ((std::fabs(dy) < 0.22f) ? -68.0f : 0.0f);
+                m_hero.onGround = false; m_hero.onGroundSubsteps = 0;
+                m_hero.onCeiling = false; m_hero.onCeilingSubsteps = 0;
+                m_hero.jumpHoldTimer = -1.0f;
+                m_hero.jumpsRemaining = GetMaxAirJumps();
+                m_ink.dashCharges = 1;
+                m_ink.dashCooldown = 0.0f;
+                m_ink.dashTimer = 0.0f;
+                m_ink.dashFlash = 0.55f;
+                if (std::fabs(dx) > 0.15f) m_hero.facingRight = (dx >= 0.0f);
+                SpawnInkBurstFx(br.CenterX(), br.CenterY(), 64.0f, { 0.16f, 0.94f, 0.56f, 1.0f });
+                if (m_vfxEnabled) TriggerShockwave(br.CenterX(), br.CenterY(), 0.28f, 0.22f, { 0.20f, 0.94f, 0.62f, 1.0f });
+                if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.016f);
+                m_audio.PlaySoundEffect("ink_dash", 0.92f);
+                break;
+            }
+        }
     }
     const float effJumpVel = (m_ink.active && m_ink.gravityInverted) ? -heroJumpVel : heroJumpVel;
 
@@ -1135,6 +1166,53 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
             if (m_vfxEnabled) TriggerShockwave(r.centerX, r.centerY, 0.38f, 0.28f, phCol);
             if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.024f);
             m_audio.PlaySoundEffect("ink_parry", 0.92f);
+        } else if (r.typeId == InkTid::kSplitPrism && r.mechTimer <= 0.0f) {
+            if (!circleHitsBox(r.x1 - 5.0f, r.y1 - 5.0f, r.x2 + 5.0f, r.y2 + 5.0f)) continue;
+            markHit(r.uid);
+            const int nextMode = (((int)std::round(r.param1)) + 1) & 3;
+            r.param1 = (float)nextMode;
+            r.mechTimer = 0.22f;
+            spawnSlashSparks(r.centerX, r.centerY, 8, true);
+            SpawnInkBurstFx(r.centerX, r.centerY, 48.0f, { 1.0f, 0.86f, 0.32f, 1.0f });
+            if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.018f);
+            m_audio.PlaySoundEffect("ink_parry", 0.88f);
+        } else if (r.typeId == InkTid::kResonanceBell && r.mechTimer <= 0.12f) {
+            if (!circleHitsBox(r.x1 - 6.0f, r.y1 - 6.0f, r.x2 + 6.0f, r.y2 + 6.0f)) continue;
+            markHit(r.uid);
+            r.mechTimer = 0.65f;
+            r.portalCooldown = 2.4f;
+            m_ink.yinYangPhase ^= 1;
+            const float bellRad = (r.param2 > 40.0f) ? r.param2 : 185.0f;
+            if (!m_hero.onGround) {
+                applyPogoBounce(0.96f, 0.0f, true);
+            } else {
+                m_ink.dashCharges = 1;
+                m_ink.dashCooldown = 0.0f;
+            }
+            // Shatter any fragile wood screens inside the sonic resonance radius!
+            for (size_t si : m_solidIndices) {
+                auto& sr = m_rects[si];
+                if (!sr.active || sr.typeId != 15) continue;
+                if (std::hypot(sr.CenterX() - r.centerX, sr.CenterY() - r.centerY) <= bellRad) {
+                    sr.active = false; sr.visible = false; sr.isSolid = false;
+                    SpawnBrickDebris(sr);
+                }
+            }
+            // Signature Boss #13 counter: ringing an Arena Bell shatters Mirror-Blade Saint's ResonantBarrier!
+            if (m_ink.boss.active && m_ink.boss.bossType == 12 &&
+                m_ink.boss.state == InkBossState::ResonantBarrier) {
+                for (int li = 0; li < 6; ++li) m_ink.boss.lines[li].active = false;
+                m_ink.boss.state = InkBossState::Stagger;
+                m_ink.boss.stateTimer = 1.45f;
+                SpawnInkBurstFx(m_ink.boss.x, m_ink.boss.y, 92.0f, { 1.0f, 0.88f, 0.34f, 1.0f });
+                DamageInkBoss(m_ink.boss.x, m_ink.boss.y, true);
+            }
+            spawnSlashSparks(r.centerX, r.centerY, 10, true);
+            SpawnInkBurstFx(r.centerX, r.centerY, 72.0f, { 1.0f, 0.86f, 0.28f, 1.0f });
+            if (m_vfxEnabled) TriggerShockwave(r.centerX, r.centerY, 0.44f, 0.34f, { 1.0f, 0.86f, 0.28f, 1.0f });
+            if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.028f);
+            m_audio.PlaySoundEffect("ink_parry", 0.98f);
+            m_audio.PlaySoundEffect("ink_clash", 0.72f);
         }
     }
 
@@ -1200,7 +1278,8 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
                 if (!r.active) continue;
                 if (r.typeId != InkTid::kParryTarget &&
                     r.typeId != InkTid::kLaserReceiver && r.typeId != InkTid::kYinYangStele &&
-                    r.typeId != InkTid::kMeltChain && r.typeId != InkTid::kWarpPortal) continue;
+                    r.typeId != InkTid::kMeltChain && r.typeId != InkTid::kWarpPortal &&
+                    r.typeId != InkTid::kSplitPrism && r.typeId != InkTid::kResonanceBell) continue;
                 if (r.typeId == InkTid::kMeltChain && r.buttonPressed) continue;
                 if (r.typeId == InkTid::kLaserReceiver && r.buttonPressed) continue;
                 if (r.typeId == InkTid::kParryTarget && r.param1 < 0.5f && r.buttonPressed) continue;

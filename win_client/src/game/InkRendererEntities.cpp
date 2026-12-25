@@ -348,9 +348,9 @@ void InkEngineRenderer::DrawEntity(const GameRect& r,
         return;
     }
 
-    // 4e-2. Cyber-Ink Precision Parkour, Puzzle, Gravity & Escape Tide Mechanisms (914..947)
+    // 4e-2. Cyber-Ink Precision Parkour, Puzzle, Gravity, Escape Tide & Momentum Suite (914..951)
     if ((r.typeId >= InkTid::kPogoSaw && r.typeId <= InkTid::kFlipPlatform) ||
-        (r.typeId >= InkTid::kPrismMirror && r.typeId <= InkTid::kInkTide)) {
+        (r.typeId >= InkTid::kPrismMirror && r.typeId <= InkTid::kBoss13)) {
         DrawInkParkourEntity(r, sx, sy, w, h, cx, cy, rawCamX, rawCamY, globalTime, a, debugOverlay);
         return;
     }
@@ -1745,6 +1745,138 @@ void InkEngineRenderer::DrawInkParkourEntity(const GameRect& r, float sx, float 
             WinPlatform::DrawQuad(cx - 1.2f, cy - dim * 0.22f, 2.4f, dim * 0.44f, { 1.0f, 0.96f, 0.80f, 0.98f * a });
         }
         if (debugOverlay) DrawWireBox(sx, sy, w, h, { 1.0f, 0.80f, 0.24f, 0.7f });
+        return;
+    }
+
+    if (r.typeId == InkTid::kBoostRing) {
+        // Gale Boost Ring (kBoostRing=948): Jade-Gold Safe Momentum Gate with clear directional launch chevron!
+        drawTrackRail({ kSafeJade.r, kSafeJade.g, kSafeJade.b, 0.48f * a }, { kSafeGold.r, kSafeGold.g, kSafeGold.b, 0.82f * a });
+        const float angDeg = r.param1;
+        const float angRad = angDeg * kInkDegToRad;
+        const float fx = std::cos(angRad), fy = std::sin(angRad);
+        const float rx = -fy, ry = fx;
+        const float cd = std::max(0.0f, std::min(1.0f, r.mechTimer / 0.28f));
+        const float pop = 1.0f + cd * 0.24f;
+        const float rad = std::min(w, h) * 0.48f * pop;
+        DrawInkSoftHalo(cx, cy, rad * 1.65f, { kSafeJade.r, kSafeJade.g, kSafeJade.b, (0.28f + 0.22f * cd) * a },
+                        { kSafeJade.r, kSafeJade.g, kSafeJade.b, 0.0f }, 16);
+        // Outer spinning obsidian-ink & jade wind ring (8 notched wind vanes)
+        for (int k = 0; k < 8; ++k) {
+            const float va = globalTime * 95.0f + (float)k * 45.0f;
+            const float vr = va * kInkDegToRad;
+            const float vx = cx + std::cos(vr) * rad;
+            const float vy = cy + std::sin(vr) * rad;
+            WinPlatform::DrawRotatedQuad(vx, vy, 9.5f * pop, 4.4f * pop, va + 90.0f, { kProjInkRim.r, kProjInkRim.g, kProjInkRim.b, 0.96f * a });
+            WinPlatform::DrawRotatedQuad(vx, vy, 7.2f * pop, 2.4f * pop, va + 90.0f, (k & 1) ? Color4{ kSafeGold.r, kSafeGold.g, kSafeGold.b, 0.96f * a }
+                                                                                            : Color4{ kSafeJade.r, kSafeJade.g, kSafeJade.b, 0.98f * a });
+        }
+        // Inner dark portal aperture + animated directional wind chevron pointing exact launch vector!
+        DrawInkCircleApprox(cx, cy, rad * 1.44f, { 0.06f, 0.14f, 0.12f, 0.72f * a });
+        const float pulseShift = std::fmod(globalTime * 2.6f, 1.0f) * 6.0f - 3.0f;
+        for (int ci = 0; ci < 2; ++ci) {
+            const float off = ((ci == 0) ? -4.5f : 3.5f) + pulseShift;
+            const float ax = cx + fx * off, ay = cy + fy * off;
+            const Color4 cCol = (ci == 1) ? Color4{ 0.96f, 1.0f, 0.92f, 0.98f * a } : Color4{ kSafeGold.r, kSafeGold.g, kSafeGold.b, 0.92f * a };
+            WinPlatform::DrawTriangle(ax + fx * 9.0f, ay + fy * 9.0f,
+                                      ax - fx * 3.5f + rx * 8.0f, ay - fy * 3.5f + ry * 8.0f,
+                                      ax - fx * 3.5f - rx * 8.0f, ay - fy * 3.5f - ry * 8.0f, kProjInkRim);
+            WinPlatform::DrawTriangle(ax + fx * 6.8f, ay + fy * 6.8f,
+                                      ax - fx * 2.2f + rx * 5.8f, ay - fy * 2.2f + ry * 5.8f,
+                                      ax - fx * 2.2f - rx * 5.8f, ay - fy * 2.2f - ry * 5.8f, cCol);
+        }
+        if (debugOverlay) DrawWireBox(sx, sy, w, h, { 0.2f, 1.0f, 0.5f, 0.7f });
+        return;
+    }
+
+    if (r.typeId == InkTid::kSplitPrism) {
+        // Split Parry & Optical Prism (kSplitPrism=949): Hexagonal Crystal Diamond + Twin Directional Output Nozzles!
+        const int mode = ((int)std::round(r.param1)) & 3;
+        float d1x = 0.0f, d1y = -1.0f, d2x = 0.0f, d2y = 1.0f;
+        if (mode == 1)      { d1x = -1.0f; d1y = 0.0f;  d2x = 1.0f; d2y = 0.0f; }
+        else if (mode == 2) { d1x =  1.0f; d1y = 0.0f;  d2x = 0.0f; d2y = -1.0f; }
+        else if (mode == 3) { d1x =  1.0f; d1y = 0.0f;  d2x = 0.0f; d2y = 1.0f; }
+        const bool lit = r.mechOn || (r.mechTimer > 0.0f);
+        const float pop = 1.0f + ((r.mechTimer > 0.0f) ? (std::min(1.0f, r.mechTimer / 0.26f) * 0.22f) : 0.0f);
+        const float dim = std::min(w, h) * pop;
+        const Color4 cMain = lit ? Color4{ 1.0f, 0.88f, 0.34f, 0.98f * a } : Color4{ 0.22f, 0.88f, 1.0f, 0.96f * a };
+        DrawInkSoftHalo(cx, cy, dim * 0.95f, { cMain.r, cMain.g, cMain.b, (lit ? 0.38f : 0.20f) * a }, { cMain.r, cMain.g, cMain.b, 0.0f }, 14);
+        // Twin directional output chevron emitters showing exact 2 split directions!
+        auto drawNozzle = [&](float dx, float dy) {
+            const float ang = std::atan2(dy, dx) * kInkRadToDeg;
+            const float nx = cx + dx * (dim * 0.50f), ny = cy + dy * (dim * 0.50f);
+            const float px = -dy, py = dx;
+            WinPlatform::DrawTriangle(nx + dx * 9.0f, ny + dy * 9.0f,
+                                      nx - dx * 2.0f + px * 6.5f, ny - dy * 2.0f + py * 6.5f,
+                                      nx - dx * 2.0f - px * 6.5f, ny - dy * 2.0f - py * 6.5f, kProjInkRim);
+            WinPlatform::DrawTriangle(nx + dx * 6.8f, ny + dy * 6.8f,
+                                      nx - dx * 1.0f + px * 4.4f, ny - dy * 1.0f + py * 4.4f,
+                                      nx - dx * 1.0f - px * 4.4f, ny - dy * 1.0f - py * 4.4f, kSafeGold);
+            WinPlatform::DrawRotatedQuad(cx + dx * (dim * 0.28f), cy + dy * (dim * 0.28f), 9.0f, 3.0f, ang, cMain);
+        };
+        drawNozzle(d1x, d1y);
+        drawNozzle(d2x, d2y);
+        // Faceted obsidian-crystal octagonal body with dark ink contour
+        WinPlatform::DrawRotatedQuad(cx, cy, dim * 0.72f, dim * 0.72f, 0.0f, kProjInkRim);
+        WinPlatform::DrawRotatedQuad(cx, cy, dim * 0.72f, dim * 0.72f, 45.0f, kProjInkRim);
+        WinPlatform::DrawRotatedQuad(cx, cy, dim * 0.56f, dim * 0.56f, 0.0f, { 0.14f, 0.22f, 0.30f, 0.98f * a });
+        WinPlatform::DrawRotatedQuad(cx, cy, dim * 0.50f, dim * 0.50f, 45.0f, cMain);
+        WinPlatform::DrawRotatedQuad(cx, cy, dim * 0.24f, dim * 0.24f, 45.0f, { 0.98f, 0.99f, 1.0f, 0.98f * a });
+        if (debugOverlay) DrawWireBox(sx, sy, w, h, { 1.0f, 0.86f, 0.30f, 0.7f });
+        return;
+    }
+
+    if (r.typeId == InkTid::kResonanceBell) {
+        // Resonance Bronze Bell (kResonanceBell=950): Ornate Shrine Bell + Expanding Golden Sonic Shock-Ring!
+        const float ringFrac = (r.mechTimer > 0.0f) ? (1.0f - std::max(0.0f, std::min(1.0f, r.mechTimer / 0.65f))) : 0.0f;
+        const float swayAng = (r.mechTimer > 0.0f)
+            ? (std::sin(ringFrac * 22.0f) * 18.0f * (1.0f - ringFrac))
+            : (std::sin(globalTime * 2.2f + cx * 0.03f) * 2.2f);
+        const float bellRad = (r.param2 > 40.0f) ? r.param2 : 185.0f;
+        // Expanding golden-jade sonic resonance ring when struck!
+        if (r.mechTimer > 0.0f) {
+            const float curR = 16.0f + ringFrac * bellRad;
+            const float fade = (1.0f - ringFrac) * a;
+            constexpr int kSegs = 28;
+            const float segLen = (6.2831853f * curR) / (float)kSegs + 2.5f;
+            for (int si = 0; si < kSegs; ++si) {
+                const float ang = ((float)si / (float)kSegs) * 6.2831853f;
+                const float px = cx + std::cos(ang) * curR;
+                const float py = cy + std::sin(ang) * curR;
+                const float deg = ang * kInkRadToDeg + 90.0f;
+                WinPlatform::DrawRotatedQuad(px, py, segLen, 7.5f, deg, { kSafeGold.r, kSafeGold.g, kSafeGold.b, 0.26f * fade });
+                WinPlatform::DrawRotatedQuad(px, py, segLen, 2.8f, deg, { 1.0f, 0.94f, 0.62f, 0.92f * fade });
+            }
+        }
+        const bool lit = (r.portalCooldown > 0.0f || r.mechTimer > 0.0f);
+        DrawInkSoftHalo(cx, cy, 26.0f, { kSafeGold.r, kSafeGold.g, kSafeGold.b, (lit ? 0.36f : 0.18f) * a }, { kSafeGold.r, kSafeGold.g, kSafeGold.b, 0.0f }, 12);
+        // Top lacquered beam hanger
+        WinPlatform::DrawQuad(cx - 16.0f, sy - 2.0f, 32.0f, 5.0f, kProjInkRim);
+        WinPlatform::DrawQuad(cx - 14.0f, sy - 0.5f, 28.0f, 2.2f, { 0.84f, 0.22f, 0.18f, 0.96f * a });
+        WinPlatform::DrawQuad(cx - 2.0f, sy + 2.0f, 4.0f, 7.0f, kSafeGold);
+        // Tilted antique bronze-jade bell body (flared trapezoid + clapper!)
+        const float sa = swayAng * kInkDegToRad;
+        const float cs = std::cos(sa), sn = std::sin(sa);
+        auto rotBell = [&](float lx, float ly, float& ox, float& oy) {
+            ox = cx + (lx * cs - ly * sn);
+            oy = (sy + 6.0f) + (lx * sn + ly * cs);
+        };
+        float x0, y0, x1, y1, x2, y2, x3, y3;
+        const Color4 bellDark{ 0.18f, 0.26f, 0.22f, 0.99f * a };
+        const Color4 bellBody = lit ? Color4{ 0.96f, 0.80f, 0.30f, 0.99f * a } : Color4{ 0.34f, 0.56f, 0.44f, 0.99f * a };
+        rotBell(-9.5f, 2.0f, x0, y0); rotBell(9.5f, 2.0f, x1, y1);
+        rotBell(16.0f, 27.0f, x2, y2); rotBell(-16.0f, 27.0f, x3, y3);
+        WinPlatform::DrawPolyQuad(x0, y0, kProjInkRim, x1, y1, kProjInkRim, x2, y2, kProjInkRim, x3, y3, kProjInkRim);
+        rotBell(-7.2f, 4.0f, x0, y0); rotBell(7.2f, 4.0f, x1, y1);
+        rotBell(13.2f, 24.5f, x2, y2); rotBell(-13.2f, 24.5f, x3, y3);
+        WinPlatform::DrawPolyQuad(x0, y0, bellDark, x1, y1, bellBody, x2, y2, bellBody, x3, y3, bellDark);
+        // Gilded resonance band & hanging golden clapper bead
+        rotBell(-10.5f, 17.5f, x0, y0); rotBell(10.5f, 17.5f, x1, y1);
+        rotBell(11.5f, 21.0f, x2, y2); rotBell(-11.5f, 21.0f, x3, y3);
+        WinPlatform::DrawPolyQuad(x0, y0, kSafeGold, x1, y1, kSafeGold, x2, y2, kSafeGold, x3, y3, kSafeGold);
+        float clX, clY; rotBell(0.0f, 28.5f, clX, clY);
+        DrawInkCircleApprox(clX, clY, 7.2f, kProjInkRim);
+        DrawInkCircleApprox(clX, clY, 4.6f, lit ? Color4{ 1.0f, 0.96f, 0.80f, 1.0f * a } : kSafeJade);
+        if (debugOverlay) DrawWireBox(sx, sy, w, h, { 1.0f, 0.86f, 0.28f, 0.7f });
         return;
     }
 }

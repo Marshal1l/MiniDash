@@ -114,7 +114,8 @@ void InkEngineRenderer::DrawInkBoss(const InkBossState& boss, float globalTime, 
             }
         };
         const bool aerialA = (boss.bossType == 1 || boss.bossType == 3 || boss.bossType == 5 ||
-                              boss.bossType == 7 || (boss.bossType == 6 && boss.hp <= 5) ||
+                              boss.bossType == 7 || boss.bossType == 11 || boss.bossType == 12 ||
+                              (boss.bossType == 6 && boss.hp <= 5) ||
                               (boss.bossType == 9 && boss.hp <= 4));
         if (boss.bossType != 10 || boss.mainHp > 0) {
             const float hwA = (boss.bossType == 8 || boss.bossType == 9) ? 44.0f
@@ -1941,6 +1942,113 @@ void InkEngineRenderer::DrawInkBoss(const InkBossState& boss, float globalTime, 
         return;
     }
 
+    if (boss.bossType == 12) {
+        // Boss #13: Mirror-Blade Saint / 镜剑 (Ivory-Obsidian Cyber-Porcelain Sword Saint + 6-Shard Rotating Mirror Halo!)
+        const float sx = boss.x - camX, sy = boss.y - camY;
+        const bool p2 = (boss.hp <= 5);
+        const bool hitFlash = (boss.hitFlashTimer > 0.0f);
+        const float dir = boss.facingRight ? 1.0f : -1.0f;
+        const float bob = std::sin(globalTime * 3.4f) * 3.2f;
+        const float by = sy + bob;
+        const Color4 robeDark = hitFlash ? Color4{ 1.0f, 0.97f, 0.88f, 1.0f } : Color4{ 0.08f, 0.10f, 0.15f, 1.0f };
+        const Color4 ivoryCol = hitFlash ? Color4{ 1.0f, 0.98f, 0.92f, 1.0f } : Color4{ 0.92f, 0.95f, 0.98f, 1.0f };
+        const Color4 mirCyan{ 0.18f, 0.88f, 1.0f, 0.98f };
+        const Color4 mirGold{ 0.98f, 0.82f, 0.30f, 0.98f };
+        const Color4 mirCrim{ 0.96f, 0.20f, 0.38f, 0.98f };
+
+        // 1. Rotating laser barrier / dual dash rail telegraphs (lines[0..3]) & vertical plunge pillars (pillars[0..2])
+        for (int i = 0; i < 6; ++i) {
+            DrawBossHazardLineAnim(boss.lines[i], camX, camY, globalTime, mirGold, p2 ? mirCrim : mirCyan, { 0.98f, 0.99f, 1.0f, 1.0f });
+        }
+        for (int i = 0; i < 6; ++i) {
+            DrawBossPillarAnim(boss.pillars[i], camX, camY, globalTime, false);
+        }
+        // 2. Dash afterimages (real Saint + Cyan Mirror Clone)
+        for (int k = 2; k >= 0; --k) {
+            if (boss.afterAlpha[k] > 0.04f) {
+                const float ax = boss.afterX[k] - camX, ay = boss.afterY[k] - camY;
+                WinPlatform::DrawRotatedQuad(ax, ay, 24.0f, 34.0f, 0.0f, { mirGold.r, mirGold.g, mirGold.b, boss.afterAlpha[k] * 0.36f });
+            }
+            if (boss.twinAfterAlpha[k] > 0.04f) {
+                const float tx = boss.twinAfterX[k] - camX, ty = boss.twinAfterY[k] - camY;
+                WinPlatform::DrawRotatedQuad(tx, ty, 22.0f, 32.0f, 0.0f, { mirCyan.r, mirCyan.g, mirCyan.b, boss.twinAfterAlpha[k] * 0.36f });
+            }
+        }
+        // 3. Translucent Cyan Mirror Clone during MirrorCloneDash
+        if (boss.twinActive) {
+            const float mx = boss.twinX - camX, my = boss.twinY - camY;
+            const float mDir = boss.twinFacingRight ? 1.0f : -1.0f;
+            DrawInkSoftHalo(mx, my, 34.0f, { mirCyan.r, mirCyan.g, mirCyan.b, 0.36f }, { mirCyan.r, mirCyan.g, mirCyan.b, 0.0f }, 12);
+            WinPlatform::DrawPolyQuad(mx - 13.0f, my - 16.0f, kProjInkRim, mx + 13.0f, my - 16.0f, kProjInkRim,
+                                      mx + 16.0f, my + 20.0f, kProjInkRim, mx - 16.0f, my + 20.0f, kProjInkRim);
+            WinPlatform::DrawPolyQuad(mx - 10.5f, my - 14.0f, { 0.14f, 0.72f, 0.96f, 0.84f }, mx + 10.5f, my - 14.0f, { 0.14f, 0.72f, 0.96f, 0.84f },
+                                      mx + 13.0f, my + 18.0f, { 0.06f, 0.32f, 0.56f, 0.78f }, mx - 13.0f, my + 18.0f, { 0.06f, 0.32f, 0.56f, 0.78f });
+            WinPlatform::DrawRotatedQuad(mx + mDir * 16.0f, my, 42.0f, 4.4f, mDir > 0.0f ? 0.0f : 180.0f, { 0.92f, 0.99f, 1.0f, 0.96f });
+            WinPlatform::DrawRotatedQuad(mx + mDir * 16.0f, my, 46.0f, 7.0f, mDir > 0.0f ? 0.0f : 180.0f, { mirCyan.r, mirCyan.g, mirCyan.b, 0.52f });
+        }
+        // 4. Majestic Rotating Halo of 6 Floating Hexagonal Mirror Shards behind Saint!
+        const float haloR = (boss.state == InkBossState::ResonantBarrier) ? 46.0f : 38.0f;
+        const float haloSpd = (boss.state == InkBossState::ResonantBarrier) ? 95.0f : 32.0f;
+        DrawInkSoftHalo(sx, by, 48.0f, { mirCyan.r, mirCyan.g, mirCyan.b, 0.22f }, { mirGold.r, mirGold.g, mirGold.b, 0.0f }, 16);
+        for (int mi = 0; mi < 6; ++mi) {
+            const float aDeg = globalTime * haloSpd + (float)mi * 60.0f;
+            const float aRad = aDeg * kInkDegToRad;
+            const float px = sx + std::cos(aRad) * haloR;
+            const float py = by + std::sin(aRad) * (haloR * 0.84f);
+            WinPlatform::DrawRotatedQuad(px, py, 13.5f, 8.5f, aDeg + 90.0f, kProjInkRim);
+            WinPlatform::DrawRotatedQuad(px, py, 10.2f, 5.4f, aDeg + 90.0f, (mi & 1) ? mirGold : mirCyan);
+            WinPlatform::DrawRotatedQuad(px, py, 5.8f, 2.4f, aDeg + 90.0f, { 0.98f, 0.99f, 1.0f, 0.98f });
+        }
+        // 5. Regal Sculpted Ivory-Obsidian Robe, Flowing Split Mantle & Porcelain Crown
+        const float sway = std::sin(globalTime * 5.2f) * 4.5f;
+        // Flowing split ceremonial ink-silk mantle
+        WinPlatform::DrawTriangle(sx - 12.0f, by - 14.0f, sx - 28.0f - sway, by + 24.0f, sx - 2.0f, by + 18.0f, kProjInkRim);
+        WinPlatform::DrawTriangle(sx + 12.0f, by - 14.0f, sx + 28.0f + sway, by + 24.0f, sx + 2.0f, by + 18.0f, kProjInkRim);
+        WinPlatform::DrawTriangle(sx - 10.0f, by - 12.0f, sx - 24.0f - sway, by + 21.0f, sx - 3.0f, by + 16.0f, robeDark);
+        WinPlatform::DrawTriangle(sx + 10.0f, by - 12.0f, sx + 24.0f + sway, by + 21.0f, sx + 3.0f, by + 16.0f, robeDark);
+        // Sculpted layered torso
+        WinPlatform::DrawPolyQuad(sx - 15.0f, by - 15.0f, kProjInkRim, sx + 15.0f, by - 15.0f, kProjInkRim,
+                                  sx + 12.0f, by + 20.0f, kProjInkRim, sx - 12.0f, by + 20.0f, kProjInkRim);
+        WinPlatform::DrawPolyQuad(sx - 12.5f, by - 13.0f, ivoryCol, sx + 12.5f, by - 13.0f, ivoryCol,
+                                  sx + 10.0f, by + 18.0f, { 0.68f, 0.76f, 0.84f, 1.0f }, sx - 10.0f, by + 18.0f, { 0.68f, 0.76f, 0.84f, 1.0f });
+        // Crimson-gold sash & chest mirror prism emblem
+        WinPlatform::DrawQuad(sx - 11.0f, by + 4.0f, 22.0f, 3.0f, mirGold);
+        WinPlatform::DrawRotatedQuad(sx, by - 3.0f, 10.0f, 10.0f, 45.0f, kProjInkRim);
+        WinPlatform::DrawRotatedQuad(sx, by - 3.0f, 6.8f, 6.8f, 45.0f, p2 ? mirCrim : mirCyan);
+        // Sculpted Celestial Crown & Porcelain Visor Mask with slanted glowing eyes
+        const float hy = by - 22.0f;
+        WinPlatform::DrawTriangle(sx - 15.0f, hy + 2.0f, sx + 15.0f, hy + 2.0f, sx, hy - 18.0f, kProjInkRim);
+        WinPlatform::DrawTriangle(sx - 12.0f, hy + 1.0f, sx + 12.0f, hy + 1.0f, sx, hy - 14.5f, mirGold);
+        WinPlatform::DrawPolyQuad(sx - 11.0f, hy - 5.0f, kProjInkRim, sx + 11.0f, hy - 5.0f, kProjInkRim,
+                                  sx + 9.0f, hy + 9.0f, kProjInkRim, sx - 9.0f, hy + 9.0f, kProjInkRim);
+        WinPlatform::DrawPolyQuad(sx - 9.0f, hy - 3.5f, ivoryCol, sx + 9.0f, hy - 3.5f, ivoryCol,
+                                  sx + 7.2f, hy + 7.2f, { 0.76f, 0.82f, 0.90f, 1.0f }, sx - 7.2f, hy + 7.2f, { 0.76f, 0.82f, 0.90f, 1.0f });
+        const Color4 eCol = (boss.state == InkBossState::Stagger) ? Color4{ 0.45f, 0.48f, 0.55f, 1.0f } : (p2 ? mirCrim : mirCyan);
+        WinPlatform::DrawTriangle(sx - 7.5f, hy - 1.5f, sx - 1.5f, hy + 1.0f, sx - 3.5f, hy + 2.6f, eCol);
+        WinPlatform::DrawTriangle(sx + 7.5f, hy - 1.5f, sx + 1.5f, hy + 1.0f, sx + 3.5f, hy + 2.6f, eCol);
+        // Twin floating luminous Mirror-Blades flanking the Saint!
+        const float bladeAng = (boss.state == InkBossState::MirrorCloneDash && boss.comboStep == 1)
+            ? (dir > 0.0f ? 0.0f : 180.0f)
+            : (boss.state == InkBossState::KaleidoPlunge ? 90.0f : (dir > 0.0f ? -26.0f : 206.0f));
+        WinPlatform::DrawRotatedQuad(sx + dir * 18.0f, by - 2.0f, 44.0f, 6.2f, bladeAng, kProjInkRim);
+        WinPlatform::DrawRotatedQuad(sx + dir * 18.0f, by - 2.0f, 40.0f, 3.4f, bladeAng, p2 ? mirCrim : mirCyan);
+        WinPlatform::DrawRotatedQuad(sx + dir * 18.0f, by - 2.0f, 36.0f, 1.6f, bladeAng, { 0.98f, 0.99f, 1.0f, 1.0f });
+        // 6. Parryable Mirror Orbs (kind == 12, universal Cobalt-Blue Parry / Crimson Lethal / Gold Reflected!)
+        for (int bi = 0; bi < 10; ++bi) {
+            const InkBossBlade& bl = boss.blades[bi];
+            if (!bl.active || bl.kind != 12) continue;
+            const float bx = bl.x - camX, bY = bl.y - camY;
+            const Color4 c = SemProjCol(bl.parryable, bl.reflected, 1.0f);
+            if (bl.reflected) drawParryTrail(bx, bY, bl.vx, bl.vy, 56.0f, kReflectedGold);
+            DrawInkSoftHalo(bx, bY, 20.0f, { c.r, c.g, c.b, 0.28f }, { c.r, c.g, c.b, 0.0f }, 10);
+            DrawInkCircleApprox(bx, bY, 15.5f, kProjInkRim);
+            DrawInkCircleApprox(bx, bY, 11.8f, c);
+            WinPlatform::DrawRotatedQuad(bx, bY, 8.2f, 8.2f, 45.0f + globalTime * 180.0f,
+                                         bl.parryable ? Color4{ 0.94f, 0.99f, 1.0f, 0.98f } : Color4{ 0.22f, 0.05f, 0.08f, 0.96f });
+        }
+        return;
+    }
+
     const float sx = boss.x - camX;
     const float sy = boss.y - camY;
     const float dir = boss.facingRight ? 1.0f : -1.0f;
@@ -2188,6 +2296,15 @@ void InkEngineRenderer::DrawInkBossPost(const InkBossState& boss, float globalTi
         }
         return;
     }
+    if (boss.bossType == 12) {
+        drawSealArc(sx, sy - 58.0f, 9.2f, { 0.98f, 0.84f, 0.34f, 0.98f }, { 0.18f, 0.88f, 1.0f, 1.0f });
+        if (boss.state == InkBossState::ResonantBarrier && boss.comboStep == 1) {
+            const float pulse = 0.72f + 0.36f * std::sin(globalTime * 42.0f);
+            WinPlatform::DrawRotatedQuad(sx, sy, 28.0f * pulse, 2.4f, 45.0f, { 1.0f, 0.96f, 0.80f, 0.98f });
+            WinPlatform::DrawRotatedQuad(sx, sy, 2.4f, 28.0f * pulse, 45.0f, { 0.18f, 0.92f, 1.0f, 0.98f });
+        }
+        return;
+    }
 
     // 5 floating cinnabar-gold seals / ink wards arcing gracefully above the Boss's helm
     drawSealArc(sx, sy - 66.0f, 14.5f, { 0.98f, 0.78f, 0.28f, 0.98f }, { 0.90f, 0.16f, 0.12f, 1.0f });
@@ -2353,7 +2470,8 @@ void InkEngineRenderer::DrawDynamicRimHighlights(float camX, float camY, float g
             }
         };
         const bool aerialA = (bs.bossType == 1 || bs.bossType == 3 || bs.bossType == 5 ||
-                              bs.bossType == 7 || (bs.bossType == 6 && bs.hp <= 5) ||
+                              bs.bossType == 7 || bs.bossType == 11 || bs.bossType == 12 ||
+                              (bs.bossType == 6 && bs.hp <= 5) ||
                               (bs.bossType == 9 && bs.hp <= 4));
         if (bs.bossType != 10 || bs.mainHp > 0) {
             const float cyA = (bs.bossType == 8) ? (bs.y - 68.0f)
@@ -2378,7 +2496,8 @@ void InkEngineRenderer::DrawInkBossKillFlash(const InkBossState& boss, float cam
     const float by = ((boss.bossType == 8) ? (boss.y - 70.0f)
                     : (boss.bossType == 9) ? ((boss.hp <= 4) ? boss.y : (boss.y - 62.0f))
                     : ((boss.bossType == 1 || boss.bossType == 3 || boss.bossType == 5 ||
-                        boss.bossType == 7 || (boss.bossType == 6 && boss.hp <= 5)) ? boss.y : (boss.y - 24.0f))) - camY;
+                        boss.bossType == 7 || boss.bossType == 11 || boss.bossType == 12 ||
+                        (boss.bossType == 6 && boss.hp <= 5)) ? boss.y : (boss.y - 24.0f))) - camY;
 
     if (t < 0.16f) {
         // Opening negative-space Xuan-white blinding slash impact with cyan/crimson VHS cleave

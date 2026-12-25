@@ -311,7 +311,8 @@ namespace {
         return tid == InkTid::kBoss1 || tid == InkTid::kBoss2 || tid == InkTid::kBoss3 ||
                tid == InkTid::kBoss4 || tid == InkTid::kBoss5 || tid == InkTid::kBoss6 ||
                tid == InkTid::kBoss7 || tid == InkTid::kBoss8 || tid == InkTid::kBoss9 ||
-               tid == InkTid::kBoss10 || tid == InkTid::kBoss11 || tid == InkTid::kBoss12;
+               tid == InkTid::kBoss10 || tid == InkTid::kBoss11 || tid == InkTid::kBoss12 ||
+               tid == InkTid::kBoss13;
     }
 
     InkBossState MakePreviewBoss(const GameRect& r) {
@@ -328,9 +329,11 @@ namespace {
         else if (r.typeId == InkTid::kBoss10) { b.bossType = 9; b.maxHp = 13; }
         else if (r.typeId == InkTid::kBoss11) { b.bossType = 10; b.maxHp = 12; b.mainMaxHp = 6; b.twinMaxHp = 6; b.mainHp = 6; b.twinHp = 6; }
         else if (r.typeId == InkTid::kBoss12) { b.bossType = 11; b.maxHp = 10; }
+        else if (r.typeId == InkTid::kBoss13) { b.bossType = 12; b.maxHp = 11; }
         else                                  { b.bossType = 0; b.maxHp = 5; }
         b.hp = b.maxHp;
-        const bool isHover = (b.bossType == 1 || b.bossType == 3 || b.bossType == 5 || b.bossType == 7);
+        const bool isHover = (b.bossType == 1 || b.bossType == 3 || b.bossType == 5 ||
+                              b.bossType == 7 || b.bossType == 11 || b.bossType == 12);
         b.spawnX = r.CenterX();
         b.spawnY = isHover ? r.CenterY() : r.y2;
         b.hoverBaseY = r.CenterY();
@@ -398,15 +401,18 @@ namespace {
                 else if (tid == InkTid::kCrumbleWall) { outStep = 0.1f; outMin = 0.15f; outMax = 5.0f; }
                 else if (tid == InkTid::kFlipPlatform) { outStep = 0.2f; outMin = 0.0f; outMax = 10.0f; }
                 else if (tid == InkTid::kUpdraftVent) { outStep = 0.1f; outMin = 0.2f; outMax = 3.0f; }
-                else if (tid == InkTid::kPrismMirror) { outStep = 1.0f; outMin = 0.0f; outMax = 3.0f; }
+                else if (tid == InkTid::kPrismMirror || tid == InkTid::kSplitPrism) { outStep = 1.0f; outMin = 0.0f; outMax = 3.0f; }
+                else if (tid == InkTid::kBoostRing) { outStep = 45.0f; outMin = -180.0f; outMax = 180.0f; }
                 else if (tid == InkTid::kLaserReceiver || tid == InkTid::kWeightPlate || tid == InkTid::kHiddenBridge) { outStep = 1.0f; outMin = 1.0f; outMax = 8.0f; }
-                else if (tid == InkTid::kMeltChain || tid == InkTid::kGravityField) { outStep = 1.0f; outMin = 0.0f; outMax = 8.0f; }
+                else if (tid == InkTid::kMeltChain || tid == InkTid::kGravityField || tid == InkTid::kResonanceBell) { outStep = 1.0f; outMin = 0.0f; outMax = 8.0f; }
                 else if (tid == InkTid::kYinYangBlock || tid == InkTid::kInkTide) { outStep = 1.0f; outMin = 0.0f; outMax = 1.0f; }
                 else { outStep = 0.2f; outMin = 0.2f; outMax = 20.0f; }
             } else if (which == 1) {
                 outLabel = Loc::L(spec->param2LabelEn, spec->param2LabelZh);
                 if (tid == InkTid::kRhythmBlock || tid == InkTid::kLaserReceiver || tid == InkTid::kHiddenBridge) { outStep = 1.0f; outMin = 0.0f; outMax = 1.0f; }
                 else if (tid == InkTid::kInkTide) { outStep = 10.0f; outMin = 20.0f; outMax = 360.0f; }
+                else if (tid == InkTid::kBoostRing) { outStep = 20.0f; outMin = 240.0f; outMax = 760.0f; }
+                else if (tid == InkTid::kResonanceBell) { outStep = 15.0f; outMin = 90.0f; outMax = 340.0f; }
                 else if (tid == InkTid::kUpdraftVent) { outStep = 1.0f; outMin = -1.0f; outMax = 8.0f; }
                 else if (tid == InkTid::kSwitchGate) { outLabel = Loc::L("Channel (0..8)", "通道(0..8)"); outStep = 1.0f; outMin = 0.0f; outMax = 8.0f; }
                 else if (tid == InkTid::kPulseLaser) { outStep = 0.5f; outMin = -1.0f; outMax = 10.0f; }
@@ -420,7 +426,7 @@ namespace {
             } else {
                 outLabel = Loc::L(spec->orbitPhaseLabelEn, spec->orbitPhaseLabelZh);
                 if (tid == InkTid::kBoss2 || tid == InkTid::kBoss4 || tid == InkTid::kBoss6 || tid == InkTid::kBoss8 ||
-                    tid == InkTid::kBoss12 || tid == InkTid::kInkTide) { outStep = 20.0f; }
+                    tid == InkTid::kBoss12 || tid == InkTid::kBoss13 || tid == InkTid::kInkTide) { outStep = 20.0f; }
                 else if (tid == InkTid::kDominoTile) { outStep = 0.2f; outMin = 0.5f; outMax = 15.0f; }
                 else { outStep = 0.1f; outMin = 0.0f; outMax = 1.0f; }
             }
@@ -2250,6 +2256,24 @@ void InkLevelEditor::DrawPaletteItemIcon(const World& world, const InkEditorPale
             WinPlatform::DrawRotatedQuad(cx, cy, 13.0f, 13.0f, 0.0f, {0.58f, 0.12f, 0.18f, 0.98f});
             WinPlatform::DrawRotatedQuad(cx, cy, 9.0f, 9.0f, 45.0f, {0.98f, 0.80f, 0.24f, 0.98f});
             WinPlatform::DrawQuad(cx - 4.0f, cy - 1.5f, 8.0f, 3.0f, {0.14f, 0.88f, 1.0f, 0.98f});
+            break;
+        case InkTid::kBoostRing:
+            WinPlatform::DrawRotatedQuad(cx, cy, 13.0f, 13.0f, 45.0f, {0.14f, 0.90f, 0.42f, 0.98f});
+            WinPlatform::DrawRotatedQuad(cx, cy, 8.0f, 8.0f, 45.0f, {0.06f, 0.14f, 0.12f, 0.98f});
+            WinPlatform::DrawTriangle(cx + 5.0f, cy, cx - 2.5f, cy - 4.0f, cx - 2.5f, cy + 4.0f, {1.0f, 0.88f, 0.34f, 0.98f});
+            break;
+        case InkTid::kSplitPrism:
+            WinPlatform::DrawRotatedQuad(cx, cy, 11.0f, 11.0f, 45.0f, {0.20f, 0.88f, 1.0f, 0.98f});
+            WinPlatform::DrawQuad(cx - 1.0f, cy - 7.5f, 2.0f, 15.0f, {1.0f, 0.86f, 0.32f, 0.98f});
+            break;
+        case InkTid::kResonanceBell:
+            WinPlatform::DrawPolyQuad(cx - 4.0f, cy - 5.5f, {0.34f, 0.56f, 0.44f, 0.98f}, cx + 4.0f, cy - 5.5f, {0.34f, 0.56f, 0.44f, 0.98f},
+                                      cx + 6.5f, cy + 5.5f, {0.98f, 0.82f, 0.28f, 0.98f}, cx - 6.5f, cy + 5.5f, {0.98f, 0.82f, 0.28f, 0.98f});
+            break;
+        case InkTid::kBoss13:
+            WinPlatform::DrawRotatedQuad(cx, cy, 13.0f, 13.0f, 45.0f, {0.92f, 0.95f, 0.98f, 0.98f});
+            WinPlatform::DrawRotatedQuad(cx, cy, 8.5f, 8.5f, 0.0f, {0.98f, 0.84f, 0.34f, 0.98f});
+            WinPlatform::DrawRotatedQuad(cx, cy, 4.5f, 4.5f, 45.0f, {0.18f, 0.88f, 1.0f, 0.98f});
             break;
         case InkTid::kBumperOrb:
             WinPlatform::DrawRotatedQuad(cx, cy, 10.0f, 10.0f, 45.0f, {1.0f, 0.52f, 0.14f, 0.98f});

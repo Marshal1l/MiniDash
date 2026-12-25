@@ -155,11 +155,15 @@ struct InkBossState {
         BeatThunder,
         BeatDash,
         BeatVolley,
+        MirrorCloneDash,
+        PrismOrbVolley,
+        ResonantBarrier,
+        KaleidoPlunge,
         Dying
     };
 
     bool active = false;
-    int bossType = 0; // 0..10 + 11=Beat Drum-Fiend / 鼓魔 (946)
+    int bossType = 0; // 0..11 + 12=Mirror-Blade Saint / 镜剑 (951)
     int hp = 5;
     int maxHp = 5;
     float x = 0.0f;

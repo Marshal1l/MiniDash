@@ -2351,7 +2351,7 @@ int RunTestP0P1(GameApp& app) {
             // Stage 4: Blood-Moon Temple Boss (5 HP seals, parry orb damage, Leap Slam shockwaves, Kill Climax)
             bool bossStageOk = false;
             {
-                const bool cntOk = (InkStageBuilder::GetStageCount() == 40);
+                const bool cntOk = (InkStageBuilder::GetStageCount() == 44);
                 app.StartInkEngineStage(3);
                 w.SetHitstopEnabled(true);
                 const bool initOk = w.IsInkBossActive() && (w.GetInkMood() == 3) &&
@@ -3466,7 +3466,7 @@ int RunTestP0P1(GameApp& app) {
                     allTmpl = false; break;
                 }
             }
-            inkEdTmplOk = allTmpl && (InkStageBuilder::GetStageCount() == 40);
+            inkEdTmplOk = allTmpl && (InkStageBuilder::GetStageCount() == 44);
 
             ied.SetScene(9, 12, w);
             bool sc0 = (ied.GetMood() == 9 && ied.GetBgIdx() == 12);
@@ -3629,7 +3629,7 @@ int RunTestP0P1(GameApp& app) {
             hubSess.SetHubFilter(1); const int cntRun = (int)hubSess.BuildFilteredIndices().size();
             hubSess.SetHubFilter(2); const int cntPzl = (int)hubSess.BuildFilteredIndices().size();
             hubSess.SetHubFilter(3); const int cntBos = (int)hubSess.BuildFilteredIndices().size();
-            pzlHubOk = (cntAll == 40 && cntRun == 19 && cntPzl == 9 && cntBos == 12);
+            pzlHubOk = (cntAll == 44 && cntRun == 21 && cntPzl == 10 && cntBos == 13);
 
             // 2. Stage 29 (PRISM): Mirror slash rotates 0->1, redirects laser down into Receiver #1 -> ch=1 ON!
             app.StartInkEngineStage(28);
@@ -3793,10 +3793,42 @@ int RunTestP0P1(GameApp& app) {
             for (int i = 0; i < 20; ++i) w.Update(1.0f / 60.0f, false, true, false, false);
             const bool st40Ok = !w.IsHeroDead();
 
-            pzl33Ok = st33Ok && st37Ok;
-            pzl34Ok = st34Ok && st38Ok;
-            pzl35Ok = st35Ok && st39Ok;
-            pzl36Ok = st36Ok && st40Ok;
+            // 13. Wave 4 Mechanisms & Stages 41..44 (BoostRing, SplitPrism, ResonanceBell, Boss #13 Mirror-Blade Saint)
+            app.StartInkEngineStage(40); // Stage 41: SQUALL (BoostRing)
+            w.DebugTeleportHero(5034.0f, 5026.0f);
+            w.Update(1.0f / 60.0f, false, false, false, false);
+            const bool st41BoostOk = (w.GetHeroVx() > 380.0f) && !w.IsHeroDead();
+
+            app.StartInkEngineStage(41); // Stage 42: GALE (ResonanceBell + wide BoostRings)
+            w.DebugTeleportHero(5780.0f, 4988.0f);
+            w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+            const bool st42BellOk = (w.GetInkYinYangPhase() == 1) && !w.IsHeroDead();
+
+            app.StartInkEngineStage(42); // Stage 43: PRISM (SplitPrism optical split -> dual receivers ch=1 & ch=2)
+            w.DebugTeleportHero(5124.0f, 4956.0f);
+            w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true); // Rotate SplitPrism #1: 3 -> 0 (Up+Down)
+            for (int i = 0; i < 6; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            const bool st43SplitOk = w.IsInkPuzzleChannelOn(1) && w.IsInkPuzzleChannelOn(2) && !w.IsHeroDead();
+
+            app.StartInkEngineStage(43); // Stage 44: MIRROR (Boss #13 Mirror-Blade Saint, 11 HP + Bell Barrier Interrupt + Replay)
+            const bool st44Init = w.IsInkBossActive() && (w.GetInkBossType() == 12) && (w.GetInkBossHp() == 11);
+            w.DebugForceInkBossAttack(2); // Force ResonantBarrier
+            for (int i = 0; i < 36; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
+            w.DebugTeleportHero(4993.0f, 4928.0f);
+            w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true); // Strike Resonance Bell -> interrupts barrier & deals 1 HP!
+            const bool st44BellBreak = (w.GetInkBossHp() == 10);
+            w.DebugSetInkBossHp(1);
+            w.DebugTeleportHero(w.GetInkBossX() - 28.0f, w.GetInkBossY());
+            w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+            const bool st44Killed = (w.GetInkBossHp() == 0);
+            app.StartInkEngineStage(43); // Replay respawn check!
+            const bool st44Replay = w.IsInkBossActive() && (w.GetInkBossHp() == 11);
+            const bool st44Ok = st44Init && st44BellBreak && st44Killed && st44Replay;
+
+            pzl33Ok = st33Ok && st37Ok && st41BoostOk;
+            pzl34Ok = st34Ok && st38Ok && st42BellOk;
+            pzl35Ok = st35Ok && st39Ok && st43SplitOk;
+            pzl36Ok = st36Ok && st40Ok && st44Ok;
             inkPuzzleOk = pzlHubOk && pzlPrismOk && pzlBlkOk && pzlYyOk && pzlVltOk &&
                           pzl33Ok && pzl34Ok && pzl35Ok && pzl36Ok;
             app.SetScreen(AppScreen::MainMenu);

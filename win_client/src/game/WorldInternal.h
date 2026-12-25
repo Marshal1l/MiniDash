@@ -254,6 +254,7 @@ inline void GetInkBossHitbox(const InkBossState& b, float& bx1, float& by1, floa
             }
             break;
         case 11: bx1 = b.x - 27.0f; by1 = b.y - 29.0f; bx2 = b.x + 27.0f; by2 = b.y + 29.0f; hitCY = b.y; break;
+        case 12: bx1 = b.x - 24.0f; by1 = b.y - 30.0f; bx2 = b.x + 24.0f; by2 = b.y + 26.0f; hitCY = b.y; break;
         default: bx1 = b.x - 20.0f; by1 = b.y - 46.0f; bx2 = b.x + 20.0f; by2 = b.y;         hitCY = b.y - 24.0f; break;
     }
 }

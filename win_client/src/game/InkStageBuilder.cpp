@@ -44,7 +44,11 @@ namespace {
         { 36, 4, 7,  "STAGE 37", "关卡 37", "INVERT",  "逆穹",  52.0f, 78.0f, 118.0f },
         { 37, 3, 3,  "STAGE 38", "关卡 38", "DRUM",    "鼓魔",  48.0f, 72.0f, 108.0f },
         { 38, 2, 2,  "STAGE 39", "关卡 39", "TIDE",    "墨潮",  32.0f, 48.0f, 72.0f },
-        { 39, 8, 11, "STAGE 40", "关卡 40", "SURGE",   "狂澜",  26.0f, 40.0f, 60.0f }
+        { 39, 8, 11, "STAGE 40", "关卡 40", "SURGE",   "狂澜",  26.0f, 40.0f, 60.0f },
+        { 40, 2, 6,  "STAGE 41", "关卡 41", "SQUALL",  "急雨",  15.0f, 23.0f, 34.0f },
+        { 41, 7, 10, "STAGE 42", "关卡 42", "GALE",    "御风",  34.0f, 52.0f, 78.0f },
+        { 42, 8, 11, "STAGE 43", "关卡 43", "PRISM",   "双镜",  46.0f, 72.0f, 108.0f },
+        { 43, 4, 7,  "STAGE 44", "关卡 44", "MIRROR",  "镜剑",  48.0f, 74.0f, 112.0f }
     };
 
     void WriteFooterInt32(uint8_t footer[540], size_t offset, int32_t val) {
@@ -216,6 +220,22 @@ namespace {
         void InkTide(float x1, float y1, float x2, float y2, bool horizontal, float speed, float stopCoord) {
             Add(InkTid::kInkTide, x1, y1, x2, y2, 1, 9,
                 1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, horizontal ? 1.0f : 0.0f, speed, 0, stopCoord);
+        }
+        void BoostRing(float cx, float cy, float angleDeg, float speed = 460.0f) {
+            Add(InkTid::kBoostRing, cx - 19.0f, cy - 19.0f, cx + 19.0f, cy + 19.0f, 1, 8,
+                1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, angleDeg, speed);
+        }
+        void SplitPrism(float cx, float cy, int mode) {
+            Add(InkTid::kSplitPrism, cx - 17.0f, cy - 17.0f, cx + 17.0f, cy + 17.0f, 1, 8,
+                1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, (float)(mode & 3), 0.0f);
+        }
+        void ResonanceBell(float cx, float topY, int channel = 0, float radius = 185.0f) {
+            Add(InkTid::kResonanceBell, cx - 17.0f, topY, cx + 17.0f, topY + 38.0f, 1, 8,
+                1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, (float)channel, radius);
+        }
+        void Boss13(float cx, float cy, float arenaLeft, float arenaRight, float floorY) {
+            Add(InkTid::kBoss13, cx - 24.0f, cy - 28.0f, cx + 24.0f, cy + 28.0f, 1, 8,
+                1, 0.0f, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, arenaLeft, arenaRight, 0, floorY);
         }
         void YinYangStele(float cx, float footY) {
             Add(InkTid::kYinYangStele, cx - 13.0f, footY - 44.0f, cx + 13.0f, footY, 1, 7);
@@ -2104,6 +2124,148 @@ namespace {
         w.StoneLamp(7196.0f, 4960.0f);
         w.Gate(7266.0f, 4960.0f);
     }
+
+    void BuildGauntletBoxStage(LevelFileData& out) {
+        // Stage 41 · 急雨 (SQUALL, Compact Mini Dash-style 15s 3-Tier Vertical Zigzag Box-Garden, Mood 2 Storm Night)
+        StageWriter w(out, kInkStages[40], 4912, 5048);
+        w.Cliff(4820.0f, 4620.0f, 4860.0f, 5320.0f);
+        w.Cliff(5480.0f, 4620.0f, 5520.0f, 5320.0f);
+        w.Cliff(4820.0f, 4580.0f, 5520.0f, 4620.0f);
+        w.Cliff(4860.0f, 5080.0f, 5480.0f, 5320.0f);
+        w.StoneLamp(4886.0f, 5080.0f);
+
+        // Tier 1 (y=5080, Left -> Right): BoostRing burst across storm spikes -> PogoSaw -> Right CrumbleWall climb!
+        w.Spikes(5010.0f, 5064.0f, 5330.0f, 5080.0f);
+        w.BoostRing(5034.0f, 5026.0f, -12.0f, 460.0f);
+        w.PogoSaw(5258.0f, 5022.0f);
+        w.DashCrystal(5370.0f, 4994.0f, 1.8f);
+        w.CrumbleWall(5458.0f, 4918.0f, 5480.0f, 5032.0f, 0.55f, 2.4f);
+
+        // Tier 2 (y=4936, Right -> Left): Split balcony + BoostRing(-168 deg) sprint -> PogoNode + off-path Pearl!
+        w.Cliff(5250.0f, 4936.0f, 5390.0f, 4958.0f);
+        w.Pearl(5368.0f, 4888.0f); // Risk-reward off-path Pearl on far right edge!
+        w.BoostRing(5226.0f, 4892.0f, 180.0f, 460.0f);
+        w.PogoNode(5082.0f, 4886.0f, 2.0f, 0.96f);
+        w.DashCrystal(4968.0f, 4848.0f, 1.8f);
+        w.CrumbleWall(4860.0f, 4764.0f, 4882.0f, 4896.0f, 0.55f, 2.4f);
+
+        // Tier 3 (y=4792, Left -> Right): BoostRing(-10 deg) -> ResonanceBell pogo flips Yin-Yang Red Bridge -> Exit Gate!
+        w.Cliff(4940.0f, 4792.0f, 5048.0f, 4814.0f);
+        w.BoostRing(5072.0f, 4748.0f, -10.0f, 460.0f);
+        w.PogoSaw(5194.0f, 4762.0f);
+        w.ResonanceBell(5278.0f, 4684.0f, 0, 180.0f); // Pogo bell -> flips Yin-Yang to Red (solidifies bridge)!
+        w.Pearl(5278.0f, 4656.0f);
+        w.YinYangBlock(5312.0f, 4792.0f, 5392.0f, 4812.0f, 1);
+        w.Cliff(5396.0f, 4792.0f, 5480.0f, 4814.0f);
+        w.Gate(5436.0f, 4792.0f);
+    }
+
+    void BuildGaleRunwayStage(LevelFileData& out) {
+        // Stage 42 · 御风 (GALE, Celeste-inspired Wide-Span High-Momentum BoostRing & ResonanceBell Gauntlet, Mood 7 Aurora Snow Peak)
+        StageWriter w(out, kInkStages[41], 4910, 5048);
+        w.Cliff(4780.0f, 4600.0f, 4820.0f, 5360.0f);
+        w.Cliff(4820.0f, 5080.0f, 5060.0f, 5360.0f);
+        w.StoneLamp(4862.0f, 5080.0f);
+
+        // Leg 1 (5060..5560): Wide Aurora Chasm via chained horizontal/angled BoostRings + PogoSaw
+        w.BoostRing(5120.0f, 5022.0f, -15.0f, 500.0f);
+        w.BoostRing(5296.0f, 4976.0f, 0.0f, 500.0f);
+        w.Pearl(5296.0f, 4924.0f);
+        w.PogoSaw(5454.0f, 5024.0f);
+        w.Cliff(5520.0f, 5080.0f, 5700.0f, 5360.0f);
+        w.StageCheckpoint(5608.0f, 5080.0f);
+
+        // Leg 2 (5700..6300): ResonanceBell aerial phase-switch + Moving PogoSaw rail + BoostRing!
+        w.ResonanceBell(5780.0f, 4968.0f, 0, 200.0f); // Slash/pogo -> flips Blue -> Red (solidifies Red Bridge!)
+        w.YinYangBlock(5854.0f, 5032.0f, 5952.0f, 5052.0f, 1);
+        w.BoostRing(5996.0f, 4988.0f, -20.0f, 500.0f);
+        w.PogoSaw(6110.0f, 5002.0f, 1, 78.0f, 1.35f, 0.15f);
+        w.Pearl(6144.0f, 4920.0f);
+        w.DashCrystal(6234.0f, 4980.0f, 1.8f);
+        w.Cliff(6286.0f, 5080.0f, 6460.0f, 5360.0f);
+        w.StageCheckpoint(6368.0f, 5080.0f);
+
+        // Leg 3 (6460..7040): Grand Aerial Finale — Ascending BoostRing -> Gale Dash Ring -> Bell Pogo -> Summit Gate!
+        w.BoostRing(6528.0f, 5026.0f, -38.0f, 510.0f);
+        w.BoostRing(6668.0f, 4932.0f, 0.0f, 520.0f);
+        w.ResonanceBell(6826.0f, 4908.0f, 0, 200.0f);
+        w.Pearl(6826.0f, 4872.0f);
+        w.PogoNode(6932.0f, 4994.0f, 2.0f, 0.96f);
+        w.Cliff(6996.0f, 5040.0f, 7220.0f, 5360.0f);
+        w.Cliff(7220.0f, 4600.0f, 7260.0f, 5360.0f);
+        w.StoneLamp(7044.0f, 5040.0f);
+        w.Gate(7128.0f, 5040.0f);
+    }
+
+    void BuildSplitPrismPuzzleStage(LevelFileData& out) {
+        // Stage 43 · 双镜 (PRISM, Portal 2 / Animal Well Emergent SplitPrism + ResonanceBell + Parry-Split Puzzle, Mood 8 Golden Citadel)
+        StageWriter w(out, kInkStages[42], 4896, 5048);
+        w.Cliff(4780.0f, 4720.0f, 4820.0f, 5320.0f);
+        w.Cliff(4820.0f, 5080.0f, 5236.0f, 5320.0f);
+        w.Cliff(4820.0f, 4790.0f, 6560.0f, 4830.0f);
+        w.StoneLamp(4850.0f, 5080.0f);
+
+        // Chamber 1 (4820..5420): Rotate SplitPrism #1 (starts mode=3 Right+Down -> 1 slash -> mode=0 Up+Down!)
+        // Splits ONE SteadyLaser simultaneously into Upper Receiver #1 (ch=1 -> Bridge) AND Lower Receiver #2 (ch=2 -> Gate)!
+        w.SteadyLaser(4960.0f, 4956.0f, 0.0f);
+        w.SplitPrism(5124.0f, 4956.0f, 3);              // Slash once -> mode=0 (Up+Down) lights BOTH receivers!
+        w.LaserReceiver(5124.0f, 4852.0f, 1, true);     // Upper receiver -> ch=1 (Cloud Bridge)
+        w.LaserReceiver(5124.0f, 5060.0f, 2, true);     // Lower receiver -> ch=2 (Chamber Gate)
+        w.Pearl(5124.0f, 4904.0f);
+        w.HiddenBridge(5244.0f, 5080.0f, 5348.0f, 5096.0f, 1);
+
+        // Chamber 2 (5356..5960): Checkpoint -> Parry Spirit Blue Orb into SplitPrism #2 (mode=2 Right+Up)!
+        // Upper golden orb melts MeltChain -> drops Iron Seal Block onto WeightPlate (ch=3 -> Gate #2)!
+        // Right golden orb hits Receiver #3 (ch=4 -> Cloud Bridge #2)!
+        w.Cliff(5356.0f, 5080.0f, 5940.0f, 5320.0f);
+        w.Cliff(5368.0f, 4830.0f, 5402.0f, 4968.0f);
+        w.SwitchGate(5375.0f, 4968.0f, 5395.0f, 5080.0f, true, 2);
+        w.StageCheckpoint(5446.0f, 5080.0f);
+
+        w.TalismanSpirit(5546.0f, 5000.0f, 1.80f, 14.0f, 1.2f, 2.4f);
+        w.SplitPrism(5672.0f, 5000.0f, 2);              // Mode=2 (Right+Up): splits parried golden orb UP & RIGHT!
+        w.MeltChain(5672.0f, 4830.0f, 4916.0f, 0);
+        w.PushBlock(5657.0f, 4914.0f);                  // Drops onto WeightPlate (ch=3)
+        w.WeightPlate(5672.0f, 5080.0f, 3, 44.0f);
+        w.LaserReceiver(5824.0f, 5000.0f, 4, true);     // Hit by right-split golden orb -> ch=4!
+        w.Pearl(5756.0f, 4960.0f);
+
+        w.Cliff(5868.0f, 4830.0f, 5902.0f, 4968.0f);
+        w.SwitchGate(5875.0f, 4968.0f, 5895.0f, 5080.0f, true, 3);
+        w.HiddenBridge(5946.0f, 5080.0f, 6034.0f, 5096.0f, 4);
+
+        // Chamber 3 (6040..6560): ResonanceBell flips Yin-Yang Blue Shutter -> Optical Beam hits SplitPrism #3 -> Dual Receivers (ch=5 & 6) -> Exit!
+        w.Cliff(6040.0f, 5080.0f, 6560.0f, 5320.0f);
+        w.Cliff(6560.0f, 4720.0f, 6600.0f, 5320.0f);
+        w.ResonanceBell(6106.0f, 4986.0f, 0, 190.0f);   // Slash bell -> flips Yin-Yang Blue -> Red (dissolves Blue Shutter!)
+        w.SteadyLaser(6058.0f, 4896.0f, 0.0f);
+        w.YinYangBlock(6158.0f, 4866.0f, 6178.0f, 4928.0f, 0); // Blue Shutter: dissolves when Bell rings!
+        w.SplitPrism(6268.0f, 4896.0f, 3);              // Mode=3 (Right+Down) -> energizes Receiver #4 & #5!
+        w.LaserReceiver(6268.0f, 5060.0f, 5, true);     // ch=5 -> Final Gate
+        w.LaserReceiver(6370.0f, 4896.0f, 6, true);     // ch=6 -> Bonus Pearl bridge
+        w.Pearl(6318.0f, 4944.0f);
+
+        w.Cliff(6392.0f, 4830.0f, 6426.0f, 4968.0f);
+        w.SwitchGate(6399.0f, 4968.0f, 6419.0f, 5080.0f, true, 5);
+        w.StoneLamp(6452.0f, 5080.0f);
+        w.Gate(6496.0f, 5080.0f);
+    }
+
+    void BuildMirrorSaintBossStage(LevelFileData& out) {
+        // Stage 44 · 镜剑 (MIRROR, Boss #13 · Mirror-Blade Saint, 11 HP, Sky Palace Sanctum with 2 Interactive Resonance Bells!)
+        StageWriter w(out, kInkStages[43], 4940, 5048);
+        w.Cliff(4820.0f, 4660.0f, 4860.0f, 5300.0f);
+        w.Cliff(5600.0f, 4660.0f, 5640.0f, 5300.0f);
+        w.Cliff(4860.0f, 5080.0f, 5600.0f, 5300.0f);
+        w.StoneLamp(4896.0f, 5080.0f);
+        w.StoneLamp(5564.0f, 5080.0f);
+        // 2 Elevated Sky-Palace Perches beneath 2 Resonance Bells (ring either bell to shatter Boss's ResonantBarrier!)
+        w.Cliff(4936.0f, 4988.0f, 5050.0f, 5006.0f);
+        w.Cliff(5410.0f, 4988.0f, 5524.0f, 5006.0f);
+        w.ResonanceBell(4993.0f, 4908.0f, 0, 210.0f);
+        w.ResonanceBell(5467.0f, 4908.0f, 0, 210.0f);
+        w.Boss13(5230.0f, 4946.0f, 4860.0f, 5600.0f, 5080.0f);
+    }
 }
 
 int InkStageBuilder::GetStageCount() {
@@ -2158,6 +2320,10 @@ bool InkStageBuilder::BuildStage(int idx, LevelFileData& out) {
         case 37: BuildRhythmDrumBossStage(out); return true;
         case 38: BuildVerticalTideEscapeStage(out); return true;
         case 39: BuildHorizontalSurgeEscapeStage(out); return true;
+        case 40: BuildGauntletBoxStage(out); return true;
+        case 41: BuildGaleRunwayStage(out); return true;
+        case 42: BuildSplitPrismPuzzleStage(out); return true;
+        case 43: BuildMirrorSaintBossStage(out); return true;
         default: return false;
     }
 }

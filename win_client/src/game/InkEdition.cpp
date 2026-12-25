@@ -101,11 +101,11 @@ namespace {
     bool IsBossStageId(int stageId) {
         return stageId == 3 || stageId == 9 || stageId == 19 || stageId == 20 || stageId == 21 ||
                stageId == 22 || stageId == 23 || stageId == 24 || stageId == 25 || stageId == 26 ||
-               stageId == 27 || stageId == 37;
+               stageId == 27 || stageId == 37 || stageId == 43;
     }
 
     bool IsPuzzleStageId(int stageId) {
-        return (stageId >= 28 && stageId <= 36);
+        return (stageId >= 28 && stageId <= 36) || stageId == 42;
     }
 
     // Crisp single-pass Ink HUD text: dark pine-soot / vermilion on light paper, clean shadow only when night/effectMode==0
@@ -766,6 +766,7 @@ void InkEditionSession::DrawHubContent(const World& world, const HgeFont& font, 
         else if (curSt.stageId == 26) sealCnt = 13;
         else if (curSt.stageId == 27) sealCnt = 12;
         else if (curSt.stageId == 37) sealCnt = 10;
+        else if (curSt.stageId == 43) sealCnt = 11;
         const float sp = (sealCnt >= 12) ? 9.5f : 11.2f;
         for (int s = 0; s < sealCnt; ++s) {
             float sx = rx + 6.0f + (float)s * sp;
@@ -1004,6 +1005,7 @@ void InkEditionSession::DrawPlayingHud(const World& world, const HgeFont& font, 
                            : (bType == 9) ? Loc::L("GALLEON", "妖舰")
                            : (bType == 10)? Loc::L("TWINS", "双煞")
                            : (bType == 11)? Loc::L("DRUM", "鼓魔")
+                           : (bType == 12)? Loc::L("MIRROR", "镜剑")
                                           : Loc::L("BLADE", "剑魔");
         Color4 titleCol{1.0f, 0.84f, 0.68f, 0.98f};
         Color4 outerCol{0.96f, 0.76f, 0.28f, 0.96f};
@@ -1017,6 +1019,7 @@ void InkEditionSession::DrawPlayingHud(const World& world, const HgeFont& font, 
         else if (bType == 7) { titleCol = {0.42f, 0.98f, 0.74f, 0.98f}; outerCol = {0.98f, 0.80f, 0.24f, 0.98f}; innerCol = {0.20f, 0.94f, 0.66f, 0.98f}; }
         else if (bType == 8) { titleCol = {0.48f, 1.0f, 0.72f, 0.98f}; outerCol = {0.13f, 0.94f, 0.53f, 0.98f}; innerCol = {1.0f, 0.16f, 0.41f, 0.98f}; }
         else if (bType == 9) { titleCol = {0.46f, 0.94f, 1.0f, 0.98f}; outerCol = {0.09f, 0.92f, 1.0f, 0.98f}; innerCol = {0.72f, 0.30f, 1.0f, 0.98f}; }
+        else if (bType == 12) { titleCol = {0.82f, 0.96f, 1.0f, 0.98f}; outerCol = {0.98f, 0.84f, 0.34f, 0.98f}; innerCol = {0.22f, 0.88f, 1.0f, 0.98f}; }
         const UiTheme::SkinPalette& pal = UiTheme::GetPalette(m_uiSkin);
         const float spacing = (maxHp >= 13) ? 8.0f : ((maxHp >= 11) ? 8.5f : ((maxHp >= 9) ? 10.5f : ((maxHp >= 8) ? 11.5f : 12.5f)));
         const float extraGap = (bType == 10) ? 10.0f : 0.0f;

@@ -447,6 +447,34 @@ void World::StartInkBossMove(int attackIdx, bool clearHazards) {
         else             { b.state = InkBossState::BeatVolley;  b.stateTimer = 0.50f; }
         return;
     }
+    if (b.bossType == 12) {
+        // Boss #13: Mirror-Blade Saint / 镜剑 (11 HP, Sky Palace Sanctum with 2 interactive Resonance Bells!)
+        if (clearHazards) {
+            for (int i = 0; i < 6; ++i) b.lines[i].active = false;
+            for (int i = 0; i < 6; ++i) b.pillars[i].active = false;
+            for (int i = 0; i < 10; ++i) b.blades[i].active = false;
+            for (int i = 0; i < 4; ++i) b.waves[i].active = false;
+        }
+        const bool p2 = (b.hp <= 5);
+        b.comboStep = 0; b.subWaveCount = 0; b.subTimer = 0.0f;
+        b.vx = 0.0f; b.vy = 0.0f; b.mainLethal = false; b.twinLethal = false;
+        const int numMoves = p2 ? 4 : 3;
+        const int s = ((attackIdx % numMoves) + numMoves) % numMoves;
+        if (s == 0) {
+            b.state = InkBossState::MirrorCloneDash;
+            b.stateTimer = p2 ? 0.56f : 0.66f;
+        } else if (s == 1) {
+            b.state = InkBossState::PrismOrbVolley;
+            b.stateTimer = 0.42f;
+        } else if (s == 2) {
+            b.state = InkBossState::ResonantBarrier;
+            b.stateTimer = 0.44f;
+        } else {
+            b.state = InkBossState::KaleidoPlunge;
+            b.stateTimer = 0.44f;
+        }
+        return;
+    }
     if (sel == 0) {
         b.y = b.floorY;
         b.iaiStartX = b.x;
@@ -639,6 +667,19 @@ void World::InitInkBossFromRects() {
             m_ink.boss.spawnY = r.CenterY();
             m_ink.boss.floorY = (r.orbitPhase > 100.0f) ? r.orbitPhase : 5080.0f;
             m_ink.boss.hoverBaseY = m_ink.boss.floorY - 122.0f;
+            m_ink.boss.arenaLeft = (r.param1 > 100.0f) ? r.param1 : 4860.0f;
+            m_ink.boss.arenaRight = (r.param2 > 100.0f) ? r.param2 : 5600.0f;
+            m_ink.boss.ResetToSpawn();
+            break;
+        }
+        if (r.typeId == InkTid::kBoss13) {
+            m_ink.boss.active = true;
+            m_ink.boss.bossType = 12;
+            m_ink.boss.maxHp = 11;
+            m_ink.boss.spawnX = r.CenterX();
+            m_ink.boss.spawnY = r.CenterY();
+            m_ink.boss.floorY = (r.orbitPhase > 100.0f) ? r.orbitPhase : 5080.0f;
+            m_ink.boss.hoverBaseY = m_ink.boss.floorY - 118.0f;
             m_ink.boss.arenaLeft = (r.param1 > 100.0f) ? r.param1 : 4860.0f;
             m_ink.boss.arenaRight = (r.param2 > 100.0f) ? r.param2 : 5600.0f;
             m_ink.boss.ResetToSpawn();
@@ -4311,6 +4352,269 @@ void World::UpdateInkBoss(float dt) {
             const float pad = b.mainLethal ? 3.0f : 8.0f;
             if (Overlaps(b.x - 26.0f + pad, b.y - 26.0f + pad, b.x + 26.0f - pad, b.y + 26.0f - pad,
                          m_hero.x1 + 2.0f, m_hero.y1 + 2.0f, m_hero.x2 - 2.0f, m_hero.y2 - 2.0f)) {
+                KillHero("ink_death", 1);
+            }
+        }
+        return;
+    }
+
+    if (b.bossType == 12) {
+        // Boss #13: Mirror-Blade Saint / 镜剑 (11 HP, Ivory Sky Palace Sanctum — 100% telegraphed, bell-counterable!)
+        const bool p2 = (b.hp <= 5);
+        const float midX = (b.arenaLeft + b.arenaRight) * 0.5f;
+
+        // Decay afterimages
+        for (int k = 0; k < 3; ++k) {
+            b.afterAlpha[k] = std::max(0.0f, b.afterAlpha[k] - dt * 3.0f);
+            b.twinAfterAlpha[k] = std::max(0.0f, b.twinAfterAlpha[k] - dt * 3.0f);
+        }
+        auto pushMainAfter = [&]() {
+            for (int k = 2; k > 0; --k) { b.afterX[k] = b.afterX[k - 1]; b.afterY[k] = b.afterY[k - 1]; b.afterAlpha[k] = b.afterAlpha[k - 1]; }
+            b.afterX[0] = b.x; b.afterY[0] = b.y; b.afterAlpha[0] = 0.85f;
+        };
+        auto pushMirrorAfter = [&]() {
+            for (int k = 2; k > 0; --k) { b.twinAfterX[k] = b.twinAfterX[k - 1]; b.twinAfterY[k] = b.twinAfterY[k - 1]; b.twinAfterAlpha[k] = b.twinAfterAlpha[k - 1]; }
+            b.twinAfterX[0] = b.twinX; b.twinAfterY[0] = b.twinY; b.twinAfterAlpha[0] = 0.78f;
+        };
+        auto spawnMirrorOrb = [&](float ox, float oy, bool parryable, float spd) {
+            const int bi = AllocBossBlade(b, 12);
+            auto& bl = b.blades[bi];
+            bl = InkBossBlade{};
+            bl.active = true; bl.falling = true; bl.kind = 12;
+            bl.parryable = parryable; bl.rallyCount = parryable ? 1 : 0;
+            bl.x = ox; bl.y = oy; bl.originX = ox; bl.originY = oy;
+            const float ang = std::atan2((hcy - 8.0f) - oy, hcx - ox);
+            bl.vx = std::cos(ang) * spd;
+            bl.vy = std::sin(ang) * spd;
+            bl.radius = 12.5f;
+            bl.maxTimer = 3.8f; bl.timer = 3.8f;
+            SpawnInkBurstFx(ox, oy, 42.0f, parryable ? Color4{ 0.12f, 0.72f, 1.0f, 1.0f } : Color4{ 0.96f, 0.22f, 0.28f, 1.0f });
+            m_audio.PlaySoundEffect("ink_slash", 0.78f);
+        };
+
+        switch (b.state) {
+            case InkBossState::Idle:
+                b.twinActive = false; b.mainLethal = false; b.twinLethal = false;
+                b.facingRight = (hcx >= b.x);
+                moveBossToward(b.x, b.y, b.spawnX, b.hoverBaseY + std::sin(m_physTime * 2.6f) * 8.0f, 220.0f, dt);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) StartInkBossMove(b.attackIndex++, false);
+                break;
+
+            case InkBossState::MirrorCloneDash: {
+                // Step 0: Glide smoothly to left/right flank while manifesting translucent Cyan Mirror Clone on opposite side + dual dash telegraph lines!
+                const bool startRight = ((b.attackIndex & 1) == 0);
+                const float realStartX = startRight ? (b.arenaRight - 66.0f) : (b.arenaLeft + 66.0f);
+                const float realEndX   = startRight ? (b.arenaLeft + 66.0f)  : (b.arenaRight - 66.0f);
+                const float mirStartX  = realEndX;
+                const float mirEndX    = realStartX;
+                const float realY = b.floorY - 28.0f;
+                const float mirY  = b.floorY - 88.0f;
+                if (b.comboStep == 0) {
+                    moveBossToward(b.x, b.y, realStartX, realY, 540.0f, dt);
+                    b.twinActive = true;
+                    b.twinX = mirStartX; b.twinY = mirY;
+                    b.facingRight = !startRight;
+                    b.twinFacingRight = startRight;
+                    b.mainLethal = false; b.twinLethal = false;
+                    // Draw clear dual warning rails via lines[0] & lines[1]
+                    b.lines[0].active = true; b.lines[0].lethal = false;
+                    b.lines[0].x1 = realStartX; b.lines[0].y1 = realY;
+                    b.lines[0].x2 = realEndX;   b.lines[0].y2 = realY;
+                    b.lines[0].maxTimer = 0.62f; b.lines[0].timer = std::max(0.05f, b.stateTimer);
+                    b.lines[1].active = true; b.lines[1].lethal = false;
+                    b.lines[1].x1 = mirStartX; b.lines[1].y1 = mirY;
+                    b.lines[1].x2 = mirEndX;   b.lines[1].y2 = mirY;
+                    b.lines[1].maxTimer = 0.62f; b.lines[1].timer = std::max(0.05f, b.stateTimer);
+                    b.stateTimer -= dt;
+                    if (b.stateTimer <= 0.0f) {
+                        b.lines[0].active = false; b.lines[1].active = false;
+                        b.comboStep = 1;
+                        b.stateTimer = p2 ? 0.56f : 0.66f;
+                        b.subTimer = 0.0f;
+                        b.mainLethal = true; b.twinLethal = true;
+                        m_audio.PlaySoundEffect("ink_dash", 0.96f);
+                    }
+                } else {
+                    const float dur = p2 ? 0.56f : 0.66f;
+                    b.stateTimer -= dt;
+                    const float u = std::max(0.0f, std::min(1.0f, 1.0f - b.stateTimer / dur));
+                    const float ease = u * u * (3.0f - 2.0f * u);
+                    b.x = realStartX + (realEndX - realStartX) * ease;
+                    b.y = realY;
+                    b.twinX = mirStartX + (mirEndX - mirStartX) * ease;
+                    b.twinY = mirY;
+                    b.subTimer += dt;
+                    if (b.subTimer >= 0.05f) { b.subTimer = 0.0f; pushMainAfter(); pushMirrorAfter(); }
+                    if (b.stateTimer <= 0.0f) {
+                        b.twinActive = false; b.mainLethal = false; b.twinLethal = false;
+                        b.state = InkBossState::Recover;
+                        b.stateTimer = p2 ? 0.80f : 1.05f;
+                    }
+                }
+                break;
+            }
+
+            case InkBossState::PrismOrbVolley: {
+                // Smoothly ascend to upper flank, unleash 3 (P2: 4) parryable Cobalt-Blue mirror orbs!
+                b.twinActive = false; b.mainLethal = false; b.twinLethal = false;
+                b.facingRight = (hcx >= b.x);
+                const float hx = (hcx < midX) ? (b.arenaRight - 148.0f) : (b.arenaLeft + 148.0f);
+                const float hy = b.floorY - 124.0f + std::sin(m_physTime * 4.0f) * 10.0f;
+                moveBossToward(b.x, b.y, hx, hy, 320.0f, dt);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) {
+                    const int maxShots = p2 ? 4 : 3;
+                    if (b.comboStep < maxShots) {
+                        const bool isParry = (!p2 || b.comboStep != 1);
+                        spawnMirrorOrb(b.x, b.y, isParry, p2 ? 255.0f : 225.0f);
+                        b.comboStep++;
+                        b.stateTimer = p2 ? 0.48f : 0.58f;
+                    } else {
+                        b.state = InkBossState::Recover;
+                        b.stateTimer = p2 ? 0.82f : 1.05f;
+                    }
+                }
+                break;
+            }
+
+            case InkBossState::ResonantBarrier: {
+                // Step 0: Glide to arena center-high; Step 1: 4 rotating radial laser blades (0.72s warning -> 1.45s live!)
+                // Ringing either Arena Resonance Bell shatters this stance immediately for a big stagger punish!
+                b.twinActive = false; b.mainLethal = false; b.twinLethal = false;
+                const float cx = midX, cy = b.floorY - 124.0f;
+                moveBossToward(b.x, b.y, cx, cy, 360.0f, dt);
+                if (b.comboStep == 0) {
+                    b.stateTimer -= dt;
+                    if (b.stateTimer <= 0.0f) {
+                        b.comboStep = 1;
+                        b.laserAngle = 0.0f;
+                        b.stateTimer = 0.72f;
+                        for (int k = 0; k < 4; ++k) {
+                            const float a = (float)k * (kPi * 0.5f);
+                            b.lines[k].active = true; b.lines[k].lethal = false;
+                            b.lines[k].x1 = b.x; b.lines[k].y1 = b.y;
+                            b.lines[k].x2 = b.x + std::cos(a) * 440.0f;
+                            b.lines[k].y2 = b.y + std::sin(a) * 440.0f;
+                            b.lines[k].maxTimer = 0.72f; b.lines[k].timer = 0.72f;
+                        }
+                        m_audio.PlaySoundEffect("ink_clash", 0.82f);
+                    }
+                } else {
+                    const float rotSpd = (b.comboStep == 1) ? 0.14f : (p2 ? 0.58f : 0.44f);
+                    b.laserAngle += rotSpd * dt;
+                    for (int k = 0; k < 4; ++k) {
+                        const float a = b.laserAngle + (float)k * (kPi * 0.5f);
+                        b.lines[k].x1 = b.x; b.lines[k].y1 = b.y;
+                        b.lines[k].x2 = b.x + std::cos(a) * 440.0f;
+                        b.lines[k].y2 = b.y + std::sin(a) * 440.0f;
+                    }
+                    b.stateTimer -= dt;
+                    if (b.comboStep == 1 && b.stateTimer <= 0.0f) {
+                        b.comboStep = 2;
+                        b.stateTimer = p2 ? 1.55f : 1.35f;
+                        for (int k = 0; k < 4; ++k) {
+                            b.lines[k].lethal = true;
+                            b.lines[k].maxTimer = b.stateTimer;
+                            b.lines[k].timer = b.stateTimer;
+                        }
+                        m_audio.PlaySoundEffect("ink_boss_wave", 0.90f);
+                    } else if (b.comboStep == 2 && b.stateTimer <= 0.0f) {
+                        for (int k = 0; k < 4; ++k) b.lines[k].active = false;
+                        b.state = InkBossState::Recover;
+                        b.stateTimer = p2 ? 0.85f : 1.05f;
+                    }
+                }
+                break;
+            }
+
+            case InkBossState::KaleidoPlunge: {
+                // P2 Signature: marks 3 vertical mirror-shard columns (0.60s warning -> lethal) then slams down into twin shockwaves!
+                b.twinActive = false; b.twinLethal = false;
+                if (b.comboStep == 0) {
+                    const float tx = std::max(b.arenaLeft + 96.0f, std::min(b.arenaRight - 96.0f, hcx));
+                    moveBossToward(b.x, b.y, tx, b.floorY - 172.0f, 380.0f, dt);
+                    b.stateTimer -= dt;
+                    if (b.stateTimer <= 0.0f) {
+                        b.comboStep = 1;
+                        b.targetX = b.x;
+                        b.stateTimer = 0.58f;
+                        const float cols[3] = {
+                            std::max(b.arenaLeft + 54.0f, b.targetX - 150.0f),
+                            b.targetX,
+                            std::min(b.arenaRight - 54.0f, b.targetX + 150.0f)
+                        };
+                        for (int ci = 0; ci < 3; ++ci) {
+                            b.pillars[ci] = InkBossPillar{};
+                            b.pillars[ci].active = true; b.pillars[ci].lethal = false;
+                            b.pillars[ci].x = cols[ci]; b.pillars[ci].halfW = 20.0f;
+                            b.pillars[ci].floorY = b.floorY; b.pillars[ci].height = 240.0f;
+                            b.pillars[ci].maxTimer = 0.58f; b.pillars[ci].timer = 0.58f;
+                        }
+                        m_audio.PlaySoundEffect("ink_clash", 0.80f);
+                    }
+                } else if (b.comboStep == 1) {
+                    b.stateTimer -= dt;
+                    if (b.stateTimer <= 0.0f) {
+                        b.comboStep = 2;
+                        b.vy = 680.0f;
+                        b.mainLethal = true;
+                        m_audio.PlaySoundEffect("ink_dash", 0.94f);
+                    }
+                } else {
+                    b.y += b.vy * dt;
+                    b.subTimer += dt;
+                    if (b.subTimer >= 0.04f) { b.subTimer = 0.0f; pushMainAfter(); }
+                    if (b.y >= b.floorY - 26.0f) {
+                        b.y = b.floorY - 26.0f; b.vy = 0.0f; b.mainLethal = false;
+                        int spawned = 0;
+                        for (int i = 0; i < 4 && spawned < 2; ++i) {
+                            if (b.waves[i].active) continue;
+                            const float d = (spawned == 0) ? -1.0f : 1.0f;
+                            b.waves[i].active = true; b.waves[i].x = b.x + d * 18.0f; b.waves[i].y = b.floorY;
+                            b.waves[i].vx = d * 260.0f; b.waves[i].maxLife = 1.7f; b.waves[i].life = 1.7f;
+                            spawned++;
+                        }
+                        SpawnInkLandBlot(b.x, b.floorY, true);
+                        if (m_vfxEnabled) TriggerShockwave(b.x, b.floorY - 12.0f, 0.34f, 0.28f, { 0.24f, 0.92f, 1.0f, 1.0f });
+                        m_audio.PlaySoundEffect("ink_boss_wave", 0.96f);
+                        b.state = InkBossState::Recover;
+                        b.stateTimer = 1.05f;
+                    }
+                }
+                break;
+            }
+
+            case InkBossState::Recover:
+                b.twinActive = false; b.mainLethal = false; b.twinLethal = false;
+                b.facingRight = (hcx >= b.x);
+                moveBossToward(b.x, b.y, b.x, b.floorY - 68.0f + std::sin(m_physTime * 3.5f) * 5.0f, 240.0f, dt);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) StartInkBossMove(b.attackIndex++, false);
+                break;
+
+            case InkBossState::Stagger:
+                b.twinActive = false; b.mainLethal = false; b.twinLethal = false;
+                // Drops right into comfortable grounded melee punish height when stunned by Resonance Bell!
+                moveBossToward(b.x, b.y, b.x, b.floorY - 34.0f, 360.0f, dt);
+                b.stateTimer -= dt;
+                if (b.stateTimer <= 0.0f) StartInkBossMove(b.attackIndex++, false);
+                break;
+
+            default:
+                b.state = InkBossState::Idle;
+                b.stateTimer = 0.65f;
+                break;
+        }
+
+        if (heroVuln && b.state != InkBossState::Stagger && b.invulnTimer <= 0.0f) {
+            const float pad = b.mainLethal ? 3.0f : 8.0f;
+            if (Overlaps(b.x - 24.0f + pad, b.y - 28.0f + pad, b.x + 24.0f - pad, b.y + 24.0f - pad,
+                         m_hero.x1 + 2.0f, m_hero.y1 + 2.0f, m_hero.x2 - 2.0f, m_hero.y2 - 2.0f)) {
+                KillHero("ink_death", 1);
+            } else if (b.twinActive && b.twinLethal &&
+                       Overlaps(b.twinX - 20.0f, b.twinY - 22.0f, b.twinX + 20.0f, b.twinY + 20.0f,
+                                m_hero.x1 + 2.0f, m_hero.y1 + 2.0f, m_hero.x2 - 2.0f, m_hero.y2 - 2.0f)) {
                 KillHero("ink_death", 1);
             }
         }

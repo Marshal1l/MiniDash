@@ -58,6 +58,12 @@ namespace InkTid {
     constexpr int kGravityField    = 945;
     constexpr int kBoss12          = 946;
     constexpr int kInkTide         = 947;
+
+    // Momentum, Optical-Split, Resonance & Mirror Saint Suite (948..951)
+    constexpr int kBoostRing       = 948;
+    constexpr int kSplitPrism      = 949;
+    constexpr int kResonanceBell   = 950;
+    constexpr int kBoss13          = 951;
 }
 
 enum class InkMechCategory {
@@ -92,7 +98,7 @@ struct InkMechSpec {
 };
 
 namespace InkMechCatalog {
-    constexpr InkMechSpec kSpecs[47] = {
+    constexpr InkMechSpec kSpecs[51] = {
         { InkTid::kOni, InkMechCategory::Enemy,
           "Ink Oni", "巡山墨鬼", 22.0f, 28.0f, false, 1, 8, false,
           "Patrol Speed", "巡逻速度", 72.0f, "Patrol Range", "巡逻范围", 70.0f, "", "", 0.0f },
@@ -239,7 +245,21 @@ namespace InkMechCatalog {
           "Arena Left X", "场地左界", 4860.0f, "Arena Right X", "场地右界", 5600.0f, "Floor Y", "地面Y", 5080.0f },
         { InkTid::kInkTide, InkMechCategory::Hazard,
           "Ink Tide Flood", "沸腾墨潮", 420.0f, 96.0f, true, 1, 9, false,
-          "Dir (0Up/1Right)", "方向(0升/1右)", 0.0f, "Speed (px/s)", "推进速度", 72.0f, "Stop Coord", "停止坐标", 4200.0f }
+          "Dir (0Up/1Right)", "方向(0升/1右)", 0.0f, "Speed (px/s)", "推进速度", 72.0f, "Stop Coord", "停止坐标", 4200.0f },
+
+        // Momentum, Optical-Split, Resonance & Mirror Saint Suite (948..951)
+        { InkTid::kBoostRing, InkMechCategory::Parkour,
+          "Gale Boost Ring", "御风加速环", 38.0f, 38.0f, false, 1, 8, true,
+          "Angle Deg", "角度(度)", 0.0f, "Speed (px/s)", "弹射速度", 460.0f, "", "", 0.0f },
+        { InkTid::kSplitPrism, InkMechCategory::Puzzle,
+          "Split Prism", "分光折棱镜", 34.0f, 34.0f, false, 1, 8, false,
+          "Pair (0UD/1LR/2RU/3RD)", "分光模式(0..3)", 0.0f, "", "", 0.0f, "", "", 0.0f },
+        { InkTid::kResonanceBell, InkMechCategory::Puzzle,
+          "Resonance Bell", "共鸣青铜钟", 34.0f, 38.0f, false, 1, 8, false,
+          "Channel (0..8)", "联动通道", 0.0f, "Radius (px)", "波纹半径", 185.0f, "", "", 0.0f },
+        { InkTid::kBoss13, InkMechCategory::Boss,
+          "Mirror", "镜剑", 48.0f, 56.0f, false, 1, 8, false,
+          "Arena Left X", "场地左界", 4860.0f, "Arena Right X", "场地右界", 5600.0f, "Floor Y", "地面Y", 5080.0f }
     };
 
     inline constexpr const InkMechSpec* AllSpecs() { return kSpecs; }
@@ -253,11 +273,11 @@ namespace InkMechCatalog {
     }
 
     inline constexpr bool IsInkMechTid(int tid) {
-        return tid >= InkTid::kOni && tid <= InkTid::kInkTide;
+        return tid >= InkTid::kOni && tid <= InkTid::kBoss13;
     }
 
     inline constexpr bool IsInkEngineMechTid(int tid) {
-        return tid >= InkTid::kSwitchPad && tid <= InkTid::kInkTide;
+        return tid >= InkTid::kSwitchPad && tid <= InkTid::kBoss13;
     }
 
     inline constexpr bool IsDynamicSolidTid(int tid) {

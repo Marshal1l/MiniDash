@@ -43,11 +43,6 @@ void World::CastLaserRay(float ox, float oy, float dx, float dy, float maxDist, 
 }
 
 void World::TracePuzzleLaser(float ox, float oy, float dx, float dy, float maxDist, bool firing, bool warning, bool puzzleOptical) {
-    float cx = ox;
-    float cy = oy;
-    float cdx = dx;
-    float cdy = dy;
-    int skipUid = -1;
     const float kDeg45 = kPi * 0.25f;
 
     auto rayBoxHit = [](float rox, float roy, float rdx, float rdy, float maxT,
@@ -80,142 +75,172 @@ void World::TracePuzzleLaser(float ox, float oy, float dx, float dy, float maxDi
         return false;
     };
 
-    for (int bounce = 0; bounce < 8; ++bounce) {
-        float bestT = maxDist;
-        int hitKind = 0; // 0=solid/max, 1=mirror, 2=portal, 3=receiver
-        size_t hitIdx = (size_t)-1;
+    struct BeamTask { float x, y, dx, dy; int skipUid; int depth; };
+    BeamTask queue[16];
+    int qHead = 0, qTail = 0;
+    queue[qTail++] = { ox, oy, dx, dy, -1, 0 };
 
-        for (size_t idx : m_solidIndices) {
-            const auto& r = m_rects[idx];
-            if (!r.active || !r.isSolid) continue;
-            if (r.mech == MechType::Laser || r.mech == MechType::Gun || r.mech == MechType::RocketLauncher) continue;
-            if (r.uid == skipUid) continue;
-            if (bounce == 0 && cx >= r.x1 && cx <= r.x2 && cy >= r.y1 && cy <= r.y2) continue;
-            float t = 0.0f;
-            if (rayBoxHit(cx, cy, cdx, cdy, bestT, r.x1, r.y1, r.x2, r.y2, t)) {
-                bestT = t;
-                hitKind = 0;
-                hitIdx = idx;
+    while (qHead < qTail) {
+        const BeamTask cur = queue[qHead++];
+        float cx = cur.x, cy = cur.y, cdx = cur.dx, cdy = cur.dy;
+        int skipUid = cur.skipUid;
+        int depth = cur.depth;
+
+        for (int bounce = depth; bounce < 8; ++bounce) {
+            float bestT = maxDist;
+            int hitKind = 0; // 0=solid/max, 1=mirror, 2=portal, 3=receiver, 4=splitPrism
+            size_t hitIdx = (size_t)-1;
+
+            for (size_t idx : m_solidIndices) {
+                const auto& r = m_rects[idx];
+                if (!r.active || !r.isSolid) continue;
+                if (r.mech == MechType::Laser || r.mech == MechType::Gun || r.mech == MechType::RocketLauncher) continue;
+                if (r.uid == skipUid) continue;
+                if (bounce == 0 && cx >= r.x1 && cx <= r.x2 && cy >= r.y1 && cy <= r.y2) continue;
+                float t = 0.0f;
+                if (rayBoxHit(cx, cy, cdx, cdy, bestT, r.x1, r.y1, r.x2, r.y2, t)) {
+                    bestT = t;
+                    hitKind = 0;
+                    hitIdx = idx;
+                }
             }
-        }
 
-        for (size_t idx : m_mechIndices) {
-            const auto& r = m_rects[idx];
-            if (!r.active || r.uid == skipUid) continue;
-            if (r.typeId == InkTid::kPrismMirror) {
-                const int aIdx = ((int)std::round(r.param1)) & 3;
+            for (size_t idx : m_mechIndices) {
+                const auto& r = m_rects[idx];
+                if (!r.active || r.uid == skipUid) continue;
+                if (r.typeId == InkTid::kPrismMirror) {
+                    const int aIdx = ((int)std::round(r.param1)) & 3;
+                    const float ang = (float)aIdx * kDeg45;
+                    const float nx = -std::sin(ang);
+                    const float ny = std::cos(ang);
+                    if (std::fabs(cdx * nx + cdy * ny) < 0.18f) continue;
+                    float t = 0.0f;
+                    if (rayBoxHit(cx, cy, cdx, cdy, bestT, r.x1 + 3.0f, r.y1 + 3.0f, r.x2 - 3.0f, r.y2 - 3.0f, t)) {
+                        bestT = t;
+                        hitKind = 1;
+                        hitIdx = idx;
+                    }
+                } else if (r.typeId == InkTid::kWarpPortal) {
+                    float t = 0.0f;
+                    if (rayBoxHit(cx, cy, cdx, cdy, bestT, r.x1 + 6.0f, r.y1 + 6.0f, r.x2 - 6.0f, r.y2 - 6.0f, t)) {
+                        bestT = t;
+                        hitKind = 2;
+                        hitIdx = idx;
+                    }
+                } else if (r.typeId == InkTid::kLaserReceiver) {
+                    float t = 0.0f;
+                    if (rayBoxHit(cx, cy, cdx, cdy, bestT, r.x1 + 2.0f, r.y1 + 2.0f, r.x2 - 2.0f, r.y2 - 2.0f, t)) {
+                        bestT = t;
+                        hitKind = 3;
+                        hitIdx = idx;
+                    }
+                } else if (r.typeId == InkTid::kSplitPrism) {
+                    float t = 0.0f;
+                    if (rayBoxHit(cx, cy, cdx, cdy, bestT, r.x1 + 3.0f, r.y1 + 3.0f, r.x2 - 3.0f, r.y2 - 3.0f, t)) {
+                        bestT = t;
+                        hitKind = 4;
+                        hitIdx = idx;
+                    }
+                }
+            }
+
+            float ex = cx + cdx * bestT;
+            float ey = cy + cdy * bestT;
+            if (hitKind != 0 && hitIdx < m_rects.size()) {
+                ex = m_rects[hitIdx].CenterX();
+                ey = m_rects[hitIdx].CenterY();
+            }
+            m_lasers.push_back({ cx, cy, ex, ey, firing, warning, puzzleOptical });
+
+            if (firing) {
+                for (size_t ci : m_mechIndices) {
+                    auto& ch = m_rects[ci];
+                    if (!ch.active || ch.typeId != InkTid::kMeltChain || ch.buttonPressed) continue;
+                    if (SegmentHitsBox(cx, cy, ex, ey, ch.x1 - 3.0f, ch.y1 - 3.0f, ch.x2 + 3.0f, ch.y2 + 3.0f)) {
+                        ch.buttonPressed = true;
+                        ch.mechTimer = 0.45f;
+                        SpawnInkBurstFx(ch.CenterX(), ch.CenterY(), 48.0f, { 1.0f, 0.56f, 0.16f, 1.0f });
+                        m_audio.PlaySoundEffect("ink_break", 0.78f);
+                    }
+                }
+            }
+
+            if (hitKind == 1 && hitIdx < m_rects.size()) {
+                const auto& m = m_rects[hitIdx];
+                const int aIdx = ((int)std::round(m.param1)) & 3;
                 const float ang = (float)aIdx * kDeg45;
-                // Surface tangent = (cos(ang), sin(ang)); normal = (-sin(ang), cos(ang))
                 const float nx = -std::sin(ang);
                 const float ny = std::cos(ang);
-                if (std::fabs(cdx * nx + cdy * ny) < 0.18f) continue; // Parallel graze passes through
-                float t = 0.0f;
-                if (rayBoxHit(cx, cy, cdx, cdy, bestT, r.x1 + 3.0f, r.y1 + 3.0f, r.x2 - 3.0f, r.y2 - 3.0f, t)) {
-                    bestT = t;
-                    hitKind = 1;
-                    hitIdx = idx;
+                const float dot = cdx * nx + cdy * ny;
+                float rx = cdx - 2.0f * dot * nx;
+                float ry = cdy - 2.0f * dot * ny;
+                const float rlen = std::hypot(rx, ry);
+                if (rlen < 1e-4f) break;
+                rx /= rlen;
+                ry /= rlen;
+                const float rAng = std::atan2(ry, rx);
+                const float snapped = std::round(rAng / kDeg45) * kDeg45;
+                if (std::fabs(WrapAngle(rAng - snapped)) < 0.06f) {
+                    rx = std::cos(snapped);
+                    ry = std::sin(snapped);
                 }
-            } else if (r.typeId == InkTid::kWarpPortal) {
-                float t = 0.0f;
-                if (rayBoxHit(cx, cy, cdx, cdy, bestT, r.x1 + 6.0f, r.y1 + 6.0f, r.x2 - 6.0f, r.y2 - 6.0f, t)) {
-                    bestT = t;
-                    hitKind = 2;
-                    hitIdx = idx;
-                }
-            } else if (r.typeId == InkTid::kLaserReceiver) {
-                float t = 0.0f;
-                if (rayBoxHit(cx, cy, cdx, cdy, bestT, r.x1 + 2.0f, r.y1 + 2.0f, r.x2 - 2.0f, r.y2 - 2.0f, t)) {
-                    bestT = t;
-                    hitKind = 3;
-                    hitIdx = idx;
-                }
+                cx = m.CenterX();
+                cy = m.CenterY();
+                cdx = rx;
+                cdy = ry;
+                skipUid = m.uid;
+                continue;
             }
-        }
-
-        float ex = cx + cdx * bestT;
-        float ey = cy + cdy * bestT;
-        if (hitKind != 0 && hitIdx < m_rects.size()) {
-            ex = m_rects[hitIdx].CenterX();
-            ey = m_rects[hitIdx].CenterY();
-        }
-        m_lasers.push_back({ cx, cy, ex, ey, firing, warning, puzzleOptical });
-
-        // Melt any unmelted fire-chain intersected along this live beam segment
-        if (firing) {
-            for (size_t ci : m_mechIndices) {
-                auto& ch = m_rects[ci];
-                if (!ch.active || ch.typeId != InkTid::kMeltChain || ch.buttonPressed) continue;
-                if (SegmentHitsBox(cx, cy, ex, ey, ch.x1 - 3.0f, ch.y1 - 3.0f, ch.x2 + 3.0f, ch.y2 + 3.0f)) {
-                    ch.buttonPressed = true;
-                    ch.mechTimer = 0.45f;
-                    SpawnInkBurstFx(ch.CenterX(), ch.CenterY(), 48.0f, { 1.0f, 0.56f, 0.16f, 1.0f });
-                    m_audio.PlaySoundEffect("ink_break", 0.78f);
+            if (hitKind == 2 && hitIdx < m_rects.size()) {
+                const auto& src = m_rects[hitIdx];
+                const int pairId = (int)std::round(src.param1);
+                int dstIdx = -1;
+                for (size_t pj : m_mechIndices) {
+                    if (pj == hitIdx) continue;
+                    const auto& cand = m_rects[pj];
+                    if (!cand.active || cand.typeId != InkTid::kWarpPortal) continue;
+                    if ((int)std::round(cand.param1) == pairId) {
+                        dstIdx = (int)pj;
+                        break;
+                    }
                 }
+                if (dstIdx < 0) break;
+                const auto& dst = m_rects[(size_t)dstIdx];
+                cx = dst.CenterX();
+                cy = dst.CenterY();
+                skipUid = dst.uid;
+                continue;
             }
-        }
-
-        if (hitKind == 1 && hitIdx < m_rects.size()) {
-            const auto& m = m_rects[hitIdx];
-            const int aIdx = ((int)std::round(m.param1)) & 3;
-            const float ang = (float)aIdx * kDeg45;
-            const float nx = -std::sin(ang);
-            const float ny = std::cos(ang);
-            const float dot = cdx * nx + cdy * ny;
-            float rx = cdx - 2.0f * dot * nx;
-            float ry = cdy - 2.0f * dot * ny;
-            const float rlen = std::hypot(rx, ry);
-            if (rlen < 1e-4f) break;
-            rx /= rlen;
-            ry /= rlen;
-            // Snap cleanly to nearest 45-deg multiple if within 3 deg so puzzle optics stay razor-sharp
-            const float rAng = std::atan2(ry, rx);
-            const float snapped = std::round(rAng / kDeg45) * kDeg45;
-            if (std::fabs(WrapAngle(rAng - snapped)) < 0.06f) {
-                rx = std::cos(snapped);
-                ry = std::sin(snapped);
-            }
-            cx = m.CenterX();
-            cy = m.CenterY();
-            cdx = rx;
-            cdy = ry;
-            skipUid = m.uid;
-            continue;
-        }
-        if (hitKind == 2 && hitIdx < m_rects.size()) {
-            const auto& src = m_rects[hitIdx];
-            const int pairId = (int)std::round(src.param1);
-            int dstIdx = -1;
-            for (size_t pj : m_mechIndices) {
-                if (pj == hitIdx) continue;
-                const auto& cand = m_rects[pj];
-                if (!cand.active || cand.typeId != InkTid::kWarpPortal) continue;
-                if ((int)std::round(cand.param1) == pairId) {
-                    dstIdx = (int)pj;
-                    break;
+            if (hitKind == 3 && hitIdx < m_rects.size()) {
+                if (firing) {
+                    auto& rec = m_rects[hitIdx];
+                    const bool wasOn = rec.mechOn || rec.buttonPressed;
+                    rec.mechOn = true;
+                    rec.mechTimer = 0.24f;
+                    if (rec.param2 >= 0.5f) rec.buttonPressed = true;
+                    if (!wasOn) {
+                        SpawnInkBurstFx(rec.CenterX(), rec.CenterY(), 46.0f, { 0.16f, 0.88f, 1.0f, 1.0f });
+                        m_audio.PlaySoundEffect("ink_parry", 0.72f);
+                    }
                 }
+                break;
             }
-            if (dstIdx < 0) break;
-            const auto& dst = m_rects[(size_t)dstIdx];
-            cx = dst.CenterX();
-            cy = dst.CenterY();
-            skipUid = dst.uid;
-            continue;
-        }
-        if (hitKind == 3 && hitIdx < m_rects.size()) {
-            if (firing) {
-                auto& rec = m_rects[hitIdx];
-                const bool wasOn = rec.mechOn || rec.buttonPressed;
-                rec.mechOn = true;
-                rec.mechTimer = 0.24f;
-                if (rec.param2 >= 0.5f) rec.buttonPressed = true;
-                if (!wasOn) {
-                    SpawnInkBurstFx(rec.CenterX(), rec.CenterY(), 46.0f, { 0.16f, 0.88f, 1.0f, 1.0f });
-                    m_audio.PlaySoundEffect("ink_parry", 0.72f);
+            if (hitKind == 4 && hitIdx < m_rects.size()) {
+                auto& sp = m_rects[hitIdx];
+                if (firing) sp.mechOn = true;
+                const int mode = ((int)std::round(sp.param1)) & 3;
+                float d1x = 0.0f, d1y = -1.0f, d2x = 0.0f, d2y = 1.0f;
+                if (mode == 1)      { d1x = -1.0f; d1y = 0.0f;  d2x = 1.0f; d2y = 0.0f; }
+                else if (mode == 2) { d1x =  1.0f; d1y = 0.0f;  d2x = 0.0f; d2y = -1.0f; }
+                else if (mode == 3) { d1x =  1.0f; d1y = 0.0f;  d2x = 0.0f; d2y = 1.0f; }
+                if (bounce + 1 < 8) {
+                    if (qTail < 16) queue[qTail++] = { sp.CenterX(), sp.CenterY(), d1x, d1y, sp.uid, bounce + 1 };
+                    if (qTail < 16) queue[qTail++] = { sp.CenterX(), sp.CenterY(), d2x, d2y, sp.uid, bounce + 1 };
                 }
+                break;
             }
             break;
         }
-        break;
     }
 }
 
@@ -243,6 +268,11 @@ void World::ResolveInkPuzzleChannels() {
         } else if (r.typeId == InkTid::kSwitchPad) {
             if (r.buttonPressed && r.param2 >= 0.5f) {
                 const int ch = std::max(1, std::min(15, (int)std::round(r.param2)));
+                m_ink.puzzleChannels[ch] = true;
+            }
+        } else if (r.typeId == InkTid::kResonanceBell) {
+            if (r.portalCooldown > 0.0f && r.param1 >= 0.5f) {
+                const int ch = std::max(1, std::min(15, (int)std::round(r.param1)));
                 m_ink.puzzleChannels[ch] = true;
             }
         }
@@ -1170,7 +1200,7 @@ void World::UpdateMechanics(float dt) {
 
         if (r.mech != MechType::Gun && r.mech != MechType::RocketLauncher &&
             r.typeId != 902 && r.typeId != 907 && r.typeId != 912 && r.typeId != 913 &&
-            !(r.typeId >= InkTid::kPogoSaw && r.typeId <= InkTid::kInkTide)) {
+            !(r.typeId >= InkTid::kPogoSaw && r.typeId <= InkTid::kBoss13)) {
             r.mechTimer += dt;
         }
 
@@ -1394,9 +1424,20 @@ void World::UpdateMechanics(float dt) {
             }
             continue;
         }
-        // Modular Puzzle Suite (tid 937..944)
-        if (r.typeId == InkTid::kPrismMirror || r.typeId == InkTid::kYinYangStele) {
+        // Modular Puzzle Suite (tid 937..951)
+        if (r.typeId == InkTid::kPrismMirror || r.typeId == InkTid::kYinYangStele || r.typeId == InkTid::kBoostRing) {
             if (r.mechTimer > 0.0f) r.mechTimer = std::max(0.0f, r.mechTimer - dt);
+            continue;
+        }
+        if (r.typeId == InkTid::kSplitPrism) {
+            if (r.mechTimer > 0.0f) r.mechTimer = std::max(0.0f, r.mechTimer - dt);
+            r.mechOn = false; // Re-energized during TracePuzzleLaser if lit
+            continue;
+        }
+        if (r.typeId == InkTid::kResonanceBell) {
+            if (r.mechTimer > 0.0f) r.mechTimer = std::max(0.0f, r.mechTimer - dt);
+            if (r.portalCooldown > 0.0f) r.portalCooldown = std::max(0.0f, r.portalCooldown - dt);
+            r.mechOn = (r.mechTimer > 0.0f || r.portalCooldown > 0.0f);
             continue;
         }
         if (r.typeId == InkTid::kLaserReceiver) {
@@ -1413,7 +1454,7 @@ void World::UpdateMechanics(float dt) {
             continue;
         }
         if (r.typeId == InkTid::kYinYangBlock || r.typeId == InkTid::kHiddenBridge ||
-            r.typeId == InkTid::kGravityField || r.typeId == InkTid::kBoss12) {
+            r.typeId == InkTid::kGravityField || r.typeId == InkTid::kBoss12 || r.typeId == InkTid::kBoss13) {
             continue; // Updated atomically in ResolveInkPuzzleChannels() / UpdateInkBoss()
         }
         if (r.typeId == InkTid::kInkTide) {
@@ -2338,6 +2379,53 @@ void World::UpdateProjectiles(float dt) {
                             r.mechTimer = 0.45f;
                             SpawnInkBurstFx(r.CenterX(), r.CenterY(), 52.0f, { 1.0f, 0.62f, 0.18f, 1.0f });
                             m_audio.PlaySoundEffect("ink_break", 0.85f);
+                            remove = true;
+                            break;
+                        }
+                    } else if (r.typeId == InkTid::kSplitPrism && p.portalCooldown <= 0.0f) {
+                        if (Overlaps(p.x - pr, p.y - pr, p.x + pr, p.y + pr,
+                                     r.x1 - 3.0f, r.y1 - 3.0f, r.x2 + 3.0f, r.y2 + 3.0f)) {
+                            const int mode = ((int)std::round(r.param1)) & 3;
+                            float d1x = 0.0f, d1y = -1.0f, d2x = 0.0f, d2y = 1.0f;
+                            if (mode == 1)      { d1x = -1.0f; d1y = 0.0f;  d2x = 1.0f; d2y = 0.0f; }
+                            else if (mode == 2) { d1x =  1.0f; d1y = 0.0f;  d2x = 0.0f; d2y = -1.0f; }
+                            else if (mode == 3) { d1x =  1.0f; d1y = 0.0f;  d2x = 0.0f; d2y = 1.0f; }
+                            const float spd = std::max(340.0f, p.speed);
+                            const float scx = r.CenterX(), scy = r.CenterY();
+                            // Spawn second split golden orb
+                            Projectile p2 = p;
+                            p2.x = scx + d2x * 16.0f; p2.y = scy + d2y * 16.0f;
+                            p2.prevX = scx; p2.prevY = scy;
+                            p2.vx = d2x * spd; p2.vy = d2y * spd;
+                            p2.speed = spd; p2.life = 2.4f; p2.portalCooldown = 0.25f;
+                            m_projectiles.push_back(p2);
+                            // Redirect current orb along branch 1 (re-fetch reference after push_back!)
+                            Projectile& p1 = m_projectiles[i];
+                            p1.x = scx + d1x * 16.0f; p1.y = scy + d1y * 16.0f;
+                            p1.prevX = scx; p1.prevY = scy;
+                            p1.vx = d1x * spd; p1.vy = d1y * spd;
+                            p1.speed = spd; p1.life = 2.4f; p1.portalCooldown = 0.25f;
+                            r.mechTimer = 0.30f;
+                            SpawnInkBurstFx(scx, scy, 58.0f, { 1.0f, 0.88f, 0.34f, 1.0f });
+                            m_audio.PlaySoundEffect("ink_parry", 0.92f);
+                            break;
+                        }
+                    } else if (r.typeId == InkTid::kResonanceBell && r.mechTimer <= 0.15f) {
+                        if (Overlaps(p.x - pr, p.y - pr, p.x + pr, p.y + pr,
+                                     r.x1 - 4.0f, r.y1 - 4.0f, r.x2 + 4.0f, r.y2 + 4.0f)) {
+                            r.mechTimer = 0.65f;
+                            r.portalCooldown = 2.4f;
+                            m_ink.yinYangPhase ^= 1;
+                            SpawnInkBurstFx(r.CenterX(), r.CenterY(), 72.0f, { 1.0f, 0.86f, 0.28f, 1.0f });
+                            if (m_vfxEnabled) TriggerShockwave(r.CenterX(), r.CenterY(), 0.44f, 0.34f, { 1.0f, 0.86f, 0.28f, 1.0f });
+                            m_audio.PlaySoundEffect("ink_parry", 0.96f);
+                            if (m_ink.boss.active && m_ink.boss.bossType == 12 &&
+                                m_ink.boss.state == InkBossState::ResonantBarrier) {
+                                for (int li = 0; li < 6; ++li) m_ink.boss.lines[li].active = false;
+                                m_ink.boss.state = InkBossState::Stagger;
+                                m_ink.boss.stateTimer = 1.45f;
+                                DamageInkBoss(m_ink.boss.x, m_ink.boss.y, true);
+                            }
                             remove = true;
                             break;
                         }
