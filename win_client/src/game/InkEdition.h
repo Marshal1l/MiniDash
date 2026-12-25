@@ -423,6 +423,7 @@ struct InkGameplayState {
 enum class InkHubAction {
     None = 0,
     StartStage,
+    StartBossRush,
     OpenEditor,
     GoLauncher,
     OpenTuning,
@@ -442,6 +443,22 @@ public:
     bool HasNextStage() const { return m_stageIndex + 1 < (int)m_stages.size(); }
 
     bool EnterStage(int stageIdx, World& world, bool allowAudio, bool juiceEnabled, bool hitstopEnabled);
+    bool StartBossRush(World& world, bool allowAudio, bool juiceEnabled, bool hitstopEnabled);
+    bool AdvanceBossRush(World& world, bool allowAudio, bool juiceEnabled, bool hitstopEnabled, bool persistToDisk);
+    void AbortBossRush();
+    void TickBossRush(float dt, int deltaDeaths);
+    bool IsBossRushActive() const { return m_bossRushActive; }
+    bool IsBossRushFinished() const { return m_bossRushFinished; }
+    bool WasBossRushNewBest() const { return m_bossRushWasNewBest; }
+    int GetBossRushIndex() const { return m_bossRushIndex; }
+    int GetBossRushCount() const { return (int)m_bossRushStages.size(); }
+    float GetBossRushTime() const { return m_bossRushTime; }
+    int GetBossRushDeaths() const { return m_bossRushDeaths; }
+    bool IsBossRushCleared() const { return m_bossRushCleared; }
+    float GetBossRushBestTime() const { return m_bossRushBestTime; }
+    int GetBossRushBestDeaths() const { return m_bossRushBestDeaths; }
+    bool IsBossRushNoDeath() const { return m_bossRushNoDeath; }
+    const char* GetCurrentBossRushName(bool zh) const;
     bool EnterCustomStage(const LevelFileData& data, int mood, int bgIdx, const std::string& displayName,
                           World& world, bool allowAudio, bool juiceEnabled, bool hitstopEnabled);
     bool IsCustomPlaytest() const { return m_customPlaytest; }
@@ -484,4 +501,16 @@ private:
     std::string m_savePath;
     std::vector<InkStageDef> m_stages;
     std::vector<InkStageRecord> m_records;
+    // Cyber-Ink 13-Boss Pantheon Rush state & persistent record (saved in ink_save.cfg)
+    bool m_bossRushActive = false;
+    bool m_bossRushFinished = false;
+    bool m_bossRushWasNewBest = false;
+    int m_bossRushIndex = 0;
+    float m_bossRushTime = 0.0f;
+    int m_bossRushDeaths = 0;
+    std::vector<int> m_bossRushStages;
+    bool m_bossRushCleared = false;
+    float m_bossRushBestTime = 0.0f;
+    int m_bossRushBestDeaths = 999;
+    bool m_bossRushNoDeath = false;
 };

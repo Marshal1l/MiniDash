@@ -3825,10 +3825,37 @@ int RunTestP0P1(GameApp& app) {
             const bool st44Replay = w.IsInkBossActive() && (w.GetInkBossHp() == 11);
             const bool st44Ok = st44Init && st44BellBreak && st44Killed && st44Replay;
 
+            // 14. Wave 5 Cyber-Ink 13-Boss Pantheon Rush progression & isolated ink_save.cfg persistence!
+            app.StartInkBossRush();
+            auto& sess = app.GetInkSession();
+            const bool rushStartOk = sess.IsBossRushActive() && (sess.GetBossRushCount() == 13) &&
+                                     (sess.GetBossRushIndex() == 0) && w.IsInkBossActive() && (w.GetInkBossType() == 0);
+            sess.TickBossRush(12.5f, 0);
+            const bool rushAdv1 = sess.AdvanceBossRush(w, false, false, false, false);
+            const bool rushBoss2Ok = rushAdv1 && (sess.GetBossRushIndex() == 1) && w.IsInkBossActive() && (w.GetInkBossType() == 1);
+            bool rushChainOk = true;
+            for (int bi = 1; bi < 12; ++bi) {
+                sess.TickBossRush(8.0f, 0);
+                if (!sess.AdvanceBossRush(w, false, false, false, false)) { rushChainOk = false; break; }
+            }
+            const bool rushFinalIs13 = (sess.GetBossRushIndex() == 12) && w.IsInkBossActive() && (w.GetInkBossType() == 12);
+            sess.TickBossRush(9.5f, 0);
+            const bool rushFinished = !sess.AdvanceBossRush(w, false, false, false, false) && sess.IsBossRushFinished() &&
+                                      sess.IsBossRushCleared() && sess.IsBossRushNoDeath() && (sess.GetBossRushBestTime() > 90.0f);
+            const std::string rushTmpPath = WinPlatform::GetSavesDir() + "/test_ink_rush_save.cfg";
+            const bool rushSaved = sess.Save(rushTmpPath);
+            InkEditionSession verifyRush;
+            verifyRush.Init(rushTmpPath);
+            const bool rushReloadOk = rushSaved && verifyRush.IsBossRushCleared() && verifyRush.IsBossRushNoDeath() &&
+                                      (std::fabs(verifyRush.GetBossRushBestTime() - sess.GetBossRushBestTime()) < 0.05f);
+            DeleteFileA(rushTmpPath.c_str());
+            sess.AbortBossRush();
+            const bool stRushOk = rushStartOk && rushBoss2Ok && rushChainOk && rushFinalIs13 && rushFinished && rushReloadOk;
+
             pzl33Ok = st33Ok && st37Ok && st41BoostOk;
             pzl34Ok = st34Ok && st38Ok && st42BellOk;
             pzl35Ok = st35Ok && st39Ok && st43SplitOk;
-            pzl36Ok = st36Ok && st40Ok && st44Ok;
+            pzl36Ok = st36Ok && st40Ok && st44Ok && stRushOk;
             inkPuzzleOk = pzlHubOk && pzlPrismOk && pzlBlkOk && pzlYyOk && pzlVltOk &&
                           pzl33Ok && pzl34Ok && pzl35Ok && pzl36Ok;
             app.SetScreen(AppScreen::MainMenu);

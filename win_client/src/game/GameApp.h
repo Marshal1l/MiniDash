@@ -46,7 +46,9 @@ public:
     bool LoadLevel(int lvl);
     void StartLevel(int lvl);
     void StartInkEngineStage(int stageIdx = 0);
+    void StartInkBossRush();
     void StartInkEditorPlaytest();
+    InkEditionSession& GetInkSession() { return m_inkSession; }
     bool IsInkStageMode() const { return m_inkSession.IsActive(); }
     int GetInkStageIndex() const { return m_inkSession.GetStageIndex(); }
     void SetInkHubFilterForTest(int filter) { m_inkSession.SetHubFilter(filter); }

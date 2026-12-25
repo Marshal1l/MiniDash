@@ -1065,6 +1065,11 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
             for (int i = 0; i < 8; ++i) {
                 app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
             }
+        } else if (std::strcmp(screenName, "ink_boss_rush") == 0) {
+            app.StartInkBossRush();
+            for (int i = 0; i < 36; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugSnapCameraToHero();
+            app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
         } else if (std::strcmp(screenName, "hybrid_select") == 0) {
             app.SelectWorld(5, false);
             app.SetScreen(AppScreen::LevelSelect);

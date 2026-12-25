@@ -906,11 +906,29 @@ void GameApp::StartInkEngineStage(int stageIdx) {
     m_inkEditorPlaytest = false;
     m_rushActive = false;
     m_rushFinished = false;
+    m_inkSession.AbortBossRush();
     SyncTuningProfile(true);
     if (m_inkSession.EnterStage(stageIdx, m_world, m_audioPlaybackAllowed,
                                 m_save.fxJuiceEnabled, m_audioPlaybackAllowed)) {
         m_prevLevelDeaths = 0;
         SetScreen(AppScreen::Playing);
+    }
+}
+
+void GameApp::StartInkBossRush() {
+    m_editorPlaytest = false;
+    m_inkEditorPlaytest = false;
+    m_rushActive = false;
+    m_rushFinished = false;
+    SyncTuningProfile(true);
+    if (m_inkSession.StartBossRush(m_world, m_audioPlaybackAllowed,
+                                   m_save.fxJuiceEnabled, m_audioPlaybackAllowed)) {
+        m_prevLevelDeaths = 0;
+        SetScreen(AppScreen::Playing);
+        char buf[64];
+        std::snprintf(buf, sizeof(buf), Loc::L("PANTHEON 1/%d  -  %s", "首领试炼 1/%d  -  %s"),
+                      m_inkSession.GetBossRushCount(), m_inkSession.GetCurrentBossRushName(Loc::IsZh()));
+        ShowActionToast(buf, {1.0f, 0.86f, 0.30f, 1.0f});
     }
 }
 
@@ -1358,6 +1376,8 @@ void GameApp::UpdateInkHub() {
     const InkHubAction act = m_inkSession.UpdateHub(mx, my, clicked, allowHover, wheel, gp, m_world.GetAudio(), stageToStart);
     if (act == InkHubAction::StartStage) {
         StartInkEngineStage(stageToStart);
+    } else if (act == InkHubAction::StartBossRush) {
+        StartInkBossRush();
     } else if (act == InkHubAction::OpenEditor) {
         SetScreen(AppScreen::InkLevelEditor);
     } else if (act == InkHubAction::GoLauncher) {
@@ -1949,6 +1969,17 @@ void GameApp::UpdatePaused() {
                 m_world.GetAudio().PlaySoundEffect("mouseover");
             }
         } else if (idx == 3) {
+            if (m_inkSession.IsBossRushFinished()) {
+                m_inkSession.AbortBossRush();
+                m_world.ClearLevelComplete();
+                if (idx == 0 || idx == 1) {
+                    StartInkBossRush();
+                } else {
+                    m_inkSession.Exit(m_world);
+                    SetScreen(AppScreen::InkHub);
+                }
+                return;
+            }
             if (m_inkSession.IsActive()) {
                 m_world.GetAudio().PlaySoundEffect("mouseover");
             } else if (m_rushActive) {
@@ -2148,6 +2179,17 @@ void GameApp::UpdateLevelComplete() {
                 SetScreen(AppScreen::LevelEditor);
                 return;
             }
+            if (m_inkSession.IsBossRushFinished()) {
+                m_inkSession.AbortBossRush();
+                m_world.ClearLevelComplete();
+                if (idx == 0 || idx == 1) {
+                    StartInkBossRush();
+                } else {
+                    m_inkSession.Exit(m_world);
+                    SetScreen(AppScreen::InkHub);
+                }
+                return;
+            }
             if (m_inkSession.IsActive()) {
                 if (m_inkSession.HasNextStage()) {
                     StartInkEngineStage(m_inkSession.GetStageIndex() + 1);
@@ -2179,6 +2221,17 @@ void GameApp::UpdateLevelComplete() {
             SetScreen(AppScreen::Playing);
         } else if (idx == 2) {
             m_world.ClearLevelComplete();
+            if (m_inkSession.IsBossRushFinished()) {
+                m_inkSession.AbortBossRush();
+                m_world.ClearLevelComplete();
+                if (idx == 0 || idx == 1) {
+                    StartInkBossRush();
+                } else {
+                    m_inkSession.Exit(m_world);
+                    SetScreen(AppScreen::InkHub);
+                }
+                return;
+            }
             if (m_inkSession.IsActive()) {
                 SetScreen(AppScreen::InkHub);
             } else if (m_world.IsMiniGame() || m_editorPlaytest) {
@@ -2732,6 +2785,9 @@ void GameApp::Update(float dt) {
     int curDeaths = m_world.GetDeaths();
     int deltaD = (curDeaths > m_prevLevelDeaths) ? (curDeaths - m_prevLevelDeaths) : 0;
     if (curDeaths > m_prevLevelDeaths) m_prevLevelDeaths = curDeaths;
+    if (m_inkSession.IsBossRushActive() && !m_inkSession.IsBossRushFinished() && !m_world.IsLevelComplete()) {
+        m_inkSession.TickBossRush(dt, deltaD);
+    }
     int dJumps = m_world.PopJumpsDelta();
     int dBal   = m_world.PopBalloonsDelta();
     int dPort  = m_world.PopPortalsDelta();
@@ -2764,7 +2820,7 @@ void GameApp::Update(float dt) {
         }
     }
 
-    const float completeDelay = m_rushActive ? 0.50f : 0.75f;
+    const float completeDelay = (m_rushActive || m_inkSession.IsBossRushActive()) ? 0.50f : 0.75f;
     if (m_world.IsLevelComplete() && m_world.GetCompleteTimer() >= completeDelay) {
         int curLvl = m_world.GetCurrentLevel();
         const LevelRecord* prevRec = m_save.GetRecord(curLvl);
@@ -2819,6 +2875,23 @@ void GameApp::Update(float dt) {
                                      isUnranked, m_audioPlaybackAllowed,
                                      m_lastPrevBestTime, m_lastWasNewBest);
             m_lastWasWorldComplete = false;
+            if (m_inkSession.IsBossRushActive()) {
+                if (m_inkSession.AdvanceBossRush(m_world, m_audioPlaybackAllowed,
+                                                 m_save.fxJuiceEnabled, m_audioPlaybackAllowed,
+                                                 !isUnranked && m_audioPlaybackAllowed)) {
+                    m_prevLevelDeaths = 0;
+                    SyncMusicForCurrentState();
+                    char pbuf[64];
+                    std::snprintf(pbuf, sizeof(pbuf), Loc::L("PANTHEON %d/%d  -  %s", "首领试炼 %d/%d  -  %s"),
+                                  m_inkSession.GetBossRushIndex() + 1, m_inkSession.GetBossRushCount(),
+                                  m_inkSession.GetCurrentBossRushName(Loc::IsZh()));
+                    ShowActionToast(pbuf, {1.0f, 0.86f, 0.30f, 1.0f});
+                    return;
+                }
+                m_world.GetAudio().PlaySoundEffect("world_complete_with_applause");
+                SetScreen(AppScreen::LevelComplete);
+                return;
+            }
         } else {
             m_lastWasWorldComplete = false;
         }
@@ -4215,18 +4288,20 @@ void GameApp::DrawLevelCompleteOverlay() {
                                           {0.58f, 0.72f, 0.68f, 1.0f}, {0.32f, 0.46f, 0.42f, 1.0f});
         }
 
-        const bool isGoldSeal = (isGoldClear || m_rushFinished || m_world.IsMiniGame());
+        const bool inkRushDone = m_inkSession.IsBossRushFinished();
+        const bool isGoldSeal = (isGoldClear || m_rushFinished || inkRushDone || m_world.IsMiniGame());
         const bool anyEdPlaytest = (m_editorPlaytest || m_inkEditorPlaytest);
         const bool isUnranked = (anyEdPlaytest || m_lastWasPracticeRun || m_lastWasModdedRun);
         const bool isInkBossClear = m_inkSession.IsActive() && (m_world.GetTotalCollectibles() == 0);
-        const char* title = m_rushFinished ? Loc::L("WORLD RUSH COMPLETE!", "世界连战通关!")
+        const char* title = inkRushDone ? Loc::L("PANTHEON CONQUERED!", "试炼堂登顶通关!")
+                                        : (m_rushFinished ? Loc::L("WORLD RUSH COMPLETE!", "世界连战通关!")
                                            : (anyEdPlaytest ? Loc::L("CUSTOM LEVEL CLEARED!", "自制关卡通关!")
                                            : (m_world.IsMiniGame() ? Loc::L("MINI-GAME VICTORY!", "小游戏胜利!")
                                            : (m_lastWasPracticeRun ? Loc::L("PRACTICE CLEAR!", "练习模式通关!")
                                            : (m_lastWasModdedRun ? Loc::L("SANDBOX CLEAR!", "沙盒模式通关!")
                                            : (isInkBossClear ? Loc::L("BOSS SLAIN!", "首领斩杀!")
                                            : (isGoldClear ? Loc::L("PERFECT CLEAR!", "完美通关!")
-                                                          : Loc::L("LEVEL COMPLETE!", "关卡通关!")))))));
+                                                          : Loc::L("LEVEL COMPLETE!", "关卡通关!"))))))));
         Color4 inkTitle = isGoldSeal ? Color4{0.72f, 0.15f, 0.11f, 1.0f} : Color4{0.12f, 0.12f, 0.11f, 1.0f};
         float tSc = FitFontScale(font, title, 0.38f, 200.0f);
         font.Render(px + 22.0f, py + 22.0f, title, tSc, inkTitle);
@@ -4234,7 +4309,18 @@ void GameApp::DrawLevelCompleteOverlay() {
 
         // Subtle left-aligned stats block
         char s1[96], s2[96], s3[96];
-        if (m_rushFinished) {
+        if (inkRushDone) {
+            const float rt = m_inkSession.GetBossRushTime();
+            int mins = (int)(rt / 60.0f);
+            float secs = rt - (float)mins * 60.0f;
+            std::snprintf(s1, sizeof(s1), Loc::L("TIME   %02d:%05.2f", "用时   %02d:%05.2f"), mins, secs);
+            std::snprintf(s2, sizeof(s2), Loc::L("BOSSES %d   DEATHS %d", "首领   %d   死亡 %d"),
+                          m_inkSession.GetBossRushCount(), m_inkSession.GetBossRushDeaths());
+            std::snprintf(s3, sizeof(s3), "%s",
+                          (m_inkSession.GetBossRushDeaths() == 0) ? Loc::L("NO-HIT PANTHEON SEAL!", "无伤登顶 · 绝世剑圣!")
+                          : (m_inkSession.WasBossRushNewBest() ? Loc::L("NEW PANTHEON RECORD!", "刷新试炼堂纪录!")
+                                                               : Loc::L("ALL 13 BOSSES SLAIN!", "十三首领全制霸!")));
+        } else if (m_rushFinished) {
             int mins = (int)(m_rushTotalTime / 60.0f);
             float secs = m_rushTotalTime - (float)mins * 60.0f;
             std::snprintf(s1, sizeof(s1), Loc::L("TIME   %02d:%05.2f", "用时   %02d:%05.2f"), mins, secs);

@@ -136,6 +136,22 @@ void InkEditionSession::Init(const std::string& savePath) {
                              sm.goldTime, sm.star3Time, sm.star2Time });
     }
     m_records.assign(m_stages.size(), {});
+    m_bossRushStages.clear();
+    for (int i = 0; i < (int)m_stages.size(); ++i) {
+        if (IsBossStageId(m_stages[(size_t)i].stageId)) {
+            m_bossRushStages.push_back(i);
+        }
+    }
+    m_bossRushActive = false;
+    m_bossRushFinished = false;
+    m_bossRushWasNewBest = false;
+    m_bossRushIndex = 0;
+    m_bossRushTime = 0.0f;
+    m_bossRushDeaths = 0;
+    m_bossRushCleared = false;
+    m_bossRushBestTime = 0.0f;
+    m_bossRushBestDeaths = 999;
+    m_bossRushNoDeath = false;
     m_stageIndex = 0;
     m_hubScroll = 0;
     m_hubFilter = 0;
@@ -162,6 +178,16 @@ bool InkEditionSession::LoadSave(const std::string& path) {
             int sk = UiTheme::Celeste;
             if (iss >> sk) {
                 m_uiSkin = std::max(0, std::min(UiTheme::kSkinCount - 1, sk));
+                loadedAny = true;
+            }
+        } else if (key == "boss_rush") {
+            int cl = 0, bd = 999, nd = 0;
+            float bt = 0.0f;
+            if (iss >> cl >> bt >> bd >> nd) {
+                m_bossRushCleared = (cl != 0);
+                m_bossRushBestTime = std::max(0.0f, bt);
+                m_bossRushBestDeaths = std::max(0, bd);
+                m_bossRushNoDeath = (nd != 0);
                 loadedAny = true;
             }
         } else if (key == "stage") {
@@ -195,6 +221,9 @@ bool InkEditionSession::Save(const std::string& path) const {
     if (!out.is_open()) return false;
     out << "version=1\n";
     out << "ui_skin=" << m_uiSkin << "\n";
+    if (m_bossRushCleared) {
+        out << "boss_rush 1 " << m_bossRushBestTime << " " << m_bossRushBestDeaths << " " << (m_bossRushNoDeath ? 1 : 0) << "\n";
+    }
     for (size_t i = 0; i < m_stages.size() && i < m_records.size(); ++i) {
         const InkStageDef& st = m_stages[i];
         const InkStageRecord& rec = m_records[i];
@@ -281,10 +310,67 @@ bool InkEditionSession::EnterCustomStage(const LevelFileData& data, int mood, in
 void InkEditionSession::Exit(World& world) {
     m_customPlaytest = false;
     m_customDisplayName.clear();
+    AbortBossRush();
     if (m_active || world.IsInkEngineStage()) {
         m_active = false;
         world.SetInkEngineStage(false);
     }
+}
+
+bool InkEditionSession::StartBossRush(World& world, bool allowAudio, bool juiceEnabled, bool hitstopEnabled) {
+    if (m_stages.empty()) Init();
+    if (m_bossRushStages.empty()) return false;
+    m_bossRushActive = true;
+    m_bossRushFinished = false;
+    m_bossRushWasNewBest = false;
+    m_bossRushIndex = 0;
+    m_bossRushTime = 0.0f;
+    m_bossRushDeaths = 0;
+    if (!EnterStage(m_bossRushStages[0], world, allowAudio, juiceEnabled, hitstopEnabled)) {
+        AbortBossRush();
+        return false;
+    }
+    return true;
+}
+
+bool InkEditionSession::AdvanceBossRush(World& world, bool allowAudio, bool juiceEnabled, bool hitstopEnabled, bool persistToDisk) {
+    if (!m_bossRushActive) return false;
+    if (m_bossRushIndex + 1 < (int)m_bossRushStages.size()) {
+        m_bossRushIndex++;
+        if (EnterStage(m_bossRushStages[(size_t)m_bossRushIndex], world, allowAudio, juiceEnabled, hitstopEnabled)) {
+            return true;
+        }
+    }
+    // Pantheon complete!
+    m_bossRushFinished = true;
+    m_bossRushWasNewBest = (!m_bossRushCleared || m_bossRushBestTime <= 0.01f || m_bossRushTime < m_bossRushBestTime);
+    m_bossRushCleared = true;
+    if (m_bossRushWasNewBest) m_bossRushBestTime = m_bossRushTime;
+    if (m_bossRushDeaths < m_bossRushBestDeaths) m_bossRushBestDeaths = m_bossRushDeaths;
+    if (m_bossRushDeaths == 0) m_bossRushNoDeath = true;
+    if (persistToDisk && !m_savePath.empty()) {
+        Save();
+    }
+    return false;
+}
+
+void InkEditionSession::AbortBossRush() {
+    m_bossRushActive = false;
+    m_bossRushFinished = false;
+    m_bossRushWasNewBest = false;
+}
+
+void InkEditionSession::TickBossRush(float dt, int deltaDeaths) {
+    if (!m_bossRushActive || m_bossRushFinished) return;
+    if (dt > 0.0f) m_bossRushTime += dt;
+    if (deltaDeaths > 0) m_bossRushDeaths += deltaDeaths;
+}
+
+const char* InkEditionSession::GetCurrentBossRushName(bool zh) const {
+    if (m_bossRushIndex < 0 || m_bossRushIndex >= (int)m_bossRushStages.size()) return zh ? "首领" : "BOSS";
+    const int sIdx = m_bossRushStages[(size_t)m_bossRushIndex];
+    if (sIdx < 0 || sIdx >= (int)m_stages.size()) return zh ? "首领" : "BOSS";
+    return zh ? m_stages[(size_t)sIdx].tagZh : m_stages[(size_t)sIdx].tagEn;
 }
 
 void InkEditionSession::RecordClear(float clearTime, int earnedStars, int deaths,
@@ -452,7 +538,11 @@ InkHubAction InkEditionSession::UpdateHub(float mx, float my, bool clicked, bool
         }
     }
 
-    // Right floating action buttons
+    // Right floating Pantheon Boss Rush button (top-right of showcase) + bottom action buttons
+    if (clicked && PointInRect(mx, my, 340.0f, 44.0f, 124.0f, 26.0f)) {
+        audio.PlaySoundEffect("mouseup");
+        return InkHubAction::StartBossRush;
+    }
     if (clicked && PointInRect(mx, my, 214.0f, 240.0f, 114.0f, 34.0f)) {
         audio.PlaySoundEffect("mouseup");
         outStageToStart = m_stageIndex;
@@ -505,6 +595,9 @@ InkHubAction InkEditionSession::UpdateHub(float mx, float my, bool clicked, bool
         audio.PlaySoundEffect("mouseup");
         outStageToStart = m_stageIndex;
         return InkHubAction::StartStage;
+    } else if (WinPlatform::WasKeyPressed('R')) {
+        audio.PlaySoundEffect("mouseup");
+        return InkHubAction::StartBossRush;
     } else if (WinPlatform::WasKeyPressed('E')) {
         audio.PlaySoundEffect("mouseup");
         return InkHubAction::OpenEditor;
@@ -752,6 +845,33 @@ void InkEditionSession::DrawHubContent(const World& world, const HgeFont& font, 
     WinPlatform::DrawQuad(rx, 46.0f, 2.8f, 17.5f, badgeAcc);
     font.Render(rx + 8.5f, 54.8f - font.GetLineHeight(bgSc) * 0.5f, badgeBuf, bgSc, pal.text);
 
+    // Top-right Cyber-Ink 13-Boss Pantheon Rush card (试炼堂 [R])
+    {
+        const float px = ox + 340.0f, py = 44.0f, pw = 124.0f, ph = 26.0f;
+        WinPlatform::DrawQuad(px + 1.5f, py + 2.5f, pw, ph, pal.shadow);
+        WinPlatform::DrawQuad(px, py, pw, ph, pal.gold);
+        WinPlatform::DrawGradientQuad(px + 1.2f, py + 1.2f, pw - 2.4f, ph - 2.4f, pal.primary, pal.primaryBot);
+        WinPlatform::DrawQuad(px + 1.2f, py + 1.2f, pw - 2.4f, 1.2f, {1.0f, 1.0f, 1.0f, pal.isLight ? 0.25f : 0.42f});
+        const char* pTxt = Loc::L("PANTHEON  [R]", "首领试炼堂 [R]");
+        float ptSc = FitFontScale(font, pTxt, 0.195f, pw - 10.0f, 14.0f);
+        font.Render(px + (pw - font.GetStringWidth(pTxt, ptSc)) * 0.5f,
+                    py + 8.5f - font.GetLineHeight(ptSc) * 0.5f, pTxt, ptSc, pal.primaryText);
+        char pSub[48];
+        if (m_bossRushCleared) {
+            int mins = (int)(m_bossRushBestTime / 60.0f);
+            float secs = m_bossRushBestTime - (float)mins * 60.0f;
+            std::snprintf(pSub, sizeof(pSub), m_bossRushNoDeath
+                          ? Loc::L("BEST %02d:%04.1f NO-HIT", "最佳 %02d:%04.1f 无伤")
+                          : Loc::L("BEST %02d:%04.1f · D%d", "最佳 %02d:%04.1f · 死%d"),
+                          mins, secs, m_bossRushBestDeaths);
+        } else {
+            std::snprintf(pSub, sizeof(pSub), Loc::L("%d BOSS GAUNTLET", "%d 首领连战挑战"), (int)m_bossRushStages.size());
+        }
+        float psSc = FitFontScale(font, pSub, 0.150f, pw - 8.0f, 10.0f);
+        font.Render(px + (pw - font.GetStringWidth(pSub, psSc)) * 0.5f,
+                    py + 19.5f - font.GetLineHeight(psSc) * 0.5f, pSub, psSc, pal.gold);
+    }
+
     // Boss HP crystal seals
     if (isBossCur) {
         int sealCnt = 5;
@@ -934,58 +1054,80 @@ void InkEditionSession::DrawPlayingHud(const World& world, const HgeFont& font, 
     // Top-left stage label, pace diamond, timer, deaths, and cinnabar pearl count
     float cx = 7.0f;
     char inkBuf[48];
-    if (m_customPlaytest) {
-        std::string dn = m_customDisplayName.empty() ? Loc::L("LEVEL", "关卡") : m_customDisplayName;
-        if (dn.size() > 9) dn = dn.substr(0, 8) + ".";
-        std::snprintf(inkBuf, sizeof(inkBuf), Loc::L("CUST:%s", "自制:%s"), dn.c_str());
-    } else {
-        std::snprintf(inkBuf, sizeof(inkBuf), Loc::L("INK %d", "水墨 %d"), m_stageIndex + 1);
-    }
-    cx += DrawInkHudText(font, cx, 3.0f, 14.0f, inkBuf, 0.20f, inkMain, lightPaper, 96.0f) + 6.0f;
-    drawSep(cx); cx += 6.0f;
-
-    float t = world.GetLevelTime();
-    char tBuf[32];
-    Color4 tCol = inkMain;
-    if (t <= world.GetStarTimeGold()) {
-        WinPlatform::DrawRotatedQuad(cx + 4.5f, 10.0f, 7.2f, 7.2f, 45.0f, {0.14f, 0.14f, 0.13f, 0.90f});
-        WinPlatform::DrawRotatedQuad(cx + 4.5f, 10.0f, 5.4f, 5.4f, 45.0f, {0.88f, 0.66f, 0.18f, 0.98f});
-        WinPlatform::DrawRotatedQuad(cx + 4.5f, 10.0f, 2.4f, 2.4f, 45.0f, {0.86f, 0.18f, 0.12f, 0.96f});
-        cx += 12.0f;
-        tCol = lightPaper ? inkRed : Color4{1.0f, 0.90f, 0.30f, 0.98f};
-        std::snprintf(tBuf, sizeof(tBuf), "%.1f/%.1f", t, world.GetStarTimeGold());
-    } else if (t <= world.GetStarTime3()) {
-        WinPlatform::DrawRotatedQuad(cx + 4.5f, 10.0f, 6.8f, 6.8f, 45.0f, {0.14f, 0.14f, 0.13f, 0.86f});
-        WinPlatform::DrawRotatedQuad(cx + 4.5f, 10.0f, 4.8f, 4.8f, 45.0f, {0.22f, 0.56f, 0.46f, 0.96f});
-        cx += 11.0f;
-        tCol = inkPine;
-        std::snprintf(tBuf, sizeof(tBuf), "%.1f/%.0f", t, world.GetStarTime3());
-    } else if (t <= world.GetStarTime2()) {
-        WinPlatform::DrawRotatedQuad(cx + 4.5f, 10.0f, 6.4f, 6.4f, 45.0f, {0.14f, 0.14f, 0.13f, 0.84f});
-        WinPlatform::DrawRotatedQuad(cx + 4.5f, 10.0f, 4.4f, 4.4f, 45.0f, {0.82f, 0.60f, 0.22f, 0.96f});
-        cx += 11.0f;
-        tCol = lightPaper ? inkRed : Color4{1.0f, 0.86f, 0.36f, 0.95f};
-        std::snprintf(tBuf, sizeof(tBuf), "%.1f/%.0f", t, world.GetStarTime2());
-    } else {
-        std::snprintf(tBuf, sizeof(tBuf), "%.1fs", t);
-    }
-    cx += DrawInkHudText(font, cx, 3.0f, 14.0f, tBuf, 0.20f, tCol, lightPaper, 76.0f) + 7.0f;
-    drawSep(cx); cx += 6.0f;
-
-    char dBuf[24];
-    std::snprintf(dBuf, sizeof(dBuf), "D %d", world.GetDeaths());
-    cx += DrawInkHudText(font, cx, 3.0f, 14.0f, dBuf, 0.195f, inkMain, lightPaper, 36.0f) + 7.0f;
-
-    if (world.GetTotalCollectibles() > 0) {
+    if (m_bossRushActive) {
+        std::snprintf(inkBuf, sizeof(inkBuf), Loc::L("PANTHEON %d/%d", "试炼 %d/%d"),
+                      m_bossRushIndex + 1, std::max(1, (int)m_bossRushStages.size()));
+        float bTw = 0.0f;
+        FitFontScale(font, inkBuf, 0.195f, 72.0f, 14.0f, &bTw);
+        const float badgeW = bTw + 10.0f;
+        WinPlatform::DrawQuad(cx - 2.0f, 3.0f, badgeW, 14.0f, {0.72f, 0.14f, 0.18f, 0.90f});
+        WinPlatform::DrawQuad(cx - 2.0f, 16.0f, badgeW, 1.2f, {1.0f, 0.86f, 0.30f, 0.96f});
+        DrawInkHudText(font, cx + 3.0f, 3.0f, 14.0f, inkBuf, 0.195f, {1.0f, 0.96f, 0.84f, 1.0f}, false, 72.0f);
+        cx += badgeW + 4.0f;
         drawSep(cx); cx += 6.0f;
-        WinPlatform::DrawRotatedQuad(cx + 5.0f, 10.0f, 7.6f, 7.6f, 45.0f, {0.90f, 0.68f, 0.24f, 0.88f});
-        WinPlatform::DrawRotatedQuad(cx + 5.0f, 10.0f, 5.4f, 5.4f, 0.0f, {0.88f, 0.17f, 0.11f, 0.98f});
-        WinPlatform::DrawRotatedQuad(cx + 5.0f, 10.0f, 5.2f, 5.2f, 45.0f, {0.88f, 0.17f, 0.11f, 0.98f});
-        WinPlatform::DrawQuad(cx + 3.4f, 8.2f, 1.6f, 1.6f, {1.0f, 0.90f, 0.56f, 0.92f});
-        cx += 12.0f;
-        char mBuf[24];
-        std::snprintf(mBuf, sizeof(mBuf), "%d/%d", world.GetCollected(), world.GetTotalCollectibles());
-        DrawInkHudText(font, cx, 3.0f, 14.0f, mBuf, 0.20f, lightPaper ? inkRed : Color4{1.0f, 0.94f, 0.46f, 0.96f}, lightPaper, 42.0f);
+        int mins = (int)(m_bossRushTime / 60.0f);
+        float secs = m_bossRushTime - (float)mins * 60.0f;
+        char rtBuf[32];
+        std::snprintf(rtBuf, sizeof(rtBuf), "%02d:%04.1f", mins, secs);
+        cx += DrawInkHudText(font, cx, 3.0f, 14.0f, rtBuf, 0.20f, lightPaper ? inkRed : Color4{1.0f, 0.90f, 0.32f, 0.98f}, lightPaper, 60.0f) + 7.0f;
+        drawSep(cx); cx += 6.0f;
+        char rdBuf[24];
+        std::snprintf(rdBuf, sizeof(rdBuf), "D %d", m_bossRushDeaths);
+        DrawInkHudText(font, cx, 3.0f, 14.0f, rdBuf, 0.195f, inkMain, lightPaper, 40.0f);
+    } else {
+        if (m_customPlaytest) {
+            std::string dn = m_customDisplayName.empty() ? Loc::L("LEVEL", "关卡") : m_customDisplayName;
+            if (dn.size() > 9) dn = dn.substr(0, 8) + ".";
+            std::snprintf(inkBuf, sizeof(inkBuf), Loc::L("CUST:%s", "自制:%s"), dn.c_str());
+        } else {
+            std::snprintf(inkBuf, sizeof(inkBuf), Loc::L("INK %d", "水墨 %d"), m_stageIndex + 1);
+        }
+        cx += DrawInkHudText(font, cx, 3.0f, 14.0f, inkBuf, 0.20f, inkMain, lightPaper, 96.0f) + 6.0f;
+        drawSep(cx); cx += 6.0f;
+
+        float t = world.GetLevelTime();
+        char tBuf[32];
+        Color4 tCol = inkMain;
+        if (t <= world.GetStarTimeGold()) {
+            WinPlatform::DrawRotatedQuad(cx + 4.5f, 10.0f, 7.2f, 7.2f, 45.0f, {0.14f, 0.14f, 0.13f, 0.90f});
+            WinPlatform::DrawRotatedQuad(cx + 4.5f, 10.0f, 5.4f, 5.4f, 45.0f, {0.88f, 0.66f, 0.18f, 0.98f});
+            WinPlatform::DrawRotatedQuad(cx + 4.5f, 10.0f, 2.4f, 2.4f, 45.0f, {0.86f, 0.18f, 0.12f, 0.96f});
+            cx += 12.0f;
+            tCol = lightPaper ? inkRed : Color4{1.0f, 0.90f, 0.30f, 0.98f};
+            std::snprintf(tBuf, sizeof(tBuf), "%.1f/%.1f", t, world.GetStarTimeGold());
+        } else if (t <= world.GetStarTime3()) {
+            WinPlatform::DrawRotatedQuad(cx + 4.5f, 10.0f, 6.8f, 6.8f, 45.0f, {0.14f, 0.14f, 0.13f, 0.86f});
+            WinPlatform::DrawRotatedQuad(cx + 4.5f, 10.0f, 4.8f, 4.8f, 45.0f, {0.22f, 0.56f, 0.46f, 0.96f});
+            cx += 11.0f;
+            tCol = inkPine;
+            std::snprintf(tBuf, sizeof(tBuf), "%.1f/%.0f", t, world.GetStarTime3());
+        } else if (t <= world.GetStarTime2()) {
+            WinPlatform::DrawRotatedQuad(cx + 4.5f, 10.0f, 6.4f, 6.4f, 45.0f, {0.14f, 0.14f, 0.13f, 0.84f});
+            WinPlatform::DrawRotatedQuad(cx + 4.5f, 10.0f, 4.4f, 4.4f, 45.0f, {0.82f, 0.60f, 0.22f, 0.96f});
+            cx += 11.0f;
+            tCol = lightPaper ? inkRed : Color4{1.0f, 0.86f, 0.36f, 0.95f};
+            std::snprintf(tBuf, sizeof(tBuf), "%.1f/%.0f", t, world.GetStarTime2());
+        } else {
+            std::snprintf(tBuf, sizeof(tBuf), "%.1fs", t);
+        }
+        cx += DrawInkHudText(font, cx, 3.0f, 14.0f, tBuf, 0.20f, tCol, lightPaper, 76.0f) + 7.0f;
+        drawSep(cx); cx += 6.0f;
+
+        char dBuf[24];
+        std::snprintf(dBuf, sizeof(dBuf), "D %d", world.GetDeaths());
+        cx += DrawInkHudText(font, cx, 3.0f, 14.0f, dBuf, 0.195f, inkMain, lightPaper, 36.0f) + 7.0f;
+
+        if (world.GetTotalCollectibles() > 0) {
+            drawSep(cx); cx += 6.0f;
+            WinPlatform::DrawRotatedQuad(cx + 5.0f, 10.0f, 7.6f, 7.6f, 45.0f, {0.90f, 0.68f, 0.24f, 0.88f});
+            WinPlatform::DrawRotatedQuad(cx + 5.0f, 10.0f, 5.4f, 5.4f, 0.0f, {0.88f, 0.17f, 0.11f, 0.98f});
+            WinPlatform::DrawRotatedQuad(cx + 5.0f, 10.0f, 5.2f, 5.2f, 45.0f, {0.88f, 0.17f, 0.11f, 0.98f});
+            WinPlatform::DrawQuad(cx + 3.4f, 8.2f, 1.6f, 1.6f, {1.0f, 0.90f, 0.56f, 0.92f});
+            cx += 12.0f;
+            char mBuf[24];
+            std::snprintf(mBuf, sizeof(mBuf), "%d/%d", world.GetCollected(), world.GetTotalCollectibles());
+            DrawInkHudText(font, cx, 3.0f, 14.0f, mBuf, 0.20f, lightPaper ? inkRed : Color4{1.0f, 0.94f, 0.46f, 0.96f}, lightPaper, 42.0f);
+        }
     }
 
     // Top-center Boss Seal Tracker during all 5 Boss duels (with sleek obsidian pill for bright-arena legibility)
