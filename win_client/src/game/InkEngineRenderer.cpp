@@ -2987,14 +2987,98 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
         }
     }
 
-    // Batched additive pass for all visible Warp Portals (tid=911)
+    // Two-pass dimensional render for all visible Warp Portals (tid=911):
+    // Pass A (alpha-blended): dark sumi-ink rim + deep void aperture + spinning arcs + Daoist diamond seal + crisp painted ink vortex.
+    // Pass B (restrained additive): counter-rotating energy shimmer + gentle core glint + warp-cooldown pulse.
     if (visPortalCount > 0) {
-        static const Color4 kPairCols[4] = {
-            { 0.18f, 0.98f, 1.0f, 1.0f },
-            { 1.0f, 0.24f, 0.72f, 1.0f },
-            { 1.0f, 0.84f, 0.22f, 1.0f },
-            { 0.22f, 1.0f, 0.56f, 1.0f }
+        struct PortalPalette { Color4 col, hi, voidCol; };
+        static const PortalPalette kPairPal[4] = {
+            { { 0.06f, 0.72f, 0.94f, 1.0f }, { 0.48f, 0.98f, 1.00f, 1.0f }, { 0.03f, 0.12f, 0.22f, 1.0f } }, // 0 Azure Cyan
+            { { 0.92f, 0.16f, 0.58f, 1.0f }, { 1.00f, 0.58f, 0.84f, 1.0f }, { 0.18f, 0.03f, 0.13f, 1.0f } }, // 1 Crimson-Magenta
+            { { 0.90f, 0.62f, 0.08f, 1.0f }, { 1.00f, 0.90f, 0.46f, 1.0f }, { 0.18f, 0.11f, 0.02f, 1.0f } }, // 2 Imperial Amber-Gold
+            { { 0.08f, 0.78f, 0.44f, 1.0f }, { 0.46f, 1.00f, 0.74f, 1.0f }, { 0.03f, 0.16f, 0.10f, 1.0f } }  // 3 Jade Emerald
         };
+        auto drawDisc = [](float cx, float cy, float r, const Color4& c, int segs) {
+            const float step = (kInkPi * 2.0f) / (float)segs;
+            for (int si = 0; si < segs; ++si) {
+                const float a0 = (float)si * step;
+                const float a1 = (float)(si + 1) * step;
+                WinPlatform::DrawTriangle(cx, cy, cx + std::cos(a0) * r, cy + std::sin(a0) * r,
+                                          cx + std::cos(a1) * r, cy + std::sin(a1) * r, c);
+            }
+        };
+        auto drawRingArc = [](float cx, float cy, float rIn, float rOut, float a0, float a1, const Color4& c, int segs) {
+            const float step = (a1 - a0) / (float)segs;
+            for (int si = 0; si < segs; ++si) {
+                const float t0 = a0 + (float)si * step;
+                const float t1 = a0 + (float)(si + 1) * step;
+                const float c0 = std::cos(t0), s0 = std::sin(t0);
+                const float c1 = std::cos(t1), s1 = std::sin(t1);
+                WinPlatform::DrawPolyQuad(cx + c0 * rIn,  cy + s0 * rIn,  c,
+                                          cx + c0 * rOut, cy + s0 * rOut, c,
+                                          cx + c1 * rOut, cy + s1 * rOut, c,
+                                          cx + c1 * rIn,  cy + s1 * rIn,  c);
+            }
+        };
+
+        // Pass A: Alpha-Blended Dimensional Structure (crisp on bright cream skies AND dark nights!)
+        WinPlatform::SetAdditiveBlending(false);
+        for (int pi = 0; pi < visPortalCount; ++pi) {
+            const GameRect& r = *visPortals[pi];
+            const float a = r.rectColor.a;
+            const float cx = r.CenterX() - camX;
+            const float cy = r.CenterY() - camY;
+            const int pid = std::max(0, std::min(3, (int)std::round(r.param1)));
+            const PortalPalette& pal = kPairPal[pid];
+            const float pulse = 1.0f + 0.055f * std::sin(globalTime * 4.2f + (float)r.uid);
+
+            // 1. Outer dark sumi-ink rim disc (guarantees razor contrast on bright skies)
+            drawDisc(cx, cy, 22.0f * pulse, { 0.04f, 0.05f, 0.08f, 0.94f * a }, 20);
+            // 2. Saturated pair-colored structural ring
+            drawRingArc(cx, cy, 16.4f * pulse, 20.0f * pulse, 0.0f, kInkPi * 2.0f,
+                        { pal.col.r, pal.col.g, pal.col.b, 0.96f * a }, 20);
+            // 3. Deep dimensional void aperture (rich radial depth)
+            DrawInkSoftHalo(cx, cy, 16.4f * pulse,
+                            { pal.voidCol.r * 0.55f, pal.voidCol.g * 0.55f, pal.voidCol.b * 0.55f, 0.96f * a },
+                            { std::min(1.0f, pal.voidCol.r * 1.45f), std::min(1.0f, pal.voidCol.g * 1.45f),
+                              std::min(1.0f, pal.voidCol.b * 1.45f), 0.94f * a }, 20);
+            // 4. Four spinning curved inner vortex arcs inside the dark void
+            const float arcSpin = globalTime * 2.4f;
+            for (int k = 0; k < 4; ++k) {
+                const float sa = arcSpin + (float)k * (kInkPi * 0.5f);
+                drawRingArc(cx, cy, 10.4f * pulse, 12.6f * pulse, sa, sa + 1.05f,
+                            { pal.hi.r, pal.hi.g, pal.hi.b, 0.84f * a }, 6);
+            }
+            // 5. Counter-rotating central Daoist diamond seal
+            const float sealDeg = -globalTime * 85.0f;
+            WinPlatform::DrawRotatedQuad(cx, cy, 11.5f * pulse, 11.5f * pulse, sealDeg,
+                                         { 0.04f, 0.05f, 0.08f, 0.94f * a });
+            WinPlatform::DrawRotatedQuad(cx, cy, 7.5f * pulse, 7.5f * pulse, sealDeg,
+                                         { pal.col.r, pal.col.g, pal.col.b, 0.96f * a });
+            WinPlatform::DrawRotatedQuad(cx, cy, 4.2f * pulse, 4.2f * pulse, sealDeg,
+                                         { pal.hi.r * 0.35f + 0.65f, pal.hi.g * 0.35f + 0.65f,
+                                           pal.hi.b * 0.35f + 0.65f, 0.98f * a });
+            // 6. Alpha-blended hand-painted vortex texture (preserves dark sumi-e brush strokes!)
+            if (m_portalTex != 0) {
+                const float outerSz = 50.0f * pulse;
+                WinPlatform::DrawTexturedQuad(m_portalTex, cx - outerSz * 0.5f, cy - outerSz * 0.5f, outerSz, outerSz,
+                                              0.0f, 0.0f, 1.0f, 1.0f,
+                                              { pal.col.r * 0.72f + 0.28f, pal.col.g * 0.72f + 0.28f,
+                                                pal.col.b * 0.72f + 0.28f, 0.90f * a },
+                                              globalTime * 68.0f);
+            }
+            // 7. Four slowly orbiting dark-backed cardinal rune nodes
+            for (int k = 0; k < 4; ++k) {
+                const float ra = globalTime * 1.25f + (float)k * (kInkPi * 0.5f);
+                const float px = cx + std::cos(ra) * 23.8f * pulse;
+                const float py = cy + std::sin(ra) * 23.8f * pulse;
+                const float rd = ra * kInkRadToDeg + 45.0f;
+                WinPlatform::DrawRotatedQuad(px, py, 6.6f, 6.6f, rd, { 0.04f, 0.05f, 0.08f, 0.94f * a });
+                WinPlatform::DrawRotatedQuad(px, py, 3.8f, 3.8f, rd, { pal.hi.r, pal.hi.g, pal.hi.b, 0.98f * a });
+            }
+        }
+
+        // Pass B: Restrained Additive Energy Shimmer (accentuates without washing out bright skies or blowing out dark stages)
         WinPlatform::SetAdditiveBlending(true);
         for (int pi = 0; pi < visPortalCount; ++pi) {
             const GameRect& r = *visPortals[pi];
@@ -3002,31 +3086,32 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
             const float cx = r.CenterX() - camX;
             const float cy = r.CenterY() - camY;
             const int pid = std::max(0, std::min(3, (int)std::round(r.param1)));
-            const Color4 pc = kPairCols[pid];
-            const float pulse = 1.0f + 0.07f * std::sin(globalTime * 4.5f + (float)r.uid);
-            const float outerSz = 56.0f * pulse;
-            const float innerSz = 42.0f * pulse;
-            for (int k = 0; k < 4; ++k) {
-                const float ra = globalTime * 1.45f + (float)k * (kInkPi * 0.5f);
-                const float px = cx + std::cos(ra) * 23.0f * pulse;
-                const float py = cy + std::sin(ra) * 23.0f * pulse;
-                WinPlatform::DrawRotatedQuad(px, py, 4.4f, 4.4f, ra * kInkRadToDeg + 45.0f, { pc.r, pc.g, pc.b, 0.76f * a });
-            }
+            const PortalPalette& pal = kPairPal[pid];
+            const float pulse = 1.0f + 0.055f * std::sin(globalTime * 4.2f + (float)r.uid);
+            const float cdBoost = (r.portalCooldown > 0.0f) ? std::min(1.0f, r.portalCooldown / 0.55f) : 0.0f;
+
             if (m_portalTex != 0) {
-                WinPlatform::DrawTexturedQuad(m_portalTex, cx - outerSz * 0.5f, cy - outerSz * 0.5f, outerSz, outerSz,
-                                              0.0f, 0.0f, 1.0f, 1.0f, { pc.r, pc.g, pc.b, 0.80f * a }, globalTime * 95.0f);
+                const float innerSz = 40.0f * pulse;
                 WinPlatform::DrawTexturedQuad(m_portalTex, cx - innerSz * 0.5f, cy - innerSz * 0.5f, innerSz, innerSz,
-                                              0.0f, 0.0f, 1.0f, 1.0f, { 0.96f, 0.98f, 1.0f, 0.88f * a }, -globalTime * 145.0f);
-            } else {
-                WinPlatform::DrawRotatedQuad(cx, cy, 34.0f, 34.0f, globalTime * 110.0f, { pc.r, pc.g, pc.b, 0.65f * a });
-                DrawInkCircleApprox(cx, cy, 18.0f, { pc.r, pc.g, pc.b, 0.85f * a });
+                                              0.0f, 0.0f, 1.0f, 1.0f,
+                                              { pal.hi.r, pal.hi.g, pal.hi.b, (0.36f + 0.24f * cdBoost) * a },
+                                              -globalTime * 105.0f);
             }
             if (m_lightHaloTex != 0) {
-                const float coreSz = 32.0f * pulse;
+                const float coreSz = (20.0f + 10.0f * cdBoost) * pulse;
                 WinPlatform::DrawTexturedQuad(m_lightHaloTex, cx - coreSz * 0.5f, cy - coreSz * 0.5f, coreSz, coreSz,
-                                              0.0f, 0.0f, 1.0f, 1.0f, { 1.0f, 0.99f, 1.0f, 0.68f * a }, -globalTime * 45.0f);
+                                              0.0f, 0.0f, 1.0f, 1.0f,
+                                              { pal.hi.r, pal.hi.g, pal.hi.b, (0.30f + 0.26f * cdBoost) * a },
+                                              -globalTime * 45.0f);
             } else {
-                DrawInkSoftHalo(cx, cy, 10.0f * pulse, { 1.0f, 0.99f, 1.0f, 0.75f * a }, { pc.r, pc.g, pc.b, 0.0f }, 10);
+                DrawInkSoftHalo(cx, cy, (9.0f + 5.0f * cdBoost) * pulse,
+                                { pal.hi.r, pal.hi.g, pal.hi.b, (0.34f + 0.26f * cdBoost) * a },
+                                { pal.col.r, pal.col.g, pal.col.b, 0.0f }, 10);
+            }
+            if (cdBoost > 0.02f) {
+                const float ringR = 20.0f + (1.0f - cdBoost) * 18.0f;
+                drawRingArc(cx, cy, ringR - 1.8f, ringR + 1.2f, 0.0f, kInkPi * 2.0f,
+                            { pal.hi.r, pal.hi.g, pal.hi.b, 0.42f * cdBoost * a }, 20);
             }
         }
         WinPlatform::SetAdditiveBlending(false);
@@ -3300,7 +3385,7 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
                     { 1.00f, 0.84f, 0.24f, 1.0f }, { 0.22f, 1.00f, 0.56f, 1.0f }
                 };
                 const int pid = std::max(0, std::min(3, (int)std::round(r.param1)));
-                drawVelvetBloom(sx, sy, 22.0f, 56.0f, kPCols[pid], ra);
+                drawVelvetBloom(sx, sy, 16.0f, 40.0f, kPCols[pid], 0.65f * ra);
             } else if (r.typeId == InkTid::kPogoSaw && m_pogoSawTex != 0) {
                 const float rad = std::max(10.0f, r.hazardRadius);
                 drawVelvetBloom(sx, sy, rad * 0.85f, rad * 1.95f, { 0.16f, 0.94f, 1.00f, 1.0f }, 0.76f * ra);
@@ -4372,19 +4457,14 @@ void InkEngineRenderer::DrawInkHero(float hcx, float hcy, float heroW, float her
     }
 
     if (isSlashing) {
-        // Cyber-katana hilt + alternating cyan/magenta energy blade glint along slashAngleRad
+        // Steady slim cyber-katana hilt + soft silver-cyan blade glint (zero strobing color flip)
         const float cS = std::cos(slashAngleRad);
         const float sS = std::sin(slashAngleRad);
         const float degS = slashAngleRad * kInkRadToDeg;
-        const Color4 bladeNeon = (((int)(globalTime * 16.0f) & 1) == 0)
-            ? Color4{ 0.10f, 0.96f, 1.0f, 0.98f * alpha }
-            : Color4{ 1.0f, 0.16f, 0.62f, 0.98f * alpha };
         WinPlatform::DrawRotatedQuad(hcx + cS * 8.5f * sxMag, hcy + sS * 8.5f * syMag,
-                                     7.5f * sxMag, 2.2f * syMag, degS, { 0.14f, 0.15f, 0.16f, 0.96f * alpha });
+                                     7.5f * sxMag, 2.1f * syMag, degS, { 0.14f, 0.15f, 0.17f, 0.92f * alpha });
         WinPlatform::DrawRotatedQuad(hcx + cS * 14.5f * sxMag, hcy + sS * 14.5f * syMag,
-                                     12.5f * sxMag, 2.1f * syMag, degS, bladeNeon);
-        WinPlatform::DrawRotatedQuad(hcx + cS * 15.5f * sxMag, hcy + sS * 15.5f * syMag,
-                                     10.0f * sxMag, 0.95f * syMag, degS, { 1.0f, 0.98f, 0.94f, 0.98f * alpha });
+                                     12.0f * sxMag, 1.8f * syMag, degS, { 0.72f, 0.94f, 0.98f, 0.85f * alpha });
     }
 
     (void)heroW;
@@ -4418,33 +4498,24 @@ void InkEngineRenderer::DrawInkTrail(const TrailSample* pts, int count, float ca
         float ax = pts[i].x - camX, ay = pts[i].y - camY;
         float bx = pts[i + 1].x - camX, by = pts[i + 1].y - camY;
 
-        Color4 ink0{ 0.09f, 0.11f, 0.11f, 0.46f * t0 * t0 };
-        Color4 ink1{ 0.09f, 0.11f, 0.11f, 0.46f * t1 * t1 };
+        Color4 ink0{ 0.09f, 0.11f, 0.12f, 0.34f * t0 * t0 };
+        Color4 ink1{ 0.09f, 0.11f, 0.12f, 0.34f * t1 * t1 };
         WinPlatform::DrawPolyQuad(
             ax - nx[i] * hw0, ay - ny[i] * hw0, ink0,
             bx - nx[i + 1] * hw1, by - ny[i + 1] * hw1, ink1,
             bx + nx[i + 1] * hw1, by + ny[i + 1] * hw1, ink1,
             ax + nx[i] * hw0, ay + ny[i] * hw0, ink0);
 
-        // Charred sumi-e brush flanked by electric-cyan & hot-magenta chromatic trails
-        const float off0 = hw0 * 0.68f + 1.1f;
-        const float off1 = hw1 * 0.68f + 1.1f;
-        const float rw0 = std::max(0.75f, hw0 * 0.34f);
-        const float rw1 = std::max(0.75f, hw1 * 0.34f);
-        Color4 cyan0{ 0.08f, 0.96f, 1.0f, 0.56f * t0 * t0 };
-        Color4 cyan1{ 0.08f, 0.96f, 1.0f, 0.56f * t1 * t1 };
+        // Single calm centered cool-cyan filament (zero chromatic cyan/magenta double-vision fringe)
+        const float cw0 = std::max(0.55f, hw0 * 0.28f);
+        const float cw1 = std::max(0.55f, hw1 * 0.28f);
+        Color4 core0{ 0.42f, 0.90f, 0.96f, 0.28f * t0 * t0 };
+        Color4 core1{ 0.42f, 0.90f, 0.96f, 0.28f * t1 * t1 };
         WinPlatform::DrawPolyQuad(
-            ax - nx[i] * (off0 + rw0), ay - ny[i] * (off0 + rw0), cyan0,
-            bx - nx[i + 1] * (off1 + rw1), by - ny[i + 1] * (off1 + rw1), cyan1,
-            bx - nx[i + 1] * (off1 - rw1 * 0.4f), by - ny[i + 1] * (off1 - rw1 * 0.4f), cyan1,
-            ax - nx[i] * (off0 - rw0 * 0.4f), ay - ny[i] * (off0 - rw0 * 0.4f), cyan0);
-        Color4 mag0{ 1.0f, 0.16f, 0.62f, 0.52f * t0 * t0 };
-        Color4 mag1{ 1.0f, 0.16f, 0.62f, 0.52f * t1 * t1 };
-        WinPlatform::DrawPolyQuad(
-            ax + nx[i] * (off0 - rw0 * 0.4f), ay + ny[i] * (off0 - rw0 * 0.4f), mag0,
-            bx + nx[i + 1] * (off1 - rw1 * 0.4f), by + ny[i + 1] * (off1 - rw1 * 0.4f), mag1,
-            bx + nx[i + 1] * (off1 + rw1), by + ny[i + 1] * (off1 + rw1), mag1,
-            ax + nx[i] * (off0 + rw0), ay + ny[i] * (off0 + rw0), mag0);
+            ax - nx[i] * cw0, ay - ny[i] * cw0, core0,
+            bx - nx[i + 1] * cw1, by - ny[i + 1] * cw1, core1,
+            bx + nx[i + 1] * cw1, by + ny[i + 1] * cw1, core1,
+            ax + nx[i] * cw0, ay + ny[i] * cw0, core0);
     }
 }
 
@@ -4466,10 +4537,10 @@ void InkEngineRenderer::DrawInkSlash(float heroCX, float heroCY, float angleRad,
     const float ry = fx;
     const float flipSign = swingFlip ? -1.0f : 1.0f;
 
-    const float arcCX = sx + fx * (7.0f + 2.0f * strikeSnap);
-    const float arcCY = sy + fy * (7.0f + 2.0f * strikeSnap);
-    const float radFwd  = 30.0f + 5.4f * strikeSnap;
-    const float radPerp = 23.0f + 4.2f * strikeSnap;
+    const float arcCX = sx + fx * 7.0f;
+    const float arcCY = sy + fy * 7.0f;
+    const float radFwd  = 30.0f + 3.0f * strikeSnap;
+    const float radPerp = 23.0f + 2.5f * strikeSnap;
 
     constexpr int kSegs = 8;
     float px[kSegs + 1]{}, py[kSegs + 1]{};
@@ -4491,101 +4562,70 @@ void InkEngineRenderer::DrawInkSlash(float heroCX, float heroCY, float angleRad,
         prof[i] = std::sin(u * kInkPi) * (0.65f + 0.35f * u) * (1.0f + 0.18f * strikeSnap);
     }
 
+    const Color4 edgeTint = swingFlip ? Color4{ 0.44f, 0.92f, 0.98f, 0.82f * fade }
+                                      : Color4{ 0.24f, 0.88f, 0.96f, 0.82f * fade };
+    const Color4 edgeIn   = swingFlip ? Color4{ 0.44f, 0.92f, 0.98f, 0.20f * fade }
+                                      : Color4{ 0.24f, 0.88f, 0.96f, 0.20f * fade };
     for (int i = 0; i < kSegs; ++i) {
-        // 1. Outer charred-ink calligraphic sweep (tight high-contrast backing so swing snaps on bright skies!)
-        const float wi0 = (13.4f + 3.4f * strikeSnap) * prof[i];
-        const float wi1 = (13.4f + 3.4f * strikeSnap) * prof[i + 1];
-        const Color4 inkOut{ 0.04f, 0.05f, 0.07f, (0.90f + 0.08f * strikeSnap) * fade };
-        const Color4 inkIn { 0.05f, 0.06f, 0.08f, 0.12f * fade };
+        // 1. Single clean charred-ink calligraphic backing sweep
+        const float wi0 = (10.5f + 2.2f * strikeSnap) * prof[i];
+        const float wi1 = (10.5f + 2.2f * strikeSnap) * prof[i + 1];
+        const Color4 inkOut{ 0.04f, 0.05f, 0.07f, 0.82f * fade };
+        const Color4 inkIn { 0.05f, 0.06f, 0.08f, 0.08f * fade };
         WinPlatform::DrawPolyQuad(
             px[i]     - ox[i]     * wi0, py[i]     - oy[i]     * wi0, inkIn,
-            px[i]     + ox[i]     * (1.6f + 0.8f * strikeSnap), py[i]     + oy[i]     * (1.6f + 0.8f * strikeSnap), inkOut,
-            px[i + 1] + ox[i + 1] * (1.6f + 0.8f * strikeSnap), py[i + 1] + oy[i + 1] * (1.6f + 0.8f * strikeSnap), inkOut,
+            px[i]     + ox[i]     * 1.4f, py[i]     + oy[i]     * 1.4f, inkOut,
+            px[i + 1] + ox[i + 1] * 1.4f, py[i + 1] + oy[i + 1] * 1.4f, inkOut,
             px[i + 1] - ox[i + 1] * wi1, py[i + 1] - oy[i + 1] * wi1, inkIn);
 
-        // 2. Alternating electric-cyan & hot-magenta cyber-ink combo ribbon (outer half of arc)
-        const float wr0 = (6.8f + 1.8f * strikeSnap) * prof[i];
-        const float wr1 = (6.8f + 1.8f * strikeSnap) * prof[i + 1];
-        const Color4 neonOut = swingFlip ? Color4{ 1.0f, 0.18f, 0.60f, 0.98f * fade }
-                                         : Color4{ 0.08f, 0.96f, 1.0f, 0.98f * fade };
-        const Color4 neonIn  = swingFlip ? Color4{ 1.0f, 0.16f, 0.58f, 0.36f * fade }
-                                         : Color4{ 0.08f, 0.96f, 1.0f, 0.36f * fade };
+        // 2. Eye-friendly silver-cyan / jade-cyan crescent ribbon (no harsh magenta disco flip)
+        const float wr0 = (5.6f + 1.2f * strikeSnap) * prof[i];
+        const float wr1 = (5.6f + 1.2f * strikeSnap) * prof[i + 1];
         WinPlatform::DrawPolyQuad(
-            px[i]     - ox[i]     * wr0, py[i]     - oy[i]     * wr0, neonIn,
-            px[i]     + ox[i]     * 2.0f, py[i]     + oy[i]     * 2.0f, neonOut,
-            px[i + 1] + ox[i + 1] * 2.0f, py[i + 1] + oy[i + 1] * 2.0f, neonOut,
-            px[i + 1] - ox[i + 1] * wr1, py[i + 1] - oy[i + 1] * wr1, neonIn);
+            px[i]     - ox[i]     * wr0, py[i]     - oy[i]     * wr0, edgeIn,
+            px[i]     + ox[i]     * 1.8f, py[i]     + oy[i]     * 1.8f, edgeTint,
+            px[i + 1] + ox[i + 1] * 1.8f, py[i + 1] + oy[i + 1] * 1.8f, edgeTint,
+            px[i + 1] - ox[i + 1] * wr1, py[i + 1] - oy[i + 1] * wr1, edgeIn);
 
-        // 3. Blazing ivory-white razor core along outermost leading edge (extra bright on strike snap!)
-        const float wc0 = (2.6f + 1.2f * strikeSnap) * prof[i];
-        const float wc1 = (2.6f + 1.2f * strikeSnap) * prof[i + 1];
-        const Color4 coreCol{ 1.0f, 0.99f, 0.96f, 1.00f * fade };
-        const Color4 coreIn  = swingFlip ? Color4{ 1.0f, 0.46f, 0.76f, (0.30f + 0.18f * strikeSnap) * fade }
-                                         : Color4{ 0.46f, 0.99f, 1.0f, (0.30f + 0.18f * strikeSnap) * fade };
+        // 3. Crisp slender ivory-white leading edge
+        const float wc0 = (2.1f + 0.7f * strikeSnap) * prof[i];
+        const float wc1 = (2.1f + 0.7f * strikeSnap) * prof[i + 1];
+        const Color4 coreCol{ 0.96f, 0.99f, 1.00f, 0.90f * fade };
+        const Color4 coreIn{ edgeTint.r, edgeTint.g, edgeTint.b, 0.16f * fade };
         WinPlatform::DrawPolyQuad(
-            px[i]     - ox[i]     * (wc0 - 1.2f), py[i]     - oy[i]     * (wc0 - 1.2f), coreIn,
-            px[i]     + ox[i]     * (2.4f + 0.7f * strikeSnap), py[i]     + oy[i]     * (2.4f + 0.7f * strikeSnap), coreCol,
-            px[i + 1] + ox[i + 1] * (2.4f + 0.7f * strikeSnap), py[i + 1] + oy[i + 1] * (2.4f + 0.7f * strikeSnap), coreCol,
-            px[i + 1] - ox[i + 1] * (wc1 - 1.2f), py[i + 1] - oy[i + 1] * (wc1 - 1.2f), coreIn);
+            px[i]     - ox[i]     * (wc0 - 1.0f), py[i]     - oy[i]     * (wc0 - 1.0f), coreIn,
+            px[i]     + ox[i]     * 2.1f, py[i]     + oy[i]     * 2.1f, coreCol,
+            px[i + 1] + ox[i + 1] * 2.1f, py[i + 1] + oy[i + 1] * 2.1f, coreCol,
+            px[i + 1] - ox[i + 1] * (wc1 - 1.0f), py[i + 1] - oy[i + 1] * (wc1 - 1.0f), coreIn);
     }
 
-    // 4. Wave R4 + Enhanced Sprite: HDR additive calligraphic brush sweep (writes >1.0 into g_hdrComposeRT -> 3-tier Bloom + Anamorphic streaks!)
+    // 4. Single tight additive sheen aligned directly to the exact same 8 segments (ZERO misaligned slash-arc ghosts!)
     WinPlatform::SetAdditiveBlending(true);
-    if (m_slashArcTex != 0) {
-        const float arcW = 90.0f + 14.0f * headT + 14.0f * strikeSnap;
-        const float arcH = 78.0f + 12.0f * headT + 12.0f * strikeSnap;
-        const float sweepDeg = angleRad * kInkRadToDeg + flipSign * (-22.0f + progress * 44.0f);
-        const float v0 = swingFlip ? 1.0f : 0.0f;
-        const float v1 = swingFlip ? 0.0f : 1.0f;
-        const Color4 slashTint = swingFlip ? Color4{ 1.00f, 0.34f, 0.86f, (0.88f + 0.10f * strikeSnap) * fade }
-                                           : Color4{ 0.56f, 1.00f, 1.00f, (0.90f + 0.10f * strikeSnap) * fade };
-        WinPlatform::DrawTexturedQuad(m_slashArcTex, arcCX - arcW * 0.5f, arcCY - arcH * 0.5f, arcW, arcH,
-                                      0.0f, v0, 1.0f, v1, slashTint, sweepDeg);
-        // Blazing white-hot inner sweep highlight aligned with brush stroke
-        const float coreW = arcW * 0.86f;
-        const float coreH = arcH * 0.86f;
-        WinPlatform::DrawTexturedQuad(m_slashArcTex, arcCX - coreW * 0.5f, arcCY - coreH * 0.5f, coreW, coreH,
-                                      0.0f, v0, 1.0f, v1, { 0.98f, 0.99f, 1.00f, (0.42f + 0.24f * strikeSnap) * fade }, sweepDeg);
-        if (m_lightHaloTex != 0) {
-            const float tipSz = (28.0f + 10.0f * strikeSnap) * (0.78f + 0.34f * headT);
-            WinPlatform::DrawTexturedQuad(m_lightHaloTex, px[kSegs] - tipSz * 0.5f, py[kSegs] - tipSz * 0.5f, tipSz, tipSz,
-                                          0.0f, 0.0f, 1.0f, 1.0f,
-                                          { slashTint.r, slashTint.g, slashTint.b, (0.56f + 0.22f * strikeSnap) * fade });
-        }
-    } else {
-        for (int i = 0; i < kSegs; ++i) {
-            const float wa0 = (5.8f + 1.8f * strikeSnap) * prof[i];
-            const float wa1 = (5.8f + 1.8f * strikeSnap) * prof[i + 1];
-            const Color4 hdrEdge = swingFlip ? Color4{ 1.0f, 0.24f, 0.64f, (0.58f + 0.20f * strikeSnap) * fade }
-                                             : Color4{ 0.14f, 0.98f, 1.0f, (0.58f + 0.20f * strikeSnap) * fade };
-            const Color4 hdrZero = { hdrEdge.r, hdrEdge.g, hdrEdge.b, 0.0f };
-            WinPlatform::DrawPolyQuad(
-                px[i]     - ox[i]     * wa0,  py[i]     - oy[i]     * wa0,  hdrZero,
-                px[i]     + ox[i]     * 2.8f, py[i]     + oy[i]     * 2.8f, hdrEdge,
-                px[i + 1] + ox[i + 1] * 2.8f, py[i + 1] + oy[i + 1] * 2.8f, hdrEdge,
-                px[i + 1] - ox[i + 1] * wa1,  py[i + 1] - oy[i + 1] * wa1,  hdrZero);
-        }
+    for (int i = 0; i < kSegs; ++i) {
+        const float wa0 = (3.4f + 0.8f * strikeSnap) * prof[i];
+        const float wa1 = (3.4f + 0.8f * strikeSnap) * prof[i + 1];
+        const Color4 hdrEdge{ edgeTint.r, edgeTint.g, edgeTint.b, 0.24f * fade };
+        const Color4 hdrZero{ edgeTint.r, edgeTint.g, edgeTint.b, 0.0f };
+        WinPlatform::DrawPolyQuad(
+            px[i]     - ox[i]     * wa0,  py[i]     - oy[i]     * wa0,  hdrZero,
+            px[i]     + ox[i]     * 2.0f, py[i]     + oy[i]     * 2.0f, hdrEdge,
+            px[i + 1] + ox[i + 1] * 2.0f, py[i + 1] + oy[i + 1] * 2.0f, hdrEdge,
+            px[i + 1] - ox[i + 1] * wa1,  py[i + 1] - oy[i + 1] * wa1,  hdrZero);
     }
     WinPlatform::SetAdditiveBlending(false);
 
-    // Crisp dry-brush ink & electric sparks flying ahead of the leading tip
+    // Single crisp ink tip point leading the crescent
     float tx = px[kSegs] - px[kSegs - 1];
     float ty = py[kSegs] - py[kSegs - 1];
     float tLen = std::hypot(tx, ty);
     if (tLen > 0.001f) { tx /= tLen; ty /= tLen; }
     else { tx = fx; ty = fy; }
-    const Color4 dropInk{ 0.06f, 0.07f, 0.08f, 0.92f * fade };
-    const Color4 dropSpark = swingFlip ? Color4{ 0.10f, 0.96f, 1.0f, 0.98f * fade }
-                                       : Color4{ 1.0f, 0.18f, 0.62f, 0.98f * fade };
     const float tipX = px[kSegs];
     const float tipY = py[kSegs];
-    const float tipMul = 1.0f + 0.30f * strikeSnap;
-    WinPlatform::DrawTriangle(tipX + tx * 3.0f, tipY + ty * 3.0f,
-                              tipX + tx * 12.0f * tipMul + ox[kSegs] * 2.2f, tipY + ty * 12.0f * tipMul + oy[kSegs] * 2.2f,
-                              tipX + tx * 9.0f  * tipMul - ox[kSegs] * 2.2f, tipY + ty * 9.0f  * tipMul - oy[kSegs] * 2.2f, dropInk);
-    WinPlatform::DrawTriangle(tipX + tx * 1.5f + ox[kSegs] * 3.2f, tipY + ty * 1.5f + oy[kSegs] * 3.2f,
-                              tipX + tx * 9.5f * tipMul + ox[kSegs] * 6.8f, tipY + ty * 9.5f * tipMul + oy[kSegs] * 6.8f,
-                              tipX + tx * 5.4f * tipMul + ox[kSegs] * 2.2f, tipY + ty * 5.4f * tipMul + oy[kSegs] * 2.2f, dropSpark);
+    WinPlatform::DrawTriangle(tipX + tx * 2.5f, tipY + ty * 2.5f,
+                              tipX + tx * 10.5f + ox[kSegs] * 1.8f, tipY + ty * 10.5f + oy[kSegs] * 1.8f,
+                              tipX + tx * 7.8f  - ox[kSegs] * 1.8f, tipY + ty * 7.8f  - oy[kSegs] * 1.8f,
+                              { 0.05f, 0.06f, 0.08f, 0.85f * fade });
 }
 
 void InkEngineRenderer::DrawInkImpactCleave(float wx, float wy, float angleRad, float progress,
@@ -4614,10 +4654,10 @@ void InkEngineRenderer::DrawInkImpactCleave(float wx, float wy, float angleRad, 
         alpha = std::max(0.0f, 1.0f - u * u);
     }
 
-    const float halfLen   = (heavy ? 61.0f : 37.0f) * lenFrac;
-    const float halfThick = (heavy ? 5.8f  : 3.8f)  * thickFrac;
-    const float crossHalf = (heavy ? 21.0f : 13.0f) * lenFrac;
-    const float crossW    = (heavy ? 2.6f  : 1.8f)  * thickFrac;
+    const float halfLen   = (heavy ? 38.0f : 28.0f) * lenFrac;
+    const float halfThick = (heavy ? 3.6f  : 2.8f)  * thickFrac;
+    const float crossHalf = (heavy ? 15.0f : 10.5f) * lenFrac;
+    const float crossW    = (heavy ? 1.8f  : 1.4f)  * thickFrac;
 
     auto drawSpindle = [&](float dirX, float dirY, float perpX, float perpY, float hL, float hW,
                            const Color4& midCol, const Color4& tipCol) {
@@ -4635,12 +4675,12 @@ void InkEngineRenderer::DrawInkImpactCleave(float wx, float wy, float angleRad, 
     drawSpindle(fx, fy, rx, ry, halfLen * 1.05f, halfThick * 1.55f + 1.0f, inkMid, inkTip);
     drawSpindle(rx, ry, -fx, -fy, crossHalf * 1.05f, crossW * 1.55f + 0.8f, { 0.03f, 0.04f, 0.06f, 0.76f * alpha }, inkTip);
 
-    // 2. HDR Additive blazing directional cleave + perpendicular cross-glint star (Wave 4 Anti-Glare softened ~25%)
-    const Color4 neonMid = heavy ? Color4{ 1.00f, 0.76f, 0.24f, 0.74f * alpha }
-                                 : Color4{ 0.14f, 0.96f, 1.00f, 0.72f * alpha };
+    // 2. HDR Additive crisp directional cleave + perpendicular cross-glint star
+    const Color4 neonMid = heavy ? Color4{ 1.00f, 0.78f, 0.28f, 0.48f * alpha }
+                                 : Color4{ 0.14f, 0.94f, 1.00f, 0.46f * alpha };
     const Color4 neonRim = heavy ? Color4{ 1.00f, 0.24f, 0.42f, 0.0f }
                                  : Color4{ 0.12f, 0.92f, 1.00f, 0.0f };
-    const Color4 coreMid{ 1.00f, 0.98f, 0.93f, 0.75f * alpha };
+    const Color4 coreMid{ 1.00f, 0.98f, 0.94f, 0.50f * alpha };
     const Color4 coreTip{ 1.00f, 0.98f, 0.92f, 0.0f };
 
     WinPlatform::SetAdditiveBlending(true);
@@ -4650,30 +4690,21 @@ void InkEngineRenderer::DrawInkImpactCleave(float wx, float wy, float angleRad, 
     drawSpindle(rx, ry, -fx, -fy, crossHalf, crossW * 1.10f, neonMid, neonRim);
     drawSpindle(rx, ry, -fx, -fy, crossHalf * 0.86f, crossW * 0.48f, coreMid, coreTip);
 
-    if (heavy) {
-        const float dA = angleRad + 0.785398f;
-        const float d1x = std::cos(dA), d1y = std::sin(dA);
-        drawSpindle(d1x, d1y, -d1y, d1x, crossHalf * 0.70f, crossW * 0.72f,
-                    { 1.00f, 0.34f, 0.52f, 0.62f * alpha }, neonRim);
-        drawSpindle(-d1y, d1x, -d1x, -d1y, crossHalf * 0.70f, crossW * 0.72f,
-                    { 1.00f, 0.34f, 0.52f, 0.62f * alpha }, neonRim);
-    }
-
     if (m_lightHaloTex != 0) {
-        const float hSz = (heavy ? 44.0f : 28.0f) * (0.65f + 0.48f * lenFrac);
+        const float hSz = (heavy ? 24.0f : 18.0f) * (0.65f + 0.40f * lenFrac);
         WinPlatform::DrawTexturedQuad(m_lightHaloTex, cx - hSz * 0.5f, cy - hSz * 0.5f, hSz, hSz,
                                       0.0f, 0.0f, 1.0f, 1.0f,
-                                      { neonMid.r, neonMid.g, neonMid.b, (heavy ? 0.56f : 0.42f) * alpha },
+                                      { neonMid.r, neonMid.g, neonMid.b, (heavy ? 0.26f : 0.20f) * alpha },
                                       angleRad * kInkRadToDeg);
     } else {
-        DrawInkSoftHalo(cx, cy, (heavy ? 20.0f : 13.0f) * lenFrac,
-                        { neonMid.r, neonMid.g, neonMid.b, 0.46f * alpha }, neonRim, 10);
+        DrawInkSoftHalo(cx, cy, (heavy ? 13.0f : 10.0f) * lenFrac,
+                        { neonMid.r, neonMid.g, neonMid.b, 0.26f * alpha }, neonRim, 10);
     }
     if (heavy && m_shockRingTex != 0) {
-        const float rSz = (22.0f + 50.0f * progress);
+        const float rSz = (16.0f + 28.0f * progress);
         WinPlatform::DrawTexturedQuad(m_shockRingTex, cx - rSz * 0.5f, cy - rSz * 0.5f, rSz, rSz,
                                       0.0f, 0.0f, 1.0f, 1.0f,
-                                      { 1.00f, 0.90f, 0.56f, 0.50f * alpha }, progress * 48.0f);
+                                      { 1.00f, 0.90f, 0.56f, 0.32f * alpha }, progress * 48.0f);
     }
     WinPlatform::SetAdditiveBlending(false);
 }
@@ -4797,7 +4828,7 @@ void InkEngineRenderer::DrawInkBurst(float x, float y, float size, float angleDe
         WinPlatform::SetAdditiveBlending(true);
         WinPlatform::DrawTexturedQuad(m_burstTex, sx - size * 0.5f, sy - size * 0.5f, size, size,
                                       0.0f, 0.0f, 1.0f, 1.0f,
-                                      { tint.r, tint.g, tint.b, tint.a * alpha }, angleDeg);
+                                      { tint.r, tint.g, tint.b, tint.a * alpha * 0.55f }, angleDeg);
         WinPlatform::SetAdditiveBlending(false);
     } else {
         WinPlatform::DrawRotatedQuad(sx, sy, size * 0.7f, 3.0f, angleDeg, { tint.r, tint.g, tint.b, alpha });

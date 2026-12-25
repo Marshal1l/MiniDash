@@ -808,32 +808,39 @@ bool World::DamageInkBoss(float hitX, float hitY, bool fromParry, int targetTwin
         }
         m_hitstopTimer = 0.0f;
         m_ink.impactFrameTimer = 0.11f;
-        TriggerDirectionalPunch(knockDirX, knockDirY, 8.5f);
-        TriggerShake(6.0f, 0.28f);
+        TriggerDirectionalPunch(knockDirX, knockDirY, 3.8f);
+        TriggerShake(2.8f, 0.16f);
         WinPlatform::SetGamepadRumble(0.95f, 0.95f, 0.30f);
         float bx1 = 0.0f, by1 = 0.0f, bx2 = 0.0f, by2 = 0.0f, dieCY = b.y;
         GetInkBossHitbox(b, bx1, by1, bx2, by2, dieCY);
         SpawnInkDeathBloom(b.x, dieCY);
         SpawnInkBurstFx(b.x, dieCY, 96.0f, { 1.0f, 0.86f, 0.42f, 1.0f });
-        m_ink.parryFlash = 1.0f;
+        m_ink.parryFlash = 0.55f;
         m_audio.PlaySoundEffectSpatial("ink_hit_crit", hitX, hitY, 1.0f);
         m_audio.PlaySoundEffectSpatial("ink_parry_perfect", hitX, hitY, 1.0f);
         m_audio.PlaySoundEffectSpatial("ink_boss_wave", hitX, hitY, 0.95f);
     } else {
-        if (fromParry || crossedPhase2) {
-            if (fromParry) m_ink.parryFlash = 1.0f;
-            if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.068f);
-            m_ink.impactFrameTimer = std::max(m_ink.impactFrameTimer, 0.065f);
-            m_ink.zoomTarget = std::max(m_ink.zoomTarget, 0.042f);
-            TriggerDirectionalPunch(knockDirX, knockDirY, 7.0f);
-            TriggerShake(4.6f, 0.15f);
-            WinPlatform::SetGamepadRumble(0.75f, 0.90f, 0.16f);
+        if (crossedPhase2) {
+            if (fromParry) m_ink.parryFlash = 0.45f;
+            if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.062f);
+            m_ink.impactFrameTimer = std::max(m_ink.impactFrameTimer, 0.055f);
+            TriggerDirectionalPunch(knockDirX, knockDirY, 2.8f);
+            TriggerShake(1.8f, 0.09f);
+            WinPlatform::SetGamepadRumble(0.70f, 0.85f, 0.15f);
+            m_audio.PlaySoundEffectSpatial("ink_hit_crit", hitX, hitY, 0.92f);
+            m_audio.PlaySoundEffectSpatial("ink_hit_boss", hitX, hitY, 0.95f);
+        } else if (fromParry) {
+            m_ink.parryFlash = 0.38f;
+            if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.052f);
+            TriggerDirectionalPunch(knockDirX, knockDirY, 2.2f);
+            TriggerShake(1.4f, 0.08f);
+            WinPlatform::SetGamepadRumble(0.56f, 0.76f, 0.12f);
             m_audio.PlaySoundEffectSpatial("ink_hit_crit", hitX, hitY, 0.92f);
             m_audio.PlaySoundEffectSpatial("ink_hit_boss", hitX, hitY, 0.95f);
         } else {
             if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.048f);
-            TriggerDirectionalPunch(knockDirX, knockDirY, 5.2f);
-            TriggerShake(3.2f, 0.11f);
+            TriggerDirectionalPunch(knockDirX, knockDirY, 2.2f);
+            TriggerShake(1.4f, 0.08f);
             WinPlatform::SetGamepadRumble(0.52f, 0.72f, 0.11f);
             m_audio.PlaySoundEffectSpatial("ink_hit_boss", hitX, hitY, 0.95f);
         }
@@ -1284,8 +1291,8 @@ void World::UpdateInkBoss(float dt) {
                         bl.rallyCount = 1;
                         bl.vx = -bl.vx * 1.18f;
                         bl.timer = 2.6f;
-                        SpawnInkBurstFx(bl.x, bl.y - 24.0f, 76.0f, { 1.0f, 0.84f, 0.28f, 1.0f });
-                        m_ink.parryFlash = 0.85f;
+                        SpawnInkBurstFx(bl.x, bl.y - 24.0f, 40.0f, { 1.0f, 0.84f, 0.28f, 0.82f });
+                        m_ink.parryFlash = 0.45f;
                         if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.048f);
                         m_audio.PlaySoundEffectSpatial("ink_parry_perfect", b.x, b.y, 1.0f);
                     } else {

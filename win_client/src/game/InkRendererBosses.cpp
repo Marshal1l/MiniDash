@@ -2864,24 +2864,24 @@ void InkEngineRenderer::DrawDynamicRimHighlights(float camX, float camY, float g
             float renderAng = p.bodyAngDeg;
             float faceDir = p.fDir;
             if (p.poseKind == 1) {
-                // Dash keyframe (full-body right-facing landscape padded in 256x256): crisp 1.12x horizontal dash stretch
-                drawW = 46.0f * 1.12f * p.sxMag;
-                drawH = 46.0f * 0.96f * p.syMag;
-                ly = -1.6f * p.syMag * p.ySign;
+                // Dash keyframe (unified chibi Cyber-Ronin matching ink_hero_ronin.png): sleek subtle horizontal stretch
+                drawW = 39.5f * 1.06f * p.sxMag;
+                drawH = 34.0f * p.syMag;
+                ly = -3.8f * p.syMag * p.ySign;
                 if (std::fabs(p.vx) > 20.0f) faceDir = (p.vx >= 0.0f) ? 1.0f : -1.0f;
             } else if (p.poseKind == 2) {
                 // Wall-cling keyframe (braced against RIGHT wall in native sprite -> flip when wall is on LEFT!)
-                drawW = 40.0f * p.sxMag;
-                drawH = 40.0f * p.syMag;
-                ly = -1.5f * p.syMag * p.ySign;
+                drawW = 35.5f * p.sxMag;
+                drawH = 35.0f * p.syMag;
+                ly = -3.6f * p.syMag * p.ySign;
                 faceDir = -p.fDir;
             } else if (p.poseKind == 3) {
-                // Air leap keyframe (full-body right-facing ~58% bbox in 256x256): subtle velocity + fast-fall pitch
-                const float velTilt = std::max(-11.0f, std::min(11.0f, p.vy * 0.020f)) * p.fDir;
-                drawW = 48.0f * p.sxMag * (1.0f + 0.04f * p.fastFallT);
-                drawH = 48.0f * p.syMag * (1.0f + 0.06f * p.fastFallT);
-                ly = (-1.2f - 0.9f * p.fastFallT) * p.syMag * p.ySign;
-                renderAng = p.bodyAngDeg + velTilt - p.fDir * 6.5f * p.fastFallT;
+                // Air leap keyframe (unified chibi Cyber-Ronin matching ink_hero_ronin.png): exact scale lock + gentle pitch
+                const float velTilt = std::max(-8.0f, std::min(8.0f, p.vy * 0.014f)) * p.fDir;
+                drawW = 36.0f * p.sxMag * (1.0f + 0.04f * p.fastFallT);
+                drawH = 35.5f * p.syMag * (1.0f + 0.06f * p.fastFallT);
+                ly = (-3.5f - 0.8f * p.fastFallT) * p.syMag * p.ySign;
+                renderAng = p.bodyAngDeg + velTilt - p.fDir * 5.0f * p.fastFallT;
             } else {
                 // Grounded Ronin keyframe (ink_hero_ronin.png): exact apex & open hem lock + fast-fall fallback
                 drawW = 34.5f * p.sxMag * (1.0f + 0.04f * p.fastFallT);

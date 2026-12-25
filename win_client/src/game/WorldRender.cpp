@@ -132,9 +132,10 @@ void World::Draw(bool debugOverlay) {
                           1.05f + 0.17f * df,
                           1.28f + 0.12f * df);
                 if (m_ink.slashTimer > 0.0f) {
-                    const float slOx = std::cos(m_ink.slashAngle) * 24.0f;
-                    const float slOy = std::sin(m_ink.slashAngle) * 24.0f;
-                    pushLight(m_hero.CenterX() + slOx, m_hero.CenterY() + slOy, 175.0f, 1.38f, 0.35f, 1.32f, 1.48f);
+                    const float slOx = std::cos(m_ink.slashAngle) * 20.0f;
+                    const float slOy = std::sin(m_ink.slashAngle) * 20.0f;
+                    const float slFade = std::min(1.0f, m_ink.slashTimer / std::max(0.01f, m_ink.slashDuration));
+                    pushLight(m_hero.CenterX() + slOx, m_hero.CenterY() + slOy, 82.0f, 0.42f * slFade, 0.55f, 0.92f, 1.00f);
                 }
             } else if (m_hero.hasShield) {
                 pushLight(m_hero.CenterX(), m_hero.CenterY(), 320.0f, 1.30f, 0.55f, 0.95f, 1.25f);

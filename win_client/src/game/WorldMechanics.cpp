@@ -410,11 +410,11 @@ void World::TriggerDirectionalPunch(float dirX, float dirY, float strength) {
     const float len = std::hypot(dirX, dirY);
     const float nx = (len > 1e-4f) ? (dirX / len) : (m_hero.facingRight ? 1.0f : -1.0f);
     const float ny = (len > 1e-4f) ? (dirY / len) : 0.0f;
-    constexpr float kMaxOffset = 12.0f;
+    constexpr float kMaxOffset = 4.5f;
     m_camPunchX = std::max(-kMaxOffset, std::min(kMaxOffset, m_camPunchX + nx * strength));
     m_camPunchY = std::max(-kMaxOffset, std::min(kMaxOffset, m_camPunchY + ny * strength));
-    m_camPunchVx = std::max(-260.0f, std::min(260.0f, m_camPunchVx + nx * strength * 12.0f));
-    m_camPunchVy = std::max(-260.0f, std::min(260.0f, m_camPunchVy + ny * strength * 12.0f));
+    m_camPunchVx = std::max(-110.0f, std::min(110.0f, m_camPunchVx + nx * strength * 5.0f));
+    m_camPunchVy = std::max(-110.0f, std::min(110.0f, m_camPunchVy + ny * strength * 5.0f));
 }
 
 void World::UpdateCamPunchSpring(float dt) {
@@ -427,7 +427,7 @@ void World::UpdateCamPunchSpring(float dt) {
         return;
     }
     constexpr float kStiff = 24.0f * 24.0f;
-    constexpr float kDamp = 2.0f * 0.82f * 24.0f;
+    constexpr float kDamp = 2.0f * 1.05f * 24.0f;
     float rem = std::min(dt, 0.05f);
     while (rem > 1e-5f) {
         const float h = std::min(rem, 0.008f);
@@ -664,7 +664,7 @@ void World::Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bo
         m_ink.dashFlash = std::max(0.0f, m_ink.dashFlash - dt * 5.2f);
     }
     if (m_ink.parryFlash > 0.0f) {
-        m_ink.parryFlash = std::max(0.0f, m_ink.parryFlash - dt * 4.8f);
+        m_ink.parryFlash = std::max(0.0f, m_ink.parryFlash - dt * 7.5f);
     }
     if (m_ink.zoomTarget > 0.0f) {
         m_ink.zoomTarget *= std::exp(-10.0f * dt);
@@ -1027,11 +1027,11 @@ void World::Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bo
         const float effVx = m_hero.vx + m_hero.dashVx;
         float targetLookX = 0.0f;
         if (m_ink.dashTimer > 0.0f) {
-            targetLookX = (m_ink.dashDir >= 0.0f ? 1.0f : -1.0f) * 54.0f;
+            targetLookX = (m_ink.dashDir >= 0.0f ? 1.0f : -1.0f) * 30.0f;
         } else if (std::fabs(effVx) > 110.0f) {
-            targetLookX = (effVx > 0.0f ? 1.0f : -1.0f) * 38.0f;
+            targetLookX = (effVx > 0.0f ? 1.0f : -1.0f) * 26.0f;
         }
-        const float lookRate = (std::fabs(targetLookX) > 1.0f) ? 6.8f : 5.2f;
+        const float lookRate = 4.2f;
         m_camLookAheadX += (targetLookX - m_camLookAheadX) * (1.0f - std::exp(-lookRate * dt));
         if (std::fabs(m_camLookAheadX) < 0.05f && std::fabs(targetLookX) < 0.01f) m_camLookAheadX = 0.0f;
 

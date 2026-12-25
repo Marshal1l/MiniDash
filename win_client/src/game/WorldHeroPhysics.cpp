@@ -324,7 +324,7 @@ void World::UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jump
             m_hero.vy = 0.0f;
             m_hero.saltoRemaining = 0.0f;
             TriggerSquash(1.36f, 0.70f);
-            TriggerDirectionalPunch(m_ink.dashDir, 0.0f, 2.4f);
+            TriggerDirectionalPunch(m_ink.dashDir, 0.0f, 1.1f);
             WinPlatform::SetGamepadRumble(0.16f, 0.30f, 0.06f);
             SpawnInkDashBrush(m_hero.CenterX(), m_hero.CenterY(), m_ink.dashDir * 540.0f, 0.0f);
             SpawnHeroAfterimage({0.90f, 0.20f, 0.14f, 0.85f}, false);
@@ -1049,7 +1049,7 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
         m_ink.slashCooldown = m_tuning.noCooldown ? 0.06f : 0.22f;
         m_ink.slashHitUids.clear();
         const bool vert = (std::fabs(std::sin(m_ink.slashAngle)) > std::fabs(std::cos(m_ink.slashAngle)));
-        TriggerSquash(vert ? 0.86f : 1.16f, vert ? 1.16f : 0.86f);
+        TriggerSquash(vert ? 0.94f : 1.06f, vert ? 1.06f : 0.94f);
         m_audio.PlaySoundEffect("ink_slash", 0.88f);
     }
 
@@ -1097,8 +1097,8 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
     };
     auto triggerHeavyHitFeel = [&](float hx, float hy) {
         if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.036f);
-        TriggerDirectionalPunch(dirX, dirY, 3.8f);
-        TriggerShake(2.2f, 0.08f);
+        TriggerDirectionalPunch(dirX, dirY, 2.0f);
+        TriggerShake(1.1f, 0.06f);
         if (std::fabs(dirX) > 0.35f) {
             m_ink.recoilVx = -dirX * 140.0f;
         }
@@ -1108,21 +1108,19 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
     };
     auto triggerPropPogoFeel = [&](float hx, float hy, bool downPogo) {
         if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.030f);
-        TriggerDirectionalPunch(downPogo ? 0.0f : dirX, downPogo ? 1.0f : dirY, 3.0f);
+        TriggerDirectionalPunch(downPogo ? 0.0f : dirX, downPogo ? 1.0f : dirY, 1.6f);
         SpawnInkCleave(hx, hy, m_ink.slashAngle, false);
         WinPlatform::SetGamepadRumble(0.20f, 0.44f, 0.06f);
     };
     auto triggerPerfectParryFeel = [&](float px, float py, float ax, float ay) {
-        m_ink.parryFlash = 1.0f;
-        m_ink.impactFrameTimer = std::max(m_ink.impactFrameTimer, 0.055f);
-        m_ink.zoomTarget = std::max(m_ink.zoomTarget, 0.035f);
-        if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.066f);
-        TriggerDirectionalPunch(ax, ay, 6.0f);
-        TriggerShake(4.0f, 0.13f);
+        m_ink.parryFlash = 0.48f;
+        if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.048f);
+        TriggerDirectionalPunch(ax, ay, 1.8f);
+        TriggerShake(1.1f, 0.07f);
         SpawnInkCleave(px, py, m_ink.slashAngle, true);
-        SpawnDirectionalInkSparks(px, py, ax, ay, 11, true);
+        SpawnDirectionalInkSparks(px, py, ax, ay, 7, true);
         m_audio.PlaySoundEffectSpatial("ink_hit_crit", px, py, 0.65f);
-        WinPlatform::SetGamepadRumble(0.65f, 0.85f, 0.14f);
+        WinPlatform::SetGamepadRumble(0.42f, 0.60f, 0.10f);
     };
 
     // Hit Loop 1: Breakable bamboo screens (BreakBrick)
@@ -1511,10 +1509,7 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
             m_ink.combatHeat = 1.0f;
             triggerPerfectParryFeel(p.x, p.y, aimX, aimY);
             SpawnInkDashBrush(p.x, p.y, aimX * 260.0f, aimY * 260.0f);
-            if (m_vfxEnabled || m_ink.active) {
-                TriggerShockwave(p.x, p.y, 0.28f, 0.22f, { 1.0f, 0.88f, 0.36f, 1.0f });
-            }
-            SpawnInkBurstFx(p.x, p.y, 46.0f, { 0.14f, 0.98f, 1.0f, 1.0f });
+            SpawnInkBurstFx(p.x, p.y, 30.0f, { 0.14f, 0.95f, 1.0f, 0.78f });
             m_audio.PlaySoundEffectSpatial("ink_parry_perfect", p.x, p.y, 0.98f);
         }
     }
@@ -1574,7 +1569,7 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
                     m_hero.invulnTimer = std::max(m_hero.invulnTimer, 0.18f);
                 }
                 triggerPerfectParryFeel(bl.x, bl.y, dx / d, dy / d);
-                SpawnInkBurstFx(bl.x, bl.y, 48.0f, { 0.14f, 0.98f, 1.0f, 1.0f });
+                SpawnInkBurstFx(bl.x, bl.y, 30.0f, { 0.14f, 0.95f, 1.0f, 0.78f });
                 m_audio.PlaySoundEffectSpatial("ink_parry_perfect", bl.x, bl.y, 0.98f);
             } else if (bl.kind == 2) {
                 m_hero.vy = std::min(m_hero.vy, heroJumpVel * 0.96f);
@@ -1595,7 +1590,7 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
                 m_ink.dashCharges = 1; m_ink.dashCooldown = 0.0f;
                 m_hero.invulnTimer = std::max(m_hero.invulnTimer, 0.22f);
                 triggerPerfectParryFeel(bl.x, bl.y - 22.0f, reflDir, 0.0f);
-                SpawnInkBurstFx(bl.x, bl.y - 22.0f, 64.0f, { 0.14f, 0.98f, 1.0f, 1.0f });
+                SpawnInkBurstFx(bl.x, bl.y - 22.0f, 38.0f, { 0.14f, 0.95f, 1.0f, 0.78f });
                 m_audio.PlaySoundEffectSpatial("ink_parry_perfect", bl.x, bl.y - 22.0f, 1.0f);
             } else if (bl.kind == 5) {
                 const float reflDir = (b.x >= bl.x) ? 1.0f : -1.0f;
@@ -1605,7 +1600,7 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
                 m_ink.dashCharges = 1; m_ink.dashCooldown = 0.0f;
                 m_hero.invulnTimer = std::max(m_hero.invulnTimer, 0.20f);
                 triggerPerfectParryFeel(bl.x, bl.y, reflDir, 0.0f);
-                SpawnInkBurstFx(bl.x, bl.y, 50.0f, { 0.14f, 0.98f, 1.0f, 1.0f });
+                SpawnInkBurstFx(bl.x, bl.y, 32.0f, { 0.14f, 0.95f, 1.0f, 0.78f });
                 m_audio.PlaySoundEffectSpatial("ink_parry_perfect", bl.x, bl.y, 0.98f);
             } else if (bl.kind == 0 && b.bossType == 7) {
                 // Boss #8 Opera Bells: Jade Chime Bell shatters + fires homing counter bolt; landed Bronze Bell acts as reusable pogo stone!
@@ -1633,7 +1628,7 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
                         m_projectiles.push_back(proj);
                     }
                     triggerPerfectParryFeel(px, py, dx / d, dy / d);
-                    SpawnInkBurstFx(px, py, 60.0f, { 0.14f, 0.98f, 1.0f, 1.0f });
+                    SpawnInkBurstFx(px, py, 36.0f, { 0.14f, 0.95f, 1.0f, 0.78f });
                     m_audio.PlaySoundEffectSpatial("ink_parry_perfect", px, py, 1.0f);
                     m_audio.PlaySoundEffectSpatial("ink_bell_resonance", px, py, 0.68f);
                 } else if (bl.rallyCount == 1) {
@@ -1674,7 +1669,7 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
                     m_projectiles.push_back(proj);
                 }
                 triggerPerfectParryFeel(px, py, dx / d, dy / d);
-                SpawnInkBurstFx(px, py, 60.0f, { 0.14f, 0.98f, 1.0f, 1.0f });
+                SpawnInkBurstFx(px, py, 36.0f, { 0.14f, 0.95f, 1.0f, 0.78f });
                 m_audio.PlaySoundEffectSpatial("ink_parry_perfect", px, py, 1.0f);
             } else if (bl.kind == 10) {
                 // Lotus Seed: allow parry once descending (or late launch arc); reflect the seed itself directly at Boss!
@@ -1699,7 +1694,7 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
                     bl.maxTimer = 2.6f;
                     bl.timer = 2.6f;
                     triggerPerfectParryFeel(px, py, dx / d, dy / d);
-                    SpawnInkBurstFx(px, py, 56.0f, { 0.14f, 0.98f, 1.0f, 1.0f });
+                    SpawnInkBurstFx(px, py, 34.0f, { 0.14f, 0.95f, 1.0f, 0.78f });
                     m_audio.PlaySoundEffectSpatial("ink_parry_perfect", px, py, 1.0f);
                 } else {
                     bl.active = false;
@@ -1733,7 +1728,7 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
                 m_ink.dashCharges = 1; m_ink.dashCooldown = 0.0f;
                 m_hero.invulnTimer = std::max(m_hero.invulnTimer, 0.24f);
                 triggerPerfectParryFeel(bl.x, bl.y, dx / d, dy / d);
-                SpawnInkBurstFx(bl.x, bl.y, 58.0f, { 0.14f, 0.98f, 1.0f, 1.0f });
+                SpawnInkBurstFx(bl.x, bl.y, 36.0f, { 0.14f, 0.95f, 1.0f, 0.78f });
                 m_audio.PlaySoundEffectSpatial("ink_parry_perfect", bl.x, bl.y, 1.0f);
             } else if (bl.kind == 14) {
                 // Mecha Flying Fish (pop + high pogo) / Cyber-Shark Fin (reusable metallic pogo!)
@@ -1741,7 +1736,7 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
                 markHit(-820 - bi);
                 const bool isShark = (bl.rallyCount == 1);
                 if (!isShark) {
-                    SpawnInkBurstFx(bl.x, bl.y, 48.0f, { 0.14f, 0.98f, 1.0f, 1.0f });
+                    SpawnInkBurstFx(bl.x, bl.y, 30.0f, { 0.14f, 0.95f, 1.0f, 0.78f });
                     bl.active = false;
                     triggerPerfectParryFeel(bl.x, bl.y, dirX, dirY);
                 } else {

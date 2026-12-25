@@ -1317,6 +1317,24 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
             app.SetScreen(AppScreen::InkLevelEditor);
             app.GetInkEditor().SetScene(10, 17, app.GetWorld());
             app.GetInkEditor().SetScenePickerOpen(true);
+        } else if (std::strcmp(screenName, "w6_hero_air") == 0) {
+            app.StartInkEngineStage(44);
+            app.GetWorld().DebugTeleportHero(4985.0f, 5048.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            for (int i = 0; i < 12; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            for (int i = 0; i < 10; ++i) app.GetWorld().Update(1.0f / 60.0f, false, true, true, false);
+        } else if (std::strcmp(screenName, "w6_cel_bright") == 0) {
+            app.StartInkEngineStage(18);
+            app.GetWorld().SetInkArtStyle(2);
+            app.GetWorld().DebugTeleportHero(5240.0f, 4988.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            for (int i = 0; i < 20; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "w6_cel_bamboo") == 0) {
+            app.StartInkEngineStage(44);
+            app.GetWorld().SetInkArtStyle(2);
+            app.GetWorld().DebugTeleportHero(4985.0f, 5048.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            for (int i = 0; i < 20; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
         }
         if (skinOverride >= 0) {
             app.SetUiSkin(skinOverride);

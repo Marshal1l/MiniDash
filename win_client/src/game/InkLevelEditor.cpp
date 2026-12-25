@@ -2431,15 +2431,23 @@ void InkLevelEditor::DrawPaletteItemIcon(const World& world, const InkEditorPale
             WinPlatform::DrawRotatedQuad(cx + 1.8f, cy - 5.0f, 3.8f, 1.2f,  34.0f, {0.36f, 0.98f, 1.0f, 0.92f});
             break;
         case InkTid::kWarpPortal: {
-            Color4 pc = (it.param1 > 0.5f) ? Color4{1.0f, 0.28f, 0.68f, 0.98f} : Color4{0.14f, 0.96f, 1.0f, 0.98f};
+            static const Color4 kPCols[4] = {
+                {0.08f, 0.78f, 0.96f, 0.98f},
+                {0.94f, 0.18f, 0.60f, 0.98f},
+                {0.92f, 0.66f, 0.12f, 0.98f},
+                {0.10f, 0.82f, 0.46f, 0.98f}
+            };
+            const int pid = std::max(0, std::min(3, (int)std::round(it.param1)));
+            const Color4 pc = kPCols[pid];
+            WinPlatform::DrawRotatedQuad(cx, cy, 13.5f, 13.5f, 0.0f,  {0.04f, 0.05f, 0.08f, 0.94f});
+            WinPlatform::DrawRotatedQuad(cx, cy, 13.0f, 13.0f, 45.0f, {0.04f, 0.05f, 0.08f, 0.94f});
             if (world.GetInkSprite(2).id != 0) {
-                WinPlatform::SetAdditiveBlending(true);
                 WinPlatform::DrawTexturedQuad(world.GetInkSprite(2).id, cx - 8.5f, cy - 8.5f, 17.0f, 17.0f,
                                               0.0f, 0.0f, 1.0f, 1.0f, pc);
-                WinPlatform::SetAdditiveBlending(false);
             } else {
                 DrawBoxBorder(cx - 6.0f, cy - 6.0f, 12.0f, 12.0f, 1.6f, pc);
             }
+            WinPlatform::DrawRotatedQuad(cx, cy, 3.6f, 3.6f, 45.0f, {pc.r * 0.4f + 0.6f, pc.g * 0.4f + 0.6f, pc.b * 0.4f + 0.6f, 0.98f});
             break;
         }
         case InkTid::kParryTarget:

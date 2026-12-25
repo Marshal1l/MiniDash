@@ -768,6 +768,22 @@ float ComputeSobelEdge(float2 uv, float2 texel) {
     float cGrad = max(length(float2(gx.r, gy.r)), max(length(float2(gx.g, gy.g)), length(float2(gx.b, gy.b))));
     return max(lGrad, cGrad * 0.72f);
 }
+
+// Exposure-clamped luminance Sobel edge detector for stylized art modes (prevents HDR glowing props from turning black!)
+float ComputeArtEdge(float2 uv, float2 texel) {
+    const float3 kLum = float3(0.299f, 0.587f, 0.114f);
+    float tl = dot(saturate(gScene.Sample(gLinear, saturate(uv + float2(-texel.x, -texel.y))).rgb), kLum);
+    float tc = dot(saturate(gScene.Sample(gLinear, saturate(uv + float2( 0.0f,    -texel.y))).rgb), kLum);
+    float tr = dot(saturate(gScene.Sample(gLinear, saturate(uv + float2( texel.x, -texel.y))).rgb), kLum);
+    float ml = dot(saturate(gScene.Sample(gLinear, saturate(uv + float2(-texel.x,  0.0f))).rgb), kLum);
+    float mr = dot(saturate(gScene.Sample(gLinear, saturate(uv + float2( texel.x,  0.0f))).rgb), kLum);
+    float bl = dot(saturate(gScene.Sample(gLinear, saturate(uv + float2(-texel.x,  texel.y))).rgb), kLum);
+    float bc = dot(saturate(gScene.Sample(gLinear, saturate(uv + float2( 0.0f,     texel.y))).rgb), kLum);
+    float br = dot(saturate(gScene.Sample(gLinear, saturate(uv + float2( texel.x,  texel.y))).rgb), kLum);
+    float gx = (tr + 2.0f * mr + br) - (tl + 2.0f * ml + bl);
+    float gy = (bl + 2.0f * bc + br) - (tl + 2.0f * tc + tr);
+    return length(float2(gx, gy));
+}
 )";
     constexpr const char* kHlslPostSrcA2 = R"(
 // Jorge Jimenez Interleaved Gradient Noise (eliminates raymarch banding in 2D shadows & god-rays)
@@ -1747,18 +1763,6 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
             }
         }
 
-        // Katana ZERO Chronos-Dash chromatic cyan/magenta exterior silhouette fringe (zero interior cliff flash)
-        if (cyberAmt > 0.5f && dashFlash > 0.001f) {
-            float dashSplit = dashFlash * 0.0028f;
-            float aL = saturate(gScene.Sample(gLinear, saturate(sampleUv - float2(dashSplit, 0.0f))).a);
-            float aR = saturate(gScene.Sample(gLinear, saturate(sampleUv + float2(dashSplit, 0.0f))).a);
-            float extMask = 1.0f - fgAlpha;
-            float fringeL = saturate(aL - fgAlpha) * extMask;
-            float fringeR = saturate(aR - fgAlpha) * extMask;
-            composed += float3(0.08f, 0.95f, 1.0f) * (fringeL * dashFlash * 0.42f);
-            composed += float3(1.0f, 0.16f, 0.64f) * (fringeR * dashFlash * 0.42f);
-        }
-
         // Multi-mood 16-light volumetric illumination & atmospheric haze across all Cyber-Ink moods
         if (lightCount > 0) {
             float3 lightAcc = float3(0.0f, 0.0f, 0.0f);
@@ -2094,14 +2098,6 @@ float4 PS_InkResolve(FSPosUV i) : SV_TARGET {
     float silHalo = (1.0f - fgAlpha) * smoothstep(0.24f, 0.82f, edgeBleed) * 0.22f;
     composed = lerp(composed, (isNight ? float3(0.03f, 0.05f, 0.08f) : float3(0.14f, 0.15f, 0.14f)) * paperFiber, silHalo);
 
-    if (cyberAmt > 0.5f && dashFlash > 0.001f) {
-        float dashSplit = dashFlash * 0.0028f;
-        float aL = saturate(gScene.Sample(gLinear, saturate(uv - float2(dashSplit, 0.0f))).a);
-        float aR = saturate(gScene.Sample(gLinear, saturate(uv + float2(dashSplit, 0.0f))).a);
-        float extMask = 1.0f - fgAlpha;
-        composed += float3(0.08f, 0.95f, 1.0f) * (saturate(aL - fgAlpha) * extMask * dashFlash * 0.45f);
-        composed += float3(1.0f, 0.16f, 0.64f) * (saturate(aR - fgAlpha) * extMask * dashFlash * 0.45f);
-    }
     return float4(max(composed, 0.0f), 1.0f);
 }
 )";
@@ -2151,7 +2147,6 @@ float4 PS_LightingAndSSR(FSPosUV i) : SV_TARGET {
 
     float2 uv = i.uv;
     float2 uvOffset = float2(0.0f, 0.0f);
-    float caOffset = 0.0f;
     float ringGlow = 0.0f;
 
     if (distStr > 0.001f && shockProg > 0.001f && shockProg < 1.0f && shockStr > 0.001f) {
@@ -2161,17 +2156,15 @@ float4 PS_LightingAndSSR(FSPosUV i) : SV_TARGET {
         if (band > 0.0f) {
             float fade = (1.0f - shockProg) * (1.0f - shockProg);
             float env = sin(band * 3.1415926f) * fade * shockStr * distStr;
-            uvOffset += (diff / max(1e-4f, length(diff))) * (env * 0.020f);
-            caOffset += env * 0.007f;
-            ringGlow += env * 0.34f;
+            uvOffset += (diff / max(1e-4f, length(diff))) * (env * 0.008f);
+            ringGlow += env * 0.24f;
         }
     }
     if (distStr > 0.001f && slowMo > 0.001f) {
         float2 cc = uv - 0.5f;
         float r = length(cc * float2(aspect, 1.0f));
         float warp = smoothstep(0.28f, 0.92f, r) * slowMo * distStr * (1.0f + 0.25f * sin(timeSec * 4.5f));
-        uvOffset += cc * (warp * 0.018f);
-        caOffset += warp * 0.004f;
+        uvOffset += cc * (warp * 0.010f);
     }
     float heatMask = 0.0f;
     [loop]
@@ -2205,15 +2198,7 @@ float4 PS_LightingAndSSR(FSPosUV i) : SV_TARGET {
     }
 
     float2 sampleUv = saturate(uv + uvOffset);
-    float3 col;
-    if (caOffset > 0.0002f) {
-        float2 caDir = normalize(sampleUv - 0.5f + float2(1e-5f, 0.0f)) * caOffset;
-        col.r = gScene.Sample(gLinear, saturate(sampleUv + caDir)).r;
-        col.g = gScene.Sample(gLinear, sampleUv).g;
-        col.b = gScene.Sample(gLinear, saturate(sampleUv - caDir)).b;
-    } else {
-        col = gScene.Sample(gLinear, sampleUv).rgb;
-    }
+    float3 col = gScene.Sample(gLinear, sampleUv).rgb;
 
     // Preserve self-lit HDR emissives (>1.0) so neon ledges, slashes & Boss glows stay radiant!
     float peakC = max(col.r, max(col.g, col.b));
@@ -2592,14 +2577,8 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
     if (parryFlash > 0.001f) {
         float2 pVec = uv - 0.5f;
         float pRad = length(pVec * float2(max(0.5f, uP0.y), 1.0f));
-        float pEdge = smoothstep(0.14f, 0.88f, pRad);
-        float2 pDir = normalize(pVec + float2(1e-5f, 0.0f)) * (parryFlash * pEdge * 0.0044f);
-        col.r = gScene.Sample(gLinear, saturate(uv + pDir)).r;
-        col.b = gScene.Sample(gLinear, saturate(uv - pDir)).b;
-        float focusRing = exp(-abs(pRad - lerp(0.58f, 0.18f, parryFlash)) * 7.5f);
-        col += lerp(float3(1.00f, 0.84f, 0.36f), float3(0.45f, 0.96f, 1.00f), pEdge * 0.45f) *
-               (parryFlash * (0.055f + 0.10f * focusRing));
-        col *= 1.0f + parryFlash * (1.0f - pEdge) * 0.04f;
+        float pEdge = smoothstep(0.32f, 0.95f, pRad);
+        col += float3(0.95f, 0.88f, 0.68f) * (parryFlash * pEdge * 0.012f);
     }
     // Wave R4: Zero-ringing 5-tap Contrast Adaptive Sharpening (CAS) on pre-bloom HDR lit image
     {
@@ -2667,20 +2646,31 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
     col = saturate(col + shTint * shMask * 0.68f + hiTint * hiMask * 0.54f);
 )";
     constexpr const char* kHlslPostSrcH2 = R"(
-    // Wave 3: 5 Creative Visual Art-Style Shader Modes (0=Cyber-Ink, 1=Ukiyo-e, 2=Cel-Sols, 3=Anamorphic, 4=Sumi-Noir)
+    // Wave 3 (rebalanced for bright-scene comfort & prop clarity): 5 Visual Art-Style Shader Modes
+    // (0=Cyber-Ink, 1=Ukiyo-e, 2=Cel-Sols, 3=Anamorphic, 4=Sumi-Noir)
     int artStyle = (((int)(uL1.w + 0.5f)) >> 8) & 7;
+    bool isBrightStyleScene = (inkMood < 0.5f || isSkyPalace || isSakuraDay || isJadeGorge || isAuroraPeak || isGoldenCitadel || isBambooMist);
+    float brightDamp = isBrightStyleScene ? 1.0f : 0.0f;
+    float baseMaxC = max(col.r, max(col.g, col.b));
+    float baseMinC = min(col.r, min(col.g, col.b));
+    float baseSat  = (baseMaxC - baseMinC) / max(baseMaxC, 0.08f);
+    float baseLum  = dot(col, float3(0.299f, 0.587f, 0.114f));
+    float propProtect = saturate(smoothstep(0.26f, 0.64f, baseSat) * smoothstep(0.20f, 0.54f, baseMaxC)
+                               + smoothstep(0.66f, 0.90f, baseLum) * 0.55f);
     if (artStyle == 1) {
-        // 1. Ukiyo-e Woodblock: Sobel sumi outlines + 4-step Edo mineral pigment posterization + 45-deg shadow hatching + washi fiber
-        float lumU = dot(col, float3(0.299f, 0.587f, 0.114f));
+        // 1. Ukiyo-e Woodblock: gentle mineral posterization + exposure-neutral washi + prop-safe ink outlines
+        float lumU = baseLum;
         float qBase = floor(lumU * 4.0f) * 0.25f;
-        float qSmooth = qBase + smoothstep(0.18f, 0.82f, frac(lumU * 4.0f)) * 0.25f;
-        float3 uki = saturate(col * lerp(1.0f, (qSmooth + 0.04f) / max(lumU, 0.04f), 0.72f));
-        float uSh  = saturate((0.38f - lumU) / 0.38f);
+        float qSmooth = qBase + smoothstep(0.20f, 0.80f, frac(lumU * 4.0f)) * 0.25f;
+        float qMix = lerp(0.56f, 0.24f, propProtect);
+        float3 uki = saturate(col * lerp(1.0f, (qSmooth + 0.04f) / max(lumU, 0.04f), qMix));
+        float uSh  = saturate((0.36f - lumU) / 0.36f);
         float uMid = saturate(1.0f - abs(lumU - 0.50f) * 3.0f);
-        float uHi  = saturate((lumU - 0.60f) / 0.40f);
-        uki = lerp(uki, uki * float3(0.76f, 0.86f, 1.18f) + float3(0.02f, 0.04f, 0.11f), uSh * 0.58f);
-        uki = lerp(uki, uki * float3(0.92f, 1.05f, 0.96f), uMid * 0.28f);
-        uki = lerp(uki, uki * float3(1.10f, 0.96f, 0.78f) + float3(0.04f, 0.02f, 0.00f), uHi * 0.48f);
+        float uHi  = saturate((lumU - 0.62f) / 0.38f);
+        uki = lerp(uki, uki * float3(0.84f, 0.90f, 1.09f) + float3(0.010f, 0.020f, 0.052f), uSh * 0.44f);
+        uki = lerp(uki, uki * float3(0.95f, 1.03f, 0.97f), uMid * 0.22f);
+        uki = lerp(uki, uki * float3(1.01f, 0.97f, 0.88f), uHi * 0.44f);
+        uki *= lerp(1.0f, 0.92f, brightDamp * smoothstep(0.68f, 1.0f, lumU));
 
         float2 pxU = uv * uP4.xy;
         float2 rotU = float2(pxU.x * 0.70710678f - pxU.y * 0.70710678f,
@@ -2688,91 +2678,88 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
         float hatchLine = 0.5f + 0.5f * sin(rotU.x * 1.45f);
         float dotCell = length(frac(rotU * 0.22f) - 0.5f);
         float hatchPat = lerp(smoothstep(0.22f, 0.46f, dotCell), hatchLine, 0.45f);
-        uki *= 1.0f - smoothstep(0.45f, 0.12f, lumU) * (1.0f - hatchPat) * 0.24f;
+        uki *= 1.0f - smoothstep(0.42f, 0.12f, lumU) * (1.0f - hatchPat) * 0.15f * (1.0f - propProtect * 0.85f);
 
-        float washi = 0.955f + (ValueNoise2D(uv * float2(26.0f, 180.0f)) * 0.55f +
-                                ValueNoise2D(uv * float2(190.0f, 28.0f)) * 0.45f) * 0.090f;
-        uki = lerp(uki * washi, float3(0.95f, 0.90f, 0.79f) * washi, 0.06f);
-        float woodEdge = smoothstep(0.24f, 0.66f, ComputeSobelEdge(uv, uP4.zw * 1.15f));
-        col = lerp(uki, float3(0.06f, 0.05f, 0.08f), saturate(woodEdge * 0.78f));
+        float washi = 0.968f + (ValueNoise2D(uv * float2(26.0f, 180.0f)) * 0.55f +
+                                ValueNoise2D(uv * float2(190.0f, 28.0f)) * 0.45f) * 0.064f;
+        uki = saturate(uki * washi);
+        float woodEdge = smoothstep(0.32f, 0.80f, ComputeArtEdge(uv, uP4.zw * 1.0f)) * (1.0f - propProtect * 0.82f);
+        col = lerp(uki, float3(0.11f, 0.10f, 0.14f), saturate(woodEdge * 0.48f));
     } else if (artStyle == 2) {
-        // 2. Nine Sols Cel-Talisman: 3-band stylized cel luminance + glowing cyan/gold Sobel rim accents + saturation punch
-        float lumC = dot(col, float3(0.299f, 0.587f, 0.114f));
-        float b1 = smoothstep(0.22f, 0.29f, lumC);
-        float b2 = smoothstep(0.58f, 0.65f, lumC);
-        float celLum = lerp(lerp(0.11f + lumC * 0.45f, 0.44f + (lumC - 0.25f) * 0.68f, b1),
-                            0.82f + (lumC - 0.62f) * 0.52f, b2);
-        float3 celCol = saturate(col * (celLum / max(lumC, 0.03f)));
+        // 2. Nine Sols Cel-Talisman: exposure-conserving 3-band cel luminance + soft cyan/gold rim (zero bright blowout!)
+        float b1 = smoothstep(0.24f, 0.31f, baseLum);
+        float b2 = smoothstep(0.60f, 0.68f, baseLum);
+        float celLum = lerp(lerp(0.06f + baseLum * 0.72f, 0.28f + (baseLum - 0.28f) * 0.82f, b1),
+                            0.62f + (baseLum - 0.64f) * 0.68f, b2);
+        celLum = lerp(baseLum, celLum, lerp(0.76f, 0.56f, brightDamp));
+        celLum *= lerp(1.0f, 0.90f, brightDamp * smoothstep(0.58f, 0.96f, baseLum));
+        float3 celCol = saturate(col * (celLum / max(baseLum, 0.03f)));
         float cLum2 = dot(celCol, float3(0.299f, 0.587f, 0.114f));
-        celCol = saturate(lerp(cLum2.xxx, celCol, 1.24f));
-        celCol = lerp(celCol, celCol * float3(0.78f, 0.84f, 1.06f), (1.0f - b1) * 0.45f);
-        celCol += float3(0.045f, 0.032f, 0.008f) * b2;
+        celCol = saturate(lerp(cLum2.xxx, celCol, 1.10f));
+        celCol = lerp(celCol, celCol * float3(0.84f, 0.88f, 1.05f), (1.0f - b1) * 0.26f);
+        celCol = lerp(celCol, celCol * float3(1.02f, 0.99f, 0.93f), b2 * 0.32f);
 
-        float edgeC = ComputeSobelEdge(uv, uP4.zw * 1.05f);
-        float darkLine = smoothstep(0.28f, 0.65f, edgeC) * (1.0f - b2 * 0.55f);
-        float brightRim = smoothstep(0.32f, 0.78f, edgeC) * smoothstep(0.38f, 0.76f, lumC);
-        float3 talismanRim = lerp(float3(0.18f, 0.96f, 1.00f), float3(1.00f, 0.82f, 0.30f),
+        float edgeC = ComputeArtEdge(uv, uP4.zw * 1.0f);
+        float darkLine = smoothstep(0.36f, 0.82f, edgeC) * (1.0f - b2 * 0.65f) * (1.0f - propProtect * 0.82f);
+        float brightRim = smoothstep(0.42f, 0.88f, edgeC) * smoothstep(0.46f, 0.84f, baseLum) * (1.0f - brightDamp * 0.60f);
+        float3 talismanRim = lerp(float3(0.18f, 0.92f, 0.98f), float3(0.96f, 0.80f, 0.32f),
                                   saturate(celCol.r - celCol.b + 0.5f));
-        col = saturate(lerp(celCol, float3(0.05f, 0.05f, 0.08f), darkLine * 0.62f) + talismanRim * (brightRim * 0.52f));
+        col = saturate(lerp(celCol, float3(0.09f, 0.10f, 0.14f), darkLine * 0.38f) +
+                       talismanRim * (brightRim * 0.18f) * (1.0f - celCol * 0.55f));
     } else if (artStyle == 3) {
-        // 3. Anamorphic Cinema: wide horizontal optical lens streaks across HDR highlights + cinema LUT + 2.4% letterbox polish
+        // 3. Anamorphic Cinema: smooth low-frequency continuous gBloomE optical streaks (zero discrete slash ghost echoes!)
+        float flareLo = lerp(0.28f, 0.48f, brightDamp);
+        float flareHi = lerp(0.72f, 0.94f, brightDamp);
         float3 anam = float3(0.0f, 0.0f, 0.0f);
-        const float kAnamOff[5] = { 0.000f, 0.025f, 0.055f, 0.095f, 0.145f };
-        const float kAnamWt[5]  = { 0.28f,  0.26f,  0.22f,  0.17f,  0.12f  };
+        const float kAnamOff[4] = { 0.000f, 0.018f, 0.038f, 0.062f };
+        const float kAnamWt[4]  = { 0.30f,  0.24f,  0.16f,  0.10f  };
         [unroll]
-        for (int ai = 0; ai < 5; ++ai) {
+        for (int ai = 0; ai < 4; ++ai) {
             float du = kAnamOff[ai];
-            float3 sL = gBloomH.SampleLevel(gLinear, saturate(uv - float2(du, 0.0f)), 0).rgb * 0.55f
-                      + gBloomQ.SampleLevel(gLinear, saturate(uv - float2(du, 0.0f)), 0).rgb * 0.72f;
+            float3 sL = gBloomE.SampleLevel(gLinear, saturate(uv - float2(du, 0.0f)), 0).rgb;
             float pL = max(sL.r, max(sL.g, sL.b));
-            float3 aL = sL * smoothstep(0.24f, 0.72f, pL);
+            float3 aL = sL * smoothstep(flareLo, flareHi, pL);
             if (ai == 0) {
                 anam += aL * kAnamWt[ai];
             } else {
-                float3 sR = gBloomH.SampleLevel(gLinear, saturate(uv + float2(du, 0.0f)), 0).rgb * 0.55f
-                          + gBloomQ.SampleLevel(gLinear, saturate(uv + float2(du, 0.0f)), 0).rgb * 0.72f;
+                float3 sR = gBloomE.SampleLevel(gLinear, saturate(uv + float2(du, 0.0f)), 0).rgb;
                 float pR = max(sR.r, max(sR.g, sR.b));
-                float3 aR = sR * smoothstep(0.24f, 0.72f, pR);
+                float3 aR = sR * smoothstep(flareLo, flareHi, pR);
                 anam += (aL + aR) * kAnamWt[ai];
             }
         }
-        // Wide continuous sapphire/amber optical bridge from 1/8 bloom (eliminates horizontal beading on long streaks)
-        float3 wBridge = (gBloomE.SampleLevel(gLinear, saturate(uv - float2(0.075f, 0.0f)), 0).rgb +
-                          gBloomE.SampleLevel(gLinear, saturate(uv + float2(0.075f, 0.0f)), 0).rgb) * 0.42f +
-                         (gBloomE.SampleLevel(gLinear, saturate(uv - float2(0.145f, 0.0f)), 0).rgb +
-                          gBloomE.SampleLevel(gLinear, saturate(uv + float2(0.145f, 0.0f)), 0).rgb) * 0.28f;
-        float wPeak = max(wBridge.r, max(wBridge.g, wBridge.b));
-        anam += wBridge * (smoothstep(0.16f, 0.54f, wPeak) * 0.55f);
 
-        float3 streakTint = lerp(float3(0.20f, 0.72f, 1.38f), float3(1.26f, 0.76f, 0.30f),
+        float3 streakTint = lerp(float3(0.20f, 0.72f, 1.32f), float3(1.22f, 0.76f, 0.32f),
                                  saturate((anam.r - anam.b) * 1.35f + 0.32f));
-        float3 streak = anam * streakTint * 0.88f;
-        streak = streak / (1.0f + streak * 0.55f);
+        float3 streak = anam * streakTint * lerp(0.68f, 0.30f, brightDamp);
+        streak = streak / (1.0f + streak * 0.88f);
         col += streak;
 
         float lumA = dot(col, float3(0.299f, 0.587f, 0.114f));
-        float3 cineSh = float3(0.015f, 0.068f, 0.094f) * saturate((0.42f - lumA) / 0.42f);
-        float3 cineHi = float3(0.078f, 0.038f, 0.010f) * saturate((lumA - 0.52f) / 0.48f);
-        col = saturate((col - 0.5f) * 1.09f + 0.5f + cineSh + cineHi);
+        float3 cineSh = float3(0.010f, 0.042f, 0.058f) * saturate((0.42f - lumA) / 0.42f);
+        float3 cineHi = float3(0.026f, 0.014f, 0.004f) * (1.0f - brightDamp * 0.60f) * saturate((lumA - 0.52f) / 0.48f);
+        col = saturate((col - 0.5f) * lerp(1.05f, 1.02f, brightDamp) + 0.5f + cineSh + cineHi);
+        col *= lerp(1.0f, 0.94f, brightDamp * smoothstep(0.72f, 1.0f, lumA));
         // Subtle 2.4% widescreen cinematic letterbox edge polish (top & bottom)
         float letterbox = saturate(smoothstep(0.027f, 0.021f, uv.y) + smoothstep(0.973f, 0.979f, uv.y));
         col = lerp(col, col * 0.14f, letterbox);
     } else if (artStyle == 4) {
-        // 4. Sumi-e Noir: Graphic monochrome charcoal/rice-paper contrast + selective Cinnabar Red / Cyan / Imperial Gold focal pop
-        float lumN = dot(col, float3(0.299f, 0.587f, 0.114f));
-        float sCurve = smoothstep(0.05f, 0.92f, lumN);
-        float noirL = saturate(lerp(lumN, sCurve * sCurve * (3.0f - 2.0f * sCurve), 0.72f) * 1.06f);
-        float paperG = 0.97f + 0.06f * ValueNoise2D(uv * float2(140.0f, 110.0f));
-        float3 mono = lerp(float3(0.035f, 0.038f, 0.045f), float3(0.95f, 0.93f, 0.88f), noirL) * paperG;
-        float edgeN = ComputeSobelEdge(uv, uP4.zw * 1.10f);
-        mono *= 1.0f - smoothstep(0.30f, 0.75f, edgeN) * 0.34f;
+        // 4. Sumi-e Noir: balanced monochrome charcoal/paper contrast + preserved Red/Cyan/Green/Gold semantic props
+        float noirL = saturate(lerp(baseLum, smoothstep(0.04f, 0.96f, baseLum), 0.45f));
+        float paperG = 0.975f + 0.05f * ValueNoise2D(uv * float2(140.0f, 110.0f));
+        float3 mono = lerp(float3(0.055f, 0.058f, 0.068f),
+                           lerp(float3(0.91f, 0.89f, 0.84f), float3(0.86f, 0.84f, 0.80f), brightDamp),
+                           noirL) * paperG;
+        float edgeN = ComputeArtEdge(uv, uP4.zw * 1.0f);
+        mono *= 1.0f - smoothstep(0.38f, 0.84f, edgeN) * 0.20f * (1.0f - propProtect * 0.85f);
 
-        float cRed  = smoothstep(0.16f, 0.38f, col.r - max(col.g, col.b));
-        float cCyan = smoothstep(0.16f, 0.40f, min(col.g, col.b) - col.r);
-        float cGold = smoothstep(0.24f, 0.48f, min(col.r, col.g) - col.b) * smoothstep(0.45f, 0.75f, col.r) * (1.0f - cRed * 0.6f);
-        float focalKeep = saturate(max(cRed, max(cCyan, cGold)));
-        float3 vividFocal = saturate(lerp(lumN.xxx, col, 1.35f) * 1.08f);
-        col = lerp(mono, vividFocal, focalKeep * 0.92f);
+        float cRed   = smoothstep(0.14f, 0.36f, col.r - max(col.g, col.b));
+        float cCyan  = smoothstep(0.14f, 0.38f, min(col.g, col.b) - col.r);
+        float cGreen = smoothstep(0.12f, 0.32f, col.g - max(col.r, col.b) * 0.90f) * smoothstep(0.20f, 0.52f, col.g);
+        float cGold  = smoothstep(0.15f, 0.36f, min(col.r, col.g) - col.b) * smoothstep(0.30f, 0.66f, col.r) * (1.0f - cRed * 0.55f);
+        float focalKeep = saturate(max(max(cRed, cCyan), max(cGreen, cGold)));
+        float3 vividFocal = saturate(lerp(baseLum.xxx, col, 1.18f) * lerp(1.02f, 0.96f, brightDamp));
+        col = lerp(mono, vividFocal, focalKeep * 0.90f);
     }
 
     // Organic Xuan scroll ink-bleed border vignette
@@ -2795,23 +2782,18 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
         col *= saturate(1.0f - dot(vc, vc) * vig * 0.40f);
     }
 
-    // Wave 4 Anti-Glare: Refined Nine Sols graphic ink-contrast impact punch (zero harsh white-out eye strain)
+    // Wave 4/6 Anti-Glare: Clean monochrome ink-contrast impact punch (zero RGB chromatic splitting / eye strain)
     float impactFrame = saturate(uP8.w);
     if (impactFrame > 0.001f) {
         float2 iVec = uv - 0.5f;
         float iRad = length(iVec * float2(max(0.5f, uP0.y), 1.0f));
         float iEdge = smoothstep(0.18f, 0.90f, iRad);
-        float2 iDir = normalize(iVec + float2(1e-5f, 0.0f)) * (impactFrame * iEdge * 0.0042f);
-        float iR = gScene.SampleLevel(gLinear, saturate(uv + iDir), 0).r;
-        float iB = gScene.SampleLevel(gLinear, saturate(uv - iDir), 0).b;
-        col.r = lerp(col.r, saturate(iR), iEdge * impactFrame * 0.55f);
-        col.b = lerp(col.b, saturate(iB), iEdge * impactFrame * 0.55f);
         float peakCut = smoothstep(0.45f, 0.92f, impactFrame);
         float iLum = dot(col, float3(0.299f, 0.587f, 0.114f));
         float sCurveI = smoothstep(0.08f, 0.88f, iLum);
-        float3 inkPunch = lerp(col * 0.62f, saturate(col * 1.12f), sCurveI);
-        col = lerp(col, inkPunch, peakCut * lerp(0.32f, 0.54f, iEdge));
-        col += float3(0.96f, 0.92f, 0.82f) * (impactFrame * (0.032f + 0.068f * iEdge));
+        float3 inkPunch = lerp(col * 0.82f, saturate(col * 1.05f), sCurveI);
+        col = lerp(col, inkPunch, peakCut * lerp(0.18f, 0.32f, iEdge));
+        col += float3(0.96f, 0.92f, 0.82f) * (impactFrame * (0.008f + 0.014f * iEdge));
     }
     return float4(saturate(col), 1.0f);
 }
