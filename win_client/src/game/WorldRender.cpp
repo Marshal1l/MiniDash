@@ -444,6 +444,10 @@ void World::Draw(bool debugOverlay) {
     }
     fx.scrollX = drawCamX;
     fx.scrollY = drawCamY;
+    fx.viewW = worldViewW;
+    fx.viewH = worldViewH;
+    fx.hasOccluderMask = false;
+    fx.reflectPlaneCount = 0;
     WinPlatform::SetPostFxParams(fx);
     WinPlatform::BeginScenePass(inkWash ? 0.955f : 0.08f, inkWash ? 0.945f : 0.09f,
                                 inkWash ? 0.905f : 0.12f, inkWash ? 0.0f : 1.0f);
@@ -971,11 +975,63 @@ void World::Draw(bool debugOverlay) {
         }
     }
 
-    // 3. Composite HDR Scene Pass (Bloom / Retro / Dark Lighting / Distortion) then restore sharp HUD/UI
-    WinPlatform::EndScenePass();
+    // Helper to draw poetic weather (sakura petals, mist wisps & drizzle)
+    auto drawPostPoeticWeather = [&]() {
+        bool hasPostPoetic = false;
+        for (const auto& wp : m_weather) {
+            if (wp.kind >= 4 && wp.kind <= 6) { hasPostPoetic = true; break; }
+        }
+        if (!hasPostPoetic) return;
+        WinPlatform::SetOrthoProjection(worldViewW, worldViewH);
+        for (const auto& wp : m_weather) {
+            if (wp.kind == 6) {
+                float a = std::min(1.0f, wp.life * 1.2f);
+                float ang = std::atan2(wp.vy, wp.vx) * kRadToDeg;
+                Color4 c = wp.color; c.a *= a;
+                WinPlatform::DrawRotatedQuad(wp.x - drawCamX, wp.y - drawCamY, wp.len, 1.0f, ang, c);
+            } else if (wp.kind == 4) {
+                const float fade = std::min(1.0f, wp.life * 0.9f);
+                const float px = wp.x - drawCamX, py = wp.y - drawCamY;
+                const float r = std::max(1.8f, std::min(4.2f, wp.scale));
+                const Color4 coreCol{ wp.color.r, wp.color.g, wp.color.b, wp.color.a * fade };
+                const Color4 edgeCol{ wp.color.r, wp.color.g, wp.color.b, 0.0f };
+                constexpr int kSegs = 6;
+                constexpr float kStep = 6.2831853f / (float)kSegs;
+                for (int s = 0; s < kSegs; ++s) {
+                    const float a0 = (float)s * kStep;
+                    const float a1 = (float)(s + 1) * kStep;
+                    WinPlatform::DrawTriangle(px, py, coreCol,
+                                              px + std::cos(a0) * r, py + std::sin(a0) * r, edgeCol,
+                                              px + std::cos(a1) * r, py + std::sin(a1) * r, edgeCol);
+                }
+            } else if (wp.kind == 5) {
+                const float fade = std::min(1.0f, wp.life * 0.9f);
+                const float px = wp.x - drawCamX, py = wp.y - drawCamY;
+                const float rad = wp.angleDeg * (kPi / 180.0f);
+                const float ca = std::cos(rad), sa = std::sin(rad);
+                const float rx = 3.2f * wp.scale;
+                const float ry = 1.35f * wp.scale;
+                const Color4 coreCol{ wp.color.r, wp.color.g, wp.color.b, std::min(0.36f, wp.color.a) * fade };
+                const Color4 edgeCol{ wp.color.r, wp.color.g, wp.color.b, 0.0f };
+                constexpr int kSegs = 6;
+                constexpr float kStep = 6.2831853f / (float)kSegs;
+                for (int s = 0; s < kSegs; ++s) {
+                    const float a0 = (float)s * kStep;
+                    const float a1 = (float)(s + 1) * kStep;
+                    const float lx0 = std::cos(a0) * rx, ly0 = std::sin(a0) * ry;
+                    const float lx1 = std::cos(a1) * rx, ly1 = std::sin(a1) * ry;
+                    WinPlatform::DrawTriangle(px, py, coreCol,
+                                              px + lx0 * ca - ly0 * sa, py + lx0 * sa + ly0 * ca, edgeCol,
+                                              px + lx1 * ca - ly1 * sa, py + lx1 * sa + ly1 * ca, edgeCol);
+                }
+            }
+        }
+    };
 
-    // Post-Sobel Ink Engine atmosphere (cliff tufts, bamboo groves & ink swallows remain crisp and painterly)
+    // 3. 2-Stage HDR Composite: Cyber-Ink resolves into HDR compose target so terrain masonry, neon glows,
+    // slashes, Boss FX & particles all participate in unified lighting, shadows, SSR & 3-tier Bloom!
     if (inkStage) {
+        WinPlatform::ResolveInkSceneToHdr();
         WinPlatform::SetOrthoProjection(worldViewW, worldViewH);
         m_inkRenderer.DrawPostAtmosphere(m_rects, drawCamX, drawCamY, worldViewW, worldViewH, m_globalTime, m_renderAlpha);
         m_inkRenderer.DrawDynamicRimHighlights(drawCamX, drawCamY, m_globalTime);
@@ -1015,7 +1071,6 @@ void World::Draw(bool debugOverlay) {
                 px - dfx * hl, py - dfy * hl, { c.r, c.g, c.b, 0.0f },
                 px + dfx * hl * 0.22f + drx * ht, py + dfy * hl * 0.22f + dry * ht, c);
         }
-        // Post-Sobel Nano Banana impact starburst VFX
         for (const auto& fxItem : m_ink.bursts) {
             const float ratio = std::max(0.0f, std::min(1.0f, fxItem.life / std::max(0.01f, fxItem.maxLife)));
             const float expand = 0.55f + (1.0f - ratio) * 0.85f;
@@ -1023,62 +1078,15 @@ void World::Draw(bool debugOverlay) {
                                        fxItem.angleDeg + (1.0f - ratio) * 32.0f,
                                        ratio, fxItem.tint, drawCamX, drawCamY);
         }
-        // Unified subtle Xuan-paper micro-grain & soft cinematic corner vignette (binds bg + stone + sprites cleanly)
-        m_inkRenderer.DrawUnifiedPaperFinish(worldViewW, worldViewH, m_globalTime);
-    }
+        drawPostPoeticWeather();
+        WinPlatform::EndHdrLightingAndCompositePass();
 
-    // Post-composite poetic weather (sakura petals, ink bamboo leaves & crisp drizzle stay luminous without Sobel darkening)
-    bool hasPostPoetic = false;
-    for (const auto& wp : m_weather) {
-        if (wp.kind >= 4 && wp.kind <= 6) { hasPostPoetic = true; break; }
-    }
-    if (hasPostPoetic) {
+        // Unified subtle Xuan-paper micro-grain binds final lit scene cleanly before sharp HUD
         WinPlatform::SetOrthoProjection(worldViewW, worldViewH);
-        for (const auto& wp : m_weather) {
-            if (wp.kind == 6) {
-                float a = std::min(1.0f, wp.life * 1.2f);
-                float ang = std::atan2(wp.vy, wp.vx) * kRadToDeg;
-                Color4 c = wp.color; c.a *= a;
-                WinPlatform::DrawRotatedQuad(wp.x - drawCamX, wp.y - drawCamY, wp.len, 1.0f, ang, c);
-            } else if (wp.kind == 4) {
-                // Soft rounded atmospheric mist / ash speck (6-segment feathered fan, zero sharp points)
-                const float fade = std::min(1.0f, wp.life * 0.9f);
-                const float px = wp.x - drawCamX, py = wp.y - drawCamY;
-                const float r = std::max(1.8f, std::min(4.2f, wp.scale));
-                const Color4 coreCol{ wp.color.r, wp.color.g, wp.color.b, wp.color.a * fade };
-                const Color4 edgeCol{ wp.color.r, wp.color.g, wp.color.b, 0.0f };
-                constexpr int kSegs = 6;
-                constexpr float kStep = 6.2831853f / (float)kSegs;
-                for (int s = 0; s < kSegs; ++s) {
-                    const float a0 = (float)s * kStep;
-                    const float a1 = (float)(s + 1) * kStep;
-                    WinPlatform::DrawTriangle(px, py, coreCol,
-                                              px + std::cos(a0) * r, py + std::sin(a0) * r, edgeCol,
-                                              px + std::cos(a1) * r, py + std::sin(a1) * r, edgeCol);
-                }
-            } else if (wp.kind == 5) {
-                // Tiny soft rounded drifting mist-wisp oval (zero sharp spear points)
-                const float fade = std::min(1.0f, wp.life * 0.9f);
-                const float px = wp.x - drawCamX, py = wp.y - drawCamY;
-                const float rad = wp.angleDeg * (kPi / 180.0f);
-                const float ca = std::cos(rad), sa = std::sin(rad);
-                const float rx = 3.2f * wp.scale;
-                const float ry = 1.35f * wp.scale;
-                const Color4 coreCol{ wp.color.r, wp.color.g, wp.color.b, std::min(0.36f, wp.color.a) * fade };
-                const Color4 edgeCol{ wp.color.r, wp.color.g, wp.color.b, 0.0f };
-                constexpr int kSegs = 6;
-                constexpr float kStep = 6.2831853f / (float)kSegs;
-                for (int s = 0; s < kSegs; ++s) {
-                    const float a0 = (float)s * kStep;
-                    const float a1 = (float)(s + 1) * kStep;
-                    const float lx0 = std::cos(a0) * rx, ly0 = std::sin(a0) * ry;
-                    const float lx1 = std::cos(a1) * rx, ly1 = std::sin(a1) * ry;
-                    WinPlatform::DrawTriangle(px, py, coreCol,
-                                              px + lx0 * ca - ly0 * sa, py + lx0 * sa + ly0 * ca, edgeCol,
-                                              px + lx1 * ca - ly1 * sa, py + lx1 * sa + ly1 * ca, edgeCol);
-                }
-            }
-        }
+        m_inkRenderer.DrawUnifiedPaperFinish(worldViewW, worldViewH, m_globalTime);
+    } else {
+        WinPlatform::EndScenePass();
+        drawPostPoeticWeather();
     }
     // Boss Kill Climax full-screen negative-space Xuan-white & charred-ink slash flash
     if (inkStage && m_ink.boss.active && m_ink.boss.state == InkBossState::Dying && m_ink.boss.killFlashTimer > 0.0f) {

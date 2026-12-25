@@ -53,6 +53,14 @@ struct ShaderHeatZone {
     float u0 = 0.0f, v0 = 0.0f, u1 = 0.0f, v1 = 0.0f;
 };
 
+struct ShaderReflectPlane {
+    float u0 = 0.0f, vTop = 0.0f, u1 = 0.0f, vBot = 0.0f;
+    float strength = 0.0f;   // 0..1 reflection intensity
+    float roughness = 0.25f; // 0..1 wave/surface roughness
+    float waveScale = 1.0f;  // ripple distortion scale
+    float kind = 0.0f;       // 0=wet stone brick, 1=water pool (caustics+ripple), 2=polished ice/marble
+};
+
 struct RenderFrameStats {
     uint32_t drawCalls = 0;
     uint32_t quadsSubmitted = 0;
@@ -102,6 +110,15 @@ struct PostFxParams {
     ShaderLight2D lights[16]{};
     int   heatZoneCount = 0;          // 0..8
     ShaderHeatZone heatZones[8]{};
+
+    // Wave R1-R3: Deferred-Lite 2D shadows, world-space procedural normals, volumetric god-rays & GPU SSR
+    float viewW = 480.0f;
+    float viewH = 320.0f;
+    bool  hasOccluderMask = false;
+    bool  enableRaymarchShadows = true;
+    bool  enableGodRays = true;
+    int   reflectPlaneCount = 0;      // 0..24
+    ShaderReflectPlane reflectPlanes[24]{};
 };
 
 namespace WinPlatform {
@@ -180,7 +197,11 @@ namespace WinPlatform {
     void SetOrthoProjection(float vw, float vh);
     void SetPostFxParams(const PostFxParams& params);
     const PostFxParams& GetPostFxParams();
+    void BeginOccluderPass();
+    void EndOccluderPass();
     void BeginScenePass(float r = 0.08f, float g = 0.09f, float b = 0.12f, float a = 1.0f);
+    void ResolveInkSceneToHdr();
+    void EndHdrLightingAndCompositePass();
     void EndScenePass();
     const char* GetRendererBackendName();
     bool IsShaderPipelineReady();

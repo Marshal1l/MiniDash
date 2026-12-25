@@ -45,16 +45,28 @@ namespace {
     ComPtr<IDXGISwapChain1>        g_swapChain;
     ComPtr<ID3D11RenderTargetView> g_backBufferRTV;
 
-    // HDR offscreen scene & dual-resolution Bloom targets
+    // HDR offscreen scene, occluder mask, 2-stage HDR compose/lit & 3-tier Bloom targets
     ComPtr<ID3D11Texture2D>          g_sceneTex;
     ComPtr<ID3D11RenderTargetView>   g_sceneRTV;
     ComPtr<ID3D11ShaderResourceView> g_sceneSRV;
+    ComPtr<ID3D11Texture2D>          g_hdrComposeTex;
+    ComPtr<ID3D11RenderTargetView>   g_hdrComposeRTV;
+    ComPtr<ID3D11ShaderResourceView> g_hdrComposeSRV;
+    ComPtr<ID3D11Texture2D>          g_litTex;
+    ComPtr<ID3D11RenderTargetView>   g_litRTV;
+    ComPtr<ID3D11ShaderResourceView> g_litSRV;
+    ComPtr<ID3D11Texture2D>          g_occluderTex;
+    ComPtr<ID3D11RenderTargetView>   g_occluderRTV;
+    ComPtr<ID3D11ShaderResourceView> g_occluderSRV;
     ComPtr<ID3D11Texture2D>          g_bloomHalfTex[2];
     ComPtr<ID3D11RenderTargetView>   g_bloomHalfRTV[2];
     ComPtr<ID3D11ShaderResourceView> g_bloomHalfSRV[2];
     ComPtr<ID3D11Texture2D>          g_bloomQuarterTex[2];
     ComPtr<ID3D11RenderTargetView>   g_bloomQuarterRTV[2];
     ComPtr<ID3D11ShaderResourceView> g_bloomQuarterSRV[2];
+    ComPtr<ID3D11Texture2D>          g_bloomEighthTex[2];
+    ComPtr<ID3D11RenderTargetView>   g_bloomEighthRTV[2];
+    ComPtr<ID3D11ShaderResourceView> g_bloomEighthSRV[2];
     ComPtr<ID3D11Texture2D>          g_stagingTex;
     int g_stagingW = 0, g_stagingH = 0;
 
@@ -66,11 +78,15 @@ namespace {
     ComPtr<ID3D11PixelShader>        g_psBloomExtract;
     ComPtr<ID3D11PixelShader>        g_psBloomBlur;
     ComPtr<ID3D11PixelShader>        g_psPostComposite;
+    ComPtr<ID3D11PixelShader>        g_psInkResolve;
+    ComPtr<ID3D11PixelShader>        g_psLightingAndSSR;
+    ComPtr<ID3D11PixelShader>        g_psFinalTonemap;
     ComPtr<ID3D11Buffer>             g_vb;
     ComPtr<ID3D11Buffer>             g_ib;
     ComPtr<ID3D11Buffer>             g_cbOrtho;
     ComPtr<ID3D11Buffer>             g_cbBlur;
     ComPtr<ID3D11Buffer>             g_cbPost;
+    ComPtr<ID3D11Buffer>             g_cbLight;
     ComPtr<ID3D11SamplerState>       g_samplerLinear;
     ComPtr<ID3D11SamplerState>       g_samplerPoint;
     ComPtr<ID3D11BlendState>         g_blendAlpha;
@@ -97,7 +113,9 @@ namespace {
     bool g_allowTearing = false;
     bool g_isFlipModel = false;
     bool g_shadersReady = false;
+    bool g_inOccluderPass = false;
     bool g_inScenePass = false;
+    bool g_inHdrComposePass = false;
     const char* g_backendName = "D3D11";
     PostFxParams g_postFx{};
 
@@ -447,9 +465,15 @@ namespace {
         ShaderLight2D lights[16];
         ShaderHeatZone heatZones[8];
     };
+    struct CbLighting {
+        float viewW, viewH, hasOccluder, enableShadows;
+        float enableGodRays, reflCountF, isCyberInk, pad0;
+        ShaderReflectPlane reflPlanes[24];
+    };
     static_assert(sizeof(CbOrtho) % 16 == 0, "CbOrtho must be 16-byte aligned");
     static_assert(sizeof(CbBlur) % 16 == 0, "CbBlur must be 16-byte aligned");
     static_assert(sizeof(CbPost) == 784, "CbPost 16-byte alignment");
+    static_assert(sizeof(CbLighting) == 800, "CbLighting 16-byte alignment");
 
     constexpr int kMaxBatchQuads = 4096;
     constexpr int kRingMaxQuads = 32768;
@@ -550,6 +574,8 @@ Texture2D gScene : register(t0);
 Texture2D gBloomH : register(t1);
 Texture2D gBloomQ : register(t2);
 Texture2D gInkBg : register(t3);
+Texture2D gBloomE : register(t4);
+Texture2D gOccluder : register(t5);
 SamplerState gLinear : register(s0);
 
 cbuffer CbBlur : register(b0) {
@@ -607,6 +633,17 @@ cbuffer CbPost : register(b0) {
     float4 uP8; // x=inkBgHasTex, y=inkCyberAmount
     GpuLight uLights[16];
     float4 uHeatZones[8];
+};
+
+struct GpuReflectPlane {
+    float4 bounds; // x=u0, y=vTop, z=u1, w=vBot
+    float4 props;  // x=strength, y=roughness, z=waveScale, w=kind
+};
+
+cbuffer CbLighting : register(b1) {
+    float4 uL0; // x=viewW, y=viewH, z=hasOccluder, w=enableShadows
+    float4 uL1; // x=enableGodRays, y=reflCount, z=isCyberInk, w=pad
+    GpuReflectPlane uReflPlanes[24];
 };
 
 float Hash21(float2 p) {
@@ -759,12 +796,13 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
         col = clamp(sharp, mn, mx);
     }
 
-    // 3. Multi-scale HDR Bloom (only true >1.0 emissive additive glows) + Audio-Reactive Beat Pulse
+    // 3. 3-Tier Karis + 7-Tap Gaussian HDR Bloom (1/2, 1/4, 1/8) + Audio-Reactive Beat Pulse
     float effBloom = bloomStr * (1.0f + audioBass * 0.65f * audioReact);
     if (effBloom > 0.001f) {
         float3 bH = gBloomH.Sample(gLinear, sampleUv).rgb;
         float3 bQ = gBloomQ.Sample(gLinear, sampleUv).rgb;
-        col += (bH * 0.48f + bQ * 0.65f) * effBloom;
+        float3 bE = gBloomE.Sample(gLinear, sampleUv).rgb;
+        col += (bH * 0.38f + bQ * 0.46f + bE * 0.30f) * effBloom;
     }
     if (retroMode != 7 && audioReact > 0.01f && (audioBass > 0.04f || audioMid > 0.04f)) {
         float edgeDist = length((uv - 0.5f) * float2(1.4f, 1.5f));
@@ -1380,6 +1418,443 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
 }
 )";
 
+    // Wave R1: Cyber-Ink 2-Stage HDR Frame Graph Shaders (PS_InkResolve, PS_LightingAndSSR, PS_FinalTonemap)
+    constexpr const char* kHlslPostSrcF = R"(
+float4 PS_InkResolve(FSPosUV i) : SV_TARGET {
+    float timeSec = uP0.x;
+    float aspect = max(0.5f, uP0.y);
+    float lightningFlash = saturate(uP5.x);
+    float audioBass = saturate(uP6.x);
+    float audioReact = max(0.0f, uP6.w);
+    float scrollX = uP7.x;
+    float inkMood = uP7.z;
+    float dashFlash = saturate(uP7.w);
+    float hasInkBg = uP8.x;
+    float cyberAmt = saturate(uP8.y);
+    float2 uv = i.uv;
+
+    bool isDusk          = (inkMood >= 0.5f && inkMood < 1.5f);
+    bool isNight         = (inkMood >= 1.5f && inkMood < 3.5f);
+    bool isBloodMoon     = (inkMood >= 2.5f && inkMood < 3.5f);
+    bool isSkyPalace     = (inkMood >= 3.5f && inkMood < 4.5f);
+    bool isSakuraDay     = (inkMood >= 4.5f && inkMood < 5.5f);
+    bool isJadeGorge     = (inkMood >= 5.5f && inkMood < 6.5f);
+    bool isAuroraPeak    = (inkMood >= 6.5f && inkMood < 7.5f);
+    bool isGoldenCitadel = (inkMood >= 7.5f && inkMood < 8.5f);
+    bool isCrystalCavern = (inkMood >= 8.5f);
+    bool isBrightAlt     = (inkMood >= 3.5f);
+
+    float fH = ValueNoise2D(uv * float2(18.0f, 160.0f));
+    float fD = ValueNoise2D((uv.xy + float2(uv.y * 0.35f, -uv.x * 0.25f)) * float2(60.0f, 18.0f));
+    float fTooth = ValueNoise2D(uv * float2(240.0f, 160.0f));
+    float paperFiber = 0.968f + (fH * 0.42f + fD * 0.28f + fTooth * 0.30f) * 0.064f;
+    float3 xuanPaper = isBloodMoon ? (float3(0.40f, 0.29f, 0.30f) * paperFiber)
+                     : (isNight ? (float3(0.32f, 0.39f, 0.46f) * paperFiber)
+                     : (isDusk ? (float3(0.97f, 0.88f, 0.72f) * paperFiber)
+                               : (float3(0.960f, 0.942f, 0.888f) * paperFiber)));
+
+    float3 bgCol;
+    if (hasInkBg > 0.5f) {
+        float2 bgUv;
+        if (isBloodMoon) {
+            float offX = clamp((scrollX - 5000.0f) * 0.00012f, -0.04f, 0.04f);
+            bgUv = float2(clamp(0.5f + (uv.x - 0.5f) * 0.90f + offX, 0.015f, 0.985f),
+                          clamp(0.5f + (uv.y - 0.5f) * 0.94f, 0.015f, 0.985f));
+        } else {
+            float panRate = isCrystalCavern ? 0.000038f : (isGoldenCitadel ? 0.000019f : (isAuroraPeak ? 0.000025f : (isBrightAlt ? 0.000072f : 0.000115f)));
+            float panX = clamp((scrollX - 4860.0f) * panRate, 0.0f, 0.21f);
+            bgUv = float2(clamp(uv.x * 0.78f + panX + 0.005f, 0.005f, 0.995f),
+                          clamp(0.5f + (uv.y - 0.5f) * 0.94f, 0.01f, 0.99f));
+        }
+        bgCol = gInkBg.Sample(gLinear, bgUv).rgb;
+        bgCol *= lerp(1.0f, paperFiber, isBrightAlt ? 0.16f : 0.48f);
+        if (!isBrightAlt) {
+            if (isBloodMoon) bgCol *= 0.90f;
+            else if (isNight) {
+                bgCol *= 0.88f;
+                if (lightningFlash > 0.001f) bgCol += float3(0.14f, 0.22f, 0.34f) * lightningFlash * (1.0f - uv.y * 0.55f);
+            } else if (isDusk) bgCol *= 0.94f;
+            else bgCol *= 0.97f;
+        }
+        float mistN1 = ValueNoise2D(float2(uv.x * 3.6f - timeSec * 0.042f + scrollX * 0.00016f, uv.y * 9.5f));
+        float mistBand = smoothstep(0.46f, 0.68f, uv.y) * smoothstep(0.99f, 0.76f, uv.y);
+        float mistAmt = smoothstep(0.56f, 0.88f, mistN1) * mistBand * (isBrightAlt ? 0.16f : (isNight ? 0.12f : 0.20f));
+        float3 mistCol = isGoldenCitadel ? float3(0.99f, 0.94f, 0.82f)
+                       : (isAuroraPeak ? float3(0.90f, 0.97f, 1.00f)
+                       : (isSkyPalace ? float3(0.98f, 0.96f, 0.90f)
+                       : (isSakuraDay ? float3(0.99f, 0.91f, 0.92f)
+                       : (isJadeGorge ? float3(0.74f, 0.96f, 0.92f)
+                       : (isBloodMoon ? float3(0.28f, 0.10f, 0.14f)
+                       : (isNight ? float3(0.10f, 0.22f, 0.30f)
+                       : (isDusk ? float3(0.96f, 0.56f, 0.38f)
+                                 : float3(0.88f, 0.94f, 0.93f))))))));
+        bgCol = lerp(bgCol, mistCol, mistAmt);
+        if (!isBrightAlt) {
+            float scan = 1.0f - (0.5f + 0.5f * sin(uv.y * uP4.y * 3.1415926f)) * 0.038f * cyberAmt;
+            bgCol *= scan * (1.0f + audioBass * audioReact * 0.050f * cyberAmt);
+        }
+    } else {
+        bgCol = xuanPaper * (isNight ? 0.22f : 0.92f);
+    }
+
+    float4 scSample = gScene.Sample(gLinear, uv);
+    float fgAlpha = saturate(scSample.a);
+    float3 col = scSample.rgb;
+    // Preserve HDR emissives (>1.0) drawn in Pass 1 (lasers, additive particles)
+    float3 hdrExcess = max(col - 1.0f, 0.0f);
+    float3 skyClear = float3(0.955f, 0.945f, 0.905f);
+    float3 rawFg = (fgAlpha > 0.02f) ? saturate((min(col, 1.0f) - skyClear * (1.0f - fgAlpha)) / max(fgAlpha, 0.02f)) : min(col, 1.0f);
+
+    float redExcess = rawFg.r - max(rawFg.g, rawFg.b);
+    float goldExcess = (rawFg.r >= rawFg.g * 0.88f) ? (min(rawFg.r, rawFg.g) - rawFg.b) : 0.0f;
+    float cyanExcess = saturate(min(rawFg.g, rawFg.b) - rawFg.r);
+    float magExcess = saturate(min(rawFg.r, rawFg.b) - rawFg.g);
+    float greenExcess = saturate(rawFg.g - max(rawFg.r, rawFg.b));
+    float cinnabarMask = smoothstep(0.14f, 0.38f, redExcess);
+    float goldMask = smoothstep(0.28f, 0.58f, goldExcess) * (1.0f - cinnabarMask * 0.65f);
+    float cyanMask = smoothstep(0.18f, 0.44f, cyanExcess) * cyberAmt;
+    float magMask = smoothstep(0.18f, 0.44f, magExcess) * cyberAmt;
+    float emeraldMask = smoothstep(0.24f, 0.48f, greenExcess) * cyberAmt;
+    float accentKeep = saturate(cinnabarMask + cyanMask + magMask + emeraldMask);
+    float celadonExcess = saturate(((rawFg.g + rawFg.b) * 0.5f - rawFg.r) * 2.6f);
+    float inkLum = dot(rawFg, float3(0.299f, 0.587f, 0.114f));
+    float washT = pow(saturate((inkLum - 0.04f) / 0.88f), 0.68f);
+
+    float2 wUv = uv * float2(aspect, 1.0f) + float2(uP7.x, uP7.y) * 0.0022f;
+    float2 slantUv = float2(wUv.x + wUv.y * 0.42f, wUv.y * 1.9f);
+    float rockGrain = ValueNoise2D(wUv * float2(10.0f, 18.0f)) * 0.42f +
+                      ValueNoise2D(slantUv * float2(26.0f, 52.0f)) * 0.36f +
+                      ValueNoise2D(wUv * float2(72.0f, 20.0f)) * 0.22f;
+    float midDarkBand = smoothstep(0.10f, 0.28f, washT) * smoothstep(0.84f, 0.42f, washT);
+    washT = saturate(washT + (rockGrain - 0.5f) * 0.28f * midDarkBand * (1.0f - accentKeep));
+
+    float edgeTight = ComputeSobelEdge(uv, uP4.zw * 1.10f);
+    float edgeBleed = ComputeSobelEdge(uv, uP4.zw * 2.25f);
+    float brushPressure = 0.74f + 0.52f * ValueNoise2D(uv * float2(30.0f, 22.0f));
+    float inkLine = smoothstep(0.26f, 0.70f, edgeTight * brushPressure);
+    float inkHalo = smoothstep(0.26f, 0.88f, edgeBleed) * 0.22f;
+
+    float bristle = ValueNoise2D(wUv * float2(96.0f, 18.0f));
+    float bristle2 = ValueNoise2D(wUv * float2(30.0f, 88.0f));
+    float feibai = smoothstep(0.60f, 0.85f, bristle * 0.72f + bristle2 * 0.28f) * saturate(midDarkBand * 0.85f + inkLine * 0.45f) * (1.0f - accentKeep);
+
+    float3 pineSoot = isCrystalCavern ? float3(0.09f, 0.07f, 0.16f)
+                    : (isGoldenCitadel ? float3(0.16f, 0.12f, 0.09f)
+                    : (isAuroraPeak ? float3(0.11f, 0.17f, 0.25f)
+                    : (isSkyPalace ? float3(0.14f, 0.17f, 0.23f)
+                    : (isSakuraDay ? float3(0.18f, 0.12f, 0.14f)
+                    : (isJadeGorge ? float3(0.06f, 0.15f, 0.17f)
+                    : (isBloodMoon ? float3(0.06f, 0.035f, 0.045f)
+                    : (isNight ? float3(0.04f, 0.05f, 0.07f)
+                    : (isDusk ? lerp(float3(0.11f, 0.075f, 0.08f), float3(0.05f, 0.032f, 0.052f), cyberAmt)
+                              : lerp(float3(0.085f, 0.088f, 0.082f), float3(0.042f, 0.072f, 0.082f), cyberAmt)))))))));
+    float3 stoneMid = isCrystalCavern ? (float3(0.28f, 0.22f, 0.44f) * paperFiber)
+                    : (isGoldenCitadel ? (float3(0.76f, 0.67f, 0.52f) * paperFiber)
+                    : (isAuroraPeak ? (float3(0.60f, 0.72f, 0.82f) * paperFiber)
+                    : (isSkyPalace ? (float3(0.64f, 0.68f, 0.74f) * paperFiber)
+                    : (isSakuraDay ? (float3(0.62f, 0.52f, 0.50f) * paperFiber)
+                    : (isJadeGorge ? (float3(0.18f, 0.48f, 0.46f) * paperFiber)
+                    : (isBloodMoon ? (lerp(float3(0.22f, 0.14f, 0.17f), float3(0.34f, 0.18f, 0.20f), celadonExcess * 0.5f) * paperFiber)
+                    : (isNight ? (lerp(float3(0.16f, 0.21f, 0.26f), float3(0.22f, 0.30f, 0.36f), celadonExcess * 0.6f) * paperFiber)
+                    : (isDusk ? (lerp(lerp(float3(0.42f, 0.27f, 0.22f), float3(0.58f, 0.40f, 0.26f), celadonExcess * 0.5f),
+                                      float3(0.17f, 0.11f, 0.15f), cyberAmt) * paperFiber)
+                              : (lerp(lerp(float3(0.38f, 0.41f, 0.39f), float3(0.50f, 0.64f, 0.60f), celadonExcess * 0.82f),
+                                      float3(0.13f, 0.21f, 0.23f), cyberAmt) * paperFiber)))))))));
+    float3 stoneLite = isCrystalCavern ? (float3(0.56f, 0.46f, 0.74f) * paperFiber)
+                     : (isGoldenCitadel ? (float3(0.95f, 0.91f, 0.80f) * paperFiber)
+                     : (isAuroraPeak ? (float3(0.89f, 0.94f, 0.98f) * paperFiber)
+                     : (isSkyPalace ? (float3(0.93f, 0.92f, 0.88f) * paperFiber)
+                     : (isSakuraDay ? (float3(0.92f, 0.86f, 0.82f) * paperFiber)
+                     : (isJadeGorge ? (float3(0.56f, 0.86f, 0.82f) * paperFiber)
+                     : (isBloodMoon ? (float3(0.42f, 0.28f, 0.29f) * paperFiber)
+                     : (isNight ? (float3(0.34f, 0.42f, 0.48f) * paperFiber)
+                     : (isDusk ? (lerp(float3(0.84f, 0.68f, 0.48f), float3(0.30f, 0.19f, 0.24f), cyberAmt) * paperFiber)
+                               : (lerp(float3(0.84f, 0.85f, 0.80f), float3(0.25f, 0.35f, 0.36f), cyberAmt) * paperFiber)))))))));
+    float3 fgCol = lerp(pineSoot, stoneMid, smoothstep(0.06f, 0.34f, washT));
+    fgCol = lerp(fgCol, stoneLite, smoothstep(0.34f, 0.82f, washT));
+    float3 paperCap = isCrystalCavern ? (float3(0.84f, 0.72f, 0.96f) * paperFiber)
+                    : (isGoldenCitadel ? (float3(0.99f, 0.97f, 0.90f) * paperFiber)
+                    : (isAuroraPeak ? (float3(0.96f, 0.99f, 1.00f) * paperFiber)
+                    : (isSkyPalace ? (float3(0.98f, 0.96f, 0.91f) * paperFiber)
+                    : (isSakuraDay ? (float3(0.98f, 0.94f, 0.90f) * paperFiber)
+                    : (isJadeGorge ? (float3(0.82f, 0.96f, 0.94f) * paperFiber)
+                    : lerp(xuanPaper, isDusk ? (float3(0.38f, 0.24f, 0.28f) * paperFiber) : (float3(0.34f, 0.44f, 0.44f) * paperFiber), cyberAmt * (isNight ? 0.0f : 1.0f)))))));
+    fgCol = lerp(fgCol, paperCap, smoothstep(0.82f, 1.0f, washT));
+    fgCol = lerp(fgCol, xuanPaper * (isNight ? 1.15f : 1.02f), feibai * (isBrightAlt ? 0.14f : (isNight ? 0.28f : lerp(0.62f, 0.16f, cyberAmt))));
+    fgCol = lerp(fgCol, isNight ? float3(0.02f, 0.03f, 0.05f) : float3(0.065f, 0.068f, 0.064f), saturate(inkLine * 0.82f + inkHalo * 0.20f));
+
+    float3 holoRimCol = isCrystalCavern ? float3(0.92f, 0.44f, 1.00f)
+                      : (isGoldenCitadel ? float3(1.00f, 0.80f, 0.28f)
+                      : (isAuroraPeak ? float3(0.32f, 0.94f, 1.00f)
+                      : (isSkyPalace ? float3(1.0f, 0.82f, 0.34f)
+                      : (isSakuraDay ? float3(0.98f, 0.46f, 0.60f)
+                      : (isJadeGorge ? float3(0.30f, 1.0f, 0.78f)
+                      : (isBloodMoon ? float3(0.98f, 0.18f, 0.34f)
+                      : (isDusk ? float3(1.0f, 0.28f, 0.56f) : float3(0.12f, 0.94f, 1.0f))))))));
+    fgCol += holoRimCol * (inkLine * cyberAmt * 0.12f);
+
+    float3 cinBase = float3(0.92f, 0.19f, 0.11f) * (isNight ? (0.82f + 0.52f * saturate(rawFg.r)) : (0.58f + 0.48f * saturate(rawFg.r))) * (isNight ? 1.0f : paperFiber);
+    cinBase = lerp(cinBase, float3(0.46f, 0.07f, 0.05f), inkLine * 0.48f);
+    fgCol = lerp(fgCol, cinBase, cinnabarMask);
+    float3 goldLeaf = float3(0.98f, 0.78f, 0.32f) * (isNight ? 1.12f : paperFiber);
+    fgCol = lerp(fgCol, goldLeaf, goldMask * (isNight ? 0.90f : 0.78f));
+    float3 neonCyan = float3(0.10f, 0.96f, 1.0f) * (0.95f + 0.45f * saturate(rawFg.b));
+    float3 neonMag  = float3(1.0f, 0.16f, 0.62f) * (0.95f + 0.45f * saturate(rawFg.r));
+    fgCol = lerp(fgCol, neonCyan, cyanMask * 0.92f);
+    fgCol = lerp(fgCol, neonMag,  magMask * 0.92f);
+    float3 neonEmerald = float3(0.14f, 0.92f, 0.34f) * (0.86f + 0.36f * saturate(rawFg.g));
+    fgCol = lerp(fgCol, neonEmerald, emeraldMask * 0.92f);
+
+    float3 composed = lerp(bgCol, fgCol, fgAlpha) + hdrExcess;
+    float silHalo = (1.0f - fgAlpha) * smoothstep(0.24f, 0.82f, edgeBleed) * 0.22f;
+    composed = lerp(composed, (isNight ? float3(0.03f, 0.05f, 0.08f) : float3(0.14f, 0.15f, 0.14f)) * paperFiber, silHalo);
+
+    if (cyberAmt > 0.5f && dashFlash > 0.001f) {
+        float dashSplit = dashFlash * 0.0028f;
+        float aL = saturate(gScene.Sample(gLinear, saturate(uv - float2(dashSplit, 0.0f))).a);
+        float aR = saturate(gScene.Sample(gLinear, saturate(uv + float2(dashSplit, 0.0f))).a);
+        float extMask = 1.0f - fgAlpha;
+        composed += float3(0.08f, 0.95f, 1.0f) * (saturate(aL - fgAlpha) * extMask * dashFlash * 0.45f);
+        composed += float3(1.0f, 0.16f, 0.64f) * (saturate(aR - fgAlpha) * extMask * dashFlash * 0.45f);
+    }
+    return float4(max(composed, 0.0f), 1.0f);
+}
+)";
+
+    constexpr const char* kHlslPostSrcG = R"(
+float4 PS_LightingAndSSR(FSPosUV i) : SV_TARGET {
+    float timeSec = uP0.x;
+    float aspect = max(0.5f, uP0.y);
+    float distStr = uP0.w;
+    float slowMo = saturate(uP1.x);
+    float shockProg = uP1.y;
+    float shockStr = uP1.z;
+    float2 shockCenter = uP2.xy;
+    float3 shockTint = uP3.xyz;
+    int lightCount = (int)(uP3.w + 0.5f);
+    float lightningFlash = saturate(uP5.x);
+    float globalHeatHaze = saturate(uP5.z);
+    int heatZoneCount = (int)(uP5.w + 0.5f);
+    float scrollX = uP7.x;
+    float inkMood = uP7.z;
+
+    bool isDusk          = (inkMood >= 0.5f && inkMood < 1.5f);
+    bool isNight         = (inkMood >= 1.5f && inkMood < 3.5f);
+    bool isBloodMoon     = (inkMood >= 2.5f && inkMood < 3.5f);
+    bool isSkyPalace     = (inkMood >= 3.5f && inkMood < 4.5f);
+    bool isSakuraDay     = (inkMood >= 4.5f && inkMood < 5.5f);
+    bool isJadeGorge     = (inkMood >= 5.5f && inkMood < 6.5f);
+    bool isAuroraPeak    = (inkMood >= 6.5f && inkMood < 7.5f);
+    bool isGoldenCitadel = (inkMood >= 7.5f && inkMood < 8.5f);
+    bool isCrystalCavern = (inkMood >= 8.5f);
+    bool isBrightAlt     = (inkMood >= 3.5f);
+
+    float2 uv = i.uv;
+    float2 uvOffset = float2(0.0f, 0.0f);
+    float caOffset = 0.0f;
+    float ringGlow = 0.0f;
+
+    if (distStr > 0.001f && shockProg > 0.001f && shockProg < 1.0f && shockStr > 0.001f) {
+        float2 diff = uv - shockCenter;
+        float dist = max(1e-4f, length(float2(diff.x * aspect, diff.y)));
+        float band = 1.0f - abs(dist - shockProg * 0.85f) / 0.064f;
+        if (band > 0.0f) {
+            float fade = (1.0f - shockProg) * (1.0f - shockProg);
+            float env = sin(band * 3.1415926f) * fade * shockStr * distStr;
+            uvOffset += (diff / max(1e-4f, length(diff))) * (env * 0.020f);
+            caOffset += env * 0.007f;
+            ringGlow += env * 0.34f;
+        }
+    }
+    if (distStr > 0.001f && slowMo > 0.001f) {
+        float2 cc = uv - 0.5f;
+        float r = length(cc * float2(aspect, 1.0f));
+        float warp = smoothstep(0.28f, 0.92f, r) * slowMo * distStr * (1.0f + 0.25f * sin(timeSec * 4.5f));
+        uvOffset += cc * (warp * 0.018f);
+        caOffset += warp * 0.004f;
+    }
+    float heatMask = 0.0f;
+    [loop]
+    for (int hi = 0; hi < heatZoneCount && hi < 8; ++hi) {
+        float4 hz = uHeatZones[hi];
+        float mx = smoothstep(hz.x, hz.x + 0.025f, uv.x) * smoothstep(hz.z, hz.z - 0.025f, uv.x);
+        float my = smoothstep(hz.y, hz.y + 0.06f, uv.y) * smoothstep(hz.w, hz.w - 0.02f, uv.y);
+        float vRamp = saturate((uv.y - hz.y) / max(0.01f, hz.w - hz.y));
+        heatMask = max(heatMask, mx * my * (0.35f + 0.65f * vRamp));
+    }
+    if (globalHeatHaze > 0.001f) heatMask = max(heatMask, smoothstep(0.18f, 0.96f, uv.y) * globalHeatHaze * 0.72f);
+    if (heatMask > 0.001f && distStr > 0.001f) {
+        float hw1 = sin(uv.y * 56.0f + timeSec * 11.5f + uv.x * 13.0f);
+        float hw2 = sin(uv.y * 94.0f + timeSec * 16.5f - uv.x * 21.0f);
+        uvOffset += float2((hw1 * 0.65f + hw2 * 0.35f) * 0.0075f,
+                           cos(uv.y * 42.0f + timeSec * 8.5f + uv.x * 9.0f) * 0.0025f) * (heatMask * distStr);
+    }
+
+    float2 sampleUv = saturate(uv + uvOffset);
+    float3 col;
+    if (caOffset > 0.0002f) {
+        float2 caDir = normalize(sampleUv - 0.5f + float2(1e-5f, 0.0f)) * caOffset;
+        col.r = gScene.Sample(gLinear, saturate(sampleUv + caDir)).r;
+        col.g = gScene.Sample(gLinear, sampleUv).g;
+        col.b = gScene.Sample(gLinear, saturate(sampleUv - caDir)).b;
+    } else {
+        col = gScene.Sample(gLinear, sampleUv).rgb;
+    }
+
+    // Preserve self-lit HDR emissives (>1.0) so neon ledges, slashes & Boss glows stay radiant!
+    float peakC = max(col.r, max(col.g, col.b));
+    float emissiveMask = smoothstep(0.95f, 1.32f, peakC);
+    float2 occSample = (uL0.z > 0.5f) ? gOccluder.Sample(gLinear, sampleUv).rg : float2(0.0f, 0.0f);
+    float stoneMask = saturate(occSample.g);
+
+    // Multi-mood 16-light HDR illumination (Wave R2 upgrades this with 2D shadow raymarching + brick normals + god-rays)
+    if (lightCount > 0) {
+        float3 lightAcc = float3(0.0f, 0.0f, 0.0f);
+        float3 hazeAcc = float3(0.0f, 0.0f, 0.0f);
+        [loop]
+        for (int li = 0; li < lightCount && li < 16; ++li) {
+            float2 lpos = uLights[li].posRadInt.xy;
+            float lrad = max(0.02f, uLights[li].posRadInt.z);
+            float lint = uLights[li].posRadInt.w;
+            float3 lcol = uLights[li].colPad.xyz;
+            float d = length((sampleUv - lpos) * float2(aspect, 1.0f));
+            if (d < lrad) {
+                float t = saturate(1.0f - d / lrad);
+                float att = t * t * (0.35f + 0.65f * t) * lint;
+                lightAcc += lcol * att;
+                hazeAcc += lcol * (t * t * t * lint);
+            }
+        }
+        float3 baseLit = col;
+        if (isNight) {
+            float3 nightAmb = float3(0.46f, 0.52f, 0.65f);
+            if (lightningFlash > 0.001f) nightAmb = lerp(nightAmb, float3(0.78f, 0.86f, 1.02f), saturate(lightningFlash * 0.90f));
+            float3 effAmb = lerp(nightAmb, float3(0.74f, 0.78f, 0.86f), stoneMask * 0.58f);
+            baseLit = col * min(effAmb + lightAcc * 0.86f, float3(1.42f, 1.42f, 1.42f)) + hazeAcc * 0.090f;
+            if (lightningFlash > 0.001f) baseLit += float3(0.10f, 0.14f, 0.24f) * lightningFlash * (1.0f - uv.y * 0.55f);
+        } else if (isBloodMoon) {
+            float3 bmAmb = lerp(float3(0.75f, 0.67f, 0.71f), float3(0.84f, 0.78f, 0.80f), stoneMask * 0.50f);
+            baseLit = col * min(bmAmb + lightAcc * 0.52f, float3(1.26f, 1.24f, 1.26f)) + hazeAcc * 0.065f;
+        } else if (isCrystalCavern) {
+            float3 ccAmb = lerp(float3(0.75f, 0.69f, 0.83f), float3(0.84f, 0.80f, 0.90f), stoneMask * 0.50f);
+            baseLit = col * min(ccAmb + lightAcc * 0.54f, float3(1.26f, 1.24f, 1.30f)) + hazeAcc * 0.068f;
+        } else if (isDusk) {
+            float3 duskAmb = lerp(float3(0.88f, 0.84f, 0.85f), float3(0.92f, 0.90f, 0.90f), stoneMask * 0.45f);
+            baseLit = col * min(duskAmb + lightAcc * 0.30f, float3(1.14f, 1.12f, 1.12f)) + hazeAcc * 0.040f;
+        } else {
+            float dayScale = (isAuroraPeak || isSkyPalace || isJadeGorge) ? 0.34f : 0.62f;
+            baseLit = col * min(float3(1.0f, 1.0f, 1.0f) + lightAcc * (0.05f * dayScale), float3(1.06f, 1.06f, 1.06f)) + hazeAcc * (0.020f * dayScale);
+        }
+        col = lerp(baseLit, max(col, baseLit), emissiveMask);
+    } else if (isNight) {
+        float3 nightAmb = lerp(float3(0.46f, 0.52f, 0.65f), float3(0.74f, 0.78f, 0.86f), stoneMask * 0.58f);
+        col = lerp(col * nightAmb, col, emissiveMask);
+    }
+
+    // Subtle open-sky shafts / abyssal under-mist (upgraded to occluded 2D god-rays in Wave R2)
+    float skyOpen = 1.0f - saturate(occSample.r);
+    if (isBrightAlt && !isCrystalCavern) {
+        float rayCoord = (uv.x * 1.15f - uv.y * 0.62f) * 6.5f + scrollX * 0.00018f;
+        float rayWave = 0.55f * sin(rayCoord + timeSec * 0.22f) + 0.45f * sin(rayCoord * 2.13f - timeSec * 0.15f + 1.4f);
+        float rayBeam = smoothstep(0.35f, 0.92f, rayWave) * smoothstep(0.88f, 0.06f, uv.y) * skyOpen;
+        float3 rayTint = isGoldenCitadel ? float3(1.00f, 0.88f, 0.56f)
+                       : (isSakuraDay    ? float3(1.00f, 0.86f, 0.90f)
+                       : (isAuroraPeak   ? float3(0.54f, 0.96f, 1.00f)
+                       : (isJadeGorge    ? float3(0.76f, 1.00f, 0.90f)
+                                         : float3(1.00f, 0.96f, 0.86f))));
+        col += rayTint * (rayBeam * 0.052f);
+    } else if (isNight || isBloodMoon || isCrystalCavern) {
+        float lowFog = smoothstep(0.72f, 1.00f, uv.y) * skyOpen;
+        float fogN = ValueNoise2D(float2(uv.x * 5.2f + timeSec * 0.06f + scrollX * 0.00022f, uv.y * 8.0f));
+        float3 fogCol = isBloodMoon ? float3(0.46f, 0.08f, 0.14f)
+                      : (isCrystalCavern ? float3(0.32f, 0.16f, 0.52f)
+                                         : float3(0.06f, 0.24f, 0.34f));
+        col += fogCol * (lowFog * (0.045f + 0.040f * fogN));
+    }
+    if (ringGlow > 0.001f) col += shockTint * ringGlow;
+    if (heatMask > 0.001f) {
+        float shimmer = 0.5f + 0.5f * sin(uv.y * 56.0f + timeSec * 11.5f);
+        col += float3(0.14f, 0.05f, 0.01f) * heatMask * (0.45f + 0.55f * shimmer);
+    }
+    return float4(max(col, 0.0f), 1.0f);
+}
+
+float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
+    float2 uv = i.uv;
+    float bloomStr = uP0.z;
+    float slowMo = saturate(uP1.x);
+    float vigBase = uP1.w;
+    float audioBass = saturate(uP6.x);
+    float audioReact = max(0.0f, uP6.w);
+    float inkMood = uP7.z;
+
+    bool isDusk          = (inkMood >= 0.5f && inkMood < 1.5f);
+    bool isNight         = (inkMood >= 1.5f && inkMood < 3.5f);
+    bool isBloodMoon     = (inkMood >= 2.5f && inkMood < 3.5f);
+    bool isSkyPalace     = (inkMood >= 3.5f && inkMood < 4.5f);
+    bool isSakuraDay     = (inkMood >= 4.5f && inkMood < 5.5f);
+    bool isJadeGorge     = (inkMood >= 5.5f && inkMood < 6.5f);
+    bool isAuroraPeak    = (inkMood >= 6.5f && inkMood < 7.5f);
+    bool isGoldenCitadel = (inkMood >= 7.5f && inkMood < 8.5f);
+    bool isCrystalCavern = (inkMood >= 8.5f);
+    bool isBrightAlt     = (inkMood >= 3.5f);
+
+    float3 col = gScene.Sample(gLinear, uv).rgb;
+    float effBloom = bloomStr * (1.0f + audioBass * 0.55f * audioReact);
+    if (effBloom > 0.001f) {
+        float3 bH = gBloomH.Sample(gLinear, uv).rgb;
+        float3 bQ = gBloomQ.Sample(gLinear, uv).rgb;
+        float3 bE = gBloomE.Sample(gLinear, uv).rgb;
+        float moodScale = isBrightAlt ? 0.62f : 0.92f;
+        col += (bH * 0.34f + bQ * 0.42f + bE * 0.30f) * (effBloom * moodScale);
+    }
+    if (slowMo > 0.001f) {
+        float lum = dot(col, float3(0.299f, 0.587f, 0.114f));
+        float3 indigoWash = lerp(col, lum.xxx * float3(0.74f, 0.82f, 0.92f), 0.48f * slowMo);
+        col = lerp(col, indigoWash, slowMo);
+    }
+
+    // Restrained ACES Filmic tone mapping + per-mood shadow/highlight split-toning
+    float3 x = max(col, 0.0f) * 1.05f;
+    float3 aces = saturate((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f));
+    float filmMix = isBrightAlt ? 0.36f : 0.48f;
+    col = lerp(saturate(col), aces, filmMix);
+
+    float lumF = dot(col, float3(0.299f, 0.587f, 0.114f));
+    float shMask = saturate((0.36f - lumF) / 0.36f);
+    float hiMask = saturate((lumF - 0.56f) / 0.44f);
+    float3 shTint = isCrystalCavern ? float3(0.024f, 0.008f, 0.046f)
+                  : (isBloodMoon    ? float3(0.034f, 0.006f, 0.016f)
+                  : (isNight        ? float3(0.008f, 0.018f, 0.038f)
+                  : (isJadeGorge    ? float3(0.006f, 0.024f, 0.024f)
+                  : (isDusk         ? float3(0.024f, 0.010f, 0.020f)
+                  : (isAuroraPeak   ? float3(0.008f, 0.020f, 0.034f)
+                                    : float3(0.010f, 0.014f, 0.016f))))));
+    float3 hiTint = isGoldenCitadel ? float3(0.032f, 0.020f, 0.004f)
+                  : (isSkyPalace    ? float3(0.022f, 0.018f, 0.009f)
+                  : (isSakuraDay    ? float3(0.026f, 0.012f, 0.015f)
+                  : (isDusk         ? float3(0.030f, 0.015f, 0.008f)
+                  : (isAuroraPeak   ? float3(0.008f, 0.024f, 0.032f)
+                                    : float3(0.016f, 0.018f, 0.013f)))));
+    col = saturate(col + shTint * shMask * 0.68f + hiTint * hiMask * 0.54f);
+
+    // Organic Xuan scroll ink-bleed border vignette
+    float2 vcInk = uv * 2.0f - 1.0f;
+    float edgeR = max(abs(vcInk.x), abs(vcInk.y));
+    float borderNoise = ValueNoise2D(uv * float2(14.0f, 10.0f)) * 0.13f;
+    float scrollEdge = smoothstep(0.80f, 1.06f, edgeR + borderNoise);
+    float3 borderCol = isNight ? float3(0.02f, 0.03f, 0.05f) : (isDusk ? float3(0.24f, 0.12f, 0.10f) : float3(0.22f, 0.25f, 0.24f));
+    col = lerp(col, borderCol, scrollEdge * 0.24f);
+
+    float vig = vigBase + slowMo * 0.20f;
+    if (vig > 0.001f) {
+        float2 vc = uv * 2.0f - 1.0f;
+        col *= saturate(1.0f - dot(vc, vc) * vig * 0.40f);
+    }
+    return float4(saturate(col), 1.0f);
+}
+)";
+
     bool CompileHlsl(const char* src, const char* entry, const char* target, ComPtr<ID3DBlob>& outBlob) {
         ComPtr<ID3DBlob> err;
         UINT flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3;
@@ -1397,6 +1872,15 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
         g_sceneSRV.Reset();
         g_sceneRTV.Reset();
         g_sceneTex.Reset();
+        g_hdrComposeSRV.Reset();
+        g_hdrComposeRTV.Reset();
+        g_hdrComposeTex.Reset();
+        g_litSRV.Reset();
+        g_litRTV.Reset();
+        g_litTex.Reset();
+        g_occluderSRV.Reset();
+        g_occluderRTV.Reset();
+        g_occluderTex.Reset();
         for (int i = 0; i < 2; ++i) {
             g_bloomHalfSRV[i].Reset();
             g_bloomHalfRTV[i].Reset();
@@ -1404,6 +1888,9 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
             g_bloomQuarterSRV[i].Reset();
             g_bloomQuarterRTV[i].Reset();
             g_bloomQuarterTex[i].Reset();
+            g_bloomEighthSRV[i].Reset();
+            g_bloomEighthRTV[i].Reset();
+            g_bloomEighthTex[i].Reset();
         }
         g_rtVpW = 0;
         g_rtVpH = 0;
@@ -1434,20 +1921,25 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
     bool EnsureSceneAndBloomTargets(int vpW, int vpH) {
         vpW = std::max(1, vpW);
         vpH = std::max(1, vpH);
-        if (g_sceneRTV && g_rtVpW == vpW && g_rtVpH == vpH) return true;
+        if (g_sceneRTV && g_hdrComposeRTV && g_litRTV && g_occluderRTV && g_rtVpW == vpW && g_rtVpH == vpH) return true;
         if (!g_device) return false;
 
-        ID3D11ShaderResourceView* nullSrvs[4] = { nullptr, nullptr, nullptr, nullptr };
-        g_ctx->PSSetShaderResources(0, 4, nullSrvs);
+        ID3D11ShaderResourceView* nullSrvs[6] = { nullptr, nullptr, nullptr, nullptr, nullptr, nullptr };
+        g_ctx->PSSetShaderResources(0, 6, nullSrvs);
         ReleaseSceneAndBloomTargets();
 
         const DXGI_FORMAT hdrFmt = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        const int hw = std::max(1, vpW / 2), hh = std::max(1, vpH / 2);
+        const int qw = std::max(1, vpW / 4), qh = std::max(1, vpH / 4);
+        const int ew = std::max(1, vpW / 8), eh = std::max(1, vpH / 8);
         if (!CreateRenderTargetPair(vpW, vpH, hdrFmt, g_sceneTex, g_sceneRTV, g_sceneSRV)) return false;
-        int hw = std::max(1, vpW / 2), hh = std::max(1, vpH / 2);
-        int qw = std::max(1, vpW / 4), qh = std::max(1, vpH / 4);
+        if (!CreateRenderTargetPair(vpW, vpH, hdrFmt, g_hdrComposeTex, g_hdrComposeRTV, g_hdrComposeSRV)) return false;
+        if (!CreateRenderTargetPair(vpW, vpH, hdrFmt, g_litTex, g_litRTV, g_litSRV)) return false;
+        if (!CreateRenderTargetPair(hw, hh, DXGI_FORMAT_R8G8_UNORM, g_occluderTex, g_occluderRTV, g_occluderSRV)) return false;
         for (int i = 0; i < 2; ++i) {
             if (!CreateRenderTargetPair(hw, hh, hdrFmt, g_bloomHalfTex[i], g_bloomHalfRTV[i], g_bloomHalfSRV[i])) return false;
             if (!CreateRenderTargetPair(qw, qh, hdrFmt, g_bloomQuarterTex[i], g_bloomQuarterRTV[i], g_bloomQuarterSRV[i])) return false;
+            if (!CreateRenderTargetPair(ew, eh, hdrFmt, g_bloomEighthTex[i], g_bloomEighthRTV[i], g_bloomEighthSRV[i])) return false;
         }
         g_rtVpW = vpW;
         g_rtVpH = vpH;
@@ -1464,7 +1956,7 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
 
     void ApplyOrthoCB(float vw, float vh) {
         if (!g_ctx || !g_cbOrtho) return;
-        const float emissiveMul = (g_inScenePass && g_additiveBlend) ? 1.55f : 1.0f;
+        const float emissiveMul = (!g_inOccluderPass && (g_inScenePass || g_inHdrComposePass) && g_additiveBlend) ? 1.55f : 1.0f;
         if (vw == g_lastCbOrthoW && vh == g_lastCbOrthoH && emissiveMul == g_lastCbEmissive) return;
         D3D11_MAPPED_SUBRESOURCE ms{};
         if (SUCCEEDED(g_ctx->Map(g_cbOrtho.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
@@ -1601,16 +2093,23 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
         };
         if (FAILED(g_device->CreateInputLayout(ied, 4, vsSpBlob->GetBufferPointer(), vsSpBlob->GetBufferSize(), &g_spriteLayout))) return false;
 
-        std::string postSrc = std::string(kHlslPostSrcA) + kHlslPostSrcB + kHlslPostSrcC + kHlslPostSrcD + kHlslPostSrcE;
+        std::string postSrc = std::string(kHlslPostSrcA) + kHlslPostSrcB + kHlslPostSrcC + kHlslPostSrcD + kHlslPostSrcE + kHlslPostSrcF + kHlslPostSrcG;
+        ComPtr<ID3DBlob> psInkResBlob, psLightBlob, psToneBlob;
         g_shadersReady =
             CompileHlsl(postSrc.c_str(), "VS_Fullscreen", "vs_4_0", vsFsBlob) &&
             CompileHlsl(postSrc.c_str(), "PS_BloomExtract", "ps_4_0", psExBlob) &&
             CompileHlsl(postSrc.c_str(), "PS_BloomBlur", "ps_4_0", psBlBlob) &&
             CompileHlsl(postSrc.c_str(), "PS_PostComposite", "ps_4_0", psPostBlob) &&
+            CompileHlsl(postSrc.c_str(), "PS_InkResolve", "ps_4_0", psInkResBlob) &&
+            CompileHlsl(postSrc.c_str(), "PS_LightingAndSSR", "ps_4_0", psLightBlob) &&
+            CompileHlsl(postSrc.c_str(), "PS_FinalTonemap", "ps_4_0", psToneBlob) &&
             SUCCEEDED(g_device->CreateVertexShader(vsFsBlob->GetBufferPointer(), vsFsBlob->GetBufferSize(), nullptr, &g_vsFullscreen)) &&
             SUCCEEDED(g_device->CreatePixelShader(psExBlob->GetBufferPointer(), psExBlob->GetBufferSize(), nullptr, &g_psBloomExtract)) &&
             SUCCEEDED(g_device->CreatePixelShader(psBlBlob->GetBufferPointer(), psBlBlob->GetBufferSize(), nullptr, &g_psBloomBlur)) &&
-            SUCCEEDED(g_device->CreatePixelShader(psPostBlob->GetBufferPointer(), psPostBlob->GetBufferSize(), nullptr, &g_psPostComposite));
+            SUCCEEDED(g_device->CreatePixelShader(psPostBlob->GetBufferPointer(), psPostBlob->GetBufferSize(), nullptr, &g_psPostComposite)) &&
+            SUCCEEDED(g_device->CreatePixelShader(psInkResBlob->GetBufferPointer(), psInkResBlob->GetBufferSize(), nullptr, &g_psInkResolve)) &&
+            SUCCEEDED(g_device->CreatePixelShader(psLightBlob->GetBufferPointer(), psLightBlob->GetBufferSize(), nullptr, &g_psLightingAndSSR)) &&
+            SUCCEEDED(g_device->CreatePixelShader(psToneBlob->GetBufferPointer(), psToneBlob->GetBufferSize(), nullptr, &g_psFinalTonemap));
 
         // Dynamic ring vertex buffer + immutable quad index buffer
         D3D11_BUFFER_DESC vbd{};
@@ -1648,6 +2147,7 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
         if (!makeCB(sizeof(CbOrtho), g_cbOrtho)) return false;
         if (!makeCB(sizeof(CbBlur), g_cbBlur)) return false;
         if (!makeCB(sizeof(CbPost), g_cbPost)) return false;
+        if (!makeCB(sizeof(CbLighting), g_cbLight)) return false;
 
         // Samplers
         D3D11_SAMPLER_DESC sd{};
@@ -2535,11 +3035,15 @@ void Shutdown() {
     g_blendAlpha.Reset();
     g_samplerPoint.Reset();
     g_samplerLinear.Reset();
+    g_cbLight.Reset();
     g_cbPost.Reset();
     g_cbBlur.Reset();
     g_cbOrtho.Reset();
     g_ib.Reset();
     g_vb.Reset();
+    g_psFinalTonemap.Reset();
+    g_psLightingAndSSR.Reset();
+    g_psInkResolve.Reset();
     g_psPostComposite.Reset();
     g_psBloomBlur.Reset();
     g_psBloomExtract.Reset();
@@ -2624,7 +3128,9 @@ void BeginFrame(float r, float g, float b) {
     g_curFrameStats = RenderFrameStats{};
     g_batchQuadCount = 0;
     g_batchTexSlotCount = 1;
+    g_inOccluderPass = false;
     g_inScenePass = false;
+    g_inHdrComposePass = false;
     if (g_hwnd && !IsIconic(g_hwnd)) {
         RECT cr{};
         if (GetClientRect(g_hwnd, &cr)) {
@@ -2681,7 +3187,9 @@ void BeginFrame(float r, float g, float b) {
 }
 
 void EndFrame() {
+    if (g_inOccluderPass) EndOccluderPass();
     if (g_inScenePass) EndScenePass();
+    if (g_inHdrComposePass) EndHdrLightingAndCompositePass();
     FlushBatchInternal();
     g_lastFrameStats = g_curFrameStats;
     if (g_swapChain) {
@@ -3404,32 +3912,7 @@ RenderFrameStats GetLastFrameStats() {
     return g_lastFrameStats;
 }
 
-void BeginScenePass(float r, float g, float b, float a) {
-    if (!g_postFx.masterEnabled || !g_shadersReady || !g_ctx) return;
-    if (!EnsureSceneAndBloomTargets(g_vpW, g_vpH)) return;
-    FlushBatchInternal();
-    ID3D11ShaderResourceView* nullSrvs[kMaxTexSlots]{};
-    g_ctx->PSSetShaderResources(0, kMaxTexSlots, nullSrvs);
-    ID3D11RenderTargetView* rtv = g_sceneRTV.Get();
-    g_ctx->OMSetRenderTargets(1, &rtv, nullptr);
-    const float clearCol[4] = { r, g, b, a };
-    g_ctx->ClearRenderTargetView(rtv, clearCol);
-    D3D11_VIEWPORT vp{ 0.0f, 0.0f, (float)g_rtVpW, (float)g_rtVpH, 0.0f, 1.0f };
-    g_ctx->RSSetViewports(1, &vp);
-    g_inScenePass = true;
-    ResetBoundTexSlots();
-    ApplyOrthoCB(g_virtW, g_virtH);
-}
-
-void EndScenePass() {
-    if (!g_inScenePass || !g_ctx || !g_backBufferRTV || !g_shadersReady) {
-        g_inScenePass = false;
-        return;
-    }
-    FlushBatchInternal();
-    g_inScenePass = false;
-
-    // Setup fullscreen triangle pass state
+static void SetupFullscreenPassState() {
     ID3D11ShaderResourceView* nullSrvs[kMaxTexSlots]{};
     g_ctx->PSSetShaderResources(0, kMaxTexSlots, nullSrvs);
     g_ctx->IASetInputLayout(nullptr);
@@ -3440,71 +3923,41 @@ void EndScenePass() {
     g_ctx->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
     ID3D11SamplerState* linSamp = g_samplerLinear.Get();
     g_ctx->PSSetSamplers(0, 1, &linSamp);
+}
 
-    const float bloomStr = std::max(0.0f, std::min(1.5f, g_postFx.bloomStrength));
+static void RunBloomPyramid(ID3D11ShaderResourceView* srcSRV, float bloomStr) {
+    if (bloomStr <= 0.001f || !srcSRV) return;
     const int hw = std::max(1, g_rtVpW / 2), hh = std::max(1, g_rtVpH / 2);
     const int qw = std::max(1, g_rtVpW / 4), qh = std::max(1, g_rtVpH / 4);
+    const int ew = std::max(1, g_rtVpW / 8), eh = std::max(1, g_rtVpH / 8);
 
-    if (bloomStr > 0.001f) {
-        // Half-res extract + separable H/V blur (threshold > 1.0 isolates true HDR additive emissives)
-        RunBlurPass(g_sceneSRV.Get(), g_bloomHalfRTV[0].Get(), hw, hh,
-                    1.0f / (float)g_rtVpW, 1.0f / (float)g_rtVpH,
-                    g_psBloomExtract.Get(), 1.02f, 0.12f);
-        RunBlurPass(g_bloomHalfSRV[0].Get(), g_bloomHalfRTV[1].Get(), hw, hh,
-                    1.0f / (float)hw, 0.0f, g_psBloomBlur.Get());
-        RunBlurPass(g_bloomHalfSRV[1].Get(), g_bloomHalfRTV[0].Get(), hw, hh,
-                    0.0f, 1.0f / (float)hh, g_psBloomBlur.Get());
+    // Tier 1 (1/2): 4-tap Karis anti-firefly extract + 7-tap separable Gaussian
+    RunBlurPass(srcSRV, g_bloomHalfRTV[0].Get(), hw, hh,
+                1.0f / (float)g_rtVpW, 1.0f / (float)g_rtVpH,
+                g_psBloomExtract.Get(), 1.02f, 0.16f);
+    RunBlurPass(g_bloomHalfSRV[0].Get(), g_bloomHalfRTV[1].Get(), hw, hh,
+                1.0f / (float)hw, 0.0f, g_psBloomBlur.Get());
+    RunBlurPass(g_bloomHalfSRV[1].Get(), g_bloomHalfRTV[0].Get(), hw, hh,
+                0.0f, 1.0f / (float)hh, g_psBloomBlur.Get());
 
-        // Quarter-res downsample + wider separable H/V blur
-        RunBlurPass(g_bloomHalfSRV[0].Get(), g_bloomQuarterRTV[0].Get(), qw, qh,
-                    1.0f / (float)hw, 0.0f, g_psBloomBlur.Get());
-        RunBlurPass(g_bloomQuarterSRV[0].Get(), g_bloomQuarterRTV[1].Get(), qw, qh,
-                    1.0f / (float)qw, 0.0f, g_psBloomBlur.Get());
-        RunBlurPass(g_bloomQuarterSRV[1].Get(), g_bloomQuarterRTV[0].Get(), qw, qh,
-                    0.0f, 1.0f / (float)qh, g_psBloomBlur.Get());
-    }
+    // Tier 2 (1/4): medium atmospheric glow
+    RunBlurPass(g_bloomHalfSRV[0].Get(), g_bloomQuarterRTV[0].Get(), qw, qh,
+                1.0f / (float)hw, 0.0f, g_psBloomBlur.Get());
+    RunBlurPass(g_bloomQuarterSRV[0].Get(), g_bloomQuarterRTV[1].Get(), qw, qh,
+                1.0f / (float)qw, 0.0f, g_psBloomBlur.Get());
+    RunBlurPass(g_bloomQuarterSRV[1].Get(), g_bloomQuarterRTV[0].Get(), qw, qh,
+                0.0f, 1.0f / (float)qh, g_psBloomBlur.Get());
 
-    // Resolve retro filter mode: 0=OFF (HD), 1=AUTO, 2=CRT, 3=MINIBOY, 4=NOIR, 5=LCD
-    int retroMode = 0;
-    switch (g_postFx.retroFilter) {
-        case 0: retroMode = 0; break;
-        case 1: // AUTO
-            if (g_postFx.activeThemeIdx == 4) retroMode = 2;      // B2 MiniBoy -> GameBoy DMG
-            else if (g_postFx.activeThemeIdx == 5) retroMode = 1; // B3 8-Bit   -> CRT
-            else if (g_postFx.activeThemeIdx == 6) retroMode = 3; // B4 Noir    -> Monochrome film
-            else if (g_postFx.activeThemeIdx == 7) retroMode = 4; // B5 ZX      -> Pocket LCD
-            else retroMode = 0;
-            break;
-        case 2: retroMode = 1; break;
-        case 3: retroMode = 2; break;
-        case 4: retroMode = 3; break;
-        case 5: retroMode = 4; break;
-        case 6: retroMode = 5; break; // SYNTHWAVE
-        case 7: retroMode = 6; break; // SKETCH
-        case 8: retroMode = 7; break; // INK WASH (Xuan Paper)
-        default: retroMode = 0; break;
-    }
-    int darkMode = 0;
-    switch (g_postFx.darkLightMode) {
-        case 0: darkMode = (g_postFx.activeThemeIdx == 8) ? 2 : 0; break; // AUTO Bonus 6 Dark
-        case 1: darkMode = 0; break;
-        case 2: darkMode = 1; break;
-        case 3: darkMode = 2; break;
-        default: darkMode = 0; break;
-    }
+    // Tier 3 (1/8): wide velvety Ori-grade atmospheric bloom halo
+    RunBlurPass(g_bloomQuarterSRV[0].Get(), g_bloomEighthRTV[0].Get(), ew, eh,
+                1.0f / (float)qw, 0.0f, g_psBloomBlur.Get());
+    RunBlurPass(g_bloomEighthSRV[0].Get(), g_bloomEighthRTV[1].Get(), ew, eh,
+                1.0f / (float)ew, 0.0f, g_psBloomBlur.Get());
+    RunBlurPass(g_bloomEighthSRV[1].Get(), g_bloomEighthRTV[0].Get(), ew, eh,
+                0.0f, 1.0f / (float)eh, g_psBloomBlur.Get());
+}
 
-    // Composite back to game viewport on BackBuffer
-    g_ctx->PSSetShaderResources(0, 4, nullSrvs);
-    ID3D11RenderTargetView* bbRtv = g_backBufferRTV.Get();
-    g_ctx->OMSetRenderTargets(1, &bbRtv, nullptr);
-    D3D11_VIEWPORT vp{ (float)g_vpX, (float)g_vpY, (float)g_vpW, (float)g_vpH, 0.0f, 1.0f };
-    g_ctx->RSSetViewports(1, &vp);
-
-    const bool hasInkTex = (g_postFx.inkBgTexId > 0 &&
-                            g_postFx.inkBgTexId < g_textures.size() &&
-                            g_textures[g_postFx.inkBgTexId].alive &&
-                            g_textures[g_postFx.inkBgTexId].srv != nullptr);
-
+static void UploadPostAndLightCBs(int retroMode, int darkMode, float bloomStr, bool hasInkTex, bool isCyberInk) {
     D3D11_MAPPED_SUBRESOURCE ms{};
     if (SUCCEEDED(g_ctx->Map(g_cbPost.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
         CbPost* cb = (CbPost*)ms.pData;
@@ -3554,21 +4007,264 @@ void EndScenePass() {
         }
         g_ctx->Unmap(g_cbPost.Get(), 0);
     }
+    if (g_cbLight && SUCCEEDED(g_ctx->Map(g_cbLight.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
+        CbLighting* cl = (CbLighting*)ms.pData;
+        cl->viewW = std::max(1.0f, g_postFx.viewW);
+        cl->viewH = std::max(1.0f, g_postFx.viewH);
+        cl->hasOccluder = g_postFx.hasOccluderMask ? 1.0f : 0.0f;
+        cl->enableShadows = g_postFx.enableRaymarchShadows ? 1.0f : 0.0f;
+        cl->enableGodRays = g_postFx.enableGodRays ? 1.0f : 0.0f;
+        int rc = std::max(0, std::min(24, g_postFx.reflectPlaneCount));
+        cl->reflCountF = (float)rc;
+        cl->isCyberInk = isCyberInk ? 1.0f : 0.0f;
+        cl->pad0 = 0.0f;
+        for (int i = 0; i < 24; ++i) {
+            cl->reflPlanes[i] = (i < rc) ? g_postFx.reflectPlanes[i] : ShaderReflectPlane{};
+        }
+        g_ctx->Unmap(g_cbLight.Get(), 0);
+    }
+}
 
-    ID3D11Buffer* postCb = g_cbPost.Get();
-    g_ctx->PSSetShader(g_psPostComposite.Get(), nullptr, 0);
-    g_ctx->PSSetConstantBuffers(0, 1, &postCb);
+void BeginOccluderPass() {
+    if (!g_postFx.masterEnabled || !g_shadersReady || !g_ctx) return;
+    if (!EnsureSceneAndBloomTargets(g_vpW, g_vpH)) return;
+    FlushBatchInternal();
+    ID3D11ShaderResourceView* nullSrvs[kMaxTexSlots]{};
+    g_ctx->PSSetShaderResources(0, kMaxTexSlots, nullSrvs);
+    ID3D11RenderTargetView* rtv = g_occluderRTV.Get();
+    g_ctx->OMSetRenderTargets(1, &rtv, nullptr);
+    const float clearCol[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+    g_ctx->ClearRenderTargetView(rtv, clearCol);
+    const int hw = std::max(1, g_rtVpW / 2), hh = std::max(1, g_rtVpH / 2);
+    D3D11_VIEWPORT vp{ 0.0f, 0.0f, (float)hw, (float)hh, 0.0f, 1.0f };
+    g_ctx->RSSetViewports(1, &vp);
+    g_inOccluderPass = true;
+    g_additiveBlend = false;
+    g_ctx->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+    ResetBoundTexSlots();
+    ApplyOrthoCB(g_virtW, g_virtH);
+}
+
+void EndOccluderPass() {
+    if (!g_inOccluderPass || !g_ctx) {
+        g_inOccluderPass = false;
+        return;
+    }
+    FlushBatchInternal();
+    g_inOccluderPass = false;
+    g_additiveBlend = false;
+    g_ctx->OMSetBlendState(g_blendAlpha.Get(), nullptr, 0xFFFFFFFF);
+    if (g_backBufferRTV) {
+        ID3D11RenderTargetView* bbRtv = g_backBufferRTV.Get();
+        g_ctx->OMSetRenderTargets(1, &bbRtv, nullptr);
+        D3D11_VIEWPORT vp{ (float)g_vpX, (float)g_vpY, (float)g_vpW, (float)g_vpH, 0.0f, 1.0f };
+        g_ctx->RSSetViewports(1, &vp);
+    }
+    ApplyOrthoCB(g_virtW, g_virtH);
+}
+
+void BeginScenePass(float r, float g, float b, float a) {
+    if (!g_postFx.masterEnabled || !g_shadersReady || !g_ctx) return;
+    if (!EnsureSceneAndBloomTargets(g_vpW, g_vpH)) return;
+    if (g_inOccluderPass) EndOccluderPass();
+    FlushBatchInternal();
+    ID3D11ShaderResourceView* nullSrvs[kMaxTexSlots]{};
+    g_ctx->PSSetShaderResources(0, kMaxTexSlots, nullSrvs);
+    ID3D11RenderTargetView* rtv = g_sceneRTV.Get();
+    g_ctx->OMSetRenderTargets(1, &rtv, nullptr);
+    const float clearCol[4] = { r, g, b, a };
+    g_ctx->ClearRenderTargetView(rtv, clearCol);
+    D3D11_VIEWPORT vp{ 0.0f, 0.0f, (float)g_rtVpW, (float)g_rtVpH, 0.0f, 1.0f };
+    g_ctx->RSSetViewports(1, &vp);
+    g_inScenePass = true;
+    ResetBoundTexSlots();
+    ApplyOrthoCB(g_virtW, g_virtH);
+}
+
+void ResolveInkSceneToHdr() {
+    if (!g_inScenePass || !g_ctx || !g_shadersReady || !g_hdrComposeRTV) {
+        g_inScenePass = false;
+        return;
+    }
+    FlushBatchInternal();
+    g_inScenePass = false;
+
+    SetupFullscreenPassState();
+    const float bloomStr = std::max(0.0f, std::min(1.5f, g_postFx.bloomStrength));
+    const bool hasInkTex = (g_postFx.inkBgTexId > 0 &&
+                            g_postFx.inkBgTexId < g_textures.size() &&
+                            g_textures[g_postFx.inkBgTexId].alive &&
+                            g_textures[g_postFx.inkBgTexId].srv != nullptr);
+    UploadPostAndLightCBs(7, 0, bloomStr, hasInkTex, true);
+
+    ID3D11RenderTargetView* dstRtv = g_hdrComposeRTV.Get();
+    g_ctx->OMSetRenderTargets(1, &dstRtv, nullptr);
+    D3D11_VIEWPORT vp{ 0.0f, 0.0f, (float)g_rtVpW, (float)g_rtVpH, 0.0f, 1.0f };
+    g_ctx->RSSetViewports(1, &vp);
+
+    ID3D11Buffer* cbs[2] = { g_cbPost.Get(), g_cbLight.Get() };
+    g_ctx->PSSetShader(g_psInkResolve.Get(), nullptr, 0);
+    g_ctx->PSSetConstantBuffers(0, 2, cbs);
     ID3D11ShaderResourceView* srvs[4] = {
         g_sceneSRV.Get(),
-        g_bloomHalfSRV[0].Get(),
-        g_bloomQuarterSRV[0].Get(),
+        g_whiteSRV.Get(),
+        g_whiteSRV.Get(),
         hasInkTex ? g_textures[g_postFx.inkBgTexId].srv.Get() : g_whiteSRV.Get()
     };
     g_ctx->PSSetShaderResources(0, 4, srvs);
     g_ctx->Draw(3, 0);
+    g_curFrameStats.postPasses++;
 
-    // Unbind SRVs and restore 2D SpriteBatch pipeline for sharp HUD / Menus
-    g_ctx->PSSetShaderResources(0, 4, nullSrvs);
+    ID3D11ShaderResourceView* nullSrvs[6]{};
+    g_ctx->PSSetShaderResources(0, 6, nullSrvs);
+
+    // Keep g_hdrComposeRTV bound for post-Sobel terrain masonry, neon glows, slashes, Boss FX & particles!
+    g_inHdrComposePass = true;
+    g_additiveBlend = false;
+    g_orthoValid = false;
+    BindSpritePipeline();
+    ApplyOrthoCB(g_virtW, g_virtH);
+}
+
+void EndHdrLightingAndCompositePass() {
+    if (!g_inHdrComposePass || !g_ctx || !g_backBufferRTV || !g_shadersReady) {
+        g_inHdrComposePass = false;
+        return;
+    }
+    FlushBatchInternal();
+    g_inHdrComposePass = false;
+
+    SetupFullscreenPassState();
+    const float bloomStr = std::max(0.0f, std::min(1.5f, g_postFx.bloomStrength));
+    const bool hasInkTex = (g_postFx.inkBgTexId > 0 &&
+                            g_postFx.inkBgTexId < g_textures.size() &&
+                            g_textures[g_postFx.inkBgTexId].alive &&
+                            g_textures[g_postFx.inkBgTexId].srv != nullptr);
+    UploadPostAndLightCBs(7, 0, bloomStr, hasInkTex, true);
+
+    ID3D11Buffer* cbs[2] = { g_cbPost.Get(), g_cbLight.Get() };
+    ID3D11ShaderResourceView* nullSrvs[6]{};
+
+    // Subpass A: Unified 2D Shadows, Procedural Brick Normals, Occluded God-Rays & GPU SSR -> g_litRT
+    g_ctx->PSSetShaderResources(0, 6, nullSrvs);
+    ID3D11RenderTargetView* litRtv = g_litRTV.Get();
+    g_ctx->OMSetRenderTargets(1, &litRtv, nullptr);
+    D3D11_VIEWPORT rtVp{ 0.0f, 0.0f, (float)g_rtVpW, (float)g_rtVpH, 0.0f, 1.0f };
+    g_ctx->RSSetViewports(1, &rtVp);
+    g_ctx->PSSetShader(g_psLightingAndSSR.Get(), nullptr, 0);
+    g_ctx->PSSetConstantBuffers(0, 2, cbs);
+    ID3D11ShaderResourceView* litSrvs[6] = {
+        g_hdrComposeSRV.Get(),
+        g_whiteSRV.Get(),
+        g_whiteSRV.Get(),
+        hasInkTex ? g_textures[g_postFx.inkBgTexId].srv.Get() : g_whiteSRV.Get(),
+        g_whiteSRV.Get(),
+        g_occluderSRV.Get()
+    };
+    g_ctx->PSSetShaderResources(0, 6, litSrvs);
+    g_ctx->Draw(3, 0);
+    g_curFrameStats.postPasses++;
+
+    // Subpass B: 3-Tier Karis + 7-Tap Gaussian Bloom Pyramid on g_litRT
+    g_ctx->PSSetShaderResources(0, 6, nullSrvs);
+    RunBloomPyramid(g_litSRV.Get(), bloomStr);
+
+    // Subpass C: Final Bloom Combine + ACES Filmic Tonemap + Split-Tone + Vignette -> Backbuffer
+    g_ctx->PSSetShaderResources(0, 6, nullSrvs);
+    ID3D11RenderTargetView* bbRtv = g_backBufferRTV.Get();
+    g_ctx->OMSetRenderTargets(1, &bbRtv, nullptr);
+    D3D11_VIEWPORT vp{ (float)g_vpX, (float)g_vpY, (float)g_vpW, (float)g_vpH, 0.0f, 1.0f };
+    g_ctx->RSSetViewports(1, &vp);
+    g_ctx->PSSetShader(g_psFinalTonemap.Get(), nullptr, 0);
+    g_ctx->PSSetConstantBuffers(0, 2, cbs);
+    ID3D11ShaderResourceView* finalSrvs[6] = {
+        g_litSRV.Get(),
+        g_bloomHalfSRV[0].Get(),
+        g_bloomQuarterSRV[0].Get(),
+        g_whiteSRV.Get(),
+        g_bloomEighthSRV[0].Get(),
+        g_occluderSRV.Get()
+    };
+    g_ctx->PSSetShaderResources(0, 6, finalSrvs);
+    g_ctx->Draw(3, 0);
+    g_curFrameStats.postPasses++;
+
+    g_ctx->PSSetShaderResources(0, 6, nullSrvs);
+    g_additiveBlend = false;
+    g_orthoValid = false;
+    BindSpritePipeline();
+    ApplyOrthoCB(g_virtW, g_virtH);
+}
+
+void EndScenePass() {
+    if (!g_inScenePass || !g_ctx || !g_backBufferRTV || !g_shadersReady) {
+        g_inScenePass = false;
+        return;
+    }
+    FlushBatchInternal();
+    g_inScenePass = false;
+
+    SetupFullscreenPassState();
+    const float bloomStr = std::max(0.0f, std::min(1.5f, g_postFx.bloomStrength));
+    RunBloomPyramid(g_sceneSRV.Get(), bloomStr);
+
+    int retroMode = 0;
+    switch (g_postFx.retroFilter) {
+        case 0: retroMode = 0; break;
+        case 1: // AUTO
+            if (g_postFx.activeThemeIdx == 4) retroMode = 2;
+            else if (g_postFx.activeThemeIdx == 5) retroMode = 1;
+            else if (g_postFx.activeThemeIdx == 6) retroMode = 3;
+            else if (g_postFx.activeThemeIdx == 7) retroMode = 4;
+            else retroMode = 0;
+            break;
+        case 2: retroMode = 1; break;
+        case 3: retroMode = 2; break;
+        case 4: retroMode = 3; break;
+        case 5: retroMode = 4; break;
+        case 6: retroMode = 5; break;
+        case 7: retroMode = 6; break;
+        case 8: retroMode = 7; break;
+        default: retroMode = 0; break;
+    }
+    int darkMode = 0;
+    switch (g_postFx.darkLightMode) {
+        case 0: darkMode = (g_postFx.activeThemeIdx == 8) ? 2 : 0; break;
+        case 1: darkMode = 0; break;
+        case 2: darkMode = 1; break;
+        case 3: darkMode = 2; break;
+        default: darkMode = 0; break;
+    }
+
+    ID3D11ShaderResourceView* nullSrvs[6]{};
+    g_ctx->PSSetShaderResources(0, 6, nullSrvs);
+    ID3D11RenderTargetView* bbRtv = g_backBufferRTV.Get();
+    g_ctx->OMSetRenderTargets(1, &bbRtv, nullptr);
+    D3D11_VIEWPORT vp{ (float)g_vpX, (float)g_vpY, (float)g_vpW, (float)g_vpH, 0.0f, 1.0f };
+    g_ctx->RSSetViewports(1, &vp);
+
+    const bool hasInkTex = (g_postFx.inkBgTexId > 0 &&
+                            g_postFx.inkBgTexId < g_textures.size() &&
+                            g_textures[g_postFx.inkBgTexId].alive &&
+                            g_textures[g_postFx.inkBgTexId].srv != nullptr);
+    UploadPostAndLightCBs(retroMode, darkMode, bloomStr, hasInkTex, false);
+
+    ID3D11Buffer* cbs[2] = { g_cbPost.Get(), g_cbLight.Get() };
+    g_ctx->PSSetShader(g_psPostComposite.Get(), nullptr, 0);
+    g_ctx->PSSetConstantBuffers(0, 2, cbs);
+    ID3D11ShaderResourceView* srvs[6] = {
+        g_sceneSRV.Get(),
+        g_bloomHalfSRV[0].Get(),
+        g_bloomQuarterSRV[0].Get(),
+        hasInkTex ? g_textures[g_postFx.inkBgTexId].srv.Get() : g_whiteSRV.Get(),
+        g_bloomEighthSRV[0].Get(),
+        g_occluderSRV.Get()
+    };
+    g_ctx->PSSetShaderResources(0, 6, srvs);
+    g_ctx->Draw(3, 0);
+    g_curFrameStats.postPasses++;
+
+    g_ctx->PSSetShaderResources(0, 6, nullSrvs);
     g_additiveBlend = false;
     g_orthoValid = false;
     BindSpritePipeline();
@@ -3576,7 +4272,9 @@ void EndScenePass() {
 }
 
 bool SaveFramebufferBMP(const std::string& path) {
+    if (g_inOccluderPass) EndOccluderPass();
     if (g_inScenePass) EndScenePass();
+    if (g_inHdrComposePass) EndHdrLightingAndCompositePass();
     FlushBatchInternal();
     if (!g_swapChain || !g_device || !g_ctx) return false;
 
