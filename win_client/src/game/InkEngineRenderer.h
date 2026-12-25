@@ -103,8 +103,8 @@ public:
     void Clear();
     void SetMood(int mood) { m_mood = (mood < 0) ? 0 : (mood > 13 ? 13 : mood); }
     int GetMood() const { return m_mood; }
-    void SetFrameContext(const InkFrameContext& ctx) { m_ctx = ctx; }
-    void ClearFrameContext() { m_ctx = InkFrameContext{}; }
+    void SetFrameContext(const InkFrameContext& ctx) { m_ctx = ctx; m_lastHeroPose.valid = false; }
+    void ClearFrameContext() { m_ctx = InkFrameContext{}; m_lastHeroPose.valid = false; }
     void SetCustomSprites(uint32_t boss2Tex, uint32_t turretTex, uint32_t portalTex, uint32_t burstTex) {
         m_boss2Tex = boss2Tex;
         m_turretTex = turretTex;
@@ -119,6 +119,20 @@ public:
         m_lanternTex = lanternTex;
         m_bellTex = bellTex;
         m_toriiExitTex = toriiExitTex;
+    }
+    void SetBossAndMechSprites(uint32_t swordMask, uint32_t fanMask, uint32_t diceMask,
+                               uint32_t twinsMask, uint32_t mirrorMask,
+                               uint32_t pogoSawTex, uint32_t splitPrismTex,
+                               uint32_t boostRingTex, uint32_t heroRoninTex) {
+        m_swordMaskTex = swordMask;
+        m_fanMaskTex = fanMask;
+        m_diceMaskTex = diceMask;
+        m_twinsMaskTex = twinsMask;
+        m_mirrorMaskTex = mirrorMask;
+        m_pogoSawTex = pogoSawTex;
+        m_splitPrismTex = splitPrismTex;
+        m_boostRingTex = boostRingTex;
+        m_heroRoninTex = heroRoninTex;
     }
     void RebuildGeometry(const std::vector<GameRect>& rects);
     size_t GetMergedEdgeCount() const {
@@ -147,6 +161,9 @@ public:
     void DrawPostAtmosphere(const std::vector<GameRect>& rects,
                             float camX, float camY, float viewW, float viewH,
                             float globalTime, float alpha) const;
+
+    void DrawLivingEcology(float camX, float camY, float viewW, float viewH,
+                           float globalTime, bool enabled) const;
 
     void DrawUnifiedPaperFinish(float viewW, float viewH, float globalTime) const;
 
@@ -201,6 +218,20 @@ private:
         float alpha = 1.0f;
     };
 
+    struct HeroRoninPose {
+        bool valid = false;
+        float hcx = 0.0f;
+        float hcy = 0.0f;
+        float sxMag = 1.0f;
+        float syMag = 1.0f;
+        float fDir = 1.0f;
+        float ySign = 1.0f;
+        float bodyAngDeg = 0.0f;
+        float alpha = 1.0f;
+        bool spentAir = false;
+        bool isDashing = false;
+    };
+
     int m_mood = 0; // 0=Dawn..9=CrystalCavern, 10=BambooMist, 11=SunkenShrine, 12=VolcanicForge, 13=AstralObservatory
     uint32_t m_boss2Tex = 0;
     uint32_t m_turretTex = 0;
@@ -212,6 +243,16 @@ private:
     uint32_t m_lanternTex = 0;
     uint32_t m_bellTex = 0;
     uint32_t m_toriiExitTex = 0;
+    uint32_t m_swordMaskTex = 0;
+    uint32_t m_fanMaskTex = 0;
+    uint32_t m_diceMaskTex = 0;
+    uint32_t m_twinsMaskTex = 0;
+    uint32_t m_mirrorMaskTex = 0;
+    uint32_t m_pogoSawTex = 0;
+    uint32_t m_splitPrismTex = 0;
+    uint32_t m_boostRingTex = 0;
+    uint32_t m_heroRoninTex = 0;
+    mutable HeroRoninPose m_lastHeroPose{};
     mutable uint32_t m_grainTex = 0;
     std::vector<size_t> m_staticSolidIndices;
     std::vector<ExposedEdge> m_topEdges;

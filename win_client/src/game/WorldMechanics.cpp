@@ -464,6 +464,9 @@ void World::Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bo
     if (m_ink.dashFlash > 0.0f) {
         m_ink.dashFlash = std::max(0.0f, m_ink.dashFlash - dt * 5.2f);
     }
+    if (m_ink.parryFlash > 0.0f) {
+        m_ink.parryFlash = std::max(0.0f, m_ink.parryFlash - dt * 4.8f);
+    }
     if (m_ink.zoomTarget > 0.0f) {
         m_ink.zoomTarget *= std::exp(-10.0f * dt);
         if (m_ink.zoomTarget < 0.0004f) m_ink.zoomTarget = 0.0f;
@@ -2628,11 +2631,18 @@ void World::StepFixed(float dt, bool moveLeft, bool moveRight, bool jumpPressed,
                       bool specialPressed, bool attackPressed, float attackAngleRad, bool attackHasAngle) {
     m_physTime += dt;
     if (m_portalCooldown > 0.0f) m_portalCooldown -= dt;
+    if (m_waterSim.HasPools()) {
+        m_waterSim.Step(dt, m_globalTime);
+    }
 
     UpdateMechanics(dt);
     UpdateProjectiles(dt);
     if (m_hero.dead) return;
     if (m_ink.active && m_ink.boss.active && m_ink.boss.state == InkBossState::Dying) return;
+
+    const bool prevWater = m_hero.inWater;
+    const float preWaterVy = m_hero.vy;
+    const bool prevSlashing = (m_ink.slashTimer > 0.0f);
 
     UpdateHeroPhysics(dt, moveLeft, moveRight, jumpPressed, jumpHeld, specialPressed, attackPressed, attackAngleRad, attackHasAngle);
     if (m_ink.active) {
@@ -2643,6 +2653,31 @@ void World::StepFixed(float dt, bool moveLeft, bool moveRight, bool jumpPressed,
         }
     }
     ResolveCollisions(dt, moveLeft, moveRight, jumpHeld);
+
+    if (m_waterSim.HasPools()) {
+        if (m_hero.inWater != prevWater) {
+            const float rawImp = m_hero.inWater
+                ? std::max(145.0f, std::min(280.0f, std::fabs(preWaterVy) * 0.72f))
+                : -std::max(115.0f, std::min(220.0f, std::fabs(m_hero.vy) * 0.65f));
+            m_waterSim.SplashAt(m_hero.CenterX(), m_hero.y2, 28.0f, rawImp, true);
+        } else if (m_hero.inWater && std::fabs(m_hero.vx) > 40.0f) {
+            m_waterSim.SplashAt(m_hero.CenterX(), m_hero.CenterY(), 16.0f,
+                                (m_hero.vx > 0.0f ? 14.0f : -14.0f), false);
+        }
+        if (m_ink.active) {
+            if (m_ink.dashTimer > 0.0f) {
+                m_waterSim.ApplyAirWake(m_hero.CenterX(), m_hero.y2, m_ink.dashDir, 1.05f);
+            }
+            if (!prevSlashing && m_ink.slashTimer > 0.0f) {
+                const float sdX = std::cos(m_ink.slashAngle);
+                const float sdY = std::sin(m_ink.slashAngle);
+                m_waterSim.ApplyAirWake(m_hero.CenterX() + sdX * 20.0f,
+                                        m_hero.CenterY() + sdY * 14.0f,
+                                        (sdX >= 0.0f) ? 1.0f : -1.0f, 1.35f);
+            }
+        }
+    }
+
     if (m_hero.inUfoRectIdx >= 0 && m_hero.inUfoRectIdx < (int)m_rects.size()) {
         GameRect& u = m_rects[(size_t)m_hero.inUfoRectIdx];
         if (u.ufoState == 1) {

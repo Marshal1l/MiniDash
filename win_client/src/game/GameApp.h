@@ -3,6 +3,7 @@
 #include "game/LevelEditor.h"
 #include "game/InkLevelEditor.h"
 #include "game/InkEdition.h"
+#include "game/InkRenderLabPanel.h"
 #include "engine/SaveSystem.h"
 #include <string>
 #include <unordered_map>
@@ -80,6 +81,7 @@ public:
     bool IsInkTuningContext() const;
     int GetActiveTuningTabCount() const;
     World& GetWorld() { return m_world; }
+    InkRenderLabPanel& GetInkRenderLab() { return m_inkRenderLab; }
     LevelEditor& GetEditor() { return m_editor; }
     InkLevelEditor& GetInkEditor() { return m_inkEditor; }
     SaveSystem& GetSave() { return m_save; }
@@ -223,6 +225,7 @@ private:
     bool m_tuningInInkProfile = false;
     int m_inkTuningTab = 0;
     int m_inkTuningCursor = 0;
+    InkRenderLabPanel m_inkRenderLab;
 
     float m_missionToastTimer = 0.0f;
     std::string m_missionToastTitle;

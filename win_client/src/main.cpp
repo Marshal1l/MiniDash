@@ -1070,6 +1070,18 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
             for (int i = 0; i < 36; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
             app.GetWorld().DebugSnapCameraToHero();
             app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "ink_f5_renderlab") == 0) {
+            app.StartInkEngineStage(44);
+            for (int i = 0; i < 42; ++i) {
+                app.GetWorld().Update(1.0f / 60.0f, false, (i >= 10 && i < 24), false, false, (i == 22));
+                WinPlatform::BeginFrame(0.06f, 0.08f, 0.12f);
+                app.Draw();
+                WinPlatform::EndFrame();
+                const float simMs = 5.4f + 2.1f * std::sin((float)i * 0.34f) + ((i % 13 == 0) ? 4.8f : 0.0f);
+                app.GetInkRenderLab().RecordFrameSample(simMs, WinPlatform::GetLastFrameStats());
+            }
+            app.GetWorld().DebugSnapCameraToHero();
+            app.SetTuningModalOpen(true, 2);
         } else if (std::strcmp(screenName, "hybrid_select") == 0) {
             app.SelectWorld(5, false);
             app.SetScreen(AppScreen::LevelSelect);

@@ -6,6 +6,8 @@
 #include "game/GameRect.h"
 #include "game/InkEdition.h"
 #include "game/InkEngineRenderer.h"
+#include "game/WaterSurfaceSim.h"
+#include "game/InkRenderLabPanel.h"
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -337,7 +339,14 @@ public:
     const Texture& GetInkSprite(int idx) const;
     const Texture& GetInkEnhancedSprite(int idx) const;
     const Texture& GetInkMaterialTex(int idx) const;
+    const Texture& GetInkBossMechSprite(int idx) const;
     void EnsureInkCyberTexturesLoaded();
+    WaterSurfaceSim& GetWaterSim() { return m_waterSim; }
+    const WaterSurfaceSim& GetWaterSim() const { return m_waterSim; }
+    void SetInkRenderLab(const RenderLabSettings& s) { m_inkRenderLabSettings = s; }
+    const RenderLabSettings& GetInkRenderLab() const { return m_inkRenderLabSettings; }
+    int GetInkSurfaceKind() const { return m_ink.surfaceKind; }
+    void SetInkBossRushActive(bool active) { m_ink.bossRushActive = active; }
     size_t GetInkMergedEdgeCount() const { return m_inkRenderer.GetMergedEdgeCount(); }
     bool GetFirstRectCenterByKind(RectKind k, float& outX, float& outY) const;
     size_t GetInkMarkCount() const { return m_inkMarks.size(); }
@@ -451,6 +460,7 @@ private:
     Texture m_inkSprites[4]{};
     Texture m_inkEnhancedSprites[6]{};
     Texture m_inkMaterialTexs[3]{};
+    Texture m_inkBossMechSprites[9]{};
     bool m_inkCyberBgsLoaded = false;
     int m_bgId = 10;
     Color4 m_bgTint{ 1.0f, 1.0f, 1.0f, 1.0f };
@@ -607,6 +617,8 @@ private:
     InkGameplayState m_ink;
     float m_prevEffectiveZoom = 0.70f;
     InkEngineRenderer m_inkRenderer;
+    WaterSurfaceSim m_waterSim;
+    RenderLabSettings m_inkRenderLabSettings{};
     float m_scarfX[7]{};
     float m_scarfY[7]{};
     bool m_scarfInit = false;

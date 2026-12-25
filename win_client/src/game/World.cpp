@@ -82,6 +82,17 @@ void World::EnsureInkCyberTexturesLoaded() {
         "backgrounds/ink_tex_caustics.png",
         "backgrounds/ink_tex_cloud_noise.png"
     };
+    static const char* kBossMechSpritePaths[9] = {
+        "backgrounds/ink_boss_mask_sword.png",
+        "backgrounds/ink_boss_mask_fan.png",
+        "backgrounds/ink_boss_mask_dice.png",
+        "backgrounds/ink_boss_mask_twins.png",
+        "backgrounds/ink_boss_mask_mirror.png",
+        "backgrounds/ink_prop_pogosaw.png",
+        "backgrounds/ink_prop_splitprism.png",
+        "backgrounds/ink_prop_boostring.png",
+        "backgrounds/ink_hero_ronin.png"
+    };
     bool allOk = true;
     for (int i = 0; i < 17; ++i) {
         if (const Texture* t = m_atlases.LoadStandalone(kPaths[i])) {
@@ -111,11 +122,23 @@ void World::EnsureInkCyberTexturesLoaded() {
             allOk = false;
         }
     }
+    for (int i = 0; i < 9; ++i) {
+        if (const Texture* t = m_atlases.LoadStandalone(kBossMechSpritePaths[i])) {
+            m_inkBossMechSprites[i] = *t;
+        } else {
+            allOk = false;
+        }
+    }
     m_inkRenderer.SetCustomSprites(m_inkSprites[0].id, m_inkSprites[1].id,
                                    m_inkSprites[2].id, m_inkSprites[3].id);
     m_inkRenderer.SetEnhancedSprites(m_inkEnhancedSprites[0].id, m_inkEnhancedSprites[1].id,
                                      m_inkEnhancedSprites[2].id, m_inkEnhancedSprites[3].id,
                                      m_inkEnhancedSprites[4].id, m_inkEnhancedSprites[5].id);
+    m_inkRenderer.SetBossAndMechSprites(m_inkBossMechSprites[0].id, m_inkBossMechSprites[1].id,
+                                        m_inkBossMechSprites[2].id, m_inkBossMechSprites[3].id,
+                                        m_inkBossMechSprites[4].id, m_inkBossMechSprites[5].id,
+                                        m_inkBossMechSprites[6].id, m_inkBossMechSprites[7].id,
+                                        m_inkBossMechSprites[8].id);
     WinPlatform::SetMaterialTextures(m_inkMaterialTexs[0].id, m_inkMaterialTexs[1].id,
                                      m_inkMaterialTexs[2].id);
     m_inkCyberBgsLoaded = allOk;
@@ -143,6 +166,12 @@ const Texture& World::GetInkMaterialTex(int idx) const {
     static const Texture kEmpty{};
     if (idx < 0 || idx >= 3) return kEmpty;
     return m_inkMaterialTexs[idx];
+}
+
+const Texture& World::GetInkBossMechSprite(int idx) const {
+    static const Texture kEmpty{};
+    if (idx < 0 || idx >= 9) return kEmpty;
+    return m_inkBossMechSprites[idx];
 }
 
 void World::SpawnInkBurstFx(float x, float y, float size, const Color4& tint) {
@@ -841,6 +870,9 @@ void World::TriggerShockwave(float wx, float wy, float strength, float duration,
     m_shockMax = std::max(0.05f, duration);
     m_shockTimer = m_shockMax;
     m_shockTint = tint;
+    if (m_waterSim.HasPools()) {
+        m_waterSim.ApplyShockwave(wx, wy, 140.0f + 120.0f * m_shockStrength, 0.75f + 0.85f * m_shockStrength);
+    }
 }
 
 void World::DebugTriggerShockwave(float strength) {
@@ -1807,6 +1839,7 @@ bool World::LoadLevelFromData(const LevelFileData& data, int worldThemeLevelInde
 
     // Build fast category buckets so 360Hz physics skips static Decor rects
     RebuildBuckets();
+    m_waterSim.RebuildFromRects(m_rects);
 
     // Exact RespawnCharacter (0x00057c08) + SetupSprites tid=199 (0x00050c1e):
     // top-left at (spawnX, spawnY); Char 0 = 13x23, MiniGame Possible Guy = 13x15
@@ -2049,6 +2082,7 @@ void World::RestartLevel(bool clearStageCheckpoint) {
         r.ResetMechanicState();
     }
     ApplyInitialTrackPositions();
+    m_waterSim.RebuildFromRects(m_rects);
     if (m_cpActive && m_cpRectStates.size() == m_rects.size()) {
         for (size_t i = 0; i < m_rects.size(); ++i) {
             GameRect& r = m_rects[i];

@@ -1971,7 +1971,7 @@ int RunTestP0P1(GameApp& app) {
             WinPlatform::EndFrame();
             app.SetScreen(AppScreen::MainMenu);
             jukeboxOk = (thunderBytes > 100000 &&
-                         AudioSystem::GetJukeboxBgmCatalog().size() == 10 &&
+                         AudioSystem::GetJukeboxBgmCatalog().size() == 13 &&
                          AudioSystem::GetJukeboxSfxCatalog().size() >= 90);
 
             // Extreme Weather: Thunderstorm & Lava Heat Haze
@@ -3401,6 +3401,9 @@ int RunTestP0P1(GameApp& app) {
             for (int mi = 0; mi < 3; ++mi) {
                 if (w.GetInkMaterialTex(mi).id == 0) cyberTexOk = false;
             }
+            for (int bi = 0; bi < 9; ++bi) {
+                if (w.GetInkBossMechSprite(bi).id == 0) cyberTexOk = false;
+            }
             bool engActiveOk = launcherOk && hubOk && stagesOk && nightLightsOk &&
                                dashShatterOk && dashConsumed && dashRefreshed && dashCamStableOk &&
                                inkAudioOk && slashOk && mobTerrainOk && bossStageOk && newStagesOk && parkourMechOk && hardStagesOk && inkSaveOk && isoOk &&
@@ -3891,10 +3894,74 @@ int RunTestP0P1(GameApp& app) {
                 }
             }
 
+            // 16. Wave 2 Systems Check: 26 new SFX + 3 120BPM BGM buffers, GetMusicBeatInfo, WaterSurfaceSim SplashAt, F5 Render Lab round-trip
+            bool wave2Ok = true;
+            {
+                static const char* kWave2AudioIds[] = {
+                    "ink_step_wood_0", "ink_step_wood_1", "ink_land_wood",
+                    "ink_step_wet_0", "ink_step_wet_1", "ink_land_wet", "ink_water_splash",
+                    "ink_step_metal_0", "ink_step_metal_1", "ink_land_metal",
+                    "ink_step_ice_0", "ink_step_ice_1", "ink_land_ice",
+                    "ink_step_underwater_0", "ink_step_underwater_1", "ink_land_underwater",
+                    "ink_step_stone_0", "ink_step_stone_1", "ink_land_stone", "ink_wall_slide",
+                    "ink_pogo_metal", "ink_parry_perfect", "ink_bell_resonance",
+                    "ink_boost_ring", "ink_prism_split", "ink_boss_crack",
+                    "ink_bgm_zen", "ink_bgm_cyber_layer", "ink_bgm_drum_boss"
+                };
+                bool w2AudioOk = true;
+                for (const char* aid : kWave2AudioIds) {
+                    if (w.GetAudio().TestDecodeOggBytes(aid) == 0) {
+                        w2AudioOk = false;
+                        if (rf) std::fprintf(rf, "FAIL wave2Audio missing=%s\n", aid);
+                    }
+                }
+                int bIdx = -1; float bPhase = -1.0f, bPulse = -1.0f;
+                const bool beatRet = w.GetAudio().GetMusicBeatInfo(120.0f, bIdx, bPhase, bPulse);
+                const bool w2BeatOk = (!beatRet && bIdx == 0 && bPhase == 0.0f && bPulse == 0.0f) ||
+                                      (beatRet && bIdx >= 0 && bPhase >= 0.0f && bPhase < 1.0f && bPulse >= 0.0f && bPulse <= 1.0f);
+
+                app.StartLevel(257);
+                float wx = 0.0f, wy = 0.0f;
+                const bool hasPool257 = w.GetWaterSim().GetPoolCount() >= 1 && w.GetFirstRectCenterByType(22, wx, wy);
+                const float dispBefore = w.GetWaterSim().QueryMaxDisplacement();
+                if (hasPool257) {
+                    const float surfY = w.GetWaterSim().QuerySurfaceYAt(wx, wy, 0.0f);
+                    w.GetWaterSim().SplashAt(wx, surfY, 28.0f, 220.0f, true);
+                    for (int f = 0; f < 6; ++f) w.GetWaterSim().Step(1.0f / 60.0f, (float)f / 60.0f);
+                }
+                const float dispAfter = w.GetWaterSim().QueryMaxDisplacement();
+                const bool w2WaterOk = hasPool257 && (dispBefore < 0.05f) && (dispAfter > 0.5f);
+
+                InkRenderLabPanel lab;
+                PostFxParams fxTest{};
+                lab.ApplyPresetEco();
+                lab.ApplyToPostFx(fxTest);
+                const bool ecoOk = lab.GetSettings().IsEco() && !fxTest.enableRaymarchShadows &&
+                                   !fxTest.enableSSR && !fxTest.enableCaustics &&
+                                   !fxTest.enableContactAO && !fxTest.enableGodRays;
+                lab.ApplyPresetUltra();
+                lab.ApplyToPostFx(fxTest);
+                const bool ultraOk = lab.GetSettings().IsUltra() && fxTest.enableRaymarchShadows &&
+                                     fxTest.enableSSR && fxTest.enableCaustics &&
+                                     fxTest.enableContactAO && fxTest.enableGodRays &&
+                                     lab.GetSettings().livingEcology && lab.GetSettings().springWater;
+                RenderFrameStats fakeSt{}; fakeSt.drawCalls = 14; fakeSt.quadsSubmitted = 1800; fakeSt.postPasses = 12;
+                for (int s = 0; s < 10; ++s) lab.RecordFrameSample(6.5f + (float)s * 0.2f, fakeSt);
+                const bool telOk = (lab.GetTelemetry().avgMs > 6.0f && lab.GetTelemetry().p99Ms >= lab.GetTelemetry().avgMs);
+                const bool w2LabOk = ecoOk && ultraOk && telOk;
+
+                wave2Ok = w2AudioOk && w2BeatOk && w2WaterOk && w2LabOk;
+                if (!wave2Ok && rf) {
+                    std::fprintf(rf, "FAIL wave2: audio=%d beat=%d water=%d(p=%d,d0=%.2f,d1=%.2f) lab=%d\n",
+                                 w2AudioOk ? 1 : 0, w2BeatOk ? 1 : 0, w2WaterOk ? 1 : 0,
+                                 w.GetWaterSim().GetPoolCount(), dispBefore, dispAfter, w2LabOk ? 1 : 0);
+                }
+            }
+
             pzl33Ok = st33Ok && st37Ok && st41BoostOk;
             pzl34Ok = st34Ok && st38Ok && st42BellOk;
             pzl35Ok = st35Ok && st39Ok && st43SplitOk;
-            pzl36Ok = st36Ok && st40Ok && st44Ok && stRushOk && st45to48Ok;
+            pzl36Ok = st36Ok && st40Ok && st44Ok && stRushOk && st45to48Ok && wave2Ok;
             inkPuzzleOk = pzlHubOk && pzlPrismOk && pzlBlkOk && pzlYyOk && pzlVltOk &&
                           pzl33Ok && pzl34Ok && pzl35Ok && pzl36Ok;
             app.SetScreen(AppScreen::MainMenu);

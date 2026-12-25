@@ -181,6 +181,9 @@ namespace {
     float g_dt = 1.0f / 60.0f;
     float g_fps = 60.0f;
     float g_frameTimeMs = 16.67f;
+    constexpr int kFrameHistoryCount = 60;
+    float g_frameTimeHist[kFrameHistoryCount]{};
+    int   g_frameTimeHistHead = 0;
     constexpr int kMaxTexSlots = 8;
     constexpr int kMaxPostSrvs = 9;
     uint32_t g_boundTexSlots[kMaxTexSlots] = { UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX,
@@ -639,7 +642,7 @@ cbuffer CbPost : register(b0) {
     float4 uP5; // x=lightningFlash, y=stormOvercast, z=globalHeatHaze, w=heatZoneCount
     float4 uP6; // x=audioBass, y=audioMid, z=audioHigh, w=audioReactiveStr
     float4 uP7; // x=scrollX, y=scrollY, z=inkMood, w=inkDashFlash
-    float4 uP8; // x=inkBgHasTex, y=inkCyberAmount
+    float4 uP8; // x=inkBgHasTex, y=inkCyberAmount, z=inkParryFlash
     GpuLight uLights[16];
     float4 uHeatZones[8];
 };
@@ -651,7 +654,7 @@ struct GpuReflectPlane {
 
 cbuffer CbLighting : register(b1) {
     float4 uL0; // x=viewW, y=viewH, z=hasOccluder, w=enableShadows
-    float4 uL1; // x=enableGodRays, y=reflCount, z=isCyberInk, w=matTexFlags (bit0=stone, bit1=caustic, bit2=cloud)
+    float4 uL1; // x=enableGodRays, y=reflCount, z=isCyberInk, w=flags (b0=stone,b1=causticTex,b2=cloud,b3=SSR,b4=caustics,b5=AO)
     GpuReflectPlane uReflPlanes[24];
 };
 
@@ -783,7 +786,7 @@ float ComputeGodRays2D(float2 uv, float2 sunUv, float selfOcc, float timeSec, fl
 
 // Wave R4: 6-tap 2D Screen-Space Contact Crevice AO (grounds alcoves, L-corners & undersides without muddying open floors)
 float ComputeContactAO2D(float2 uv, float selfOcc) {
-    if (uL0.z < 0.5f || selfOcc > 0.55f) return 1.0f;
+    if (uL0.z < 0.5f || selfOcc > 0.55f || (((int)(uL1.w + 0.5f) & 32) == 0)) return 1.0f;
     float2 r1 = uP4.zw * 11.0f;
     float2 r2 = uP4.zw * 22.0f;
     float occ = 0.0f;
@@ -851,8 +854,10 @@ float SampleCloudMist(float2 uv, float scrollX, float scrollY, float timeSec, bo
 // Wave R3: True GPU Screen-Space Planar Reflections (SSR) + Raindrop Ripple Rings + Dual-Scrolling Voronoi Water Caustics
 float3 ApplyPlanarSSR(float3 baseCol, float2 uv, float2 wPos, float timeSec, float mortarMask, bool isRainyMood, bool isDarkMood) {
     int rCount = (int)(uL1.y + 0.5f);
-    if (rCount <= 0) return baseCol;
-    bool hasCausticTex = (((int)(uL1.w + 0.5f) & 2) != 0);
+    int lFlags = (int)(uL1.w + 0.5f);
+    if (rCount <= 0 || ((lFlags & 8) == 0)) return baseCol;
+    bool hasCausticTex = ((lFlags & 2) != 0);
+    bool enableCaustics = ((lFlags & 16) != 0);
 
     [loop]
     for (int ri = 0; ri < rCount && ri < 24; ++ri) {
@@ -899,12 +904,14 @@ float3 ApplyPlanarSSR(float3 baseCol, float2 uv, float2 wPos, float timeSec, flo
 
         if (pr.w > 0.5f && pr.w < 1.5f) {
             // Kind 1: Classic Water Pool — mirrored SSR + dual-scrolling Voronoi GPU caustics with RGB dispersion + crisp meniscus
-            float3 causticRGB = SampleCausticsRGB(wPos, timeSec, 0.0054f, 1.0f, hasCausticTex);
             float meniscus = exp(-depthNorm * 14.0f) * (0.65f + 0.35f * sin(wPos.x * 0.18f + timeSec * 4.5f));
             float3 waterCol = lerp(baseCol, reflCol * float3(0.78f, 0.95f, 1.06f), fresnel * pr.x);
-            float3 cTint = hasCausticTex ? float3(0.64f, 0.98f, 1.08f) : float3(0.45f, 0.92f, 1.00f);
-            float cGain = hasCausticTex ? 0.38f : 0.28f;
-            waterCol += (causticRGB * cTint) * (cGain * (1.0f - depthNorm * 0.42f) * edgeX);
+            if (enableCaustics) {
+                float3 causticRGB = SampleCausticsRGB(wPos, timeSec, 0.0054f, 1.0f, hasCausticTex);
+                float3 cTint = hasCausticTex ? float3(0.64f, 0.98f, 1.08f) : float3(0.45f, 0.92f, 1.00f);
+                float cGain = hasCausticTex ? 0.38f : 0.28f;
+                waterCol += (causticRGB * cTint) * (cGain * (1.0f - depthNorm * 0.42f) * edgeX);
+            }
             waterCol += float3(0.86f, 0.98f, 1.00f) * (meniscus * 0.34f * edgeX);
             return waterCol;
         } else if (pr.w >= 1.5f) {
@@ -1121,7 +1128,7 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
     }
 
     // 5.5 Classic Water Pool SSR + Underwater Caustics & Glossy Ice Slab Reflections
-    if (retroMode != 7 && uL1.y > 0.5f) {
+    if (retroMode != 7 && uL1.y > 0.5f && (((int)(uL1.w + 0.5f) & 8) != 0)) {
         float2 clsWPos = float2(uP7.x, uP7.y) + sampleUv * uL0.xy;
         col = ApplyPlanarSSR(col, sampleUv, clsWPos, timeSec, 1.0f, false, darkMode > 0);
     }
@@ -1937,9 +1944,12 @@ float4 PS_LightingAndSSR(FSPosUV i) : SV_TARGET {
     float inkMood = uP7.z;
 
     int matFlags = (int)(uL1.w + 0.5f);
-    bool hasStoneTex   = ((matFlags & 1) != 0);
-    bool hasCausticTex = ((matFlags & 2) != 0);
-    bool hasCloudTex   = ((matFlags & 4) != 0);
+    bool hasStoneTex    = ((matFlags & 1) != 0);
+    bool hasCausticTex  = ((matFlags & 2) != 0);
+    bool hasCloudTex    = ((matFlags & 4) != 0);
+    bool enableSsr      = ((matFlags & 8) != 0);
+    bool enableCaustics = ((matFlags & 16) != 0);
+    bool enableContactAO= ((matFlags & 32) != 0);
 
     bool isDusk              = (inkMood >= 0.5f  && inkMood < 1.5f);
     bool isNight             = (inkMood >= 1.5f  && inkMood < 3.5f);
@@ -1996,6 +2006,20 @@ float4 PS_LightingAndSSR(FSPosUV i) : SV_TARGET {
         float hw2 = sin(uv.y * 94.0f + timeSec * 16.5f - uv.x * 21.0f);
         uvOffset += float2((hw1 * 0.65f + hw2 * 0.35f) * 0.0075f,
                            cos(uv.y * 42.0f + timeSec * 8.5f + uv.x * 9.0f) * 0.0025f) * (heatMask * distStr);
+    }
+    // Biome subtle atmospheric UV refraction: VolcanicForge upward heat shimmer & SunkenShrine underwater current sway
+    if (distStr > 0.001f) {
+        if (isVolcanicForge) {
+            float forgeMask = smoothstep(0.28f, 0.96f, uv.y);
+            float fh1 = sin(uv.y * 46.0f + timeSec * 7.8f + uv.x * 11.0f + scrollX * 0.012f);
+            float fh2 = sin(uv.y * 78.0f + timeSec * 11.4f - uv.x * 17.0f + scrollX * 0.018f);
+            uvOffset += float2((fh1 * 0.65f + fh2 * 0.35f) * 0.0014f,
+                               cos(uv.y * 36.0f + timeSec * 6.2f + uv.x * 8.0f) * 0.00055f) * (forgeMask * distStr);
+        } else if (isSunkenShrine) {
+            float sw1 = sin(uv.y * 18.0f - timeSec * 1.9f + uv.x * 7.0f + scrollX * 0.006f);
+            float sw2 = cos(uv.x * 14.0f + timeSec * 1.4f + uv.y * 9.0f + scrollX * 0.005f);
+            uvOffset += float2(sw1 * 0.00115f, sw2 * 0.00065f) * distStr;
+        }
     }
 
     float2 sampleUv = saturate(uv + uvOffset);
@@ -2170,7 +2194,7 @@ float4 PS_LightingAndSSR(FSPosUV i) : SV_TARGET {
     }
 
     // Physically shaded GPU Voronoi water-refraction caustics dancing across upward-facing wet stone & ledges!
-    if (stoneMask > 0.20f && (isJadeGorge || isSunkenShrine || isNight || isCrystalCavern)) {
+    if (enableCaustics && stoneMask > 0.20f && (isJadeGorge || isSunkenShrine || isNight || isCrystalCavern)) {
         float occAbove = (uL0.z > 0.5f) ? gOccluder.SampleLevel(gLinear, saturate(sampleUv - float2(0.0f, uP4.w * 18.0f)), 0).r : 0.0f;
         float ledgeTop = 1.0f - smoothstep(0.15f, 0.75f, occAbove);
         float upFace = saturate(-stoneN.y * 1.35f + 0.32f);
@@ -2190,13 +2214,15 @@ float4 PS_LightingAndSSR(FSPosUV i) : SV_TARGET {
     }
 
     // Wave R4: 2D Screen-Space Contact Crevice AO grounding inside L-corners & undersides (preserves self-lit emissives)
-    float contactAO = ComputeContactAO2D(sampleUv, selfOcc);
-    if (contactAO < 0.999f) {
-        col = lerp(col * contactAO, col, emissiveMask);
+    if (enableContactAO) {
+        float contactAO = ComputeContactAO2D(sampleUv, selfOcc);
+        if (contactAO < 0.999f) {
+            col = lerp(col * contactAO, col, emissiveMask);
+        }
     }
 
     // Wave R3: True GPU Screen-Space Planar Reflections on wet/polished stone ledges & raindrop rings!
-    if (uL1.y > 0.5f) {
+    if (enableSsr && uL1.y > 0.5f) {
         bool isRainy = (isDusk || isNight || isBloodMoon || isJadeGorge || isSunkenShrine);
         bool isDarkSsr = (isNight || isBloodMoon || isCrystalCavern || isJadeGorge || isMoodyNew);
         col = ApplyPlanarSSR(col, sampleUv, wPos, timeSec, mortarMask, isRainy, isDarkSsr);
@@ -2313,7 +2339,20 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
     bool isBrightAlt         = (inkMood >= 3.5f);
     bool isMoodyNew          = (isSunkenShrine || isVolcanicForge || isAstralObservatory);
 
+    float parryFlash = saturate(uP8.z);
     float3 col = gScene.Sample(gLinear, uv).rgb;
+    if (parryFlash > 0.001f) {
+        float2 pVec = uv - 0.5f;
+        float pRad = length(pVec * float2(max(0.5f, uP0.y), 1.0f));
+        float pEdge = smoothstep(0.14f, 0.88f, pRad);
+        float2 pDir = normalize(pVec + float2(1e-5f, 0.0f)) * (parryFlash * pEdge * 0.0058f);
+        col.r = gScene.Sample(gLinear, saturate(uv + pDir)).r;
+        col.b = gScene.Sample(gLinear, saturate(uv - pDir)).b;
+        float focusRing = exp(-abs(pRad - lerp(0.58f, 0.18f, parryFlash)) * 7.5f);
+        col += lerp(float3(1.00f, 0.84f, 0.36f), float3(0.45f, 0.96f, 1.00f), pEdge * 0.45f) *
+               (parryFlash * (0.075f + 0.14f * focusRing));
+        col *= 1.0f + parryFlash * (1.0f - pEdge) * 0.08f;
+    }
     // Wave R4: Zero-ringing 5-tap Contrast Adaptive Sharpening (CAS) on pre-bloom HDR lit image
     {
         float2 px = uP4.zw;
@@ -3493,6 +3532,8 @@ bool Init(const char* title, int width, int height) {
     g_windowFocused = true;
     g_lastMonitor = nullptr;
     g_frameIndex = 0;
+    std::memset(g_frameTimeHist, 0, sizeof(g_frameTimeHist));
+    g_frameTimeHistHead = 0;
 
     Gdiplus::GdiplusStartupInput gdiplusStartupInput;
     Gdiplus::GdiplusStartup(&g_gdiplusToken, &gdiplusStartupInput, nullptr);
@@ -3657,6 +3698,9 @@ bool PollEvents() {
     g_frameStart = now;
 
     if (rawDt > 0.0) {
+        const float sampleMs = std::max(0.05f, std::min(250.0f, (float)(rawDt * 1000.0)));
+        g_frameTimeHist[g_frameTimeHistHead] = sampleMs;
+        g_frameTimeHistHead = (g_frameTimeHistHead + 1) % kFrameHistoryCount;
         g_fpsFrameCount++;
         g_fpsAccumSec += rawDt;
         if (g_fpsAccumSec >= 0.25) {
@@ -3877,6 +3921,14 @@ bool IsFullscreen() { return g_fullscreen; }
 float GetDeltaTime() { return g_dt; }
 float GetFps() { return g_fps; }
 float GetFrameTimeMs() { return g_frameTimeMs; }
+void GetFrameTimeHistory(float outMs[60], int& outHead) {
+    if (!outMs) {
+        outHead = 0;
+        return;
+    }
+    std::memcpy(outMs, g_frameTimeHist, sizeof(g_frameTimeHist));
+    outHead = g_frameTimeHistHead;
+}
 int GetDisplayRefreshRate() { return g_displayHz; }
 
 void SetVSync(bool enabled) {
@@ -4568,7 +4620,7 @@ static void UploadPostAndLightCBs(int retroMode, int darkMode, float bloomStr, b
         cb->padScroll2 = std::max(0.0f, std::min(1.0f, g_postFx.inkDashFlash));
         cb->inkBgHasTex = hasInkTex ? 1.0f : 0.0f;
         cb->inkCyberAmount = std::max(0.0f, std::min(1.0f, g_postFx.inkCyberAmount));
-        cb->padCyber1 = 0.0f;
+        cb->padCyber1 = std::max(0.0f, std::min(1.0f, g_postFx.inkParryFlash));
         cb->padCyber2 = 0.0f;
         for (int i = 0; i < 16; ++i) {
             cb->lights[i] = (i < lc) ? g_postFx.lights[i] : ShaderLight2D{};
@@ -4592,7 +4644,12 @@ static void UploadPostAndLightCBs(int retroMode, int darkMode, float bloomStr, b
         ResolveMaterialTextureSRV(g_matStoneTexId, &hasStone);
         ResolveMaterialTextureSRV(g_matCausticTexId, &hasCaustic);
         ResolveMaterialTextureSRV(g_matCloudTexId, &hasCloud);
-        const int matFlags = (hasStone ? 1 : 0) | (hasCaustic ? 2 : 0) | (hasCloud ? 4 : 0);
+        const int matFlags = (hasStone ? 1 : 0) |
+                             (hasCaustic ? 2 : 0) |
+                             (hasCloud ? 4 : 0) |
+                             (g_postFx.enableSSR ? 8 : 0) |
+                             (g_postFx.enableCaustics ? 16 : 0) |
+                             (g_postFx.enableContactAO ? 32 : 0);
         cl->pad0 = (float)matFlags;
         for (int i = 0; i < 24; ++i) {
             cl->reflPlanes[i] = (i < rc) ? g_postFx.reflectPlanes[i] : ShaderReflectPlane{};

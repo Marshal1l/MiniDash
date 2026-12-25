@@ -633,6 +633,11 @@ void InkLevelEditor::RebuildPreview(World& world) {
     m_previewRenderer.SetEnhancedSprites(world.GetInkEnhancedSprite(0).id, world.GetInkEnhancedSprite(1).id,
                                          world.GetInkEnhancedSprite(2).id, world.GetInkEnhancedSprite(3).id,
                                          world.GetInkEnhancedSprite(4).id, world.GetInkEnhancedSprite(5).id);
+    m_previewRenderer.SetBossAndMechSprites(world.GetInkBossMechSprite(0).id, world.GetInkBossMechSprite(1).id,
+                                            world.GetInkBossMechSprite(2).id, world.GetInkBossMechSprite(3).id,
+                                            world.GetInkBossMechSprite(4).id, world.GetInkBossMechSprite(5).id,
+                                            world.GetInkBossMechSprite(6).id, world.GetInkBossMechSprite(7).id,
+                                            world.GetInkBossMechSprite(8).id);
     m_previewRenderer.SetMood(m_mood);
     m_previewRenderer.RebuildGeometry(m_previewRects);
 }
@@ -3261,6 +3266,11 @@ void InkLevelEditor::Draw(World& world, const HgeFont& font) {
     m_previewRenderer.SetEnhancedSprites(world.GetInkEnhancedSprite(0).id, world.GetInkEnhancedSprite(1).id,
                                          world.GetInkEnhancedSprite(2).id, world.GetInkEnhancedSprite(3).id,
                                          world.GetInkEnhancedSprite(4).id, world.GetInkEnhancedSprite(5).id);
+    m_previewRenderer.SetBossAndMechSprites(world.GetInkBossMechSprite(0).id, world.GetInkBossMechSprite(1).id,
+                                            world.GetInkBossMechSprite(2).id, world.GetInkBossMechSprite(3).id,
+                                            world.GetInkBossMechSprite(4).id, world.GetInkBossMechSprite(5).id,
+                                            world.GetInkBossMechSprite(6).id, world.GetInkBossMechSprite(7).id,
+                                            world.GetInkBossMechSprite(8).id);
     const float baseW = WinPlatform::GetBaseVirtualWidth();
     const float baseH = WinPlatform::GetBaseVirtualHeight();
     const float worldViewW = baseW / m_zoom;

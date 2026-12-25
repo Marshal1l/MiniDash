@@ -41,6 +41,7 @@ public:
     bool IsMusicPaused() const;
     bool IsMusicPlaying() const;
     bool GetMusicPlaybackTime(float& outCurSec, float& outTotalSec) const;
+    bool GetMusicBeatInfo(float bpm, int& outBeatIndex, float& outBeatPhase, float& outDownbeatPulse) const;
     void StopAllSfx();
     void GetSpectrumBands(float outBands[16]) const;
     float GetOutputPeak() const;

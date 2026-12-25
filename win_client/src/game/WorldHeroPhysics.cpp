@@ -1,6 +1,76 @@
 #include "game/WorldInternal.h"
 using namespace WorldDetail;
 
+namespace {
+    enum class InkSurfaceKind : int {
+        Wood = 0,
+        Wet = 1,
+        Metal = 2,
+        Ice = 3,
+        Underwater = 4,
+        Stone = 5
+    };
+
+    InkSurfaceKind PickInkSurfaceKind(const GameRect* surfaceRect, bool inWater, int inkMood) {
+        if (inWater) return InkSurfaceKind::Underwater;
+        if (surfaceRect) {
+            if (surfaceRect->mech == MechType::IceBlock) return InkSurfaceKind::Ice;
+            if (surfaceRect->mech == MechType::Water) return InkSurfaceKind::Underwater;
+            if (surfaceRect->typeId == InkTid::kDominoTile) {
+                return (inkMood == 12) ? InkSurfaceKind::Metal : InkSurfaceKind::Wood;
+            }
+            if (surfaceRect->typeId == InkTid::kFlipPlatform) return InkSurfaceKind::Ice;
+            if (surfaceRect->mech == MechType::BreakBrick) return InkSurfaceKind::Wood;
+            if (surfaceRect->typeId == InkTid::kPushBlock ||
+                surfaceRect->typeId == InkTid::kElevator ||
+                surfaceRect->typeId == InkTid::kSwitchGate ||
+                surfaceRect->typeId == InkTid::kWeightPlate) {
+                return InkSurfaceKind::Metal;
+            }
+        }
+        switch (inkMood) {
+            case 10: return InkSurfaceKind::Wood;
+            case 2:
+            case 3:
+            case 6:  return InkSurfaceKind::Wet;
+            case 12: return InkSurfaceKind::Metal;
+            case 4:
+            case 7:
+            case 13: return InkSurfaceKind::Ice;
+            case 11: return InkSurfaceKind::Underwater;
+            default: return InkSurfaceKind::Stone;
+        }
+    }
+
+    const char* InkStepSfxForSurface(InkSurfaceKind kind, int parity) {
+        const bool alt = ((parity & 1) != 0);
+        switch (kind) {
+            case InkSurfaceKind::Wood:       return alt ? "ink_step_wood_1" : "ink_step_wood_0";
+            case InkSurfaceKind::Wet:        return alt ? "ink_step_wet_1" : "ink_step_wet_0";
+            case InkSurfaceKind::Metal:      return alt ? "ink_step_metal_1" : "ink_step_metal_0";
+            case InkSurfaceKind::Ice:        return alt ? "ink_step_ice_1" : "ink_step_ice_0";
+            case InkSurfaceKind::Underwater: return alt ? "ink_step_underwater_1" : "ink_step_underwater_0";
+            case InkSurfaceKind::Stone:
+            default:                         return alt ? "ink_step_stone_1" : "ink_step_stone_0";
+        }
+    }
+
+    const char* InkLandSfxForSurface(InkSurfaceKind kind) {
+        switch (kind) {
+            case InkSurfaceKind::Wood:       return "ink_land_wood";
+            case InkSurfaceKind::Wet:        return "ink_land_wet";
+            case InkSurfaceKind::Metal:      return "ink_land_metal";
+            case InkSurfaceKind::Ice:        return "ink_land_ice";
+            case InkSurfaceKind::Underwater: return "ink_land_underwater";
+            case InkSurfaceKind::Stone:
+            default:                         return "ink_land_stone";
+        }
+    }
+
+    int s_inkStepParity = 0;
+    float s_inkWallSlideAudioTimer = 0.07f;
+}
+
 void World::PerformCharacterSpecial() {
     if (m_isMiniGame || m_hero.dead || m_hero.inCannonRectIdx >= 0 || m_hero.cannonFlightRectIdx >= 0 || m_hero.inBubbleRectIdx >= 0) return;
     const CharacterSpec& cspec = GetCharSpec(m_selectedCharacter);
@@ -173,6 +243,7 @@ void World::UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jump
             if (!m_tuning.noCooldown) m_ink.dashCharges = std::max(0, m_ink.dashCharges - 1);
             m_ink.dashFlash = 0.65f;
             m_ink.dashTrailTimer = 0.0f;
+            m_ink.combatHeat = std::min(1.0f, std::max(m_ink.combatHeat + 0.22f, 0.36f));
             m_hero.jumpHoldTimer = -1.0f;
             m_hero.forcedJumpTimer = 0.0f;
             m_hero.wallJumpVx = 0.0f;
@@ -274,8 +345,27 @@ void World::UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jump
     m_hero.inSand  = (m_hero.sandSubsteps > 0);
 
     if (m_hero.inWater && !prevWater) {
-        m_audio.PlaySoundVariant(kWaterSfx, 3);
+        if (m_ink.active) {
+            const float spd = std::hypot(m_hero.vx, m_hero.vy);
+            const float splashGain = 0.48f + 0.36f * std::max(0.0f, std::min(1.0f, spd / 420.0f));
+            m_audio.PlaySoundEffect("ink_water_splash", splashGain);
+        } else {
+            m_audio.PlaySoundVariant(kWaterSfx, 3);
+        }
         SpawnAnimatedFx(hcx, m_hero.y2, "2x_water_splash_", 8, 28.0f, 0.50f, 0.30f);
+    } else if (!m_hero.inWater && prevWater && m_ink.active) {
+        const float spd = std::hypot(m_hero.vx, m_hero.vy);
+        const float splashGain = 0.36f + 0.28f * std::max(0.0f, std::min(1.0f, spd / 360.0f));
+        m_audio.PlaySoundEffect("ink_water_splash", splashGain);
+    }
+    if (m_ink.active) {
+        const GameRect* activeSurf = nullptr;
+        if (m_hero.onGround && m_standingRectIdx >= 0 && m_standingRectIdx < (int)m_rects.size()) {
+            activeSurf = &m_rects[(size_t)m_standingRectIdx];
+        } else if (m_hero.onCeiling && m_ceilingRectIdx >= 0 && m_ceilingRectIdx < (int)m_rects.size()) {
+            activeSurf = &m_rects[(size_t)m_ceilingRectIdx];
+        }
+        m_ink.surfaceKind = (int)PickInkSurfaceKind(activeSurf, m_hero.inWater, m_ink.mood);
     }
     if (m_hero.inSand && !prevSand) {
         m_audio.PlaySoundVariant(kSandSfx, 3);
@@ -414,14 +504,22 @@ void World::UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jump
 
     applyHorizontalVelocity();
 
-    // Running footsteps (0.27s) & dust puffs (0.12s, exact ProcessCharacter 0x5bee4)
+    // Running footsteps (0.27s classic / material-differentiated cadence in Cyber-Ink) & dust puffs (0.12s, exact ProcessCharacter 0x5bee4)
     if (!m_isMiniGame && (m_hero.onGround || m_hero.onCeiling) && std::fabs(m_hero.vx) >= 65.0f) {
         m_hero.footstepTimer -= dt;
         if (m_hero.footstepTimer <= 0.0f) {
-            m_hero.footstepTimer = 0.27f;
             if (m_ink.active) {
-                m_audio.PlaySoundEffect("ink_step", 0.38f);
+                const float speedNorm = std::max(0.0f, std::min(1.0f, (std::fabs(m_hero.vx) - 65.0f) / 260.0f));
+                m_hero.footstepTimer = std::max(0.19f, 0.28f - 0.07f * speedNorm);
+                const GameRect* surfRect = m_hero.onGround
+                    ? ((m_standingRectIdx >= 0 && m_standingRectIdx < (int)m_rects.size()) ? &m_rects[(size_t)m_standingRectIdx] : nullptr)
+                    : ((m_ceilingRectIdx >= 0 && m_ceilingRectIdx < (int)m_rects.size()) ? &m_rects[(size_t)m_ceilingRectIdx] : nullptr);
+                const InkSurfaceKind surf = PickInkSurfaceKind(surfRect, m_hero.inWater, m_ink.mood);
+                m_ink.surfaceKind = (int)surf;
+                const float stepGain = 0.26f + 0.14f * speedNorm;
+                m_audio.PlaySoundEffect(InkStepSfxForSurface(surf, s_inkStepParity++), stepGain);
             } else {
+                m_hero.footstepTimer = 0.27f;
                 const bool grass = ThemeCatalog::GetThemeSpec(GetEffectiveThemeIdx()).grassStep;
                 const char* stepSfx = grass ? "run_grass" : "run_solid";
                 m_audio.PlaySoundEffect(stepSfx, 0.42f);
@@ -499,7 +597,8 @@ void World::UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jump
                 SpawnInkBurstFx(br.CenterX(), br.CenterY(), 64.0f, { 0.16f, 0.94f, 0.56f, 1.0f });
                 if (m_vfxEnabled) TriggerShockwave(br.CenterX(), br.CenterY(), 0.28f, 0.22f, { 0.20f, 0.94f, 0.62f, 1.0f });
                 if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.016f);
-                m_audio.PlaySoundEffect("ink_dash", 0.92f);
+                m_ink.combatHeat = std::min(1.0f, std::max(m_ink.combatHeat + 0.30f, 0.45f));
+                m_audio.PlaySoundEffect("ink_boost_ring", 0.95f);
                 break;
             }
         }
@@ -818,10 +917,11 @@ void World::UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jump
     // Exact gameRect::ProcessCharacter (0x0005bcbe..0x0005bcde):
     // Side-wall cling activates while actively pushing into the wall (within 3 substeps = 8.3ms of wall contact)!
     bool pressingIntoWall = (m_hero.onWallRight && moveRight) || (m_hero.onWallLeft && moveLeft);
-    if (!m_isMiniGame && m_hero.onWallSlideSubsteps > 0 && pressingIntoWall &&
+    const bool isWallSliding = (!m_isMiniGame && m_hero.onWallSlideSubsteps > 0 && pressingIntoWall &&
         !m_hero.onGround && !m_hero.onCeiling &&
         m_hero.jumpHoldTimer <= 0.0f && m_hero.forcedJumpTimer <= 0.0f &&
-        !m_hero.inWater && !m_hero.inSand) {
+        !m_hero.inWater && !m_hero.inSand);
+    if (isWallSliding) {
         // Exact ProcessCharacter (0x5bcda -> 0x5c370): Slicker (char 3) clings stationary with vy = 0!
         m_hero.vy = (m_selectedCharacter == 3) ? 0.0f : (kWallSlideVy * m_hero.gravityDir);
         if (IsInkWashMode() && m_inkWallTimer <= 0.0f) {
@@ -829,6 +929,15 @@ void World::UpdateHeroPhysics(float dt, bool moveLeft, bool moveRight, bool jump
             float wallX = m_hero.onWallRight ? m_hero.x2 : m_hero.x1;
             SpawnInkWallStreak(wallX, m_hero.CenterY(), m_hero.onWallRight ? -1 : 1);
         }
+        if (m_ink.active) {
+            s_inkWallSlideAudioTimer -= dt;
+            if (s_inkWallSlideAudioTimer <= 0.0f) {
+                s_inkWallSlideAudioTimer = 0.24f;
+                m_audio.PlaySoundEffect("ink_wall_slide", 0.28f);
+            }
+        }
+    } else if (m_ink.active) {
+        s_inkWallSlideAudioTimer = 0.07f;
     }
 
     // Exact gameRect::Process (0x0005c570..0x0005c5ac & 0x0005c9d8):
@@ -1040,14 +1149,14 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
             markHit(r.uid);
             if (dirY > 0.20f || (!m_hero.onGround && hcy <= r.centerY + 4.0f)) {
                 applyPogoBounce(0.92f, 0.14f, false);
+                m_ink.combatHeat = std::min(1.0f, std::max(m_ink.combatHeat + 0.26f, 0.40f));
                 spawnSlashSparks(r.centerX, r.centerY - r.hazardRadius * 0.65f, 7, true);
                 SpawnInkBurstFx(r.centerX, r.centerY, 38.0f, { 0.14f, 0.98f, 1.0f, 0.95f });
                 if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.022f);
-                m_audio.PlaySoundEffect("ink_parry", 0.78f);
-                m_audio.PlaySoundEffect("ink_clash", 0.52f);
+                m_audio.PlaySoundEffect("ink_pogo_metal", 0.90f);
             } else {
                 spawnSlashSparks(r.centerX, r.centerY, 4, true);
-                m_audio.PlaySoundEffect("ink_clash", 0.58f);
+                m_audio.PlaySoundEffect("ink_pogo_metal", 0.58f);
             }
         } else if (r.typeId == InkTid::kArmoredPogoDrone) {
             if (!circleHitsBox(r.x1 - 3.0f, r.y1 - 4.0f, r.x2 + 3.0f, r.y2 + 2.0f)) continue;
@@ -1055,15 +1164,15 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
             if (dirY > 0.20f && hcy <= r.centerY + 8.0f) {
                 const float bMul = (r.param1 > 0.2f) ? r.param1 : 1.0f;
                 applyPogoBounce(0.98f * bMul, 0.16f, false);
+                m_ink.combatHeat = std::min(1.0f, std::max(m_ink.combatHeat + 0.26f, 0.40f));
                 r.mechTimer = 0.18f;
                 spawnSlashSparks(r.centerX, r.y1, 7, true);
                 SpawnInkBurstFx(r.centerX, r.y1 + 2.0f, 40.0f, { 0.12f, 0.98f, 1.0f, 1.0f });
                 if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.022f);
-                m_audio.PlaySoundEffect("ink_parry", 0.82f);
-                m_audio.PlaySoundEffect("ink_clash", 0.55f);
+                m_audio.PlaySoundEffect("ink_pogo_metal", 0.92f);
             } else {
                 spawnSlashSparks(r.centerX, r.centerY, 4, false);
-                m_audio.PlaySoundEffect("ink_clash", 0.60f);
+                m_audio.PlaySoundEffect("ink_pogo_metal", 0.60f);
             }
         } else if (r.typeId == InkTid::kPogoNode) {
             if (!circleHitsBox(r.x1 - 3.0f, r.y1 - 3.0f, r.x2 + 3.0f, r.y2 + 3.0f)) continue;
@@ -1073,21 +1182,22 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
             r.respawnTimer = (r.param1 > 0.2f) ? r.param1 : 2.5f;
             const float bMul = (r.param2 > 0.2f) ? r.param2 : 0.94f;
             applyPogoBounce(bMul, 0.0f, true);
+            m_ink.combatHeat = std::min(1.0f, std::max(m_ink.combatHeat + 0.26f, 0.40f));
             spawnSlashSparks(r.centerX, r.centerY, 6, true);
             SpawnInkBurstFx(r.centerX, r.centerY, 42.0f, { 0.18f, 0.98f, 0.36f, 1.0f });
             if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.020f);
-            m_audio.PlaySoundEffect("ink_lantern", 0.82f);
-            m_audio.PlaySoundEffect("ink_parry", 0.55f);
+            m_audio.PlaySoundEffect("ink_pogo_metal", 0.88f);
+            m_audio.PlaySoundEffect("ink_lantern", 0.45f);
         } else if (r.typeId == InkTid::kFlipPlatform && r.mechOn) {
             if (!circleHitsBox(r.x1 - 4.0f, r.y1 - 8.0f, r.x2 + 4.0f, r.y2 + 2.0f)) continue;
             markHit(r.uid);
             if (dirY > 0.18f || (!m_hero.onGround && hcy <= r.centerY + 8.0f)) {
                 applyPogoBounce(0.95f, 0.0f, true);
+                m_ink.combatHeat = std::min(1.0f, std::max(m_ink.combatHeat + 0.24f, 0.36f));
                 spawnSlashSparks(r.centerX, r.y1, 7, true);
                 SpawnInkBurstFx(r.centerX, r.y1, 38.0f, { 0.86f, 0.36f, 1.0f, 0.96f });
                 if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.020f);
-                m_audio.PlaySoundEffect("ink_parry", 0.78f);
-                m_audio.PlaySoundEffect("ink_clash", 0.50f);
+                m_audio.PlaySoundEffect("ink_pogo_metal", 0.84f);
             }
         } else if (r.typeId == InkTid::kDashCrystal) {
             if (!circleHitsBox(r.x1 - 4.0f, r.y1 - 4.0f, r.x2 + 4.0f, r.y2 + 4.0f)) continue;
@@ -1137,7 +1247,7 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
             spawnSlashSparks(r.centerX, r.centerY, 7, true);
             SpawnInkBurstFx(r.centerX, r.centerY, 44.0f, { 0.20f, 0.86f, 1.0f, 1.0f });
             if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.018f);
-            m_audio.PlaySoundEffect("ink_parry", 0.86f);
+            m_audio.PlaySoundEffect("ink_prism_split", 0.80f);
         } else if (r.typeId == InkTid::kPushBlock) {
             if (!circleHitsBox(r.x1 - 5.0f, r.y1 - 5.0f, r.x2 + 5.0f, r.y2 + 5.0f)) continue;
             markHit(r.uid);
@@ -1175,7 +1285,7 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
             spawnSlashSparks(r.centerX, r.centerY, 8, true);
             SpawnInkBurstFx(r.centerX, r.centerY, 48.0f, { 1.0f, 0.86f, 0.32f, 1.0f });
             if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.018f);
-            m_audio.PlaySoundEffect("ink_parry", 0.88f);
+            m_audio.PlaySoundEffect("ink_prism_split", 0.95f);
         } else if (r.typeId == InkTid::kResonanceBell && r.mechTimer <= 0.12f) {
             if (!circleHitsBox(r.x1 - 6.0f, r.y1 - 6.0f, r.x2 + 6.0f, r.y2 + 6.0f)) continue;
             markHit(r.uid);
@@ -1211,8 +1321,7 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
             SpawnInkBurstFx(r.centerX, r.centerY, 72.0f, { 1.0f, 0.86f, 0.28f, 1.0f });
             if (m_vfxEnabled) TriggerShockwave(r.centerX, r.centerY, 0.44f, 0.34f, { 1.0f, 0.86f, 0.28f, 1.0f });
             if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.028f);
-            m_audio.PlaySoundEffect("ink_parry", 0.98f);
-            m_audio.PlaySoundEffect("ink_clash", 0.72f);
+            m_audio.PlaySoundEffect("ink_bell_resonance", 0.98f);
         }
     }
 
@@ -1311,14 +1420,15 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
             m_ink.dashCharges = 1;
             m_ink.dashCooldown = 0.0f;
             m_ink.combatHeat = 1.0f;
-            if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.036f);
+            m_ink.parryFlash = 1.0f;
+            if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.048f);
             spawnSlashSparks(p.x, p.y, 9, true);
             SpawnInkDashBrush(p.x, p.y, aimX * 260.0f, aimY * 260.0f);
             if (m_vfxEnabled) {
                 TriggerShockwave(p.x, p.y, 0.28f, 0.22f, { 1.0f, 0.88f, 0.36f, 1.0f });
             }
             SpawnInkBurstFx(p.x, p.y, 46.0f, { 0.14f, 0.98f, 1.0f, 1.0f });
-            m_audio.PlaySoundEffect("ink_parry", 0.96f);
+            m_audio.PlaySoundEffect("ink_parry_perfect", 0.98f);
         }
     }
 
@@ -1363,15 +1473,16 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
                 bl.vy = (dy / d) * 460.0f;
                 bl.timer = 2.0f;
                 m_ink.dashCharges = 1; m_ink.dashCooldown = 0.0f;
+                m_ink.parryFlash = 1.0f;
                 if (!m_hero.onGround && dirY > 0.35f) {
                     m_hero.vy = std::min(m_hero.vy, heroJumpVel * 0.88f);
                     m_hero.jumpHoldTimer = -1.0f;
                     m_hero.didDoubleJump = false;
                     m_hero.jumpsRemaining = GetMaxAirJumps();
                 }
-                if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.036f);
+                if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.048f);
                 SpawnInkBurstFx(bl.x, bl.y, 48.0f, { 0.14f, 0.98f, 1.0f, 1.0f });
-                m_audio.PlaySoundEffect("ink_parry", 0.98f);
+                m_audio.PlaySoundEffect("ink_parry_perfect", 0.98f);
             } else if (bl.kind == 2) {
                 m_hero.vy = std::min(m_hero.vy, heroJumpVel * 0.88f);
                 m_hero.jumpHoldTimer = -1.0f;
@@ -1380,25 +1491,27 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
                 m_ink.dashCharges = 1; m_ink.dashCooldown = 0.0f;
                 m_hero.invulnTimer = std::max(m_hero.invulnTimer, 0.24f);
                 SpawnInkBurstFx(bl.x, bl.y, 40.0f, { 0.88f, 0.48f, 1.0f, 1.0f });
-                m_audio.PlaySoundEffect("ink_parry", 0.90f);
+                m_audio.PlaySoundEffect("ink_pogo_metal", 0.90f);
             } else if (bl.kind == 3) {
                 bl.reflected = true;
                 bl.vx = (b.x >= bl.x ? 1.0f : -1.0f) * std::max(360.0f, std::fabs(bl.vx) * 1.15f);
                 bl.timer = 2.6f;
                 m_ink.dashCharges = 1; m_ink.dashCooldown = 0.0f;
+                m_ink.parryFlash = 1.0f;
                 m_hero.invulnTimer = std::max(m_hero.invulnTimer, 0.22f);
-                if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.040f);
+                if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.048f);
                 SpawnInkBurstFx(bl.x, bl.y - 22.0f, 64.0f, { 0.14f, 0.98f, 1.0f, 1.0f });
-                m_audio.PlaySoundEffect("ink_parry", 1.0f);
+                m_audio.PlaySoundEffect("ink_parry_perfect", 1.0f);
             } else if (bl.kind == 5) {
                 bl.reflected = true;
                 bl.vx = (b.x >= bl.x ? 1.0f : -1.0f) * 420.0f;
                 bl.timer = 2.4f;
                 m_ink.dashCharges = 1; m_ink.dashCooldown = 0.0f;
+                m_ink.parryFlash = 1.0f;
                 m_hero.invulnTimer = std::max(m_hero.invulnTimer, 0.20f);
-                if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.036f);
+                if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.048f);
                 SpawnInkBurstFx(bl.x, bl.y, 50.0f, { 0.14f, 0.98f, 1.0f, 1.0f });
-                m_audio.PlaySoundEffect("ink_parry", 0.98f);
+                m_audio.PlaySoundEffect("ink_parry_perfect", 0.98f);
             } else if (bl.kind == 0 && b.bossType == 7) {
                 // Boss #8 Opera Bells: Jade Chime Bell shatters + fires homing counter bolt; landed Bronze Bell acts as reusable pogo stone!
                 if (alreadyHit(-800 - bi)) continue;
@@ -1411,8 +1524,9 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
                     m_hero.didDoubleJump = false;
                     m_hero.jumpsRemaining = GetMaxAirJumps();
                     m_ink.dashCharges = 1; m_ink.dashCooldown = 0.0f;
+                    m_ink.parryFlash = 1.0f;
                     m_hero.invulnTimer = std::max(m_hero.invulnTimer, 0.24f);
-                    if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.042f);
+                    if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.048f);
                     if (m_projectiles.size() < 128) {
                         const float dx = b.x - px;
                         const float dy = b.y - py;
@@ -1426,8 +1540,8 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
                         m_projectiles.push_back(proj);
                     }
                     SpawnInkBurstFx(px, py, 60.0f, { 0.14f, 0.98f, 1.0f, 1.0f });
-                    m_audio.PlaySoundEffect("ink_parry", 1.0f);
-                    m_audio.PlaySoundEffect("ink_clash", 0.72f);
+                    m_audio.PlaySoundEffect("ink_parry_perfect", 1.0f);
+                    m_audio.PlaySoundEffect("ink_bell_resonance", 0.68f);
                 } else if (bl.rallyCount == 1) {
                     m_hero.vy = std::min(m_hero.vy, heroJumpVel * 0.94f);
                     m_hero.jumpHoldTimer = -1.0f;
@@ -1437,8 +1551,8 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
                     m_hero.invulnTimer = std::max(m_hero.invulnTimer, 0.20f);
                     if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.024f);
                     SpawnInkBurstFx(bl.x, bl.y - 8.0f, 44.0f, { 0.98f, 0.80f, 0.24f, 1.0f });
-                    m_audio.PlaySoundEffect("ink_parry", 0.92f);
-                    m_audio.PlaySoundEffect("ink_clash", 0.80f);
+                    m_audio.PlaySoundEffect("ink_bell_resonance", 0.78f);
+                    m_audio.PlaySoundEffect("ink_pogo_metal", 0.72f);
                 }
             } else if (bl.kind == 6 || bl.kind == 8) {
                 // Cuphead-style Parry! Shatter parryable Playing Card / Opera Mask -> pogo + homing golden-cyan bolt at Boss!
@@ -1450,8 +1564,9 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
                 m_hero.didDoubleJump = false;
                 m_hero.jumpsRemaining = GetMaxAirJumps();
                 m_ink.dashCharges = 1; m_ink.dashCooldown = 0.0f;
+                m_ink.parryFlash = 1.0f;
                 m_hero.invulnTimer = std::max(m_hero.invulnTimer, 0.26f);
-                if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.042f);
+                if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.048f);
                 if (m_projectiles.size() < 128) {
                     const float dx = b.x - px;
                     const float dy = b.y - py;
@@ -1466,7 +1581,7 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
                     m_projectiles.push_back(proj);
                 }
                 SpawnInkBurstFx(px, py, 60.0f, { 0.14f, 0.98f, 1.0f, 1.0f });
-                m_audio.PlaySoundEffect("ink_parry", 1.0f);
+                m_audio.PlaySoundEffect("ink_parry_perfect", 1.0f);
             } else if (bl.kind == 10) {
                 // Lotus Seed: allow parry once descending (or late launch arc); reflect the seed itself directly at Boss!
                 if (!bl.falling && bl.timer >= bl.maxTimer * 0.4f) continue;
@@ -1478,7 +1593,7 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
                 m_hero.jumpsRemaining = GetMaxAirJumps();
                 m_ink.dashCharges = 1; m_ink.dashCooldown = 0.0f;
                 m_hero.invulnTimer = std::max(m_hero.invulnTimer, 0.24f);
-                if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, isCyan ? 0.040f : 0.022f);
+                if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, isCyan ? 0.048f : 0.022f);
                 if (isCyan) {
                     float bx1 = 0.0f, by1 = 0.0f, bx2 = 0.0f, by2 = 0.0f, hitCY = 0.0f;
                     GetInkBossHitbox(b, bx1, by1, bx2, by2, hitCY);
@@ -1490,8 +1605,9 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
                     bl.vy = (dy / d) * 440.0f;
                     bl.maxTimer = 2.6f;
                     bl.timer = 2.6f;
+                    m_ink.parryFlash = 1.0f;
                     SpawnInkBurstFx(px, py, 56.0f, { 0.14f, 0.98f, 1.0f, 1.0f });
-                    m_audio.PlaySoundEffect("ink_parry", 1.0f);
+                    m_audio.PlaySoundEffect("ink_parry_perfect", 1.0f);
                 } else {
                     bl.active = false;
                     spawnSlashSparks(px, py, 6, true);
@@ -1521,10 +1637,11 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
                 m_hero.didDoubleJump = false;
                 m_hero.jumpsRemaining = GetMaxAirJumps();
                 m_ink.dashCharges = 1; m_ink.dashCooldown = 0.0f;
+                m_ink.parryFlash = 1.0f;
                 m_hero.invulnTimer = std::max(m_hero.invulnTimer, 0.24f);
-                if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.038f);
+                if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.048f);
                 SpawnInkBurstFx(bl.x, bl.y, 58.0f, { 0.14f, 0.98f, 1.0f, 1.0f });
-                m_audio.PlaySoundEffect("ink_parry", 1.0f);
+                m_audio.PlaySoundEffect("ink_parry_perfect", 1.0f);
             } else if (bl.kind == 14) {
                 // Mecha Flying Fish (pop + high pogo) / Cyber-Shark Fin (reusable metallic pogo!)
                 if (alreadyHit(-820 - bi)) continue;
@@ -1533,6 +1650,7 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
                 if (!isShark) {
                     SpawnInkBurstFx(bl.x, bl.y, 48.0f, { 0.14f, 0.98f, 1.0f, 1.0f });
                     bl.active = false;
+                    m_ink.parryFlash = 0.85f;
                 } else {
                     SpawnInkBurstFx(bl.x, bl.y - 10.0f, 42.0f, { 1.0f, 0.92f, 0.42f, 1.0f });
                 }
@@ -1542,9 +1660,12 @@ void World::UpdateInkSlash(float dt, bool attackPressed, float attackAngleRad, b
                 m_hero.jumpsRemaining = GetMaxAirJumps();
                 m_ink.dashCharges = 1; m_ink.dashCooldown = 0.0f;
                 m_hero.invulnTimer = std::max(m_hero.invulnTimer, 0.22f);
-                if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, isShark ? 0.024f : 0.030f);
-                m_audio.PlaySoundEffect("ink_parry", 0.94f);
-                if (isShark) m_audio.PlaySoundEffect("ink_clash", 0.80f);
+                if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, isShark ? 0.024f : 0.036f);
+                if (isShark) {
+                    m_audio.PlaySoundEffect("ink_pogo_metal", 0.92f);
+                } else {
+                    m_audio.PlaySoundEffect("ink_parry_perfect", 0.94f);
+                }
             }
         }
     }
@@ -1849,6 +1970,8 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
     m_standingRectIdx = -1;
     m_ceilingRectIdx = -1;
 
+    bool inkLandPlayed = false;
+    bool inkCeilLandPlayed = false;
     QuerySolidsInBox(m_hero.x1 - 4.0f, m_hero.y1 - 4.0f, m_hero.x2 + 4.0f, m_hero.y2 + 4.0f, m_solidQueryBuf);
     for (size_t i : m_solidQueryBuf) {
         auto& r = m_rects[i];
@@ -1909,8 +2032,19 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
                                         (m_hero.sizeState > 0) ? 0.62f : 0.45f, 0.30f);
                         if (m_hero.sizeState > 0 && m_juiceEnabled) TriggerShake(2.0f, 0.08f);
                     }
-                    if (m_ink.active) m_audio.PlaySoundEffect("ink_land", 0.72f);
-                    else m_audio.PlaySoundVariant(kLandSfx, 3);
+                    if (m_ink.active) {
+                        const InkSurfaceKind surf = PickInkSurfaceKind(&r, m_hero.inWater, m_ink.mood);
+                        m_ink.surfaceKind = (int)surf;
+                        if (!inkLandPlayed) {
+                            inkLandPlayed = true;
+                            const float impactVy = std::max(0.0f, moveVy);
+                            const float vyNorm = std::max(0.0f, std::min(1.0f, (impactVy - 35.0f) / 480.0f));
+                            const float landGain = 0.32f + 0.56f * vyNorm;
+                            m_audio.PlaySoundEffect(InkLandSfxForSurface(surf), landGain);
+                        }
+                    } else {
+                        m_audio.PlaySoundVariant(kLandSfx, 3);
+                    }
                 }
                 if (r.mech == MechType::IceBlock) {
                     m_hero.iceSubsteps = 10; // Exact ProcessCustom (0x5945a): hero[0xd8]=1, +9>=0 -> 10 substeps
@@ -1972,8 +2106,19 @@ void World::ResolveCollisions(float dt, bool moveLeft, bool moveRight, bool jump
                     if (!m_isMiniGame) {
                         SpawnAnimatedFx(m_hero.CenterX(), m_hero.y1, "smoke_land_", 10, 32.0f, 0.45f, 0.30f);
                     }
-                    if (m_ink.active) m_audio.PlaySoundEffect("ink_land", 0.72f);
-                    else m_audio.PlaySoundVariant(kLandSfx, 3);
+                    if (m_ink.active) {
+                        const InkSurfaceKind surf = PickInkSurfaceKind(&r, m_hero.inWater, m_ink.mood);
+                        m_ink.surfaceKind = (int)surf;
+                        if (!inkCeilLandPlayed) {
+                            inkCeilLandPlayed = true;
+                            const float impactVy = std::fabs(moveVy);
+                            const float vyNorm = std::max(0.0f, std::min(1.0f, (impactVy - 35.0f) / 480.0f));
+                            const float landGain = 0.30f + 0.48f * vyNorm;
+                            m_audio.PlaySoundEffect(InkLandSfxForSurface(surf), landGain);
+                        }
+                    } else {
+                        m_audio.PlaySoundVariant(kLandSfx, 3);
+                    }
                 }
             }
         }

@@ -794,10 +794,30 @@ bool World::DamageInkBoss(float hitX, float hitY, bool fromParry, int targetTwin
         GetInkBossHitbox(b, bx1, by1, bx2, by2, dieCY);
         SpawnInkDeathBloom(b.x, dieCY);
         SpawnInkBurstFx(b.x, dieCY, 96.0f, { 1.0f, 0.86f, 0.42f, 1.0f });
-        m_audio.PlaySoundEffect("ink_parry", 1.0f);
+        m_ink.parryFlash = 1.0f;
+        m_audio.PlaySoundEffect("ink_parry_perfect", 1.0f);
         m_audio.PlaySoundEffect("ink_boss_wave", 0.95f);
     } else {
-        if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, fromParry ? 0.044f : 0.026f);
+        if (fromParry) {
+            m_ink.parryFlash = 1.0f;
+            if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.048f);
+        } else if (m_hitstopEnabled) {
+            m_hitstopTimer = std::max(m_hitstopTimer, 0.026f);
+        }
+        const int phase2Threshold = b.maxHp / 2;
+        const bool crossedPhase2 = !m_ink.bossPhase2CrackPlayed &&
+                                   (b.hp <= phase2Threshold || (b.bossType == 10 && (b.mainHp == 0 || b.twinHp == 0)));
+        if (crossedPhase2) {
+            m_ink.bossPhase2CrackPlayed = true;
+            m_audio.PlaySoundEffect("ink_boss_crack", 0.98f);
+            if (m_vfxEnabled) {
+                const bool lightPaperMood = (m_ink.mood == 0 || m_ink.mood == 4 || m_ink.mood == 5 ||
+                                             m_ink.mood == 7 || m_ink.mood == 8 || m_ink.mood == 10);
+                if (!lightPaperMood) {
+                    TriggerShockwave(hitX, hitY, 0.34f, 0.30f, { 1.0f, 0.42f, 0.16f, 1.0f });
+                }
+            }
+        }
         if (b.bossType == 1) {
             if (fromParry && b.state != InkBossState::DiveStun) {
                 b.state = InkBossState::Stagger;
@@ -901,8 +921,8 @@ bool World::DamageInkBoss(float hitX, float hitY, bool fromParry, int targetTwin
             b.vy = 0.0f;
             b.y = b.floorY;
         }
-        m_audio.PlaySoundEffect(fromParry ? "ink_parry" : "ink_break", 0.96f);
-        if (fromParry) m_audio.PlaySoundEffect("ink_break", 0.82f);
+        m_audio.PlaySoundEffect(fromParry ? "ink_parry_perfect" : "ink_break", 0.98f);
+        if (fromParry) m_audio.PlaySoundEffect("ink_break", 0.78f);
     }
     return true;
 }
@@ -1189,8 +1209,9 @@ void World::UpdateInkBoss(float dt) {
                         bl.vx = -bl.vx * 1.18f;
                         bl.timer = 2.6f;
                         SpawnInkBurstFx(bl.x, bl.y - 24.0f, 76.0f, { 1.0f, 0.84f, 0.28f, 1.0f });
-                        if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.045f);
-                        m_audio.PlaySoundEffect("ink_parry", 1.0f);
+                        m_ink.parryFlash = 0.85f;
+                        if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.048f);
+                        m_audio.PlaySoundEffect("ink_parry_perfect", 1.0f);
                     } else {
                         SpawnInkBurstFx(bl.x, hitTwin ? tCY : (bl.y - 22.0f), 58.0f, { 0.14f, 0.98f, 1.0f, 1.0f });
                         bl.active = false;
@@ -4178,21 +4199,62 @@ void World::UpdateInkBoss(float dt) {
     }
 
     if (b.bossType == 11) {
-        // Stage 38: Rhythm Drum-Fiend / 鼓魔 (10 HP, strict 120 BPM = 0.50s/beat rhythm showdown!)
+        // Stage 38: Rhythm Drum-Fiend / 鼓魔 (10 HP, strict 120 BPM = 0.50s/beat audio-clock locked rhythm showdown!)
         constexpr float kBeatSec = 0.50f;
+        constexpr float kBossBpm = 120.0f;
         const bool p2 = (b.hp <= 5);
         const float midX = (b.arenaLeft + b.arenaRight) * 0.5f;
-        b.beatClock += dt;
+
+        int audioBeatIdx = 0;
+        float audioBeatPhase = 0.0f;
+        float downbeatPulse = 0.0f;
+        const bool audioSynced =
+            (m_audio.GetCurrentMusic() == "ink_bgm_drum_boss") &&
+            m_audio.GetMusicBeatInfo(kBossBpm, audioBeatIdx, audioBeatPhase, downbeatPulse);
+
+        int curBeat = 0;
+        bool beatTick = false;
+        if (audioSynced) {
+            b.beatClock = ((float)audioBeatIdx + audioBeatPhase) * kBeatSec;
+            curBeat = audioBeatIdx;
+            if (b.lastBeatIdx < 0) {
+                b.lastBeatIdx = audioBeatIdx;
+                beatTick = (audioBeatPhase <= 0.14f);
+            } else {
+                beatTick = (audioBeatIdx != b.lastBeatIdx);
+                if (beatTick) b.lastBeatIdx = audioBeatIdx;
+            }
+        } else {
+            // Seamless deterministic fallback when BGM is muted/paused or headless
+            b.beatClock += dt;
+            curBeat = (int)std::floor(b.beatClock / kBeatSec);
+            const float fallbackPhase = std::fmod(b.beatClock, kBeatSec) / kBeatSec;
+            downbeatPulse = std::exp(-fallbackPhase * 7.5f) * (((curBeat & 3) == 0) ? 1.0f : 0.78f);
+            beatTick = (curBeat != b.lastBeatIdx);
+            if (beatTick) b.lastBeatIdx = curBeat;
+        }
+
+        // Modulate rhythmic shock-pulse continuously with live m_audioBassSmooth + downbeatPulse
         b.beatPulse = std::max(0.0f, b.beatPulse - dt * 3.8f);
-        const int curBeat = (int)std::floor(b.beatClock / kBeatSec);
-        const bool beatTick = (curBeat != b.lastBeatIdx);
+        const float bassBoost = std::max(0.0f, std::min(1.0f, m_audioBassSmooth));
+        const float livePulse = std::min(1.0f, downbeatPulse * (0.74f + 0.34f * bassBoost) + bassBoost * 0.22f);
+        b.beatPulse = std::max(b.beatPulse, livePulse);
+
         if (beatTick) {
-            b.lastBeatIdx = curBeat;
-            b.beatPulse = 1.0f;
             const int beatInBar = curBeat & 3;
-            // Crisp synthesized 120 BPM Taiko groove: heavy bass on 1 & 3, cyber snare/woodblock on 2 & 4
-            if ((beatInBar & 1) == 0) m_audio.PlaySoundEffect("ink_land", 0.58f);
-            else                      m_audio.PlaySoundEffect("ink_clash", 0.36f);
+            const bool heavyDownbeat = (beatInBar == 0) || (p2 && beatInBar == 2);
+            b.beatPulse = std::min(1.0f, (heavyDownbeat ? 0.92f : 0.78f) + 0.20f * bassBoost + 0.12f * downbeatPulse);
+            // Subtle arena shockwave breathing in exact unison with Taiko downbeats & live bass
+            if (heavyDownbeat && m_vfxEnabled && m_shockTimer <= 0.02f) {
+                const float shockStr = (p2 ? 0.17f : 0.12f) + 0.12f * bassBoost + 0.06f * downbeatPulse;
+                TriggerShockwave(b.x, b.y, shockStr, 0.24f,
+                                 p2 ? Color4{ 1.0f, 0.34f, 0.24f, 1.0f } : Color4{ 0.98f, 0.78f, 0.24f, 1.0f });
+            }
+            // Synthesized percussion cues when Taiko BGM is muted/headless so rhythm remains readable
+            if (!audioSynced) {
+                if ((beatInBar & 1) == 0) m_audio.PlaySoundEffect("ink_land_stone", 0.56f);
+                else                      m_audio.PlaySoundEffect("ink_clash", 0.36f);
+            }
         }
 
         auto spawnDrumOrb = [&](float sx, float sy, bool parryable, float spd) {
@@ -4222,8 +4284,11 @@ void World::UpdateInkBoss(float dt) {
                 b.mainLethal = false;
                 b.facingRight = (hcx >= b.x);
                 moveBossToward(b.x, b.y, b.arenaRight - 140.0f, b.hoverBaseY + std::sin(b.beatClock * kPi * 2.0f) * 6.0f, 220.0f, dt);
-                if (beatTick && (curBeat >= 2)) {
-                    StartInkBossMove(b.attackIndex++, false);
+                if (beatTick) {
+                    b.comboStep++;
+                    if (b.comboStep >= (audioSynced ? 2 : 3)) {
+                        StartInkBossMove(b.attackIndex++, false);
+                    }
                 }
                 break;
 
@@ -5047,32 +5112,45 @@ void World::UpdateInkCombatIntensity(float dt) {
         m_ink.combatIntensity = 0.0f;
         return;
     }
-    m_ink.combatHeat = std::max(0.0f, m_ink.combatHeat - 0.38f * dt);
+    m_ink.combatHeat = std::max(0.0f, m_ink.combatHeat - 0.32f * dt);
     float target = 0.0f;
+    bool bossActive = false;
     if (!m_hero.dead && !m_levelComplete) {
         if (m_ink.boss.active && m_ink.boss.state != InkBossState::Dying) {
-            const float phaseFrac = (float)(m_ink.boss.maxHp - m_ink.boss.hp) / (float)std::max(1, m_ink.boss.maxHp);
-            target = std::max(target, 0.70f + 0.30f * phaseFrac);
-        }
-        const float hcx = m_hero.CenterX();
-        const float hcy = m_hero.CenterY();
-        for (size_t idx : m_triggerIndices) {
-            const GameRect& r = m_rects[idx];
-            if (!r.active) continue;
-            if (r.typeId == 195 && r.chasingAwake) {
-                target = std::max(target, 0.72f);
-            } else if (r.typeId == 902) {
-                float d = std::hypot(r.centerX - hcx, r.centerY - hcy);
-                if (d < 340.0f) target = std::max(target, 0.62f);
-            } else if (r.typeId == 901) {
-                float d = std::hypot(r.centerX - hcx, r.centerY - hcy);
-                if (d < 180.0f) target = std::max(target, 0.40f);
+            bossActive = true;
+            const bool bossPhase2 = m_ink.bossRushActive ||
+                                    (m_ink.boss.hp <= m_ink.boss.maxHp / 2) ||
+                                    (m_ink.boss.bossType == 10 && (m_ink.boss.mainHp <= 0 || m_ink.boss.twinHp <= 0));
+            target = bossPhase2 ? 0.95f : 0.52f;
+        } else {
+            // Calm parkour/puzzle stays at 0.0f; fast dash/boost-ring/pogo chains gently swell up to 0.28f
+            target = std::min(0.28f, m_ink.combatHeat * 0.34f);
+            const float hcx = m_hero.CenterX();
+            const float hcy = m_hero.CenterY();
+            for (size_t idx : m_triggerIndices) {
+                const GameRect& r = m_rects[idx];
+                if (!r.active) continue;
+                if (r.typeId == 195 && r.chasingAwake) {
+                    target = std::max(target, 0.28f);
+                } else if (r.typeId == 902) {
+                    const float d = std::hypot(r.centerX - hcx, r.centerY - hcy);
+                    if (d < 320.0f) target = std::max(target, 0.24f);
+                } else if (r.typeId == 901) {
+                    const float d = std::hypot(r.centerX - hcx, r.centerY - hcy);
+                    if (d < 170.0f) target = std::max(target, 0.18f);
+                }
             }
         }
-        target = std::max(target, m_ink.combatHeat * 0.90f);
     }
-    const float rate = (target > m_ink.combatIntensity) ? 3.8f : 0.85f;
+    const float riseRate = bossActive ? 10.0f : 3.2f;
+    const float rate = (target > m_ink.combatIntensity) ? riseRate : 0.95f;
     m_ink.combatIntensity += (target - m_ink.combatIntensity) * std::min(1.0f, rate * dt);
     m_ink.combatIntensity = std::max(0.0f, std::min(1.0f, m_ink.combatIntensity));
+
+    // Smoothly drive phase-locked adaptive cyber-layer overlay gain (keep Stage 38 Drum-Boss solo track clean)
+    if (m_tuning.bgmOverride < 0 && m_tuning.themeOverride < 0) {
+        const bool isDrumBossTrack = (m_audio.GetCurrentMusic() == "ink_bgm_drum_boss");
+        m_audio.SetMusicOverlayGain(isDrumBossTrack ? 0.0f : m_ink.combatIntensity);
+    }
 }
 

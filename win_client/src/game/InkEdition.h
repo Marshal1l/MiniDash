@@ -347,6 +347,7 @@ struct InkGameplayState {
     float dashDir = 1.0f;
     float dashTrailTimer = 0.0f;
     float dashFlash = 0.0f;
+    float parryFlash = 0.0f;
     float zoomPulse = 0.0f;
     float zoomTarget = 0.0f;
     bool  queuedAttackPress = false;
@@ -359,6 +360,9 @@ struct InkGameplayState {
     bool  slashSwingFlip = false;
     float combatHeat = 0.0f;
     float combatIntensity = 0.0f;
+    int   surfaceKind = 5;              // 0=Wood, 1=Wet, 2=Metal, 3=Ice, 4=Water, 5=Stone
+    bool  bossRushActive = false;       // True during Cyber-Ink 13-Boss Pantheon Rush
+    bool  bossPhase2CrackPlayed = false;
     InkBossState boss;
     std::vector<int> slashHitUids;
     std::vector<InkBurstFx> bursts;
@@ -390,6 +394,7 @@ struct InkGameplayState {
         dashCooldown = 0.0f;
         dashTrailTimer = 0.0f;
         dashFlash = 0.0f;
+        parryFlash = 0.0f;
         zoomTarget = 0.0f;
         zoomPulse = 0.0f;
         queuedAttackPress = false;
@@ -400,6 +405,8 @@ struct InkGameplayState {
         slashAngle = 0.0f;
         combatHeat = 0.0f;
         combatIntensity = 0.0f;
+        surfaceKind = 5;
+        bossPhase2CrackPlayed = false;
         if (boss.active) boss.ResetToSpawn();
         slashHitUids.clear();
         bursts.clear();
@@ -414,6 +421,7 @@ struct InkGameplayState {
         bgIdx = 0;
         dashDir = 1.0f;
         slashSwingFlip = false;
+        bossRushActive = false;
         boss.Clear();
         ClearStageCheckpoint();
         ResetCombatState();

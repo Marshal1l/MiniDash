@@ -446,12 +446,14 @@ void World::Draw(bool debugOverlay) {
         fx.darkLightMode = 1; // Night lighting runs inside retroMode == 7 post-composite!
         fx.inkMood = m_ink.mood;
         fx.inkDashFlash = m_ink.dashFlash;
+        fx.inkParryFlash = m_ink.parryFlash;
         const int bgIdx = std::max(0, std::min(16, m_ink.bgIdx));
         fx.inkBgTexId = m_inkCyberBgs[bgIdx].id;
         fx.inkCyberAmount = 1.0f;
     } else {
         fx.inkMood = 0;
         fx.inkDashFlash = 0.0f;
+        fx.inkParryFlash = 0.0f;
         fx.inkBgTexId = 0;
         fx.inkCyberAmount = 0.0f;
     }
@@ -462,6 +464,12 @@ void World::Draw(bool debugOverlay) {
     fx.hasOccluderMask = false;
     fx.enableRaymarchShadows = true;
     fx.enableGodRays = inkStage;
+    fx.enableSSR = true;
+    fx.enableCaustics = true;
+    fx.enableContactAO = true;
+    if (inkStage) {
+        m_inkRenderLabSettings.ApplyToPostFx(fx);
+    }
     fx.reflectPlaneCount = 0;
 
     // Collect GPU Screen-Space Planar Reflection surfaces (Cyber-Ink wet/polished ledges + Classic Water/Ice!)
@@ -1188,8 +1196,13 @@ void World::Draw(bool debugOverlay) {
     if (inkStage) {
         WinPlatform::ResolveInkSceneToHdr();
         WinPlatform::SetOrthoProjection(worldViewW, worldViewH);
+        m_inkRenderer.DrawLivingEcology(drawCamX, drawCamY, worldViewW, worldViewH, m_globalTime,
+                                        m_inkRenderLabSettings.livingEcology);
         m_inkRenderer.DrawPostAtmosphere(m_rects, drawCamX, drawCamY, worldViewW, worldViewH, m_globalTime, m_renderAlpha);
         m_inkRenderer.DrawDynamicRimHighlights(drawCamX, drawCamY, m_globalTime);
+        if (m_inkRenderLabSettings.springWater && m_waterSim.HasPools()) {
+            m_waterSim.Draw(drawCamX, drawCamY, worldViewW, worldViewH, m_globalTime, true, m_ink.mood);
+        }
         if (m_ink.boss.active) {
             m_inkRenderer.DrawInkBossPost(m_ink.boss, m_globalTime, drawCamX, drawCamY);
         }
@@ -1240,6 +1253,10 @@ void World::Draw(bool debugOverlay) {
         WinPlatform::SetOrthoProjection(worldViewW, worldViewH);
         m_inkRenderer.DrawUnifiedPaperFinish(worldViewW, worldViewH, m_globalTime);
     } else {
+        if (!m_isMiniGame && m_waterSim.HasPools()) {
+            WinPlatform::SetOrthoProjection(worldViewW, worldViewH);
+            m_waterSim.Draw(drawCamX, drawCamY, worldViewW, worldViewH, m_globalTime, false, 0);
+        }
         WinPlatform::EndScenePass();
         drawPostPoeticWeather();
     }

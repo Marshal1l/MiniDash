@@ -30,6 +30,8 @@ cl /nologo /MT /EHsc /O2 /GL /Gy /Gw /fp:precise /MP /std:c++17 /W4 /utf-8 /D_CR
   src\game\InkStagesParkourEx.cpp ^
   src\game\InkStagesPuzzleEx.cpp ^
   src\game\InkEdition.cpp ^
+  src\game\WaterSurfaceSim.cpp ^
+  src\game\InkRenderLabPanel.cpp ^
   src\game\World.cpp ^
   src\game\WorldInkBoss.cpp ^
   src\game\WorldMechanics.cpp ^

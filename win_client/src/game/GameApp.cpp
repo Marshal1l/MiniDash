@@ -845,11 +845,18 @@ void GameApp::SyncMusicForCurrentState() {
             m_world.GetAudio().PlayMusic(ThemeCatalog::GetThemeBgmTrack(tun.themeOverride));
             m_world.GetAudio().StopMusicOverlay();
         } else if (m_inkSession.IsActive()) {
-            m_world.GetAudio().PlayMusic(m_inkSession.ResolveBgmTrack(m_world));
-            if (m_screen == AppScreen::Playing) {
-                m_world.GetAudio().PlayMusicOverlay("ink_bgm_drums", m_world.GetInkCombatIntensity() * 0.88f);
+            const bool isDrumBoss = (m_world.IsInkBossActive() && m_world.GetInkBossType() == 11) ||
+                                    (!m_inkSession.IsCustomPlaytest() && m_inkSession.GetStageIndex() == 37);
+            if (isDrumBoss) {
+                m_world.GetAudio().PlayMusic("ink_bgm_drum_boss");
+                m_world.GetAudio().StopMusicOverlay();
             } else {
-                m_world.GetAudio().SetMusicOverlayGain(0.0f);
+                m_world.GetAudio().PlayMusic("ink_bgm_zen");
+                if (m_screen == AppScreen::Playing) {
+                    m_world.GetAudio().PlayMusicOverlay("ink_bgm_cyber_layer", m_world.GetInkCombatIntensity());
+                } else {
+                    m_world.GetAudio().SetMusicOverlayGain(0.0f);
+                }
             }
         } else if (m_editorPlaytest) {
             m_world.GetAudio().PlayMusic(ThemeCatalog::GetThemeBgmTrack(m_editor.GetThemeIndex()));
@@ -910,6 +917,7 @@ void GameApp::StartInkEngineStage(int stageIdx) {
     SyncTuningProfile(true);
     if (m_inkSession.EnterStage(stageIdx, m_world, m_audioPlaybackAllowed,
                                 m_save.fxJuiceEnabled, m_audioPlaybackAllowed)) {
+        m_world.SetInkBossRushActive(false);
         m_prevLevelDeaths = 0;
         SetScreen(AppScreen::Playing);
     }
@@ -923,6 +931,7 @@ void GameApp::StartInkBossRush() {
     SyncTuningProfile(true);
     if (m_inkSession.StartBossRush(m_world, m_audioPlaybackAllowed,
                                    m_save.fxJuiceEnabled, m_audioPlaybackAllowed)) {
+        m_world.SetInkBossRushActive(true);
         m_prevLevelDeaths = 0;
         SetScreen(AppScreen::Playing);
         char buf[64];
@@ -2289,6 +2298,7 @@ void GameApp::UpdateLevelComplete() {
 
 void GameApp::Update(float dt) {
     m_uiAnimTimer += dt;
+    m_inkRenderLab.RecordFrameSample(WinPlatform::GetFrameTimeMs(), WinPlatform::GetLastFrameStats());
     if (m_missionToastTimer > 0.0f) {
         m_missionToastTimer = std::max(0.0f, m_missionToastTimer - dt);
     }
@@ -2776,9 +2786,6 @@ void GameApp::Update(float dt) {
     }
 
     m_world.Update(dt, left, right, jumpPressed, jumpHeld, specialPressed, attackPressed, attackAngleRad, attackHasAngle);
-    if (m_inkSession.IsActive() && m_inGameBgmTrackIdx < 0 && m_world.GetTuning().bgmOverride < 0 && m_world.GetTuning().themeOverride < 0) {
-        m_world.GetAudio().SetMusicOverlayGain(m_world.GetInkCombatIntensity() * 0.88f);
-    }
     if (m_rushActive && !m_rushFinished && !m_world.IsLevelComplete()) {
         m_rushTotalTime += dt;
     }
@@ -5066,8 +5073,8 @@ void GameApp::UpdateInkTuningModal() {
     static constexpr int   kZoomPcts[]   = { 60, 70, 80, 90, 100, 115, 130, 150, 180 };
     static constexpr float kBloomVals[]  = { 0.00f, 0.25f, 0.55f, 0.85f, 1.20f, 1.50f };
     const int kRows = (m_inkTuningTab == 1) ? 3 : ((m_inkTuningTab == 2) ? 6 : 5);
-    const float rowPitch = (m_inkTuningTab == 2) ? 23.5f : 28.0f;
-    const float rowH = (m_inkTuningTab == 2) ? 20.5f : 24.0f;
+    const float rowPitch = (m_inkTuningTab == 2) ? 23.0f : 27.0f;
+    const float rowH = (m_inkTuningTab == 2) ? 20.0f : 23.0f;
 
     auto stepFloatArr = [](float cur, const float* arr, int n, int dir) -> float {
         int best = 0;
@@ -5169,6 +5176,8 @@ void GameApp::UpdateInkTuningModal() {
         m_save.vfxBloom = 0.55f;
         SyncShaderVfxFromSave();
         m_save.Save();
+        m_inkRenderLab.ApplyPresetUltra();
+        m_world.SetInkRenderLab(m_inkRenderLab.GetSettings());
         m_world.GetAudio().PlaySoundEffect("mouseup");
         ShowActionToast(Loc::L("CYBER-INK PARAMETERS RESET", "已重置赛博水墨参数"), {0.20f, 0.96f, 1.0f, 1.0f});
     };
@@ -5244,17 +5253,27 @@ void GameApp::UpdateInkTuningModal() {
     bool clicked = false;
     bool allowHover = PollMenuMouse(mx, my, clicked);
     bool rClicked = WinPlatform::WasMousePressed(1);
-    const float mw = 436.0f, mh = 274.0f;
+    const float mw = 462.0f, mh = 276.0f;
     const float px = (480.0f - mw) * 0.5f;
     const float py = (320.0f - mh) * 0.5f;
+    const float lx = px + 8.0f;
+    const float lw = 236.0f;
+    const float labW = InkRenderLabPanel::kRecommendedWidth;
+    const float labX = px + mw - labW - 8.0f;
+    const float labY = py + 34.0f;
 
     if (clicked && (!PointInRect(mx, my, px, py, mw, mh) || PointInRect(mx, my, px + mw - 26.0f, py + 6.0f, 20.0f, 18.0f))) {
         m_world.GetAudio().PlaySoundEffect("mouseup");
         m_tuningModalOpen = false;
         return;
     }
+    if (m_inkRenderLab.Update(labX, labY, labW, mx, my, clicked)) {
+        m_world.SetInkRenderLab(m_inkRenderLab.GetSettings());
+        m_world.GetAudio().PlaySoundEffect("mouseover");
+        return;
+    }
     for (int t = 0; t < 3; ++t) {
-        if (clicked && PointInRect(mx, my, px + 10.0f + (float)t * 141.0f, py + 35.0f, 134.0f, 20.0f)) {
+        if (clicked && PointInRect(mx, my, lx + (float)t * 80.0f, py + 34.0f, 76.0f, 19.0f)) {
             m_inkTuningTab = t;
             m_inkTuningCursor = 0;
             m_world.GetAudio().PlaySoundEffect("mouseover");
@@ -5262,37 +5281,44 @@ void GameApp::UpdateInkTuningModal() {
         }
     }
     for (int i = 0; i < kRows; ++i) {
-        float ry = py + 62.0f + (float)i * rowPitch;
-        if (PointInRect(mx, my, px + 10.0f, ry, 416.0f, rowH)) {
+        float ry = py + 60.0f + (float)i * rowPitch;
+        if (PointInRect(mx, my, lx, ry, lw, rowH)) {
             if (allowHover) m_inkTuningCursor = i;
             if (rClicked) {
                 resetRow(i);
                 return;
             }
             if (clicked) {
-                if (PointInRect(mx, my, px + 224.0f, ry + 1.5f, 24.0f, rowH - 3.0f)) stepRow(i, -1);
-                else if (PointInRect(mx, my, px + 356.0f, ry + 1.5f, 24.0f, rowH - 3.0f)) stepRow(i, 1);
-                else if (PointInRect(mx, my, px + 384.0f, ry + 1.5f, 38.0f, rowH - 3.0f)) resetRow(i);
+                if (PointInRect(mx, my, lx + 110.0f, ry + 1.5f, 17.0f, rowH - 3.0f)) stepRow(i, -1);
+                else if (PointInRect(mx, my, lx + 191.0f, ry + 1.5f, 17.0f, rowH - 3.0f)) stepRow(i, 1);
+                else if (PointInRect(mx, my, lx + 210.0f, ry + 1.5f, 26.0f, rowH - 3.0f)) resetRow(i);
                 else stepRow(i, 1);
                 return;
             }
         }
     }
-    const float by = py + 207.0f;
+    const float by = py + 216.0f;
     if (clicked) {
-        if (PointInRect(mx, my, px + 10.0f, by, 86.0f, 24.0f))       applyPreset(0);
-        else if (PointInRect(mx, my, px + 100.0f, by, 84.0f, 24.0f)) applyPreset(1);
-        else if (PointInRect(mx, my, px + 188.0f, by, 84.0f, 24.0f)) applyPreset(2);
-        else if (PointInRect(mx, my, px + 280.0f, by, 146.0f, 24.0f)) resetInkAll();
+        if (PointInRect(mx, my, lx, by, 52.0f, 22.0f))                applyPreset(0);
+        else if (PointInRect(mx, my, lx + 55.0f, by, 48.0f, 22.0f))   applyPreset(1);
+        else if (PointInRect(mx, my, lx + 106.0f, by, 50.0f, 22.0f))  applyPreset(2);
+        else if (PointInRect(mx, my, lx + 159.0f, by, 77.0f, 22.0f))  resetInkAll();
     }
 }
 
 void GameApp::DrawInkTuningModal() {
     const float baseW = WinPlatform::GetBaseVirtualWidth();
     const float baseH = WinPlatform::GetBaseVirtualHeight();
-    const float mw = 436.0f, mh = 274.0f;
+    const float mw = 462.0f, mh = 276.0f;
     const float px = (baseW - mw) * 0.5f;
     const float py = (baseH - mh) * 0.5f;
+    const float lx = px + 8.0f;
+    const float lw = 236.0f;
+    const float labW = InkRenderLabPanel::kRecommendedWidth;
+    const float labX = px + mw - labW - 8.0f;
+    const float labY = py + 34.0f;
+    float drawMx = -1.0f, drawMy = -1.0f;
+    WinPlatform::GetMousePos(drawMx, drawMy);
     const float pulse = 0.5f + 0.5f * std::sin(m_uiAnimTimer * 5.2f);
     const HgeFont& font = m_world.GetFont();
     const WorldTuning& t = m_world.GetTuning();
@@ -5372,27 +5398,27 @@ void GameApp::DrawInkTuningModal() {
     WinPlatform::DrawQuad(px + mw - 26.0f, py + 6.5f, 20.0f, 17.0f, pal.primary);
     drawRawCenter(px + mw - 26.0f, py + 6.5f, 20.0f, 17.0f, "X", 0.24f, pal.primaryText, 2.0f, 1.5f);
 
-    // 3 Clean Segmented Tabs with accent underline
+    // 3 Clean Segmented Tabs in left column (236px) with accent underline
     const char* tabNames[3] = {
-        Loc::L("1. PHYS",    "1. 物理参数"),
-        Loc::L("2. ASSIST",  "2. 辅助练习"),
-        Loc::L("3. DISPLAY", "3. 显示与调试")
+        Loc::L("1.PHYS",    "1.物理"),
+        Loc::L("2.ASSIST",  "2.辅助"),
+        Loc::L("3.DISPLAY", "3.显示")
     };
     for (int i = 0; i < 3; ++i) {
-        float tx = px + 10.0f + (float)i * 141.0f;
+        float tx = lx + (float)i * 80.0f;
         bool act = (i == m_inkTuningTab);
         if (act) {
-            WinPlatform::DrawQuad(tx, py + 35.0f, 134.0f, 20.0f, pal.rowSelA);
-            WinPlatform::DrawQuad(tx, py + 53.0f, 134.0f, 2.0f, pal.accent);
+            WinPlatform::DrawQuad(tx, py + 34.0f, 76.0f, 19.0f, pal.rowSelA);
+            WinPlatform::DrawQuad(tx, py + 51.0f, 76.0f, 2.0f, pal.accent);
         }
-        drawRawCenter(tx, py + 35.0f, 134.0f, 20.0f, tabNames[i], 0.235f,
-                      act ? pal.text : pal.sub, 6.0f, 2.0f);
+        drawRawCenter(tx, py + 34.0f, 76.0f, 19.0f, tabNames[i], 0.21f,
+                      act ? pal.text : pal.sub, 4.0f, 2.0f);
     }
-    WinPlatform::DrawQuad(px + 10.0f, py + 55.5f, 416.0f, 1.0f, pal.line);
+    WinPlatform::DrawQuad(lx, py + 54.5f, lw, 1.0f, pal.line);
 
     const int rowCount = (m_inkTuningTab == 1) ? 3 : ((m_inkTuningTab == 2) ? 6 : 5);
-    const float rowPitch = (m_inkTuningTab == 2) ? 23.5f : 28.0f;
-    const float rowH = (m_inkTuningTab == 2) ? 20.5f : 24.0f;
+    const float rowPitch = (m_inkTuningTab == 2) ? 23.0f : 27.0f;
+    const float rowH = (m_inkTuningTab == 2) ? 20.0f : 23.0f;
     const char* labels[6]{};
     char vals[6][48]{};
     bool modified[6]{};
@@ -5460,75 +5486,83 @@ void GameApp::DrawInkTuningModal() {
     }
 
     for (int i = 0; i < rowCount; ++i) {
-        float ry = py + 62.0f + (float)i * rowPitch;
+        float ry = py + 60.0f + (float)i * rowPitch;
         float bh = rowH - 3.0f;
         bool sel = (i == m_inkTuningCursor);
         bool mod = modified[i];
         if (sel) {
-            WinPlatform::DrawGradientQuadH(px + 10.0f, ry, 416.0f, rowH, pal.rowSelA, pal.rowSelB);
-            WinPlatform::DrawQuad(px + 10.0f, ry + 1.5f, 2.8f, rowH - 3.0f,
+            WinPlatform::DrawGradientQuadH(lx, ry, lw, rowH, pal.rowSelA, pal.rowSelB);
+            WinPlatform::DrawQuad(lx, ry + 1.5f, 2.4f, rowH - 3.0f,
                                   {pal.primary.r, pal.primary.g, pal.primary.b, 0.85f + 0.15f * pulse});
         }
-        WinPlatform::DrawQuad(px + 14.0f, ry + rowH + 1.0f, 408.0f, 0.8f, pal.line);
+        WinPlatform::DrawQuad(lx + 2.0f, ry + rowH + 0.8f, lw - 4.0f, 0.8f, pal.line);
         if (mod) {
-            WinPlatform::DrawQuad(px + 16.0f, ry + rowH * 0.5f - 2.0f, 4.0f, 4.0f, pal.accent);
+            WinPlatform::DrawQuad(lx + 4.5f, ry + rowH * 0.5f - 1.8f, 3.6f, 3.6f, pal.accent);
         }
-        drawRawLeft(px + 18.0f, ry, 200.0f, rowH, labels[i], (m_inkTuningTab == 2) ? 0.235f : 0.26f,
+        drawRawLeft(lx + 4.0f, ry, 104.0f, rowH, labels[i], (m_inkTuningTab == 2) ? 0.205f : 0.22f,
                     sel ? pal.text : pal.sub,
-                    mod ? 8.0f : 4.0f, 4.0f, 2.0f);
+                    mod ? 7.0f : 3.0f, 2.0f, 1.5f);
 
         const Color4 arrBg = sel ? pal.btnTop : pal.btnBot;
-        WinPlatform::DrawQuad(px + 224.0f, ry + 1.5f, 24.0f, bh, arrBg);
-        WinPlatform::DrawQuad(px + 356.0f, ry + 1.5f, 24.0f, bh, arrBg);
-        drawRawCenter(px + 224.0f, ry + 1.5f, 24.0f, bh, "<", 0.24f, sel ? pal.accent : pal.sub, 2.0f, 1.0f);
-        drawRawCenter(px + 356.0f, ry + 1.5f, 24.0f, bh, ">", 0.24f, sel ? pal.accent : pal.sub, 2.0f, 1.0f);
+        WinPlatform::DrawQuad(lx + 110.0f, ry + 1.5f, 17.0f, bh, arrBg);
+        WinPlatform::DrawQuad(lx + 191.0f, ry + 1.5f, 17.0f, bh, arrBg);
+        drawRawCenter(lx + 110.0f, ry + 1.5f, 17.0f, bh, "<", 0.21f, sel ? pal.accent : pal.sub, 1.0f, 1.0f);
+        drawRawCenter(lx + 191.0f, ry + 1.5f, 17.0f, bh, ">", 0.21f, sel ? pal.accent : pal.sub, 1.0f, 1.0f);
 
-        WinPlatform::DrawQuad(px + 252.0f, ry + 1.5f, 100.0f, bh, pal.well);
+        WinPlatform::DrawQuad(lx + 129.0f, ry + 1.5f, 60.0f, bh, pal.well);
         if (mod) {
-            WinPlatform::DrawQuad(px + 252.0f, ry + 1.5f + bh - 1.6f, 100.0f, 1.6f, pal.accent);
+            WinPlatform::DrawQuad(lx + 129.0f, ry + 1.5f + bh - 1.5f, 60.0f, 1.5f, pal.accent);
         }
-        drawRawCenter(px + 252.0f, ry + 1.5f, 100.0f, bh, vals[i], (m_inkTuningTab == 2) ? 0.23f : 0.26f,
-                      mod ? pal.accent : pal.text, 6.0f, 1.5f);
+        drawRawCenter(lx + 129.0f, ry + 1.5f, 60.0f, bh, vals[i], (m_inkTuningTab == 2) ? 0.20f : 0.215f,
+                      mod ? pal.accent : pal.text, 4.0f, 1.5f);
 
-        WinPlatform::DrawQuad(px + 384.0f, ry + 1.5f, 38.0f, bh,
+        WinPlatform::DrawQuad(lx + 210.0f, ry + 1.5f, 26.0f, bh,
                               mod ? Color4{pal.primary.r, pal.primary.g, pal.primary.b, pal.isLight ? 0.14f : 0.18f} : pal.line);
-        drawRawCenter(px + 384.0f, ry + 1.5f, 38.0f, bh, Loc::L("RST", "重置"), 0.21f,
-                      mod ? pal.text : pal.sub, 4.0f, 1.5f);
+        drawRawCenter(lx + 210.0f, ry + 1.5f, 26.0f, bh, Loc::L("RST", "重置"), 0.185f,
+                      mod ? pal.text : pal.sub, 2.0f, 1.5f);
     }
 
     if (m_inkTuningTab == 1) {
-        const float ny = py + 62.0f + 3.0f * rowPitch + 12.0f;
-        drawRawCenter(px + 14.0f, ny, 408.0f, 18.0f,
-                      Loc::L("CYBER-INK ISOLATED PROFILE  ·  CLASSIC SETTINGS UNAFFECTED",
-                             "赛博水墨独立参数配置  ·  与原版控制面板完全隔离"),
-                      0.21f, pal.sub, 8.0f, 1.5f);
+        const float ny = py + 60.0f + 3.0f * rowPitch + 12.0f;
+        drawRawCenter(lx, ny, lw, 16.0f,
+                      Loc::L("CYBER-INK ISOLATED PROFILE",
+                             "赛博水墨独立参数配置"),
+                      0.19f, pal.sub, 4.0f, 1.5f);
     }
 
-    const float by = py + 207.0f;
+    const float by = py + 216.0f;
     auto drawBottomBtn = [&](float x, float w, const char* lbl, const Color4& brdC, const Color4& fillC, const Color4& txtC) {
-        WinPlatform::DrawQuad(x, by + 1.5f, w, 23.5f, pal.shadow);
-        WinPlatform::DrawQuad(x, by, w, 23.5f, brdC);
-        WinPlatform::DrawQuad(x + 1.0f, by + 1.0f, w - 2.0f, 21.5f, fillC);
-        drawRawCenter(x, by, w, 23.5f, lbl, 0.25f, txtC, 6.0f, 2.0f);
+        WinPlatform::DrawQuad(x, by + 1.5f, w, 22.0f, pal.shadow);
+        WinPlatform::DrawQuad(x, by, w, 22.0f, brdC);
+        WinPlatform::DrawQuad(x + 1.0f, by + 1.0f, w - 2.0f, 20.0f, fillC);
+        drawRawCenter(x, by, w, 22.0f, lbl, 0.21f, txtC, 4.0f, 2.0f);
     };
-    drawBottomBtn(px + 10.0f, 86.0f, Loc::L("ASSIST", "辅助预设"),
+    drawBottomBtn(lx, 52.0f, Loc::L("ASSIST", "辅助"),
                   {pal.accent.r, pal.accent.g, pal.accent.b, 0.72f}, pal.btnTop, pal.accent);
-    drawBottomBtn(px + 100.0f, 84.0f, Loc::L("MOON", "月球预设"),
+    drawBottomBtn(lx + 55.0f, 48.0f, Loc::L("MOON", "月球"),
                   pal.border, pal.btnTop, pal.text);
-    drawBottomBtn(px + 188.0f, 84.0f, Loc::L("TURBO", "极速预设"),
+    drawBottomBtn(lx + 106.0f, 50.0f, Loc::L("TURBO", "极速"),
                   {pal.gold.r, pal.gold.g, pal.gold.b, 0.72f}, pal.btnTop, pal.gold);
-    drawBottomBtn(px + 280.0f, 146.0f, Loc::L("RESET ALL [R]", "全部重置 [R]"),
+    drawBottomBtn(lx + 159.0f, 77.0f, Loc::L("RESET [R]", "重置 [R]"),
                   inkModCount > 0 ? pal.primary : pal.border,
                   inkModCount > 0 ? pal.primary : pal.btnBot,
                   inkModCount > 0 ? pal.primaryText : pal.sub);
 
-    WinPlatform::DrawQuad(px + 10.0f, py + 237.0f, 416.0f, 1.0f, pal.line);
-    const char* h1 = Loc::L("UP/DN: ROW  ·  LEFT/RT: TUNE  ·  TAB/1-3: TAB  ·  DEL: RESET ROW",
-                            "上下: 选行  ·  左右: 调整  ·  TAB/1-3: 切页  ·  DEL: 重置单项");
+    // Right column: Cyber-Ink F5 Render Lab & Live Telemetry Widget (205 x 206)
+    AudioTelemetry audioInfo{};
+    audioInfo.overlayGain  = m_world.GetAudio().GetMusicOverlayGain();
+    audioInfo.beatPulse    = m_world.GetAudioBassLevel();
+    audioInfo.surfaceLabel = AudioTelemetry::SurfaceLabelFromKind(m_world.GetInkSurfaceKind());
+    audioInfo.bgmTrackName = m_world.GetAudio().GetCurrentMusic().c_str();
+    m_inkRenderLab.Draw(font, labX, labY, labW, drawMx, drawMy, audioInfo, m_inkSession.GetUiSkin());
+
+    WinPlatform::DrawQuad(px + 8.0f, py + 243.5f, mw - 16.0f, 1.0f, pal.line);
+    const char* h1 = Loc::L("UP/DN: ROW  ·  LEFT/RT: TUNE  ·  TAB/1-3: TAB  ·  CLICK RENDER LAB TOGGLES",
+                            "上下: 选行  ·  左右: 调整  ·  TAB/1-3: 切页  ·  点击右侧渲染实验室开关");
     const char* h2 = Loc::L("R: RESET INK DEFAULTS  ·  ESC / F5 / F6: CLOSE",
-                            "R: 仅重置赛博水墨参数  ·  ESC / F5 / F6: 关闭面板");
-    drawRawCenter(px + 10.0f, py + 240.0f, 416.0f, 12.0f, h1, 0.195f, pal.sub, 10.0f, 1.0f);
-    drawRawCenter(px + 10.0f, py + 252.0f, 416.0f, 12.0f, h2, 0.195f, pal.gold, 10.0f, 1.0f);
+                            "R: 重置赛博水墨参数与渲染预设  ·  ESC / F5 / F6: 关闭面板");
+    drawRawCenter(px + 8.0f, py + 246.0f, mw - 16.0f, 12.0f, h1, 0.19f, pal.sub, 8.0f, 1.0f);
+    drawRawCenter(px + 8.0f, py + 258.5f, mw - 16.0f, 12.0f, h2, 0.19f, pal.gold, 8.0f, 1.0f);
 }
 
 void GameApp::UpdateTuningModal() {
@@ -6399,9 +6433,11 @@ void GameApp::UpdateJukebox(float dt) {
         }
     }
 
-    // Left deck: BGM tracks (10 rows)
+    // Left deck: BGM tracks (dynamically fits all tracks inside 158px)
+    const float bgmRowPitch = (bgmCount > 10) ? (158.0f / (float)bgmCount) : 15.8f;
+    const float bgmRowH = bgmRowPitch - 1.1f;
     for (int i = 0; i < bgmCount; ++i) {
-        if (PointInRect(mx, my, 16.0f, 133.0f + i * 15.8f, 196.0f, 14.6f)) {
+        if (PointInRect(mx, my, 16.0f, 133.0f + i * bgmRowPitch, 196.0f, bgmRowH)) {
             if (allowHover) { m_jukeboxPanel = 0; m_jukeboxBgmIdx = i; }
             if (clicked) { playSelectedBgm(i); return; }
         }
@@ -6612,25 +6648,30 @@ void GameApp::DrawJukebox() {
     std::string lastSfxTxt = m_jukeboxLastSfx.empty() ? Loc::L("SFX: READY", "音效: 就绪") : (Loc::L("SFX: ", "音效: ") + m_jukeboxLastSfx);
     DrawTextLeftInBox(font, ox + 356.0f, 95.0f, 102.0f, 14.5f, lastSfxTxt, 0.185f, {0.72f, 0.94f, 1.0f, 1.0f}, 2.0f, 2.0f, 1.0f);
 
-    // Left Deck: 10 Official BGM Tracks (ox+12, 117, 204, 178)
+    // Left Deck: Official + Cyber-Ink BGM Tracks (ox+12, 117, 204, 178)
     DrawArcadePanel(ox + 12.0f, 117.0f, 204.0f, 178.0f,
                     {0.05f, 0.08f, 0.17f, 0.95f}, {0.03f, 0.05f, 0.11f, 0.97f},
                     m_jukeboxPanel == 0 ? Color4{1.0f, 0.86f, 0.28f, 0.95f} : Color4{0.34f, 0.48f, 0.70f, 0.80f}, 2.0f, false);
+    char bgmHdr[40];
+    std::snprintf(bgmHdr, sizeof(bgmHdr), Loc::L("BGM TRACKS (%d)", "背景音乐 (%d)"), (int)bgms.size());
     DrawTextLeftInBox(font, ox + 18.0f, 118.0f, 192.0f, 14.0f,
-                      Loc::L("BGM TRACKS (10)", "背景音乐 (10)"), 0.21f, {0.78f, 0.92f, 1.0f, 1.0f}, 2.0f, 2.0f, 1.0f);
-    for (int i = 0; i < (int)bgms.size(); ++i) {
-        float ry = 133.0f + i * 15.8f;
+                      bgmHdr, 0.21f, {0.78f, 0.92f, 1.0f, 1.0f}, 2.0f, 2.0f, 1.0f);
+    const int bgmCount = (int)bgms.size();
+    const float bgmRowPitch = (bgmCount > 10) ? (158.0f / (float)bgmCount) : 15.8f;
+    const float bgmRowH = bgmRowPitch - 1.1f;
+    for (int i = 0; i < bgmCount; ++i) {
+        float ry = 133.0f + i * bgmRowPitch;
         bool sel = (m_jukeboxPanel == 0 && i == m_jukeboxBgmIdx);
         bool isCur = (curMusicId == bgms[(size_t)i].id);
-        DrawArcadePanel(ox + 16.0f, ry, 196.0f, 14.6f,
+        DrawArcadePanel(ox + 16.0f, ry, 196.0f, bgmRowH,
                         sel ? Color4{0.22f, 0.42f, 0.74f, 0.96f} : (isCur ? Color4{0.18f, 0.24f, 0.12f, 0.94f} : Color4{0.09f, 0.13f, 0.22f, 0.90f}),
                         sel ? Color4{0.12f, 0.24f, 0.48f, 0.96f} : (isCur ? Color4{0.10f, 0.15f, 0.07f, 0.94f} : Color4{0.05f, 0.08f, 0.15f, 0.90f}),
                         sel ? Color4{1.0f, 0.86f + 0.10f * pulse, 0.28f, 0.98f} : (isCur ? Color4{0.58f, 0.96f, 0.44f, 0.85f} : Color4{0.22f, 0.34f, 0.50f, 0.65f}),
                         0.0f);
         char tb[64];
         std::snprintf(tb, sizeof(tb), "%s%02d  %s", isCur ? "> " : "  ", i + 1, Loc::IsZh() ? bgms[(size_t)i].nameZh : bgms[(size_t)i].nameEn);
-        DrawTextLeftInBox(font, ox + 19.0f, ry, 190.0f, 14.6f, tb, 0.20f,
-                          isCur ? Color4{1.0f, 0.96f, 0.50f, 1.0f} : (sel ? Color4{1, 1, 1, 1} : Color4{0.84f, 0.92f, 1.0f, 1.0f}), 2.0f, 2.0f, 1.0f);
+        DrawTextLeftInBox(font, ox + 19.0f, ry, 190.0f, bgmRowH, tb, (bgmCount > 10) ? 0.175f : 0.20f,
+                          isCur ? Color4{1.0f, 0.96f, 0.50f, 1.0f} : (sel ? Color4{1, 1, 1, 1} : Color4{0.84f, 0.92f, 1.0f, 1.0f}), 2.0f, 2.0f, 0.5f);
     }
 
     // Right Deck: SFX Soundboard (ox+222, 117, 246, 178)

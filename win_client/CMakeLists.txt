@@ -22,6 +22,8 @@ add_executable(MiniDash WIN32
     src/game/InkStagesParkourEx.cpp
     src/game/InkStagesPuzzleEx.cpp
     src/game/InkEdition.cpp
+    src/game/WaterSurfaceSim.cpp
+    src/game/InkRenderLabPanel.cpp
     src/game/World.cpp
     src/game/WorldInkBoss.cpp
     src/game/WorldMechanics.cpp

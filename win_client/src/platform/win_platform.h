@@ -103,6 +103,7 @@ struct PostFxParams {
     float scrollY = 0.0f;             // world camera Y for camera-locked shader brushwork
     int   inkMood = 0;                // 0..9 existing + 10=BambooMist, 11=SunkenShrine, 12=VolcanicForge, 13=AstralObservatory
     float inkDashFlash = 0.0f;        // 0..1 brief horizontal dash contrast pulse
+    float inkParryFlash = 0.0f;       // 0..1 brief radial chromatic + luminous focus pulse on perfect parry
     uint32_t inkBgTexId = 0;          // 0 = procedural fallback (Classic InkWash)
     float inkCyberAmount = 0.0f;      // 0 = pure Song InkWash, 1 = Katana ZERO Cyber-Ink fusion
 
@@ -117,6 +118,9 @@ struct PostFxParams {
     bool  hasOccluderMask = false;
     bool  enableRaymarchShadows = true;
     bool  enableGodRays = true;
+    bool  enableSSR = true;
+    bool  enableCaustics = true;
+    bool  enableContactAO = true;
     int   reflectPlaneCount = 0;      // 0..24
     ShaderReflectPlane reflectPlanes[24]{};
 };
@@ -154,6 +158,7 @@ namespace WinPlatform {
     double GetTimeSeconds();
     float GetFps();
     float GetFrameTimeMs();
+    void GetFrameTimeHistory(float outMs[60], int& outHead); // 60-sample circular buffer (outHead = next write / oldest idx)
     int GetDisplayRefreshRate();
     void SetVSync(bool enabled);
 

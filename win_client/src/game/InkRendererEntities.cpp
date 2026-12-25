@@ -925,6 +925,11 @@ void InkEngineRenderer::DrawInkParkourEntity(const GameRect& r, float sx, float 
 
     if (r.typeId == InkTid::kPogoSaw) {
         drawTrackRail({ 0.16f, 0.42f, 0.48f, 0.62f * a }, { 0.22f, 0.90f, 1.0f, 0.72f * a });
+        if (m_pogoSawTex != 0) {
+            // Hand-painted forged steel-cyan Pogo Sawblade renders cleanly in HDR pass (DrawPostAtmosphere)
+            if (debugOverlay) DrawWireBox(sx, sy, w, h, { 0.1f, 0.98f, 1.0f, 0.7f });
+            return;
+        }
         const float rad = std::max(10.0f, r.hazardRadius);
         const float spinRate = (std::fabs(r.param1) > 1.0f) ? r.param1 : 220.0f;
         const float spin = globalTime * spinRate;
@@ -1760,6 +1765,11 @@ void InkEngineRenderer::DrawInkParkourEntity(const GameRect& r, float sx, float 
     if (r.typeId == InkTid::kBoostRing) {
         // Gale Boost Ring (kBoostRing=948): Jade-Gold Safe Momentum Gate with clear directional launch chevron!
         drawTrackRail({ kSafeJade.r, kSafeJade.g, kSafeJade.b, 0.48f * a }, { kSafeGold.r, kSafeGold.g, kSafeGold.b, 0.82f * a });
+        if (m_boostRingTex != 0) {
+            // Hand-painted Jade-Gold Wind-Talisman Boost Ring + directional chevrons render in HDR pass (DrawPostAtmosphere)
+            if (debugOverlay) DrawWireBox(sx, sy, w, h, { 0.2f, 1.0f, 0.5f, 0.7f });
+            return;
+        }
         const float angDeg = r.param1;
         const float angRad = angDeg * kInkDegToRad;
         const float fx = std::cos(angRad), fy = std::sin(angRad);
@@ -1801,6 +1811,11 @@ void InkEngineRenderer::DrawInkParkourEntity(const GameRect& r, float sx, float 
 
     if (r.typeId == InkTid::kSplitPrism) {
         // Split Parry & Optical Prism (kSplitPrism=949): Hexagonal Crystal Diamond + Twin Directional Output Nozzles!
+        if (m_splitPrismTex != 0) {
+            // Hand-painted Optical Split Prism + twin directional nozzles render cleanly in HDR pass (DrawPostAtmosphere)
+            if (debugOverlay) DrawWireBox(sx, sy, w, h, { 1.0f, 0.86f, 0.30f, 0.7f });
+            return;
+        }
         const int mode = ((int)std::round(r.param1)) & 3;
         float d1x = 0.0f, d1y = -1.0f, d2x = 0.0f, d2y = 1.0f;
         if (mode == 1)      { d1x = -1.0f; d1y = 0.0f;  d2x = 1.0f; d2y = 0.0f; }
