@@ -1539,6 +1539,11 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
                         WinPlatform::DrawRotatedQuad(px, py, 6.2f, 6.2f, 45.0f, { 0.05f, 0.08f, 0.12f, 0.88f });
                         WinPlatform::DrawRotatedQuad(px, py, 4.0f, 4.0f, 45.0f, { 0.96f, 0.99f, 1.0f, 0.98f });
                     }
+                    // Wave R4: Subtle HDR additive energy filament on energized puzzle conduits -> 3-tier Bloom!
+                    WinPlatform::SetAdditiveBlending(true);
+                    WinPlatform::DrawQuad(horiz ? ox : (ax - 1.2f), horiz ? (ay - 1.2f) : oy,
+                                          horiz ? sw : 2.4f, horiz ? 2.4f : sh, { 0.14f, 0.82f, 1.0f, 0.36f });
+                    WinPlatform::SetAdditiveBlending(false);
                 } else {
                     // Crisp dashed amber-gold unpowered conduit (Portal-2 style!)
                     const float dash = 8.0f, gap = 6.0f;
@@ -2780,6 +2785,22 @@ void InkEngineRenderer::DrawInkSlash(float heroCX, float heroCY, float angleRad,
             px[i + 1] + ox[i + 1] * 2.2f,         py[i + 1] + oy[i + 1] * 2.2f,         coreCol,
             px[i + 1] - ox[i + 1] * (wc1 - 1.1f), py[i + 1] - oy[i + 1] * (wc1 - 1.1f), coreIn);
     }
+
+    // 4. Wave R4: HDR additive neon blade aura (writes >1.0 into g_hdrComposeRT -> velvety 3-tier Bloom + glowing SSR!)
+    WinPlatform::SetAdditiveBlending(true);
+    for (int i = 0; i < kSegs; ++i) {
+        const float wa0 = 5.4f * prof[i];
+        const float wa1 = 5.4f * prof[i + 1];
+        const Color4 hdrEdge = swingFlip ? Color4{ 1.0f, 0.24f, 0.64f, 0.56f * fade }
+                                         : Color4{ 0.14f, 0.98f, 1.0f, 0.56f * fade };
+        const Color4 hdrZero = { hdrEdge.r, hdrEdge.g, hdrEdge.b, 0.0f };
+        WinPlatform::DrawPolyQuad(
+            px[i]     - ox[i]     * wa0,  py[i]     - oy[i]     * wa0,  hdrZero,
+            px[i]     + ox[i]     * 2.6f, py[i]     + oy[i]     * 2.6f, hdrEdge,
+            px[i + 1] + ox[i + 1] * 2.6f, py[i + 1] + oy[i + 1] * 2.6f, hdrEdge,
+            px[i + 1] - ox[i + 1] * wa1,  py[i + 1] - oy[i + 1] * wa1,  hdrZero);
+    }
+    WinPlatform::SetAdditiveBlending(false);
 
     // Crisp dry-brush ink & electric sparks flying ahead of the leading tip
     float tx = px[kSegs] - px[kSegs - 1];

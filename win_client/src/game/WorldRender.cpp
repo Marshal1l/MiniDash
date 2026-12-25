@@ -676,6 +676,33 @@ void World::Draw(bool debugOverlay) {
             }
         }
         if (!inkWash) WinPlatform::SetAdditiveBlending(false);
+        // Wave R4: Tight HDR additive inner filament on Cyber-Ink active lasers & optical prism beams -> silky 3-tier Bloom!
+        if (inkStage) {
+            bool anyActiveLaser = false;
+            for (const auto& lb : m_lasers) {
+                if (lb.active && !lb.warning) { anyActiveLaser = true; break; }
+            }
+            if (anyActiveLaser) {
+                WinPlatform::SetAdditiveBlending(true);
+                for (const auto& lb : m_lasers) {
+                    if (!lb.active || lb.warning) continue;
+                    const float dx = lb.x2 - lb.x1, dy = lb.y2 - lb.y1;
+                    const float len = std::hypot(dx, dy);
+                    if (len < 1.0f) continue;
+                    const float cx = (lb.x1 + lb.x2) * 0.5f - drawCamX;
+                    const float cy = (lb.y1 + lb.y2) * 0.5f - drawCamY;
+                    const float ang = std::atan2(dy, dx) * kRadToDeg;
+                    if (lb.puzzleOptical) {
+                        WinPlatform::DrawRotatedQuad(cx, cy, len, 4.2f, ang, {0.14f, 0.86f, 1.00f, 0.44f});
+                        WinPlatform::DrawRotatedQuad(cx, cy, len, 2.0f, ang, {0.82f, 0.98f, 1.00f, 0.52f});
+                    } else {
+                        WinPlatform::DrawRotatedQuad(cx, cy, len, 5.2f, ang, {1.00f, 0.24f, 0.22f, 0.46f});
+                        WinPlatform::DrawRotatedQuad(cx, cy, len, 2.2f, ang, {1.00f, 0.92f, 0.62f, 0.56f});
+                    }
+                }
+                WinPlatform::SetAdditiveBlending(false);
+            }
+        }
     }
 
     // Draw Projectiles (interpolated for smooth high-refresh motion; Ink Stage draws cinnabar ink-orbs)

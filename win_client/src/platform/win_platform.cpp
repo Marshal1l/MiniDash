@@ -772,6 +772,22 @@ float ComputeGodRays2D(float2 uv, float2 sunUv, float selfOcc, float timeSec, fl
     return saturate(normVis * normVis) * rays * radFall * (1.0f - selfOcc * 0.85f);
 }
 
+// Wave R4: 6-tap 2D Screen-Space Contact Crevice AO (grounds alcoves, L-corners & undersides without muddying open floors)
+float ComputeContactAO2D(float2 uv, float selfOcc) {
+    if (uL0.z < 0.5f || selfOcc > 0.55f) return 1.0f;
+    float2 r1 = uP4.zw * 11.0f;
+    float2 r2 = uP4.zw * 22.0f;
+    float occ = 0.0f;
+    occ += gOccluder.SampleLevel(gLinear, saturate(uv + float2( r1.x,  0.0f)), 0).r;
+    occ += gOccluder.SampleLevel(gLinear, saturate(uv + float2(-r1.x,  0.0f)), 0).r;
+    occ += gOccluder.SampleLevel(gLinear, saturate(uv + float2( 0.0f,  r1.y)), 0).r;
+    occ += gOccluder.SampleLevel(gLinear, saturate(uv + float2( 0.0f, -r1.y)), 0).r;
+    occ += gOccluder.SampleLevel(gLinear, saturate(uv + float2( r2.x * 0.707f, -r2.y * 0.707f)), 0).r * 0.65f;
+    occ += gOccluder.SampleLevel(gLinear, saturate(uv + float2(-r2.x * 0.707f, -r2.y * 0.707f)), 0).r * 0.65f;
+    float crevice = saturate((occ - 0.95f) / 3.2f);
+    return 1.0f - crevice * 0.26f;
+}
+
 // Wave R3: True GPU Screen-Space Planar Reflections (SSR) + Raindrop Ripple Rings + Water Caustics
 float3 ApplyPlanarSSR(float3 baseCol, float2 uv, float2 wPos, float timeSec, float mortarMask, bool isRainyMood, bool isDarkMood) {
     int rCount = (int)(uL1.y + 0.5f);
@@ -1993,6 +2009,12 @@ float4 PS_LightingAndSSR(FSPosUV i) : SV_TARGET {
         col = lerp(col * nightAmb, col, emissiveMask);
     }
 
+    // Wave R4: 2D Screen-Space Contact Crevice AO grounding inside L-corners & undersides (preserves self-lit emissives)
+    float contactAO = ComputeContactAO2D(sampleUv, selfOcc);
+    if (contactAO < 0.999f) {
+        col = lerp(col * contactAO, col, emissiveMask);
+    }
+
     // Wave R3: True GPU Screen-Space Planar Reflections on wet/polished stone ledges & raindrop rings!
     if (uL1.y > 0.5f) {
         float2 ssrWPos = float2(scrollX, uP7.y) + sampleUv * uL0.xy;
@@ -2053,13 +2075,29 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
     bool isBrightAlt     = (inkMood >= 3.5f);
 
     float3 col = gScene.Sample(gLinear, uv).rgb;
+    // Wave R4: Zero-ringing 5-tap Contrast Adaptive Sharpening (CAS) on pre-bloom HDR lit image
+    {
+        float2 px = uP4.zw;
+        float3 n = gScene.Sample(gLinear, saturate(uv + float2(0.0f, -px.y))).rgb;
+        float3 s = gScene.Sample(gLinear, saturate(uv + float2(0.0f,  px.y))).rgb;
+        float3 w = gScene.Sample(gLinear, saturate(uv + float2(-px.x, 0.0f))).rgb;
+        float3 e = gScene.Sample(gLinear, saturate(uv + float2( px.x, 0.0f))).rgb;
+        float3 mn = min(col, min(min(n, s), min(w, e)));
+        float3 mx = max(col, max(max(n, s), max(w, e)));
+        float3 mnCl = saturate(mn);
+        float3 mxCl = saturate(mx);
+        float3 amp = sqrt(saturate(min(mnCl, 1.0f - mxCl) / max(mxCl, 1e-4f)));
+        float3 wt = amp * (-0.090f);
+        float3 sharp = (col + (n + s + w + e) * wt) / (1.0f + 4.0f * wt);
+        col = clamp(sharp, mn, mx);
+    }
     float effBloom = bloomStr * (1.0f + audioBass * 0.55f * audioReact);
     if (effBloom > 0.001f) {
         float3 bH = gBloomH.Sample(gLinear, uv).rgb;
         float3 bQ = gBloomQ.Sample(gLinear, uv).rgb;
         float3 bE = gBloomE.Sample(gLinear, uv).rgb;
-        float moodScale = isBrightAlt ? 0.62f : 0.92f;
-        col += (bH * 0.34f + bQ * 0.42f + bE * 0.30f) * (effBloom * moodScale);
+        float moodScale = isBrightAlt ? 0.68f : 0.96f;
+        col += (bH * 0.36f + bQ * 0.44f + bE * 0.32f) * (effBloom * moodScale);
     }
     if (slowMo > 0.001f) {
         float lum = dot(col, float3(0.299f, 0.587f, 0.114f));
