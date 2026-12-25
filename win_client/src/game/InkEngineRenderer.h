@@ -131,6 +131,10 @@ public:
     void DrawOccluderGeometry(const std::vector<GameRect>& rects,
                               float camX, float camY, float viewW, float viewH) const;
 
+    int CollectReflectPlanes(const std::vector<GameRect>& rects,
+                             float camX, float camY, float viewW, float viewH,
+                             ShaderReflectPlane* outPlanes, int maxPlanes) const;
+
     void DrawPostAtmosphere(const std::vector<GameRect>& rects,
                             float camX, float camY, float viewW, float viewH,
                             float globalTime, float alpha) const;

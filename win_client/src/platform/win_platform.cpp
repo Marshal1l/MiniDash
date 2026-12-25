@@ -772,6 +772,87 @@ float ComputeGodRays2D(float2 uv, float2 sunUv, float selfOcc, float timeSec, fl
     return saturate(normVis * normVis) * rays * radFall * (1.0f - selfOcc * 0.85f);
 }
 
+// Wave R3: True GPU Screen-Space Planar Reflections (SSR) + Raindrop Ripple Rings + Water Caustics
+float3 ApplyPlanarSSR(float3 baseCol, float2 uv, float2 wPos, float timeSec, float mortarMask, bool isRainyMood, bool isDarkMood) {
+    int rCount = (int)(uL1.y + 0.5f);
+    if (rCount <= 0) return baseCol;
+
+    [loop]
+    for (int ri = 0; ri < rCount && ri < 24; ++ri) {
+        float4 b = uReflPlanes[ri].bounds; // x=u0, y=vTop, z=u1, w=vBot
+        if (uv.x < b.x || uv.x > b.z || uv.y < b.y || uv.y > b.w) continue;
+
+        float4 pr = uReflPlanes[ri].props; // x=strength, y=roughness, z=waveScale, w=kind
+        float depthNorm = saturate((uv.y - b.y) / max(0.004f, b.w - b.y));
+        float edgeX = smoothstep(b.x, b.x + 0.007f, uv.x) * smoothstep(b.z, b.z - 0.007f, uv.x);
+        float edgeBot = smoothstep(1.0f, 0.70f, depthNorm);
+
+        float dy = uv.y - b.y;
+        float wScale = pr.z * (0.0010f + dy * 0.020f);
+        float rip1 = sin(wPos.y * 0.42f + timeSec * 5.0f + wPos.x * 0.045f);
+        float rip2 = sin(wPos.y * 0.86f - timeSec * 3.7f + wPos.x * 0.092f);
+        float ripX = (rip1 * 0.62f + rip2 * 0.38f) * wScale;
+        float ripY = cos(wPos.x * 0.07f + timeSec * 4.0f + wPos.y * 0.30f) * (wScale * 0.25f);
+
+        float rainRingBoost = 0.0f;
+        if (isRainyMood || (pr.w > 0.5f && pr.w < 1.5f)) {
+            float cellW = 54.0f;
+            float cid = floor(wPos.x / cellW);
+            float h = Hash21(float2(cid, floor(b.y * 400.0f)));
+            float per = 1.15f + h * 0.85f;
+            float ph = frac(timeSec / per + h * 7.3f);
+            float cx = (cid + 0.20f + h * 0.60f) * cellW;
+            float dx = (wPos.x - cx) * 0.55f;
+            float dyPx = dy * uL0.y;
+            float rDist = length(float2(dx, dyPx * 2.2f));
+            float ringR = ph * 26.0f;
+            float ringEnv = exp(-abs(rDist - ringR) * 0.52f) * (1.0f - ph) * smoothstep(0.0f, 0.12f, ph);
+            ripX += sin((rDist - ringR) * 1.35f) * ringEnv * 0.0040f;
+            rainRingBoost = ringEnv * 0.13f;
+        }
+
+        float2 reflUv = float2(saturate(uv.x + ripX), saturate(b.y - dy * 0.90f + ripY));
+        float blurTap = pr.y * (0.0020f + dy * 0.009f);
+        float3 rC0 = gScene.SampleLevel(gLinear, reflUv, 0).rgb;
+        float3 rCL = gScene.SampleLevel(gLinear, saturate(reflUv + float2(-blurTap, 0.0f)), 0).rgb;
+        float3 rCR = gScene.SampleLevel(gLinear, saturate(reflUv + float2( blurTap, 0.0f)), 0).rgb;
+        float3 reflCol = rC0 * 0.54f + (rCL + rCR) * 0.23f;
+
+        float fresnel = pow(1.0f - depthNorm, isDarkMood ? 1.24f : 1.50f) * edgeX * edgeBot;
+
+        if (pr.w > 0.5f && pr.w < 1.5f) {
+            // Kind 1: Classic Water Pool — mirrored SSR + dual-layer animated underwater caustics + bright meniscus
+            float c1 = sin(wPos.x * 0.13f + timeSec * 2.4f + sin(wPos.y * 0.11f - timeSec * 1.7f) * 2.0f);
+            float c2 = cos(wPos.x * 0.19f - timeSec * 2.1f + cos(wPos.y * 0.15f + timeSec * 1.9f) * 1.8f);
+            float caustic = pow(saturate(0.5f + 0.5f * (c1 * c2)), 3.2f);
+            float meniscus = exp(-depthNorm * 14.0f) * (0.65f + 0.35f * sin(wPos.x * 0.18f + timeSec * 4.5f));
+            float3 waterCol = lerp(baseCol, reflCol * float3(0.78f, 0.95f, 1.06f), fresnel * pr.x);
+            waterCol += float3(0.45f, 0.92f, 1.00f) * (caustic * (0.28f * (1.0f - depthNorm * 0.45f)) * edgeX);
+            waterCol += float3(0.86f, 0.98f, 1.00f) * (meniscus * 0.34f * edgeX);
+            return waterCol;
+        } else if (pr.w >= 1.5f) {
+            // Kind 2: Polished Ice / Sky Marble — crisp glossy mirror + specular glaze
+            float iceMod = (uL1.z > 0.5f) ? lerp(0.24f, 1.0f, mortarMask) : 1.0f;
+            float reflAmt = fresnel * pr.x * iceMod;
+            float topGlaze = exp(-depthNorm * 8.5f) * 0.08f * edgeX * iceMod;
+            return lerp(baseCol, reflCol * 1.02f, reflAmt) + float3(0.84f, 0.95f, 1.00f) * topGlaze;
+        } else {
+            // Kind 0: Cyber-Ink Wet Stone Brick — mirror on wet stone faces, broken naturally by mortar grooves!
+            float wetPatch = 0.74f + 0.26f * ValueNoise2D(wPos * 0.032f);
+            float brickMirror = lerp(0.14f, 1.0f, mortarMask) * wetPatch;
+            float reflAmt = fresnel * pr.x * brickMirror;
+            float3 tintedRefl = isDarkMood ? (reflCol * 0.88f) : (reflCol * 0.94f);
+            float3 outC = lerp(baseCol, tintedRefl, saturate(reflAmt));
+            float rPeak = max(reflCol.r, max(reflCol.g, reflCol.b));
+            outC += reflCol * (smoothstep(0.62f, 1.40f, rPeak) * fresnel * pr.x * brickMirror * (isDarkMood ? 0.50f : 0.20f));
+            outC += float3(0.76f, 0.93f, 1.00f) * (rainRingBoost * fresnel * brickMirror);
+            return outC;
+        }
+    }
+    return baseCol;
+}
+)";
+    constexpr const char* kHlslPostSrcA3 = R"(
 float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
     float timeSec = uP0.x;
     float aspect = max(0.5f, uP0.y);
@@ -960,6 +1041,12 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
         }
     } else if (lightningFlash > 0.001f) {
         col += float3(0.45f, 0.52f, 0.70f) * (lightningFlash * 0.50f);
+    }
+
+    // 5.5 Classic Water Pool SSR + Underwater Caustics & Glossy Ice Slab Reflections
+    if (retroMode != 7 && uL1.y > 0.5f) {
+        float2 clsWPos = float2(uP7.x, uP7.y) + sampleUv * uL0.xy;
+        col = ApplyPlanarSSR(col, sampleUv, clsWPos, timeSec, 1.0f, false, darkMode > 0);
     }
 
     // 6. Retro / Handheld Screen Filters
@@ -1906,6 +1993,14 @@ float4 PS_LightingAndSSR(FSPosUV i) : SV_TARGET {
         col = lerp(col * nightAmb, col, emissiveMask);
     }
 
+    // Wave R3: True GPU Screen-Space Planar Reflections on wet/polished stone ledges & raindrop rings!
+    if (uL1.y > 0.5f) {
+        float2 ssrWPos = float2(scrollX, uP7.y) + sampleUv * uL0.xy;
+        bool isRainy = (isDusk || isNight || isBloodMoon || isJadeGorge);
+        bool isDarkSsr = (isNight || isBloodMoon || isCrystalCavern || isJadeGorge);
+        col = ApplyPlanarSSR(col, sampleUv, ssrWPos, timeSec, mortarMask, isRainy, isDarkSsr);
+    }
+
     // Wave R2: True 12-step 2D Occluded Volumetric God-Rays streaming around floating platforms & towers!
     float godRay = ComputeGodRays2D(uv, sunUv, selfOcc, timeSec, scrollX);
     if (godRay > 0.001f) {
@@ -2251,7 +2346,7 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
         };
         if (FAILED(g_device->CreateInputLayout(ied, 4, vsSpBlob->GetBufferPointer(), vsSpBlob->GetBufferSize(), &g_spriteLayout))) return false;
 
-        std::string postSrc = std::string(kHlslPostSrcA) + kHlslPostSrcA2 + kHlslPostSrcB + kHlslPostSrcC + kHlslPostSrcD + kHlslPostSrcE + kHlslPostSrcF + kHlslPostSrcG + kHlslPostSrcH;
+        std::string postSrc = std::string(kHlslPostSrcA) + kHlslPostSrcA2 + kHlslPostSrcA3 + kHlslPostSrcB + kHlslPostSrcC + kHlslPostSrcD + kHlslPostSrcE + kHlslPostSrcF + kHlslPostSrcG + kHlslPostSrcH;
         ComPtr<ID3DBlob> psInkResBlob, psLightBlob, psToneBlob;
         g_shadersReady =
             CompileHlsl(postSrc.c_str(), "VS_Fullscreen", "vs_4_0", vsFsBlob) &&

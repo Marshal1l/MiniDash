@@ -659,6 +659,89 @@ void InkEngineRenderer::DrawOccluderGeometry(const std::vector<GameRect>& rects,
     }
 }
 
+int InkEngineRenderer::CollectReflectPlanes(const std::vector<GameRect>& rects,
+                                            float camX, float camY, float viewW, float viewH,
+                                            ShaderReflectPlane* outPlanes, int maxPlanes) const {
+    if (!outPlanes || maxPlanes <= 0 || viewW <= 1.0f || viewH <= 1.0f) return 0;
+
+    auto querySlabThick = [&](float wx, float topY) -> float {
+        float maxThick = 0.0f;
+        for (size_t idx : m_staticSolidIndices) {
+            const GameRect& r = rects[idx];
+            if (!r.active || !r.visible || r.rectColor.a <= 0.002f) continue;
+            if (wx >= r.x1 - 2.0f && wx <= r.x2 + 2.0f &&
+                topY >= r.y1 - 3.0f && topY <= r.y2 - 2.0f) {
+                const float t = r.y2 - topY;
+                if (t > maxThick) maxThick = t;
+            }
+        }
+        return maxThick;
+    };
+
+    const bool isGlossy = (m_mood == 4 || m_mood == 7 || m_mood == 8);
+    const float baseStr = (m_mood == 2 || m_mood == 3) ? 0.62f
+                        : (m_mood == 6 || m_mood == 9) ? 0.56f
+                        : (m_mood == 7)                ? 0.52f
+                        : (m_mood == 4 || m_mood == 8) ? 0.42f
+                        : (m_mood == 1)                ? 0.46f : 0.40f;
+    const float rough = isGlossy ? 0.14f : ((m_mood == 2 || m_mood == 3 || m_mood == 6) ? 0.22f : 0.24f);
+    const float waveSc = (m_mood == 2 || m_mood == 3) ? 1.25f
+                       : (m_mood == 6 || m_mood == 9) ? 1.05f
+                       : (isGlossy ? 0.58f : 0.85f);
+    const float kind = (m_mood == 7 || m_mood == 4) ? 2.0f : 0.0f;
+
+    struct Cand {
+        ShaderReflectPlane plane;
+        float score;
+    };
+    Cand cands[64]{};
+    int candCount = 0;
+
+    for (const auto& e : m_topEdges) {
+        const float visA = std::max(e.a + 1.5f, camX - 2.0f);
+        const float visB = std::min(e.b - 1.5f, camX + viewW + 2.0f);
+        const float visW = visB - visA;
+        if (visW < 18.0f) continue;
+        const float sy = e.fixedCoord - camY;
+        if (sy > viewH - 2.0f || sy + 80.0f < 0.0f) continue;
+
+        // Sample thickness across span so thin floating ledges stay tightly clamped inside their slab
+        float thickMin = querySlabThick((visA + visB) * 0.5f, e.fixedCoord + 2.0f);
+        if (visW > 90.0f) {
+            float tL = querySlabThick(visA + visW * 0.22f, e.fixedCoord + 2.0f);
+            float tR = querySlabThick(visA + visW * 0.78f, e.fixedCoord + 2.0f);
+            if (tL > 6.0f) thickMin = std::min(thickMin, tL);
+            if (tR > 6.0f) thickMin = std::min(thickMin, tR);
+        }
+        const float reflDepth = std::min(78.0f, std::max(0.0f, thickMin - 3.5f));
+        if (reflDepth < 8.0f) continue;
+
+        const float u0 = std::max(0.0f, std::min(1.0f, (visA - camX) / viewW));
+        const float u1 = std::max(0.0f, std::min(1.0f, (visB - camX) / viewW));
+        const float vTop = std::max(0.0f, std::min(1.0f, (e.fixedCoord + 1.5f - camY) / viewH));
+        const float vBot = std::max(0.0f, std::min(1.0f, (e.fixedCoord + reflDepth - camY) / viewH));
+        if (u1 <= u0 + 0.005f || vBot <= vTop + 0.006f) continue;
+
+        if (candCount < 64) {
+            ShaderReflectPlane p{};
+            p.u0 = u0; p.vTop = vTop; p.u1 = u1; p.vBot = vBot;
+            p.strength = baseStr * (thickMin < 28.0f ? 0.65f : 1.0f);
+            p.roughness = rough;
+            p.waveScale = waveSc;
+            p.kind = kind;
+            cands[candCount++] = { p, visW * reflDepth };
+        }
+    }
+    if (candCount > maxPlanes) {
+        std::sort(cands, cands + candCount, [](const Cand& a, const Cand& b) { return a.score > b.score; });
+        candCount = maxPlanes;
+    }
+    for (int i = 0; i < candCount; ++i) {
+        outPlanes[i] = cands[i].plane;
+    }
+    return candCount;
+}
+
 void InkEngineRenderer::RebuildStaticTerrainCache(const std::vector<GameRect>& rects) const {
     m_terrainChunks.clear();
     m_animCircuits.clear();
@@ -1319,167 +1402,28 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
         WinPlatform::SetAdditiveBlending(false);
     }
 
-    // 0b2. Wet / Polished Floor Real-Time Reflections (Katana ZERO / Kingdom / Replaced style)
-    // Vertically flipped, ripple-distorted reflections of Hero, Bosses & glowing props strictly clamped inside solid floor thickness
+    // 0b2. Wet / Polished Floor Reflections now run pixel-exact in GPU HLSL (ApplyPlanarSSR)!
+    // Keep only a whisper-subtle 4px surface moisture lip along wet top edges to ground contact.
     {
-        const float reflStrength = (m_mood == 2 || m_mood == 3 || m_mood == 6 || m_mood == 9) ? 0.92f
-                                 : (m_mood == 1 || m_mood == 4 || m_mood == 7 || m_mood == 8) ? 0.74f
-                                 : 0.56f;
-        const Color4 wetSheen = (m_mood == 9) ? Color4{ 0.72f, 0.46f, 0.96f, 0.14f }
-                              : (m_mood == 8) ? Color4{ 1.00f, 0.86f, 0.48f, 0.14f }
-                              : (m_mood == 7) ? Color4{ 0.68f, 0.94f, 1.00f, 0.15f }
-                              : (m_mood == 4) ? Color4{ 0.92f, 0.95f, 1.00f, 0.14f }
-                              : (m_mood == 5) ? Color4{ 1.00f, 0.76f, 0.82f, 0.11f }
-                              : (m_mood == 6) ? Color4{ 0.28f, 0.92f, 0.78f, 0.14f }
-                              : isBloodMoon   ? Color4{ 0.92f, 0.26f, 0.34f, 0.14f }
-                              : (isNight      ? Color4{ 0.28f, 0.78f, 0.96f, 0.15f }
-                              : (isDusk       ? Color4{ 0.98f, 0.52f, 0.44f, 0.13f }
-                                              : Color4{ 0.46f, 0.82f, 0.80f, 0.11f }));
-
-        // Collect visible glowing props once per frame for fast reflection projection
-        struct ReflProp { float cx, bottomY, halfW; Color4 col; };
-        ReflProp reflProps[32];
-        int reflPropCount = 0;
-        for (const auto& r : rects) {
-            if (reflPropCount >= 32) break;
-            if (!r.active || !r.visible || r.collected || r.rectColor.a <= 0.05f) continue;
-            if (r.typeId != 185 && r.typeId != 58 && r.typeId != 911 && r.typeId != 921 && r.typeId != 923) continue;
-            const float cx = r.CenterX();
-            const float cy = r.CenterY();
-            if (cx < camX - 80.0f || cx > camX + viewW + 80.0f || cy < camY - 120.0f || cy > camY + viewH + 80.0f) continue;
-            Color4 pc = (r.typeId == 185) ? Color4{ 1.00f, 0.72f, 0.30f, 0.72f }
-                      : (r.typeId == 58)  ? Color4{ 0.98f, 0.24f, 0.18f, 0.78f }
-                      : (r.typeId == 921) ? Color4{ 0.36f, 0.96f, 0.76f, 0.74f }
-                                          : Color4{ 0.16f, 0.94f, 1.00f, 0.78f };
-            reflProps[reflPropCount++] = { cx, r.y2, std::max(6.0f, r.Width() * 0.42f), pc };
-        }
-
+        const Color4 wetSheen = (m_mood == 9) ? Color4{ 0.72f, 0.46f, 0.96f, 0.10f }
+                              : (m_mood == 8) ? Color4{ 1.00f, 0.86f, 0.48f, 0.10f }
+                              : (m_mood == 7) ? Color4{ 0.68f, 0.94f, 1.00f, 0.11f }
+                              : (m_mood == 4) ? Color4{ 0.92f, 0.95f, 1.00f, 0.09f }
+                              : (m_mood == 5) ? Color4{ 1.00f, 0.76f, 0.82f, 0.08f }
+                              : (m_mood == 6) ? Color4{ 0.28f, 0.92f, 0.78f, 0.10f }
+                              : isBloodMoon   ? Color4{ 0.92f, 0.26f, 0.34f, 0.10f }
+                              : (isNight      ? Color4{ 0.28f, 0.78f, 0.96f, 0.11f }
+                              : (isDusk       ? Color4{ 0.98f, 0.52f, 0.44f, 0.09f }
+                                              : Color4{ 0.46f, 0.82f, 0.80f, 0.08f }));
         for (const auto& e : m_topEdges) {
-            const float x0 = e.a - camX;
-            const float x1 = e.b - camX;
-            const float sy = e.fixedCoord - camY;
-            if (x1 < -kCullPad || x0 > viewW + kCullPad || sy + 44.0f < -kCullPad || sy - 10.0f > viewH + kCullPad) continue;
+            const float x0 = e.a - camX, x1 = e.b - camX, sy = e.fixedCoord - camY;
+            if (x1 < -kCullPad || x0 > viewW + kCullPad || sy + 18.0f < -kCullPad || sy - 10.0f > viewH + kCullPad) continue;
             const float edgeW = e.b - e.a;
-            if (edgeW < 22.0f) continue;
+            if (edgeW < 20.0f) continue;
             const float slabH = querySlabThickness((e.a + e.b) * 0.5f, e.fixedCoord + 2.0f);
-            const float reflDepth = std::min(40.0f, std::max(0.0f, slabH - 4.0f));
-            if (reflDepth < 9.0f) continue;
-
-            // Subtle wet glaze band on polished/rain-slick upper floor
-            WinPlatform::DrawGradientQuad(x0 + 2.0f, sy + 2.0f, edgeW - 4.0f, reflDepth * 0.72f,
+            if (slabH < 10.0f) continue;
+            WinPlatform::DrawGradientQuad(x0 + 2.0f, sy + 2.0f, edgeW - 4.0f, std::min(12.0f, slabH - 4.0f),
                                           wetSheen, { wetSheen.r, wetSheen.g, wetSheen.b, 0.0f });
-
-            auto drawReflStrip = [&](float wxCenter, float halfW, float yWorldTop, float stripH, const Color4& col) {
-                if (col.a <= 0.004f) return;
-                const float rx1 = std::max(e.a + 2.5f, wxCenter - halfW);
-                const float rx2 = std::min(e.b - 2.5f, wxCenter + halfW);
-                const float ry1 = std::max(e.fixedCoord + 2.2f, yWorldTop);
-                const float ry2 = std::min(e.fixedCoord + reflDepth, yWorldTop + stripH);
-                if (rx2 <= rx1 + 0.5f || ry2 <= ry1 + 0.4f) return;
-                WinPlatform::DrawQuad(rx1 - camX, ry1 - camY, rx2 - rx1, ry2 - ry1, col);
-            };
-
-            // 1) Hero mirrored reflection (smooth overlapping water-wave silhouette + crimson scarf ripple)
-            if (m_ctx.heroAlive && m_ctx.heroX >= e.a - 14.0f && m_ctx.heroX <= e.b + 14.0f) {
-                const float footDist = e.fixedCoord - (m_ctx.heroY + m_ctx.heroH * 0.5f);
-                if (footDist >= -8.0f && footDist <= 118.0f) {
-                    const float hFade = std::pow(std::max(0.0f, 1.0f - std::max(0.0f, footDist) / 118.0f), 1.30f) * reflStrength;
-                    const float baseY = e.fixedCoord + 2.5f + std::max(0.0f, footDist) * 0.22f;
-                    const float dir = m_ctx.heroFacingRight ? 1.0f : -1.0f;
-                    for (int s = 0; s < 10; ++s) {
-                        const float sf = (float)s / 9.0f;
-                        const float rip = std::sin((float)s * 0.82f + globalTime * 6.4f) * (0.9f + sf * 2.4f);
-                        const float yTop = baseY + (float)s * 2.3f;
-                        const float fade = hFade * (1.0f - sf * 0.80f);
-                        const float hw = (s >= 8) ? 10.2f : ((s >= 6) ? 8.0f : (5.0f + sf * 3.0f));
-                        const Color4 silCol = isCyberDark ? Color4{ 0.03f, 0.05f, 0.09f, 0.44f * fade }
-                                                          : Color4{ 0.14f, 0.18f, 0.24f, 0.34f * fade };
-                        drawReflStrip(m_ctx.heroX + rip, hw, yTop, 2.7f, silCol);
-                        if (s >= 2 && s <= 6) {
-                            drawReflStrip(m_ctx.heroX - dir * (5.5f + sf * 9.5f) + rip * 1.25f,
-                                          5.0f - sf * 1.4f, yTop + 0.3f, 2.0f,
-                                          { 0.96f, 0.20f, 0.18f, 0.40f * fade });
-                        }
-                        if (m_ctx.heroDashing || m_ctx.heroSlashing) {
-                            drawReflStrip(m_ctx.heroX + rip * 1.35f, hw * 1.30f, yTop, 2.0f,
-                                          { 0.14f, 0.96f, 1.00f, 0.36f * fade });
-                        }
-                    }
-                }
-            }
-
-            // 2) Active Ink Boss mirrored reflection (Body A for all 11 Bosses + Body B for Stage 28 Twins)
-            if (m_ctx.boss && m_ctx.boss->active && m_ctx.boss->state != InkBossState::Dying) {
-                const InkBossState& bs = *m_ctx.boss;
-                auto projectBossRefl = [&](float bwx, float bFootY, float bHalfW, const Color4& bodyC, const Color4& accentC) {
-                    if (bwx < e.a - bHalfW || bwx > e.b + bHalfW) return;
-                    const float dist = e.fixedCoord - bFootY;
-                    if (dist < -12.0f || dist > 185.0f) return;
-                    const float hFade = std::pow(std::max(0.0f, 1.0f - std::max(0.0f, dist) / 185.0f), 1.25f) * reflStrength;
-                    const float baseY = e.fixedCoord + 2.5f + std::max(0.0f, dist) * 0.15f;
-                    // Smooth vertical ambient reflection sheen gradient
-                    const float gx1 = std::max(e.a + 2.5f, bwx - bHalfW * 1.45f);
-                    const float gx2 = std::min(e.b - 2.5f, bwx + bHalfW * 1.45f);
-                    if (gx2 > gx1 + 1.0f) {
-                        WinPlatform::DrawGradientQuad(gx1 - camX, sy + 2.0f, gx2 - gx1, std::min(26.0f, reflDepth - 2.5f),
-                                                      { accentC.r, accentC.g, accentC.b, 0.22f * hFade },
-                                                      { accentC.r, accentC.g, accentC.b, 0.0f });
-                    }
-                    for (int s = 0; s < 10; ++s) {
-                        const float sf = (float)s / 9.0f;
-                        const float rip = std::sin((float)s * 0.78f + globalTime * 5.6f + bwx * 0.02f) * (1.2f + sf * 3.4f);
-                        const float yTop = baseY + (float)s * 2.9f;
-                        const float fade = hFade * (1.0f - sf * 0.82f);
-                        const float hw = bHalfW * (0.94f - sf * 0.28f);
-                        drawReflStrip(bwx + rip, hw, yTop, 3.2f, { bodyC.r, bodyC.g, bodyC.b, 0.34f * fade });
-                        drawReflStrip(bwx + rip * 1.20f, hw * 0.62f, yTop + 0.5f, 2.2f, { accentC.r, accentC.g, accentC.b, 0.32f * fade });
-                    }
-                };
-                const bool aerialA = (bs.bossType == 1 || bs.bossType == 3 || bs.bossType == 5 ||
-                                      bs.bossType == 7 || (bs.bossType == 6 && bs.hp <= 5) ||
-                                      (bs.bossType == 9 && bs.hp <= 4));
-                const Color4 bossAccA = (bs.bossType == 10) ? Color4{ 1.00f, 0.22f, 0.36f, 1.0f }
-                                      : (bs.bossType == 9)  ? Color4{ 0.16f, 0.94f, 0.84f, 1.0f }
-                                      : (bs.bossType == 8)  ? Color4{ 0.98f, 0.34f, 0.64f, 1.0f }
-                                      : (bs.bossType == 6)  ? Color4{ 1.00f, 0.56f, 0.18f, 1.0f }
-                                      : (bs.bossType == 4)  ? Color4{ 0.26f, 0.94f, 1.00f, 1.0f }
-                                      : (bs.bossType == 2)  ? Color4{ 0.98f, 0.32f, 0.56f, 1.0f }
-                                                            : Color4{ 0.96f, 0.24f, 0.26f, 1.0f };
-                if (bs.bossType != 10 || bs.mainHp > 0) {
-                    projectBossRefl(bs.x, aerialA ? (bs.y + 24.0f) : bs.y,
-                                    (bs.bossType == 8 || bs.bossType == 9) ? 34.0f : 20.0f,
-                                    { 0.05f, 0.06f, 0.09f, 1.0f }, bossAccA);
-                }
-                if (bs.bossType == 10 && bs.twinActive && bs.twinHp > 0) {
-                    projectBossRefl(bs.twinX, bs.twinY + 18.0f, 18.0f,
-                                    { 0.05f, 0.10f, 0.16f, 1.0f }, { 0.16f, 0.96f, 1.00f, 1.0f });
-                }
-            }
-
-            // 3) Glowing Stone Lamps, Portals, Checkpoints, Dash Crystals & Cinnabar Goal Gate reflections
-            for (int pi = 0; pi < reflPropCount; ++pi) {
-                const ReflProp& p = reflProps[pi];
-                if (p.cx < e.a - p.halfW - 4.0f || p.cx > e.b + p.halfW + 4.0f) continue;
-                const float dist = e.fixedCoord - p.bottomY;
-                if (dist < -12.0f || dist > 135.0f) continue;
-                const float hFade = std::pow(std::max(0.0f, 1.0f - std::max(0.0f, dist) / 135.0f), 1.25f) * reflStrength;
-                // Smooth liquid glow pool + fine overlapping ripple shimmer
-                const float px1 = std::max(e.a + 2.5f, p.cx - p.halfW * 1.45f);
-                const float px2 = std::min(e.b - 2.5f, p.cx + p.halfW * 1.45f);
-                if (px2 > px1 + 1.0f) {
-                    WinPlatform::DrawGradientQuad(px1 - camX, sy + 2.0f, px2 - px1, std::min(28.0f, reflDepth - 2.5f),
-                                                  { p.col.r, p.col.g, p.col.b, p.col.a * hFade * 0.34f },
-                                                  { p.col.r, p.col.g, p.col.b, 0.0f });
-                }
-                for (int s = 0; s < 9; ++s) {
-                    const float sf = (float)s / 8.0f;
-                    const float rip = std::sin((float)s * 0.92f + globalTime * 5.0f + p.cx * 0.04f) * (1.0f + sf * 2.8f);
-                    const float yTop = e.fixedCoord + 2.6f + (float)s * 2.9f;
-                    const float hw = p.halfW * (1.05f - sf * 0.42f);
-                    drawReflStrip(p.cx + rip, hw, yTop, 2.8f,
-                                  { p.col.r, p.col.g, p.col.b, p.col.a * hFade * (0.28f - sf * 0.22f) });
-                }
-            }
         }
     }
 

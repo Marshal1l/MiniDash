@@ -464,6 +464,89 @@ void World::Draw(bool debugOverlay) {
     fx.enableGodRays = inkStage;
     fx.reflectPlaneCount = 0;
 
+    // Collect GPU Screen-Space Planar Reflection surfaces (Cyber-Ink wet/polished ledges + Classic Water/Ice!)
+    if (fx.masterEnabled && WinPlatform::IsShaderPipelineReady()) {
+        if (inkStage) {
+            fx.reflectPlaneCount = m_inkRenderer.CollectReflectPlanes(
+                m_rects, drawCamX, drawCamY, worldViewW, worldViewH, fx.reflectPlanes, 24);
+        } else if (!m_isMiniGame && !inkWash) {
+            // Merge adjacent Classic Water pools (kind=1, caustics+ripple+SSR) & Ice slabs (kind=2, glossy SSR)
+            struct RawSurf { float x1, y1, x2, y2; int kind; };
+            RawSurf surfs[48]{};
+            int nSurf = 0;
+            for (const auto& r : m_rects) {
+                if (!r.active || !r.visible || r.rectColor.a <= 0.05f) continue;
+                int sk = 0;
+                if (r.typeId == 22 || r.mech == MechType::Water) sk = 1;
+                else if (r.mech == MechType::IceBlock) sk = 2;
+                else continue;
+                if (r.x2 < drawCamX || r.x1 > drawCamX + worldViewW || r.y2 < drawCamY || r.y1 > drawCamY + worldViewH) continue;
+                if (nSurf < 48) surfs[nSurf++] = { r.x1, r.y1, r.x2, r.y2, sk };
+            }
+            if (nSurf > 0) {
+                std::sort(surfs, surfs + nSurf, [](const RawSurf& a, const RawSurf& b) {
+                    if (a.kind != b.kind) return a.kind < b.kind;
+                    if (std::fabs(a.y1 - b.y1) > 2.5f) return a.y1 < b.y1;
+                    return a.x1 < b.x1;
+                });
+                // Pass 1: merge horizontally contiguous tiles on the same row
+                RawSurf hMerged[48]{};
+                int nH = 0;
+                for (int i = 0; i < nSurf && nH < 48; ) {
+                    RawSurf cur = surfs[i++];
+                    while (i < nSurf && surfs[i].kind == cur.kind &&
+                           std::fabs(surfs[i].y1 - cur.y1) <= 2.5f &&
+                           surfs[i].x1 <= cur.x2 + 2.5f) {
+                        cur.x2 = std::max(cur.x2, surfs[i].x2);
+                        cur.y2 = std::max(cur.y2, surfs[i].y2);
+                        ++i;
+                    }
+                    hMerged[nH++] = cur;
+                }
+                // Pass 2: merge vertically stacked multi-row Water pools (e.g. 5x3 WaterGrid) into ONE seamless pool!
+                bool used[48]{};
+                int outN = 0;
+                for (int i = 0; i < nH && outN < 24; ++i) {
+                    if (used[i]) continue;
+                    RawSurf cur = hMerged[i];
+                    used[i] = true;
+                    if (cur.kind == 1) {
+                        bool grew = true;
+                        while (grew) {
+                            grew = false;
+                            for (int j = i + 1; j < nH; ++j) {
+                                if (used[j] || hMerged[j].kind != 1) continue;
+                                if (std::fabs(hMerged[j].x1 - cur.x1) <= 4.0f &&
+                                    std::fabs(hMerged[j].x2 - cur.x2) <= 4.0f &&
+                                    hMerged[j].y1 <= cur.y2 + 2.5f && hMerged[j].y1 >= cur.y1 - 2.5f) {
+                                    cur.y2 = std::max(cur.y2, hMerged[j].y2);
+                                    used[j] = true;
+                                    grew = true;
+                                }
+                            }
+                        }
+                    }
+                    const float visA = std::max(cur.x1 + 1.0f, drawCamX);
+                    const float visB = std::min(cur.x2 - 1.0f, drawCamX + worldViewW);
+                    if (visB <= visA + 6.0f) continue;
+                    const float u0 = std::max(0.0f, std::min(1.0f, (visA - drawCamX) / worldViewW));
+                    const float u1 = std::max(0.0f, std::min(1.0f, (visB - drawCamX) / worldViewW));
+                    const float vTop = std::max(0.0f, std::min(1.0f, (cur.y1 + 1.0f - drawCamY) / worldViewH));
+                    const float vBot = std::max(0.0f, std::min(1.0f, (cur.y2 - 1.0f - drawCamY) / worldViewH));
+                    if (u1 <= u0 + 0.005f || vBot <= vTop + 0.006f) continue;
+                    ShaderReflectPlane& rp = fx.reflectPlanes[outN++];
+                    rp.u0 = u0; rp.vTop = vTop; rp.u1 = u1; rp.vBot = vBot;
+                    if (cur.kind == 1) {
+                        rp.strength = 0.56f; rp.roughness = 0.26f; rp.waveScale = 1.40f; rp.kind = 1.0f;
+                    } else {
+                        rp.strength = 0.34f; rp.roughness = 0.12f; rp.waveScale = 0.42f; rp.kind = 2.0f;
+                    }
+                }
+                fx.reflectPlaneCount = outN;
+            }
+        }
+    }
+
     // Pass 0: Half-res R8G8 Occluder & Material Mask (1 batched draw call)
     // Powers 2D raymarched soft shadows, procedural brick-bevel normals & occluded volumetric god-rays!
     const bool needOccluder = fx.masterEnabled && WinPlatform::IsShaderPipelineReady() && (inkStage || lightsActive);
