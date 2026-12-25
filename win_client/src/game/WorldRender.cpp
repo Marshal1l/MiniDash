@@ -446,7 +446,7 @@ void World::Draw(bool debugOverlay) {
         fx.darkLightMode = 1; // Night lighting runs inside retroMode == 7 post-composite!
         fx.inkMood = m_ink.mood;
         fx.inkDashFlash = m_ink.dashFlash;
-        const int bgIdx = std::max(0, std::min(12, m_ink.bgIdx));
+        const int bgIdx = std::max(0, std::min(16, m_ink.bgIdx));
         fx.inkBgTexId = m_inkCyberBgs[bgIdx].id;
         fx.inkCyberAmount = 1.0f;
     } else {

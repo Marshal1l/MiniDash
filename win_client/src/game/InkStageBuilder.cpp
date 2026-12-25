@@ -1,4 +1,6 @@
 #include "game/InkStageBuilder.h"
+#include "game/InkStagesParkourEx.h"
+#include "game/InkStagesPuzzleEx.h"
 #include "game/InkMechanismCatalog.h"
 #include <algorithm>
 #include <cstring>
@@ -48,7 +50,11 @@ namespace {
         { 40, 2, 6,  "STAGE 41", "关卡 41", "SQUALL",  "急雨",  15.0f, 23.0f, 34.0f },
         { 41, 7, 10, "STAGE 42", "关卡 42", "GALE",    "御风",  34.0f, 52.0f, 78.0f },
         { 42, 8, 11, "STAGE 43", "关卡 43", "PRISM",   "双镜",  46.0f, 72.0f, 108.0f },
-        { 43, 4, 7,  "STAGE 44", "关卡 44", "MIRROR",  "镜剑",  48.0f, 74.0f, 112.0f }
+        { 43, 4, 7,  "STAGE 44", "关卡 44", "MIRROR",  "镜剑",  48.0f, 74.0f, 112.0f },
+        { 44, 10, 13,"STAGE 45", "关卡 45", "BAMBOO",  "竹海",  34.0f, 52.0f, 78.0f },
+        { 45, 12, 15,"STAGE 46", "关卡 46", "FORGE",   "熔渊",  36.0f, 56.0f, 84.0f },
+        { 46, 11, 14,"STAGE 47", "关卡 47", "SHRINE",  "沉祠",  54.0f, 82.0f, 124.0f },
+        { 47, 13, 16,"STAGE 48", "关卡 48", "ASTRAL",  "星仪",  58.0f, 88.0f, 132.0f }
     };
 
     void WriteFooterInt32(uint8_t footer[540], size_t offset, int32_t val) {
@@ -2324,6 +2330,10 @@ bool InkStageBuilder::BuildStage(int idx, LevelFileData& out) {
         case 41: BuildGaleRunwayStage(out); return true;
         case 42: BuildSplitPrismPuzzleStage(out); return true;
         case 43: BuildMirrorSaintBossStage(out); return true;
+        case 44: InkStagesParkourEx::BuildStage45Bamboo(out); return true;
+        case 45: InkStagesParkourEx::BuildStage46Forge(out); return true;
+        case 46: InkStagesPuzzleEx::BuildStage47Shrine(out); return true;
+        case 47: InkStagesPuzzleEx::BuildStage48Astral(out); return true;
         default: return false;
     }
 }

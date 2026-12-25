@@ -81,7 +81,7 @@ namespace {
         if (p.id == "world2")   return "工业禁区 (18+18)";
         if (p.id == "world3")   return "粘土小镇 (18+18)";
         if (p.id == "extra")    return "11 个隐藏关卡";
-        if (p.id == "hybrid")   return "6 个全机制混合关";
+        if (p.id == "hybrid")   return "9 个全机制混合关";
         if (p.id == "bonus1")   return "复古都市";
         if (p.id == "bonus2")   return "迷你男孩";
         if (p.id == "bonus3")   return "8位像素";
@@ -552,11 +552,11 @@ void GameApp::BuildWorldPacks() {
     WorldPack hybrid;
     hybrid.id = "hybrid";
     hybrid.title = "HYBRID WORLD";
-    hybrid.subtitle = "6 MIXED GAUNTLETS";
+    hybrid.subtitle = "9 MIXED GAUNTLETS";
     hybrid.iconSprite = "2x_global_map_world_2";
     hybrid.bgCasual = "images/2x_global_map_background.jpg";
     hybrid.bgmTrack = "music_gameplay_02";
-    hybrid.casualLevels = { 251, 252, 253, 254, 255, 256 };
+    hybrid.casualLevels = { 251, 252, 253, 254, 255, 256, 257, 258, 259 };
     m_packs.push_back(hybrid);
 
     const char* bonusSub[6] = {
@@ -1617,14 +1617,17 @@ void GameApp::UpdateLevelSelect() {
         }
     }
 
-    float btnW = (cols == 3) ? 74.0f : 62.0f;
-    float btnH = 56.0f;
-    float gapX = (cols == 3) ? 26.0f : 12.0f;
-    float gapY = 16.0f;
+    const bool isHybridGrid = (pack.id == "hybrid");
+    float btnW = isHybridGrid ? 78.0f : ((cols == 3) ? 74.0f : 62.0f);
+    float btnH = isHybridGrid ? 52.0f : 56.0f;
+    float gapX = isHybridGrid ? 40.0f : ((cols == 3) ? 26.0f : 12.0f);
+    float gapY = isHybridGrid ? 25.0f : 16.0f;
     float totalW = cols * btnW + (cols - 1) * gapX;
-    float totalH = rows * btnH + (rows - 1) * gapY;
+    float totalH = rows * btnH + (rows - 1) * gapY + (isHybridGrid ? 16.0f : 0.0f);
     float startX = (480.0f - totalW) * 0.5f;
-    float startY = 58.0f + std::max(0.0f, (226.0f - totalH) * 0.5f);
+    float startY = isHybridGrid
+        ? (44.0f + std::max(0.0f, (244.0f - totalH) * 0.5f))
+        : (58.0f + std::max(0.0f, (226.0f - totalH) * 0.5f));
 
     for (int i = 0; i < count; ++i) {
         int r = i / cols;
@@ -3528,7 +3531,7 @@ void GameApp::DrawWorldSelect() {
             atl.DrawSpriteCentered("2x_w2_baloon_30x50_stay_01", cx + 18.0f, artCy - 6.0f, 0.34f, 0.34f);
             atl.DrawSpriteCentered("2x_w2_ufo_70x60_open", cx + 1.0f, artCy + 6.0f, 0.36f, 0.36f);
             DrawTextCenteredInBox(font, x, y - lift + h - 29.0f, w, 14.0f, Loc::L("HYBRID", "混合世界"), 0.26f, sel ? Color4{1, 0.95f, 0.4f, 1} : Color4{0.62f, 0.96f, 1.0f, 1.0f}, 4.0f, 1.0f);
-            DrawTextCenteredInBox(font, x, y - lift + h - 14.5f, w, 12.0f, Loc::L("3 LEVELS", "3 混合关"), 0.21f, {0.82f, 0.90f, 1.0f, 1.0f}, 4.0f, 1.0f);
+            DrawTextCenteredInBox(font, x, y - lift + h - 14.5f, w, 12.0f, Loc::L("9 LEVELS", "9 混合关"), 0.21f, {0.82f, 0.90f, 1.0f, 1.0f}, 4.0f, 1.0f);
         } else {
             atl.DrawSprite(p.iconSprite, x + 2.0f, y - lift + 2.0f, w - 4.0f, h - 4.0f);
         }
@@ -3640,14 +3643,17 @@ void GameApp::DrawLevelSelect() {
         DrawTextCenteredInBox(font, ox + 386.0f, 8.0f, 86.0f, 22.0f, Loc::L("HARDCORE", "困难"), 0.275f, {1, 1, 1, 1}, 6.0f, 2.0f);
     }
 
-    float btnW = (cols == 3) ? 74.0f : 62.0f;
-    float btnH = 56.0f;
-    float gapX = (cols == 3) ? 26.0f : 12.0f;
-    float gapY = 16.0f;
+    const bool isHybridGrid = (pack.id == "hybrid");
+    float btnW = isHybridGrid ? 78.0f : ((cols == 3) ? 74.0f : 62.0f);
+    float btnH = isHybridGrid ? 52.0f : 56.0f;
+    float gapX = isHybridGrid ? 40.0f : ((cols == 3) ? 26.0f : 12.0f);
+    float gapY = isHybridGrid ? 25.0f : 16.0f;
     float totalW = cols * btnW + (cols - 1) * gapX;
-    float totalH = rows * btnH + (rows - 1) * gapY;
+    float totalH = rows * btnH + (rows - 1) * gapY + (isHybridGrid ? 16.0f : 0.0f);
     float startX = ox + (480.0f - totalW) * 0.5f;
-    float startY = 58.0f + std::max(0.0f, (226.0f - totalH) * 0.5f);
+    float startY = isHybridGrid
+        ? (44.0f + std::max(0.0f, (244.0f - totalH) * 0.5f))
+        : (58.0f + std::max(0.0f, (226.0f - totalH) * 0.5f));
 
     for (int i = 0; i < count; ++i) {
         int r = i / cols;
@@ -3663,7 +3669,7 @@ void GameApp::DrawLevelSelect() {
 
         const char* tileSpr = isGold ? "2x_map_button_level_gold"
                                      : (done ? "2x_map_button_level_std" : "2x_map_button_level_open");
-        float tScale = sel ? 0.425f : 0.405f;
+        float tScale = isHybridGrid ? (sel ? 0.395f : 0.375f) : (sel ? 0.425f : 0.405f);
         float tcx = bx + btnW * 0.5f;
         float tcy = by - lift + btnH * 0.49f;
 
@@ -3686,7 +3692,7 @@ void GameApp::DrawLevelSelect() {
         std::snprintf(numBuf, sizeof(numBuf), "%d", i + 1);
         float numW = font.GetStringWidth(numBuf, 0.42f);
         float numX = tcx - numW * 0.5f;
-        float numY = by - lift + 6.0f;
+        float numY = by - lift + (isHybridGrid ? 5.0f : 6.0f);
         font.Render(numX + 1.2f, numY + 1.2f, numBuf, 0.42f, {0.10f, 0.06f, 0.02f, 0.88f});
         font.Render(numX, numY, numBuf, 0.42f,
                     isGold ? Color4{1.0f, 0.99f, 0.88f, 1.0f} : Color4{1.0f, 1.0f, 1.0f, 1.0f});
@@ -3694,7 +3700,7 @@ void GameApp::DrawLevelSelect() {
         if (!isGold) {
             for (int s = 0; s < 3; ++s) {
                 float sx = tcx + (s - 1) * 12.2f;
-                float sy = by - lift + btnH - 14.5f;
+                float sy = by - lift + btnH - (isHybridGrid ? 13.5f : 14.5f);
                 if (s < stars) {
                     atl.DrawSpriteCentered("2x_fxend_star", sx, sy, 0.125f, 0.125f, 0.0f, {1.0f, 1.0f, 1.0f, 1.0f});
                 } else if (!done) {
@@ -3727,11 +3733,11 @@ void GameApp::DrawLevelSelect() {
             WinPlatform::DrawQuad(bx + 3.0f, by - lift + 19.0f, 9.5f, 9.5f, UiTheme::MapSurface({0.12f, 0.48f, 0.64f, 0.94f}));
             DrawTextCenteredInBox(font, bx + 3.0f, by - lift + 19.0f, 9.5f, 9.5f, "G", 0.205f, {0.52f, 0.98f, 1.0f, 1.0f}, 1.0f, 1.0f);
         }
-        if (pack.id == "hybrid") {
+        if (isHybridGrid) {
             const char* hTitle = Loc::IsZh() ? ClassicHybridBuilder::GetLevelTitleZh(lvls[i])
                                              : ClassicHybridBuilder::GetLevelTitleEn(lvls[i]);
-            DrawTextCenteredInBox(font, bx - 10.0f, by - lift + btnH + 6.0f, btnW + 20.0f, 14.0f,
-                                  hTitle, 0.24f,
+            DrawTextCenteredInBox(font, bx - 16.0f, by - lift + btnH + 2.0f, btnW + 32.0f, 14.0f,
+                                  hTitle, 0.225f,
                                   sel ? Color4{1.0f, 0.94f, 0.44f, 1.0f} : Color4{0.84f, 0.94f, 1.0f, 0.96f},
                                   2.0f, 1.0f);
         }

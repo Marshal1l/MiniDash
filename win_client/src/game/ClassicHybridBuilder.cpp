@@ -41,6 +41,12 @@ namespace {
             std::memcpy(out.footer + off, &v, sizeof(float));
         }
 
+        void SetThemeOverride(int32_t themeIdx) {
+            WriteI32(524, 0);          // Keep multi-world hybrid tiles unskinned
+            WriteI32(528, 0x4D445448); // 'MDTH' magic read by World::LoadLevelFromData
+            WriteI32(536, themeIdx);   // e.g. 8 = Bonus 6 Dark Theme (2D raymarched soft shadows)
+        }
+
         RawGameRectData& Add(int32_t tid, float x1, float y1, float x2, float y2,
                              int32_t passable = 0, int32_t layer = 1) {
             RawGameRectData r{};
@@ -740,12 +746,368 @@ namespace {
         w.SwitchRocket(8335.0f, 4705.0f, kPi);
         w.ExitDoor(8385.0f, 4820.0f);
     }
+
+    // Level 257: AQUA CITADEL (GPU Water Caustics + SSR Showcase, Ice Momentum, Shrink Micro-Duct & Twin Warp Water-Plunge — 2 Mushrooms!)
+    void BuildAquaCitadel(LevelFileData& out) {
+        HybridWriter w(out, 257, 27, 4985, 5012, 26.0f, 36.0f, 52.0f, 78.0f);
+
+        // --- Act I: Citadel Opening — Ice Launch Ramp + Wide 6x3 WaterGrid right in view of spawn! ---
+        w.SolidTiledV(717, 4870.0f, 4750.0f, 30.0f, 330.0f, 30.0f);
+        w.Solid(721, 4900.0f, 5040.0f, 130.0f, 40.0f);
+        w.Solid(721, 4900.0f, 4860.0f, 130.0f, 40.0f); // Left citadel overhang framing spawn
+        w.Decor(756, 4895.0f, 4900.0f, 90.0f, 140.0f);
+        w.Decor(636, 4935.0f, 5020.0f, 40.0f, 20.0f);
+        w.Decor(522, 5005.0f, 4994.0f, 26.0f, 26.0f);
+        w.Bird(4935.0f, 5040.0f);
+
+        // Glossy Ice Launch Ramp (tid=681) immediately ahead of spawn -> Gleaming 6x3 WaterGrid (tid=22)
+        w.Solid(681, 5030.0f, 5040.0f, 152.0f, 40.0f);
+        w.WaterGrid(5182.0f, 5060.0f, 6, 3);
+        w.SolidTiledV(717, 5152.0f, 5080.0f, 30.0f, 120.0f, 30.0f);
+        w.SolidTiledH(721, 5182.0f, 5180.0f, 240.0f, 120.0f, 40.0f);
+        w.SolidTiledV(717, 5422.0f, 5080.0f, 30.0f, 120.0f, 30.0f);
+
+        // Vivid overhead arch, hanging lanterns & spinning wheel positioned to reflect cleanly in the 6x3 SSR pool
+        w.Solid(721, 5235.0f, 4860.0f, 130.0f, 40.0f);
+        w.Decor(682, 5251.0f, 4885.0f, 18.0f, 86.0f);
+        w.Decor(74, 5240.0f, 4955.0f, 40.0f, 40.0f, 8.0f);
+        w.Decor(682, 5331.0f, 4885.0f, 18.0f, 86.0f);
+        w.Decor(74, 5320.0f, 4955.0f, 40.0f, 40.0f, 8.0f);
+        w.Decor(602, 5275.0f, 4940.0f, 50.0f, 50.0f, 5.0f);
+        w.Fireflies(5300.0f, 5010.0f);
+
+        // --- Act II: Ice-Ramp Momentum Jumps -> Pool #2 with Overhead OrbitSaw & Bubble Lift ---
+        w.Solid(681, 5422.0f, 5040.0f, 152.0f, 40.0f);
+        w.Solid(681, 5680.0f, 5000.0f, 152.0f, 40.0f);
+        w.Decor(682, 5747.0f, 4860.0f, 18.0f, 86.0f);
+        w.Decor(70, 5746.0f, 4946.0f, 20.0f, 20.0f, 8.0f);
+
+        w.WaterGrid(5930.0f, 5020.0f, 5, 3);
+        w.SolidTiledV(717, 5900.0f, 5040.0f, 30.0f, 120.0f, 30.0f);
+        w.Solid(721, 5930.0f, 5140.0f, 130.0f, 40.0f);
+        w.Solid(721, 6060.0f, 5140.0f, 130.0f, 40.0f);
+        w.SolidTiledH(717, 6190.0f, 5140.0f, 60.0f, 30.0f, 30.0f);
+        w.SolidTiledV(717, 6220.0f, 4840.0f, 30.0f, 300.0f, 30.0f);
+        w.OrbitSaw(633, 6030.0f, 4935.0f, 40.0f, 56.0f, 1.5f, 0.0f);
+        w.Bubble(6165.0f, 5035.0f);
+
+        // --- Act III: Shrink/Grow Aqueduct Micro-Duct Detour for Mushroom #1 ---
+        w.Solid(721, 6220.0f, 4800.0f, 130.0f, 40.0f);
+        w.Solid(681, 6350.0f, 4800.0f, 152.0f, 40.0f);
+        w.Solid(721, 6502.0f, 4800.0f, 130.0f, 40.0f);
+        w.Solid(721, 6632.0f, 4800.0f, 130.0f, 40.0f);
+        w.Solid(721, 6762.0f, 4800.0f, 130.0f, 40.0f);
+        w.SolidTiledV(717, 6892.0f, 4630.0f, 30.0f, 210.0f, 30.0f);
+
+        w.ShrinkPortal(6340.0f, 4774.0f);
+        w.Solid(2, 6390.0f, 4734.0f, 140.0f, 20.0f);
+        w.Solid(2, 6530.0f, 4734.0f, 140.0f, 20.0f);
+        w.Decor(70, 6430.0f, 4758.0f, 20.0f, 20.0f, 8.0f);
+        w.Decor(70, 6610.0f, 4758.0f, 20.0f, 20.0f, 8.0f);
+        w.Spike(174, 6465.0f, 4780.0f, 20.0f, 20.0f);
+        w.Mushroom(6535.0f, 4776.0f);
+        w.Fireflies(6535.0f, 4776.0f);
+        w.Spike(174, 6600.0f, 4780.0f, 20.0f, 20.0f);
+        w.GrowPortal(6725.0f, 4774.0f);
+
+        // --- Act IV: Twin WarpPortal Water-Plunge Cascades ---
+        w.PortalPair(6840.0f, 4774.0f, 7090.0f, 4740.0f);
+        w.Fireflies(7090.0f, 4850.0f);
+        w.WaterGrid(6990.0f, 4920.0f, 5, 3);
+        w.SolidTiledV(717, 6960.0f, 4800.0f, 30.0f, 270.0f, 30.0f);
+        w.Solid(721, 6990.0f, 5040.0f, 130.0f, 40.0f);
+        w.Solid(721, 7120.0f, 5040.0f, 100.0f, 40.0f);
+        w.SolidTiledV(717, 7190.0f, 4680.0f, 30.0f, 360.0f, 30.0f);
+        w.Decor(522, 7105.0f, 4970.0f, 26.0f, 26.0f);
+
+        // Underwater Portal B1 plunges hero into Cascade Pool B!
+        w.PortalPair(7155.0f, 5000.0f, 7380.0f, 4760.0f);
+        w.Fireflies(7380.0f, 4860.0f);
+        w.WaterGrid(7300.0f, 4920.0f, 4, 2);
+        w.SolidTiledV(717, 7270.0f, 4820.0f, 30.0f, 210.0f, 30.0f);
+        w.SolidTiledH(721, 7300.0f, 5000.0f, 160.0f, 80.0f, 40.0f);
+        w.SolidTiledV(717, 7460.0f, 4960.0f, 30.0f, 90.0f, 30.0f);
+
+        // --- Act V: Conveyor + Balloon Sprint Finale (with Mushroom #2 above!) ---
+        w.Solid(721, 7460.0f, 4920.0f, 100.0f, 40.0f);
+        w.Conveyor(7560.0f, 4920.0f, 150.0f, 125.0f, false);
+        w.OrbitSaw(633, 7740.0f, 4875.0f, 40.0f, 50.0f, 1.4f, 0.0f);
+        w.Conveyor(7770.0f, 4920.0f, 150.0f, 130.0f, false);
+
+        w.Balloon(8005.0f, 4875.0f);
+        w.Balloon(8145.0f, 4830.0f);
+        w.Balloon(8295.0f, 4795.0f);
+
+        // High Ice Balcony above the Balloon Finale for Mushroom #2 (clear sky above Balloon #3!)
+        w.Solid(681, 8130.0f, 4660.0f, 152.0f, 40.0f);
+        w.Decor(70, 8148.0f, 4630.0f, 20.0f, 20.0f, 8.0f);
+        w.Decor(70, 8248.0f, 4630.0f, 20.0f, 20.0f, 8.0f);
+        w.Mushroom(8206.0f, 4630.0f);
+        w.Fireflies(8206.0f, 4630.0f);
+
+        // Aqua Citadel Exit Sanctuary
+        w.Solid(721, 8360.0f, 4860.0f, 130.0f, 40.0f);
+        w.Solid(721, 8490.0f, 4860.0f, 100.0f, 40.0f);
+        w.SolidTiledV(717, 8590.0f, 4620.0f, 30.0f, 270.0f, 30.0f);
+        w.Decor(756, 8380.0f, 4720.0f, 90.0f, 140.0f);
+        w.Decor(74, 8510.0f, 4755.0f, 40.0f, 40.0f, 8.0f);
+        w.Decor(636, 8425.0f, 4840.0f, 40.0f, 20.0f);
+        w.ExitDoor(8535.0f, 4860.0f);
+    }
+
+    // Level 258: SHADOW CLOCKWORK (Bonus 6 Dark-Lighting Theme 8 + 14-Step Raymarched Soft Shadows — 2 Mushrooms!)
+    void BuildShadowClockwork(LevelFileData& out) {
+        HybridWriter w(out, 258, 13, 4760, 5052, 28.0f, 38.0f, 55.0f, 82.0f);
+        w.SetThemeOverride(8); // Bonus 6 Dark Theme: enables 2D raymarched soft shadows from frame 1!
+
+        // Outer Industrial Clockwork Tower Shell (breaks out horizontally on Floor 3 East Archway)
+        w.SolidTiledV(107, 4640.0f, 4240.0f, 40.0f, 880.0f, 40.0f);
+        w.SolidTiledH(106, 4680.0f, 4240.0f, 1200.0f, 200.0f, 40.0f);
+        w.SolidTiledH(106, 4680.0f, 5080.0f, 1200.0f, 200.0f, 40.0f);
+        w.SolidTiledV(107, 5880.0f, 4240.0f, 40.0f, 120.0f, 40.0f);
+        w.SolidTiledV(107, 5880.0f, 4560.0f, 40.0f, 560.0f, 40.0f);
+
+        // --- Floor 1 (L -> R, y=5080): Dramatic Shadow Overhangs, Warm Lanterns & Frame-1 Crimson Laser Gate ---
+        w.Decor(251, 4725.0f, 4940.0f, 100.0f, 100.0f);
+        w.Decor(185, 4700.0f, 4950.0f, 40.0f, 130.0f); // Warm street-lamp illuminating spawn & casting ceiling shadows
+        w.Decor(47, 4805.0f, 4970.0f, 32.0f, 32.0f, 10.0f);
+        w.Decor(47, 4838.0f, 4990.0f, 32.0f, 32.0f, -8.0f);
+        w.Decor(70, 4845.0f, 5015.0f, 20.0f, 20.0f, 8.0f);
+        w.Decor(522, 4850.0f, 5040.0f, 26.0f, 26.0f);
+        w.Decor(74, 4910.0f, 4805.0f, 40.0f, 40.0f, 8.0f); // High lantern shining through the 60px stone light-slit!
+        w.Decor(682, 5015.0f, 4915.0f, 18.0f, 86.0f);
+        w.Decor(258, 5070.0f, 4900.0f, 40.0f, 60.0f); // Cool additive spotlight hanging cleanly under Floor 2
+        w.Fireflies(4985.0f, 4965.0f);
+
+        // Shadow-casting stepping pillar + overhang sheltering fixed vertical crimson Laser (safe 323px from spawn, 70px headroom under Floor 2)
+        w.Solid(107, 4960.0f, 5040.0f, 40.0f, 40.0f);
+        w.Solid(105, 5040.0f, 4970.0f, 100.0f, 40.0f);
+        w.Laser(5090.0f, 5018.0f, kPiHalf, 290.0f, 0.0f);
+
+        w.Solid(105, 5230.0f, 4950.0f, 100.0f, 40.0f);
+        w.Decor(74, 5260.0f, 5000.0f, 40.0f, 40.0f, 8.0f);
+
+        // Alternating ToggleBlock Staircase #1 ascending to Floor 2 East Balcony
+        w.Spike(115, 5435.0f, 5060.0f, 40.0f, 20.0f);
+        w.Spike(115, 5515.0f, 5060.0f, 40.0f, 20.0f);
+        w.Spike(115, 5595.0f, 5060.0f, 40.0f, 20.0f);
+        w.ToggleBlock(5415.0f, 5025.0f, true, 0.72f);
+        w.ToggleBlock(5490.0f, 4980.0f, false, 0.72f);
+        w.ToggleBlock(5565.0f, 4935.0f, true, 0.72f);
+        w.ToggleBlock(5640.0f, 4890.0f, false, 0.72f);
+
+        // --- Floor 2 (R -> L, y=4860): Clockwork Corridor, Sweeping Laser, Shadow Overhang Mushroom #1 ---
+        w.Solid(106, 5680.0f, 4860.0f, 200.0f, 40.0f);
+        w.Decor(74, 5790.0f, 4760.0f, 40.0f, 40.0f, 8.0f);
+        w.Decor(47, 5740.0f, 4780.0f, 32.0f, 32.0f, 10.0f);
+        w.Conveyor(5520.0f, 4860.0f, 160.0f, 115.0f, true);
+
+        w.Solid(105, 5490.0f, 4710.0f, 100.0f, 40.0f);
+        w.Decor(74, 5520.0f, 4655.0f, 40.0f, 40.0f, 8.0f);
+        w.Laser(5420.0f, 4705.0f, kPiHalf, 190.0f, 3.2f);
+        w.Solid(106, 5260.0f, 4860.0f, 200.0f, 40.0f);
+        w.Decor(70, 5350.0f, 4815.0f, 20.0f, 20.0f, 8.0f);
+
+        // Elevated Shadow Overhang hosting Mushroom #1
+        w.Solid(107, 5250.0f, 4780.0f, 40.0f, 20.0f);
+        w.Solid(105, 5130.0f, 4710.0f, 100.0f, 40.0f);
+        w.Decor(258, 5160.0f, 4750.0f, 40.0f, 60.0f);
+        w.Mushroom(5180.0f, 4680.0f);
+        w.Fireflies(5180.0f, 4680.0f);
+
+        // Floor 2 West Deck (60px light-slit between 4920 and 4980 beams dramatic light down into spawn!)
+        w.Solid(106, 4980.0f, 4860.0f, 200.0f, 40.0f);
+        w.BearTrap(5065.0f, 4860.0f);
+        w.Solid(106, 4680.0f, 4860.0f, 200.0f, 40.0f);
+        w.Solid(107, 4880.0f, 4860.0f, 40.0f, 40.0f);
+
+        // West Shaft Ascent to Floor 3 (y=4860 -> y=4560)
+        w.Balloon(4755.0f, 4785.0f);
+        w.Solid(107, 4680.0f, 4700.0f, 40.0f, 40.0f);
+        w.Balloon(4835.0f, 4685.0f);
+        w.ToggleBlock(4895.0f, 4615.0f, true, 0.72f);
+
+        // --- Floor 3 (L -> R, y=4560): Hanging Shadow Baffles, ToggleBlock Stair-Bridge & Laser ---
+        w.Solid(106, 4960.0f, 4560.0f, 200.0f, 40.0f);
+        w.Decor(74, 5040.0f, 4445.0f, 40.0f, 40.0f, 8.0f);
+        w.SolidTiledV(107, 5240.0f, 4280.0f, 40.0f, 80.0f, 40.0f);
+        w.SolidTiledV(107, 5540.0f, 4280.0f, 40.0f, 80.0f, 40.0f);
+        w.Decor(74, 5385.0f, 4320.0f, 40.0f, 40.0f, 8.0f);
+        w.Decor(74, 5690.0f, 4340.0f, 40.0f, 40.0f, 8.0f);
+
+        w.ToggleBlock(5195.0f, 4560.0f, true, 0.72f);
+        w.ToggleBlock(5260.0f, 4535.0f, false, 0.72f);
+        w.ToggleBlock(5325.0f, 4510.0f, true, 0.72f);
+        w.ToggleBlock(5390.0f, 4535.0f, false, 0.72f);
+        w.Laser(5325.0f, 4375.0f, kPiHalf, 190.0f, 3.4f);
+
+        w.SolidTiledH(106, 5480.0f, 4560.0f, 400.0f, 200.0f, 40.0f);
+        w.Decor(587, 5560.0f, 4460.0f, 80.0f, 52.0f);
+        w.Decor(47, 5780.0f, 4450.0f, 32.0f, 32.0f, -10.0f);
+
+        // --- Horizontal East Shadow Viaduct (x=5880..7040): RocketLauncher, Overhang Mushroom #2 & Switch/Deathball Finale ---
+        w.Solid(106, 5880.0f, 4560.0f, 200.0f, 40.0f);
+        w.Decor(185, 5940.0f, 4430.0f, 40.0f, 130.0f);
+        w.Crumble(68, 6135.0f, 4560.0f, 80.0f, 40.0f);
+        w.Balloon(6175.0f, 4475.0f);
+        w.Solid(106, 6270.0f, 4560.0f, 200.0f, 40.0f);
+
+        // Stone shadow overhang with Mushroom #2 perched on top
+        w.Solid(106, 6220.0f, 4370.0f, 200.0f, 40.0f);
+        w.Decor(70, 6250.0f, 4340.0f, 20.0f, 20.0f, 8.0f);
+        w.Decor(258, 6300.0f, 4415.0f, 40.0f, 60.0f);
+        w.Mushroom(6320.0f, 4340.0f);
+        w.Fireflies(6320.0f, 4340.0f);
+
+        // RocketLauncher far from spawn (dx=1750, dy=607 -> dormant at spawn)
+        w.Solid(107, 6545.0f, 4425.0f, 40.0f, 40.0f);
+        w.RocketLauncher(6510.0f, 4445.0f, kPi, 22.0f);
+
+        // Finale Citadel: SwitchButton (485) disables Deathball (488) & SwitchRocket (494) guarding Exit Door
+        w.Solid(106, 6540.0f, 4560.0f, 200.0f, 40.0f);
+        w.Solid(106, 6740.0f, 4560.0f, 200.0f, 40.0f);
+        w.Solid(105, 6940.0f, 4560.0f, 100.0f, 40.0f);
+        w.SolidTiledV(107, 7040.0f, 4320.0f, 40.0f, 280.0f, 40.0f);
+        w.Solid(106, 6680.0f, 4360.0f, 200.0f, 40.0f);
+        w.Decor(682, 6840.0f, 4400.0f, 18.0f, 86.0f);
+        w.Decor(74, 6775.0f, 4415.0f, 40.0f, 40.0f, 8.0f);
+        w.Decor(185, 6950.0f, 4430.0f, 40.0f, 130.0f);
+        w.SwitchButton(6615.0f, 4560.0f);
+        w.Deathball(6800.0f, 4515.0f);
+        w.SwitchRocket(6895.0f, 4445.0f, kPi);
+        w.ExitDoor(6975.0f, 4560.0f);
+    }
+
+    // Level 259: PRISM GAUNTLET (Grand 9th-Level Hybrid Victory Lap — W1 Grass, W2 Industrial, W3 Ice/Water & Bonus — 3 Mushrooms!)
+    void BuildPrismGauntlet(LevelFileData& out) {
+        HybridWriter w(out, 259, 15, 4960, 5012, 38.0f, 50.0f, 72.0f, 105.0f);
+
+        // --- Act I: World 1 Meadow -> World 3 Ice + Water Splash (Mushroom #1) ---
+        w.SolidTiledV(7, 4820.0f, 4760.0f, 40.0f, 320.0f, 40.0f);
+        w.Solid(3, 4860.0f, 5040.0f, 200.0f, 40.0f);
+        w.Decor(43, 4880.0f, 4980.0f, 50.0f, 60.0f);
+        w.Decor(9, 4940.0f, 5030.0f, 50.0f, 10.0f);
+        w.Decor(56, 4990.0f, 5020.0f, 100.0f, 20.0f);
+        w.Decor(522, 5015.0f, 4994.0f, 26.0f, 26.0f);
+        w.Bird(4920.0f, 5040.0f);
+        w.Fireflies(5025.0f, 4965.0f);
+
+        w.Solid(681, 5060.0f, 5040.0f, 152.0f, 40.0f);
+        w.WaterGrid(5212.0f, 5060.0f, 5, 3);
+        w.SolidTiledV(717, 5182.0f, 5080.0f, 30.0f, 120.0f, 30.0f);
+        w.SolidTiledH(721, 5212.0f, 5180.0f, 200.0f, 100.0f, 40.0f);
+        w.SolidTiledV(717, 5412.0f, 5080.0f, 30.0f, 120.0f, 30.0f);
+        w.Decor(74, 5245.0f, 4955.0f, 40.0f, 40.0f, 8.0f);
+        w.Decor(602, 5340.0f, 4945.0f, 50.0f, 50.0f, 5.0f);
+        w.Balloon(5312.0f, 5005.0f);
+        w.Mushroom(5312.0f, 4925.0f);
+        w.Fireflies(5312.0f, 4925.0f);
+
+        w.Solid(681, 5412.0f, 5040.0f, 152.0f, 40.0f);
+        w.Solid(721, 5564.0f, 5040.0f, 130.0f, 40.0f);
+        w.Decor(756, 5575.0f, 4900.0f, 90.0f, 140.0f);
+
+        // --- Act II: Triple HeroCannon Sky Chain (mathematically locked trajectories) ---
+        // Cannon 1 -> Cannon 2: ang=0.7854, spd=480, t=0.78s -> (+265, -265) = (5930, 4729)
+        // Cannon 2 -> Cannon 3: ang=1.22,   spd=480, t=0.78s -> (+352, -129) = (6282, 4600)
+        // Cannon 3 -> Sky-Dock: ang=pi/2,   spd=480, t=0.90s -> (+432,    0) = (6714, 4600)
+        w.HeroCannon(5665.0f, 4994.0f, 0.7854f, 24.0f, 35.0f, true);
+        w.OrbitSaw(633, 5798.0f, 4862.0f, 40.0f, 88.0f, 1.4f, 0.0f);
+        w.HeroCannon(5930.0f, 4729.0f, 1.22f, 24.0f, 35.0f, true);
+        w.OrbitSaw(633, 6106.0f, 4665.0f, 40.0f, 86.0f, -1.4f, kPiHalf);
+        w.HeroCannon(6282.0f, 4600.0f, kPiHalf, 24.0f, 35.0f, true);
+
+        w.BreakBrick(15, 6530.0f, 4545.0f, 40.0f, 20.0f);
+        w.BreakBrick(15, 6530.0f, 4635.0f, 40.0f, 20.0f);
+        w.Solid(721, 6620.0f, 4660.0f, 130.0f, 40.0f);
+        w.Solid(721, 6750.0f, 4660.0f, 130.0f, 40.0f);
+
+        // --- Act III: UFO Slalom Corridor + Aerial Prism Mushroom #2 ---
+        w.Ufo(6825.0f, 4626.0f);
+        w.Solid(423, 7010.0f, 4440.0f, 60.0f, 20.0f);
+        w.Solid(423, 7070.0f, 4440.0f, 60.0f, 20.0f);
+        w.Solid(423, 7010.0f, 4740.0f, 60.0f, 20.0f);
+        w.OrbitSaw(459, 7110.0f, 4590.0f, 60.0f, 62.0f, 1.35f, 0.0f);
+
+        w.Solid(423, 7280.0f, 4390.0f, 60.0f, 20.0f);
+        w.Solid(423, 7280.0f, 4570.0f, 60.0f, 20.0f);
+        w.Solid(423, 7280.0f, 4760.0f, 60.0f, 20.0f);
+        w.Mushroom(7310.0f, 4475.0f);
+        w.Fireflies(7310.0f, 4475.0f);
+
+        w.Laser(7510.0f, 4410.0f, kPiHalf, 195.0f, 3.4f);
+        w.OrbitSaw(459, 7510.0f, 4695.0f, 60.0f, 54.0f, -1.4f, kPiHalf);
+
+        // --- Act IV: World 2 Industrial Crusher + BreakBrick + Conveyor Sprint (Mushroom #3) ---
+        w.Solid(106, 7660.0f, 4680.0f, 200.0f, 40.0f);
+        w.Decor(251, 7705.0f, 4540.0f, 100.0f, 100.0f);
+        w.Decor(522, 7800.0f, 4634.0f, 26.0f, 26.0f);
+
+        w.Conveyor(7860.0f, 4680.0f, 160.0f, 125.0f, false);
+        w.CrusherRoller(7940.0f, 4585.0f, 46.0f, 44.0f, 0.38f);
+        w.Solid(105, 8020.0f, 4680.0f, 100.0f, 40.0f);
+        w.Balloon(8085.0f, 4610.0f);
+
+        w.BreakBrick(440, 8135.0f, 4680.0f, 26.0f, 26.0f);
+        w.BreakBrick(440, 8172.0f, 4680.0f, 26.0f, 26.0f);
+        w.BreakBrick(440, 8209.0f, 4680.0f, 26.0f, 26.0f);
+        w.BreakBrick(440, 8246.0f, 4680.0f, 26.0f, 26.0f);
+        w.BreakBrick(440, 8283.0f, 4680.0f, 26.0f, 26.0f);
+        w.Solid(106, 8120.0f, 4750.0f, 200.0f, 40.0f); // Safety sub-bridge prevents softlock
+        w.Spike(115, 8200.0f, 4730.0f, 40.0f, 20.0f);
+
+        // Overhead Industrial Catwalk for Mushroom #3
+        w.Solid(105, 8170.0f, 4535.0f, 100.0f, 40.0f);
+        w.Decor(74, 8200.0f, 4445.0f, 40.0f, 40.0f, 8.0f);
+        w.Mushroom(8220.0f, 4505.0f);
+        w.Fireflies(8220.0f, 4505.0f);
+
+        w.Solid(105, 8320.0f, 4680.0f, 100.0f, 40.0f);
+        w.Conveyor(8420.0f, 4680.0f, 160.0f, 130.0f, false);
+        w.CrusherRoller(8500.0f, 4585.0f, 50.0f, 44.0f, 0.34f);
+        w.Solid(106, 8580.0f, 4680.0f, 200.0f, 40.0f);
+        w.SolidTiledV(107, 8780.0f, 4480.0f, 40.0f, 240.0f, 40.0f);
+        w.Decor(47, 8635.0f, 4585.0f, 32.0f, 32.0f, 12.0f);
+        w.Decor(587, 8650.0f, 4600.0f, 80.0f, 52.0f);
+
+        // --- Act V: WarpPortal Vault into Grand Prism Exit Door ---
+        w.PortalPair(8730.0f, 4654.0f, 8940.0f, 4810.0f);
+        w.Solid(105, 8885.0f, 4860.0f, 100.0f, 40.0f);
+        w.Solid(107, 8985.0f, 4860.0f, 40.0f, 40.0f);
+
+        // ToggleBlocks above shimmering Victory Reflection Basin
+        w.WaterGrid(9025.0f, 4900.0f, 4, 2);
+        w.SolidTiledH(721, 9025.0f, 4980.0f, 160.0f, 80.0f, 40.0f);
+        w.ToggleBlock(9050.0f, 4860.0f, true, 0.72f);
+        w.ToggleBlock(9120.0f, 4860.0f, false, 0.72f);
+
+        // Grand Cross-World Exit Sanctuary
+        w.Solid(3, 9185.0f, 4860.0f, 200.0f, 40.0f);
+        w.Solid(105, 9385.0f, 4860.0f, 100.0f, 40.0f);
+        w.SolidTiledV(7, 9485.0f, 4620.0f, 40.0f, 280.0f, 40.0f);
+        w.Decor(43, 9200.0f, 4800.0f, 50.0f, 60.0f);
+        w.Decor(74, 9310.0f, 4725.0f, 40.0f, 40.0f, 8.0f);
+        w.Decor(682, 9395.0f, 4660.0f, 18.0f, 86.0f);
+        w.Fireflies(9435.0f, 4810.0f);
+        w.SwitchButton(9240.0f, 4860.0f);
+        w.Deathball(9350.0f, 4815.0f);
+        w.ExitDoor(9435.0f, 4860.0f);
+    }
 }
 
 namespace ClassicHybridBuilder {
 
 bool IsHybridLevel(int levelIndex) {
-    return levelIndex >= 251 && levelIndex <= 256;
+    return levelIndex >= kFirstLevelId && levelIndex <= kLastLevelId;
+}
+
+int GetLevelCount() {
+    return kLevelCount;
+}
+
+int GetLevelIdBySlot(int slotIndex) {
+    if (slotIndex < 0 || slotIndex >= kLevelCount) return -1;
+    return kFirstLevelId + slotIndex;
 }
 
 const char* GetLevelTitleEn(int levelIndex) {
@@ -756,6 +1118,9 @@ const char* GetLevelTitleEn(int levelIndex) {
     case 254: return "MICRO LABYRINTH";
     case 255: return "LASER FOUNDRY";
     case 256: return "ULTIMATE ENCORE";
+    case 257: return "AQUA CITADEL";
+    case 258: return "SHADOW CLOCKWORK";
+    case 259: return "PRISM GAUNTLET";
     default:  return "HYBRID";
     }
 }
@@ -768,6 +1133,9 @@ const char* GetLevelTitleZh(int levelIndex) {
     case 254: return "缩微迷宫";
     case 255: return "激光工厂";
     case 256: return "终极混响";
+    case 257: return "水镜堡垒";
+    case 258: return "暗影钟楼";
+    case 259: return "棱镜终章";
     default:  return "混合关";
     }
 }
@@ -780,8 +1148,15 @@ bool BuildLevel(int levelIndex, LevelFileData& out) {
     case 254: BuildMicroLabyrinth(out); return true;
     case 255: BuildLaserFoundry(out); return true;
     case 256: BuildUltimateEncore(out); return true;
+    case 257: BuildAquaCitadel(out); return true;
+    case 258: BuildShadowClockwork(out); return true;
+    case 259: BuildPrismGauntlet(out); return true;
     default:  return false;
     }
+}
+
+bool BuildHybridLevel(int levelIndex, LevelFileData& out) {
+    return BuildLevel(levelIndex, out);
 }
 
 bool ReadLevelMeta(int levelIndex, LevelLoader::LevelMeta& out) {

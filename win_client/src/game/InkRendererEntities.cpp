@@ -47,6 +47,11 @@ void InkEngineRenderer::DrawEntity(const GameRect& r,
 
     // 1. Exit Door -> Refined Vermilion Moon-Gate / Torii Sanctuary Portal (gold trim + swaying calligraphy streamers + warm aura)
     if (r.kind == RectKind::ExitDoor) {
+        if (m_toriiExitTex != 0) {
+            // Hand-painted Cinnabar Torii Shrine Gate renders cleanly inside HDR pass (DrawPostAtmosphere)
+            if (debugOverlay) DrawWireBox(sx, sy, w, h, { 0.2f, 1.0f, 0.4f, 0.55f });
+            return;
+        }
         const float trigBoost = r.doorTriggered ? (1.0f + std::min(1.0f, r.doorAnimFrame / 18.0f) * 0.5f) : 1.0f;
         const float spinSpeed = r.doorTriggered ? 180.0f : 42.0f;
         const float pulse = 0.90f + 0.10f * std::sin(globalTime * 3.8f);
@@ -652,6 +657,10 @@ void InkEngineRenderer::DrawEntity(const GameRect& r,
             return;
         }
         if (r.typeId == 185 || r.typeId == 70 || r.typeId == 74) {
+            if (r.typeId == 185 && m_lanternTex != 0) {
+                // Hand-painted sculpted Stone Lantern + additive fire halo render cleanly inside HDR pass (DrawPostAtmosphere)
+                return;
+            }
             // Refined Traditional Ink Stone-Lantern (石灯笼: upturned eaves, shoji mullion, flickering teardrop flame & warm halo)
             const float postW = std::max(3.8f, std::min(7.2f, w * 0.22f));
             const float topY = sy + std::min(22.0f, h * 0.26f);
@@ -1758,8 +1767,10 @@ void InkEngineRenderer::DrawInkParkourEntity(const GameRect& r, float sx, float 
         const float cd = std::max(0.0f, std::min(1.0f, r.mechTimer / 0.28f));
         const float pop = 1.0f + cd * 0.24f;
         const float rad = std::min(w, h) * 0.48f * pop;
-        DrawInkSoftHalo(cx, cy, rad * 1.65f, { kSafeJade.r, kSafeJade.g, kSafeJade.b, (0.28f + 0.22f * cd) * a },
-                        { kSafeJade.r, kSafeJade.g, kSafeJade.b, 0.0f }, 16);
+        if (m_lightHaloTex == 0) {
+            DrawInkSoftHalo(cx, cy, rad * 1.65f, { kSafeJade.r, kSafeJade.g, kSafeJade.b, (0.28f + 0.22f * cd) * a },
+                            { kSafeJade.r, kSafeJade.g, kSafeJade.b, 0.0f }, 16);
+        }
         // Outer spinning obsidian-ink & jade wind ring (8 notched wind vanes)
         for (int k = 0; k < 8; ++k) {
             const float va = globalTime * 95.0f + (float)k * 45.0f;
@@ -1799,7 +1810,9 @@ void InkEngineRenderer::DrawInkParkourEntity(const GameRect& r, float sx, float 
         const float pop = 1.0f + ((r.mechTimer > 0.0f) ? (std::min(1.0f, r.mechTimer / 0.26f) * 0.22f) : 0.0f);
         const float dim = std::min(w, h) * pop;
         const Color4 cMain = lit ? Color4{ 1.0f, 0.88f, 0.34f, 0.98f * a } : Color4{ 0.22f, 0.88f, 1.0f, 0.96f * a };
-        DrawInkSoftHalo(cx, cy, dim * 0.95f, { cMain.r, cMain.g, cMain.b, (lit ? 0.38f : 0.20f) * a }, { cMain.r, cMain.g, cMain.b, 0.0f }, 14);
+        if (m_lightHaloTex == 0) {
+            DrawInkSoftHalo(cx, cy, dim * 0.95f, { cMain.r, cMain.g, cMain.b, (lit ? 0.38f : 0.20f) * a }, { cMain.r, cMain.g, cMain.b, 0.0f }, 14);
+        }
         // Twin directional output chevron emitters showing exact 2 split directions!
         auto drawNozzle = [&](float dx, float dy) {
             const float ang = std::atan2(dy, dx) * kInkRadToDeg;
@@ -1832,8 +1845,8 @@ void InkEngineRenderer::DrawInkParkourEntity(const GameRect& r, float sx, float 
             ? (std::sin(ringFrac * 22.0f) * 18.0f * (1.0f - ringFrac))
             : (std::sin(globalTime * 2.2f + cx * 0.03f) * 2.2f);
         const float bellRad = (r.param2 > 40.0f) ? r.param2 : 185.0f;
-        // Expanding golden-jade sonic resonance ring when struck!
-        if (r.mechTimer > 0.0f) {
+        // Expanding golden-jade sonic resonance ring when struck (procedural fallback if m_shockRingTex == 0; HDR sprite draws in DrawPostAtmosphere)
+        if (r.mechTimer > 0.0f && m_shockRingTex == 0) {
             const float curR = 16.0f + ringFrac * bellRad;
             const float fade = (1.0f - ringFrac) * a;
             constexpr int kSegs = 28;
@@ -1847,8 +1860,15 @@ void InkEngineRenderer::DrawInkParkourEntity(const GameRect& r, float sx, float 
                 WinPlatform::DrawRotatedQuad(px, py, segLen, 2.8f, deg, { 1.0f, 0.94f, 0.62f, 0.92f * fade });
             }
         }
+        if (m_bellTex != 0) {
+            // Hand-painted Bronze-Jade Resonance Bell renders cleanly in HDR pass (DrawPostAtmosphere)
+            if (debugOverlay) DrawWireBox(sx, sy, w, h, { 1.0f, 0.86f, 0.28f, 0.7f });
+            return;
+        }
         const bool lit = (r.portalCooldown > 0.0f || r.mechTimer > 0.0f);
-        DrawInkSoftHalo(cx, cy, 26.0f, { kSafeGold.r, kSafeGold.g, kSafeGold.b, (lit ? 0.36f : 0.18f) * a }, { kSafeGold.r, kSafeGold.g, kSafeGold.b, 0.0f }, 12);
+        if (m_lightHaloTex == 0) {
+            DrawInkSoftHalo(cx, cy, 26.0f, { kSafeGold.r, kSafeGold.g, kSafeGold.b, (lit ? 0.36f : 0.18f) * a }, { kSafeGold.r, kSafeGold.g, kSafeGold.b, 0.0f }, 12);
+        }
         // Top lacquered beam hanger
         WinPlatform::DrawQuad(cx - 16.0f, sy - 2.0f, 32.0f, 5.0f, kProjInkRim);
         WinPlatform::DrawQuad(cx - 14.0f, sy - 0.5f, 28.0f, 2.2f, { 0.84f, 0.22f, 0.18f, 0.96f * a });

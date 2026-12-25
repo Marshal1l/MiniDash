@@ -101,7 +101,7 @@ public:
     };
 
     void Clear();
-    void SetMood(int mood) { m_mood = (mood < 0) ? 0 : (mood > 9 ? 9 : mood); }
+    void SetMood(int mood) { m_mood = (mood < 0) ? 0 : (mood > 13 ? 13 : mood); }
     int GetMood() const { return m_mood; }
     void SetFrameContext(const InkFrameContext& ctx) { m_ctx = ctx; }
     void ClearFrameContext() { m_ctx = InkFrameContext{}; }
@@ -110,6 +110,15 @@ public:
         m_turretTex = turretTex;
         m_portalTex = portalTex;
         m_burstTex = burstTex;
+    }
+    void SetEnhancedSprites(uint32_t slashArcTex, uint32_t lightHaloTex, uint32_t shockRingTex,
+                            uint32_t lanternTex, uint32_t bellTex, uint32_t toriiExitTex) {
+        m_slashArcTex = slashArcTex;
+        m_lightHaloTex = lightHaloTex;
+        m_shockRingTex = shockRingTex;
+        m_lanternTex = lanternTex;
+        m_bellTex = bellTex;
+        m_toriiExitTex = toriiExitTex;
     }
     void RebuildGeometry(const std::vector<GameRect>& rects);
     size_t GetMergedEdgeCount() const {
@@ -192,11 +201,17 @@ private:
         float alpha = 1.0f;
     };
 
-    int m_mood = 0; // 0=Dawn Celadon, 1=Dusk Vermilion, 2=Storm Night
+    int m_mood = 0; // 0=Dawn..9=CrystalCavern, 10=BambooMist, 11=SunkenShrine, 12=VolcanicForge, 13=AstralObservatory
     uint32_t m_boss2Tex = 0;
     uint32_t m_turretTex = 0;
     uint32_t m_portalTex = 0;
     uint32_t m_burstTex = 0;
+    uint32_t m_slashArcTex = 0;
+    uint32_t m_lightHaloTex = 0;
+    uint32_t m_shockRingTex = 0;
+    uint32_t m_lanternTex = 0;
+    uint32_t m_bellTex = 0;
+    uint32_t m_toriiExitTex = 0;
     mutable uint32_t m_grainTex = 0;
     std::vector<size_t> m_staticSolidIndices;
     std::vector<ExposedEdge> m_topEdges;

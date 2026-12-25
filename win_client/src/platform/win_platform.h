@@ -101,7 +101,7 @@ struct PostFxParams {
     float audioReactiveStr = 0.0f;    // 0..1.5 user reactive strength
     float scrollX = 0.0f;             // world camera X for parallax shader backgrounds (e.g. Ink-Wash Shan-Shui)
     float scrollY = 0.0f;             // world camera Y for camera-locked shader brushwork
-    int   inkMood = 0;                // 0=Dawn Celadon, 1=Dusk Vermilion, 2=Storm Night, 3=Blood-Moon Temple
+    int   inkMood = 0;                // 0..9 existing + 10=BambooMist, 11=SunkenShrine, 12=VolcanicForge, 13=AstralObservatory
     float inkDashFlash = 0.0f;        // 0..1 brief horizontal dash contrast pulse
     uint32_t inkBgTexId = 0;          // 0 = procedural fallback (Classic InkWash)
     float inkCyberAmount = 0.0f;      // 0 = pure Song InkWash, 1 = Katana ZERO Cyber-Ink fusion
@@ -197,6 +197,7 @@ namespace WinPlatform {
     void SetOrthoProjection(float vw, float vh);
     void SetPostFxParams(const PostFxParams& params);
     const PostFxParams& GetPostFxParams();
+    void SetMaterialTextures(uint32_t stoneTexId, uint32_t causticTexId, uint32_t cloudNoiseTexId);
     void BeginOccluderPass();
     void EndOccluderPass();
     void BeginScenePass(float r = 0.08f, float g = 0.09f, float b = 0.12f, float a = 1.0f);

@@ -56,8 +56,8 @@ public:
     static constexpr int kInkFooterBgOff = 528;
     static constexpr int kInkFooterSourceOff = 532;
     static constexpr int kInkFooterMagic = 0x494E4B45; // 'INKE'
-    static constexpr int kMoodCount = 10;
-    static constexpr int kBgCount = 13;
+    static constexpr int kMoodCount = 14;
+    static constexpr int kBgCount = 17;
 
     void Init(World& world);
     void InitStarterLevel(World& world);

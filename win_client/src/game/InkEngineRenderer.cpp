@@ -341,16 +341,20 @@ void InkEngineRenderer::DrawMidgroundScenery(float camX, float camY, float viewW
     const bool isNight = (m_mood == 2);
     const bool isBloodMoon = (m_mood == 3);
     // Low-contrast atmospheric silhouettes in gScene (kept close to clear luminance so Sobel avoids hard outlines)
-    const Color4 baseCol = isBloodMoon
-        ? Color4{ 0.52f, 0.36f, 0.38f, 0.24f }
-        : (isNight
-            ? Color4{ 0.50f + lightningFlash * 0.14f, 0.56f + lightningFlash * 0.14f, 0.62f + lightningFlash * 0.16f, 0.22f }
-            : (isDusk ? Color4{ 0.72f, 0.64f, 0.58f, 0.24f } : Color4{ 0.76f, 0.80f, 0.78f, 0.24f }));
-    const Color4 roofCol = isBloodMoon
-        ? Color4{ 0.42f, 0.26f, 0.28f, 0.32f }
-        : (isNight
-            ? Color4{ 0.42f + lightningFlash * 0.12f, 0.48f + lightningFlash * 0.12f, 0.54f + lightningFlash * 0.14f, 0.28f }
-            : (isDusk ? Color4{ 0.62f, 0.54f, 0.48f, 0.30f } : Color4{ 0.66f, 0.72f, 0.70f, 0.30f }));
+    const Color4 baseCol = (m_mood == 13) ? Color4{ 0.34f, 0.32f, 0.56f, 0.24f }
+                         : (m_mood == 12) ? Color4{ 0.42f, 0.24f, 0.20f, 0.24f }
+                         : (m_mood == 11) ? Color4{ 0.22f, 0.46f, 0.54f, 0.24f }
+                         : (m_mood == 10) ? Color4{ 0.56f, 0.72f, 0.64f, 0.24f }
+                         : isBloodMoon    ? Color4{ 0.52f, 0.36f, 0.38f, 0.24f }
+                         : (isNight       ? Color4{ 0.50f + lightningFlash * 0.14f, 0.56f + lightningFlash * 0.14f, 0.62f + lightningFlash * 0.16f, 0.22f }
+                         : (isDusk        ? Color4{ 0.72f, 0.64f, 0.58f, 0.24f } : Color4{ 0.76f, 0.80f, 0.78f, 0.24f }));
+    const Color4 roofCol = (m_mood == 13) ? Color4{ 0.26f, 0.24f, 0.48f, 0.32f }
+                         : (m_mood == 12) ? Color4{ 0.32f, 0.16f, 0.14f, 0.32f }
+                         : (m_mood == 11) ? Color4{ 0.14f, 0.36f, 0.46f, 0.32f }
+                         : (m_mood == 10) ? Color4{ 0.44f, 0.62f, 0.54f, 0.30f }
+                         : isBloodMoon    ? Color4{ 0.42f, 0.26f, 0.28f, 0.32f }
+                         : (isNight       ? Color4{ 0.42f + lightningFlash * 0.12f, 0.48f + lightningFlash * 0.12f, 0.54f + lightningFlash * 0.14f, 0.28f }
+                         : (isDusk        ? Color4{ 0.62f, 0.54f, 0.48f, 0.30f } : Color4{ 0.66f, 0.72f, 0.70f, 0.30f }));
 
     constexpr float kPeriod = 320.0f;
     const float scrollX = camX * 0.42f;
@@ -422,23 +426,31 @@ void InkEngineRenderer::DrawMidgroundArchitecture(float camX, float camY, float 
                                                   float globalTime) const {
     // 0.70x atmospheric midground architectural silhouettes drawn in gScene BEHIND playable cliffs
     // Low-contrast soft haze alpha (0.18..0.30) bridges painted background art and 1.0x foreground stonework
-    const Color4 archCol = (m_mood == 9) ? Color4{ 0.36f, 0.24f, 0.56f, 0.24f }
-                         : (m_mood == 8) ? Color4{ 0.78f, 0.68f, 0.52f, 0.22f }
-                         : (m_mood == 7) ? Color4{ 0.64f, 0.76f, 0.86f, 0.22f }
-                         : (m_mood == 4) ? Color4{ 0.76f, 0.75f, 0.72f, 0.22f }
-                         : (m_mood == 5) ? Color4{ 0.64f, 0.54f, 0.54f, 0.22f }
-                         : (m_mood == 6) ? Color4{ 0.18f, 0.44f, 0.44f, 0.24f }
-                         : (m_mood == 3) ? Color4{ 0.34f, 0.20f, 0.24f, 0.25f }
-                         : (m_mood == 2) ? Color4{ 0.26f, 0.34f, 0.44f, 0.24f }
-                         : (m_mood == 1) ? Color4{ 0.44f, 0.30f, 0.30f, 0.24f }
-                                         : Color4{ 0.46f, 0.54f, 0.52f, 0.22f };
+    const Color4 archCol = (m_mood == 13) ? Color4{ 0.24f, 0.22f, 0.46f, 0.24f }
+                         : (m_mood == 12) ? Color4{ 0.32f, 0.17f, 0.15f, 0.25f }
+                         : (m_mood == 11) ? Color4{ 0.14f, 0.38f, 0.48f, 0.24f }
+                         : (m_mood == 10) ? Color4{ 0.36f, 0.56f, 0.46f, 0.22f }
+                         : (m_mood == 9)  ? Color4{ 0.36f, 0.24f, 0.56f, 0.24f }
+                         : (m_mood == 8)  ? Color4{ 0.78f, 0.68f, 0.52f, 0.22f }
+                         : (m_mood == 7)  ? Color4{ 0.64f, 0.76f, 0.86f, 0.22f }
+                         : (m_mood == 4)  ? Color4{ 0.76f, 0.75f, 0.72f, 0.22f }
+                         : (m_mood == 5)  ? Color4{ 0.64f, 0.54f, 0.54f, 0.22f }
+                         : (m_mood == 6)  ? Color4{ 0.18f, 0.44f, 0.44f, 0.24f }
+                         : (m_mood == 3)  ? Color4{ 0.34f, 0.20f, 0.24f, 0.25f }
+                         : (m_mood == 2)  ? Color4{ 0.26f, 0.34f, 0.44f, 0.24f }
+                         : (m_mood == 1)  ? Color4{ 0.44f, 0.30f, 0.30f, 0.24f }
+                                          : Color4{ 0.46f, 0.54f, 0.52f, 0.22f };
     const Color4 archZero{ archCol.r, archCol.g, archCol.b, 0.0f };
     const Color4 archDeep{ archCol.r * 0.78f, archCol.g * 0.78f, archCol.b * 0.82f, archCol.a * 1.18f };
-    const Color4 lanGlow = (m_mood == 9) ? Color4{ 0.90f, 0.42f, 1.00f, 0.42f }
-                         : (m_mood == 6) ? Color4{ 0.24f, 0.96f, 0.78f, 0.40f }
-                         : (m_mood == 2) ? Color4{ 0.24f, 0.88f, 1.00f, 0.42f }
-                         : (m_mood == 3) ? Color4{ 1.00f, 0.28f, 0.34f, 0.42f }
-                                         : Color4{ 1.00f, 0.78f, 0.36f, 0.40f };
+    const Color4 lanGlow = (m_mood == 13) ? Color4{ 0.98f, 0.86f, 0.44f, 0.44f }
+                         : (m_mood == 12) ? Color4{ 1.00f, 0.44f, 0.14f, 0.46f }
+                         : (m_mood == 11) ? Color4{ 0.18f, 0.96f, 0.98f, 0.44f }
+                         : (m_mood == 10) ? Color4{ 0.94f, 0.88f, 0.44f, 0.40f }
+                         : (m_mood == 9)  ? Color4{ 0.90f, 0.42f, 1.00f, 0.42f }
+                         : (m_mood == 6)  ? Color4{ 0.24f, 0.96f, 0.78f, 0.40f }
+                         : (m_mood == 2)  ? Color4{ 0.24f, 0.88f, 1.00f, 0.42f }
+                         : (m_mood == 3)  ? Color4{ 1.00f, 0.28f, 0.34f, 0.42f }
+                                          : Color4{ 1.00f, 0.78f, 0.36f, 0.40f };
 
     constexpr float kPeriod = 340.0f;
     const float sx = camX * 0.70f;
@@ -452,7 +464,51 @@ void InkEngineRenderer::DrawMidgroundArchitecture(float camX, float camY, float 
         const float px = (float)idx * kPeriod - sx + 80.0f + (float)(h % 80);
         const float gy = anchorY + (float)((h >> 6) % 44) - 22.0f;
 
-        if (m_mood == 4 || m_mood == 8) {
+        if (m_mood == 10) {
+            // BambooMist: misty tall bamboo-grove stilt towers + swaying suspension bridge piers & jade-gold lanterns
+            const float swayB = std::sin(globalTime * 1.1f + (float)idx * 1.3f) * 4.0f;
+            for (int st = -2; st <= 2; ++st) {
+                const float bx = px + (float)st * 26.0f;
+                const float bw = (st == 0) ? 7.5f : 5.0f;
+                WinPlatform::DrawGradientQuad(bx - bw * 0.5f + swayB * 0.3f, -12.0f, bw, viewH + 24.0f, archZero, archCol);
+            }
+            const float pTop = gy - 72.0f;
+            WinPlatform::DrawQuad(px - 56.0f, pTop, 112.0f, 5.0f, archDeep);
+            WinPlatform::DrawTriangle(px - 66.0f, pTop + 1.0f, px - 42.0f, pTop, px - 56.0f, pTop - 10.0f, archDeep);
+            WinPlatform::DrawTriangle(px + 66.0f, pTop + 1.0f, px + 42.0f, pTop, px + 56.0f, pTop - 10.0f, archDeep);
+            WinPlatform::DrawQuad(px - 2.4f + swayB * 0.4f, pTop + 7.0f, 4.8f, 6.8f, lanGlow);
+        } else if (m_mood == 11) {
+            // SunkenShrine: submerged mossy stone Torii arches & coral-encrusted colonnades with aqua beacons
+            const float span = 152.0f;
+            const float colTop = gy - 84.0f;
+            WinPlatform::DrawGradientQuad(px - span * 0.5f, colTop, 16.0f, viewH - colTop + 20.0f, archDeep, archZero);
+            WinPlatform::DrawGradientQuad(px + span * 0.5f - 16.0f, colTop, 16.0f, viewH - colTop + 20.0f, archDeep, archZero);
+            WinPlatform::DrawQuad(px - span * 0.58f, colTop - 6.0f, span * 1.16f, 6.5f, archDeep);
+            WinPlatform::DrawQuad(px - span * 0.52f, colTop + 8.0f, span * 1.04f, 4.5f, archCol);
+            // Bioluminescent coral nodes nestled along sunken lintel
+            WinPlatform::DrawQuad(px - span * 0.30f, colTop - 9.0f, 5.0f, 4.0f, lanGlow);
+            WinPlatform::DrawQuad(px + span * 0.26f, colTop - 8.5f, 4.5f, 3.8f, lanGlow);
+        } else if (m_mood == 12) {
+            // VolcanicForge: towering obsidian sword-forge monoliths, hanging iron chains & glowing anvil braziers
+            const float colW = 28.0f + (float)(h % 20);
+            WinPlatform::DrawGradientQuad(px - colW * 0.5f, -10.0f, colW, viewH + 20.0f, archZero, archDeep);
+            const float chainSway = std::sin(globalTime * 1.3f + (float)idx * 1.9f) * 3.5f;
+            const float chX = px + 68.0f;
+            WinPlatform::DrawPolyQuad(chX - 2.0f, -8.0f, archDeep, chX + 2.0f, -8.0f, archDeep,
+                                      chX + 2.0f + chainSway, gy + 12.0f, archCol, chX - 2.0f + chainSway, gy + 12.0f, archCol);
+            // Glowing molten forge brazier perched on monolith ledge
+            WinPlatform::DrawQuad(px - 14.0f, gy - 44.0f, 28.0f, 6.0f, archDeep);
+            WinPlatform::DrawQuad(px - 8.0f, gy - 50.0f, 16.0f, 6.0f, lanGlow);
+        } else if (m_mood == 13) {
+            // AstralObservatory: slender celestial marble spires crowned with gilded astrolabe ring arches
+            const float spireTop = gy - 104.0f;
+            WinPlatform::DrawGradientQuad(px - 9.0f, spireTop, 18.0f, viewH - spireTop + 20.0f, archDeep, archZero);
+            WinPlatform::DrawTriangle(px - 11.0f, spireTop, px + 11.0f, spireTop, px, spireTop - 28.0f, archDeep);
+            const float rot = globalTime * 12.0f + (float)idx * 35.0f;
+            WinPlatform::DrawRotatedQuad(px, spireTop - 22.0f, 44.0f, 2.2f, rot, { lanGlow.r, lanGlow.g, lanGlow.b, 0.28f });
+            WinPlatform::DrawRotatedQuad(px, spireTop - 22.0f, 2.2f, 44.0f, rot, { lanGlow.r, lanGlow.g, lanGlow.b, 0.22f });
+            WinPlatform::DrawRotatedQuad(px, spireTop - 22.0f, 8.0f, 8.0f, 45.0f, lanGlow);
+        } else if (m_mood == 4 || m_mood == 8) {
             // Sky Palace & Golden Citadel: floating marble colonnade piers & sky-arch viaducts fading into clouds
             const float span = 148.0f;
             const float colTop = gy - 88.0f;
@@ -527,16 +583,20 @@ void InkEngineRenderer::DrawMergedCliffs(const std::vector<GameRect>& rects,
     const bool isBloodMoon = (m_mood == 3);
 
     // Pass A: seamless monolithic mineral stone interior fill (zero internal seams)
-    const Color4 stoneFill = (m_mood == 9) ? Color4{ 0.34f, 0.27f, 0.50f, 1.0f }
-                           : (m_mood == 8) ? Color4{ 0.92f, 0.87f, 0.76f, 1.0f }
-                           : (m_mood == 7) ? Color4{ 0.84f, 0.90f, 0.95f, 1.0f }
-                           : (m_mood == 4) ? Color4{ 0.88f, 0.87f, 0.83f, 1.0f }
-                           : (m_mood == 5) ? Color4{ 0.84f, 0.77f, 0.72f, 1.0f }
-                           : (m_mood == 6) ? Color4{ 0.26f, 0.56f, 0.54f, 1.0f }
-                           : isBloodMoon   ? Color4{ 0.40f, 0.31f, 0.33f, 1.0f }
-                           : (isNight      ? Color4{ 0.42f, 0.48f, 0.54f, 1.0f }
-                           : (isDusk       ? Color4{ 0.68f, 0.58f, 0.48f, 1.0f }
-                                           : Color4{ 0.67f, 0.73f, 0.70f, 1.0f }));
+    const Color4 stoneFill = (m_mood == 13) ? Color4{ 0.30f, 0.32f, 0.52f, 1.0f }
+                           : (m_mood == 12) ? Color4{ 0.34f, 0.24f, 0.22f, 1.0f }
+                           : (m_mood == 11) ? Color4{ 0.20f, 0.44f, 0.50f, 1.0f }
+                           : (m_mood == 10) ? Color4{ 0.54f, 0.68f, 0.60f, 1.0f }
+                           : (m_mood == 9)  ? Color4{ 0.34f, 0.27f, 0.50f, 1.0f }
+                           : (m_mood == 8)  ? Color4{ 0.92f, 0.87f, 0.76f, 1.0f }
+                           : (m_mood == 7)  ? Color4{ 0.84f, 0.90f, 0.95f, 1.0f }
+                           : (m_mood == 4)  ? Color4{ 0.88f, 0.87f, 0.83f, 1.0f }
+                           : (m_mood == 5)  ? Color4{ 0.84f, 0.77f, 0.72f, 1.0f }
+                           : (m_mood == 6)  ? Color4{ 0.26f, 0.56f, 0.54f, 1.0f }
+                           : isBloodMoon    ? Color4{ 0.40f, 0.31f, 0.33f, 1.0f }
+                           : (isNight       ? Color4{ 0.42f, 0.48f, 0.54f, 1.0f }
+                           : (isDusk        ? Color4{ 0.68f, 0.58f, 0.48f, 1.0f }
+                                            : Color4{ 0.67f, 0.73f, 0.70f, 1.0f }));
     for (size_t idx : m_staticSolidIndices) {
         const GameRect& r = rects[idx];
         if (!r.active || !r.visible || r.rectColor.a <= 0.002f) continue;
@@ -552,15 +612,19 @@ void InkEngineRenderer::DrawMergedCliffs(const std::vector<GameRect>& rects,
 
     // Pass B: merged variable-width calligraphy contours & dry-brush Feibai strokes
     const Color4 contourInk{ 0.075f, 0.085f, 0.080f, 0.94f };
-    const Color4 topRimCol = (m_mood == 9) ? Color4{ 0.94f, 0.46f, 1.00f, 0.86f }
-                           : (m_mood == 8) ? Color4{ 0.98f, 0.74f, 0.22f, 0.82f }
-                           : (m_mood == 7) ? Color4{ 0.24f, 0.86f, 0.98f, 0.78f }
-                           : (m_mood == 4) ? Color4{ 0.96f, 0.78f, 0.28f, 0.72f }
-                           : (m_mood == 5) ? Color4{ 0.96f, 0.44f, 0.56f, 0.72f }
-                           : (m_mood == 6) ? Color4{ 0.22f, 0.98f, 0.78f, 0.74f }
-                           : isNight       ? Color4{ 0.30f, 0.50f, 0.60f, 0.72f }
-                           : (isDusk       ? Color4{ 0.78f, 0.44f, 0.22f, 0.76f }
-                                           : Color4{ 0.26f, 0.56f, 0.48f, 0.78f });
+    const Color4 topRimCol = (m_mood == 13) ? Color4{ 0.96f, 0.86f, 0.50f, 0.84f }
+                           : (m_mood == 12) ? Color4{ 1.00f, 0.46f, 0.16f, 0.86f }
+                           : (m_mood == 11) ? Color4{ 0.16f, 0.96f, 0.98f, 0.84f }
+                           : (m_mood == 10) ? Color4{ 0.24f, 0.78f, 0.52f, 0.78f }
+                           : (m_mood == 9)  ? Color4{ 0.94f, 0.46f, 1.00f, 0.86f }
+                           : (m_mood == 8)  ? Color4{ 0.98f, 0.74f, 0.22f, 0.82f }
+                           : (m_mood == 7)  ? Color4{ 0.24f, 0.86f, 0.98f, 0.78f }
+                           : (m_mood == 4)  ? Color4{ 0.96f, 0.78f, 0.28f, 0.72f }
+                           : (m_mood == 5)  ? Color4{ 0.96f, 0.44f, 0.56f, 0.72f }
+                           : (m_mood == 6)  ? Color4{ 0.22f, 0.98f, 0.78f, 0.74f }
+                           : isNight        ? Color4{ 0.30f, 0.50f, 0.60f, 0.72f }
+                           : (isDusk        ? Color4{ 0.78f, 0.44f, 0.22f, 0.76f }
+                                            : Color4{ 0.26f, 0.56f, 0.48f, 0.78f });
     const Color4 topRimZero{ topRimCol.r, topRimCol.g, topRimCol.b, 0.0f };
     for (const auto& e : m_topEdges) {
         float x0 = e.a - camX;
@@ -678,17 +742,29 @@ int InkEngineRenderer::CollectReflectPlanes(const std::vector<GameRect>& rects,
         return maxThick;
     };
 
-    const bool isGlossy = (m_mood == 4 || m_mood == 7 || m_mood == 8);
-    const float baseStr = (m_mood == 2 || m_mood == 3) ? 0.62f
+    const bool isGlossy = (m_mood == 4 || m_mood == 7 || m_mood == 8 || m_mood == 13);
+    const float baseStr = (m_mood == 11)               ? 0.64f
+                        : (m_mood == 12)               ? 0.58f
+                        : (m_mood == 13)               ? 0.54f
+                        : (m_mood == 10)               ? 0.46f
+                        : (m_mood == 2 || m_mood == 3) ? 0.62f
                         : (m_mood == 6 || m_mood == 9) ? 0.56f
                         : (m_mood == 7)                ? 0.52f
                         : (m_mood == 4 || m_mood == 8) ? 0.42f
                         : (m_mood == 1)                ? 0.46f : 0.40f;
-    const float rough = isGlossy ? 0.14f : ((m_mood == 2 || m_mood == 3 || m_mood == 6) ? 0.22f : 0.24f);
-    const float waveSc = (m_mood == 2 || m_mood == 3) ? 1.25f
+    const float rough = (m_mood == 13) ? 0.12f
+                      : (m_mood == 12) ? 0.16f
+                      : (m_mood == 11) ? 0.20f
+                      : (m_mood == 10) ? 0.22f
+                      : (isGlossy ? 0.14f : ((m_mood == 2 || m_mood == 3 || m_mood == 6) ? 0.22f : 0.24f));
+    const float waveSc = (m_mood == 11)               ? 1.32f
+                       : (m_mood == 10)               ? 0.92f
+                       : (m_mood == 12)               ? 0.68f
+                       : (m_mood == 13)               ? 0.52f
+                       : (m_mood == 2 || m_mood == 3) ? 1.25f
                        : (m_mood == 6 || m_mood == 9) ? 1.05f
                        : (isGlossy ? 0.58f : 0.85f);
-    const float kind = (m_mood == 7 || m_mood == 4) ? 2.0f : 0.0f;
+    const float kind = (m_mood == 7 || m_mood == 4 || m_mood == 13) ? 2.0f : 0.0f;
 
     struct Cand {
         ShaderReflectPlane plane;
@@ -755,91 +831,124 @@ void InkEngineRenderer::RebuildStaticTerrainCache(const std::vector<GameRect>& r
     const bool isDusk = (m_mood == 1);
     const bool isNight = (m_mood == 2);
     const bool isBloodMoon = (m_mood == 3);
-    const bool isCyberDark = (m_mood == 1 || m_mood == 2 || m_mood == 3 || m_mood == 6 || m_mood == 9);
-    const Color4 mossGrad = (m_mood == 9) ? Color4{ 0.72f, 0.32f, 0.94f, 0.34f }
-                          : (m_mood == 8) ? Color4{ 0.96f, 0.76f, 0.30f, 0.30f }
-                          : (m_mood == 7) ? Color4{ 0.42f, 0.88f, 0.98f, 0.30f }
-                          : (m_mood == 4) ? Color4{ 0.96f, 0.84f, 0.46f, 0.28f }
-                          : (m_mood == 5) ? Color4{ 0.96f, 0.58f, 0.66f, 0.32f }
-                          : (m_mood == 6) ? Color4{ 0.16f, 0.72f, 0.60f, 0.36f }
-                          : isBloodMoon   ? Color4{ 0.52f, 0.14f, 0.15f, 0.42f }
-                          : (isNight      ? Color4{ 0.20f, 0.34f, 0.44f, 0.42f }
-                          : (isDusk       ? Color4{ 0.78f, 0.42f, 0.20f, 0.46f }
-                                          : Color4{ 0.16f, 0.44f, 0.37f, 0.44f }));
-    const Color4 mossLip  = (m_mood == 9) ? Color4{ 0.92f, 0.42f, 1.00f, 0.86f }
-                          : (m_mood == 8) ? Color4{ 0.98f, 0.78f, 0.24f, 0.84f }
-                          : (m_mood == 7) ? Color4{ 0.32f, 0.94f, 1.0f, 0.82f }
-                          : (m_mood == 4) ? Color4{ 0.98f, 0.82f, 0.30f, 0.80f }
-                          : (m_mood == 5) ? Color4{ 0.96f, 0.44f, 0.56f, 0.76f }
-                          : (m_mood == 6) ? Color4{ 0.24f, 1.0f, 0.80f, 0.76f }
-                          : isBloodMoon   ? Color4{ 0.96f, 0.20f, 0.30f, 0.68f }
-                          : (isNight      ? Color4{ 0.14f, 0.94f, 1.0f, 0.66f }
-                          : (isDusk       ? Color4{ 1.0f, 0.34f, 0.62f, 0.64f }
-                                          : Color4{ 0.12f, 0.88f, 0.94f, 0.54f }));
-    const Color4 neonRim  = (m_mood == 9) ? Color4{ 0.96f, 0.42f, 1.00f, 0.86f }
-                          : (m_mood == 8) ? Color4{ 1.0f, 0.92f, 0.56f, 0.92f }
-                          : (m_mood == 7) ? Color4{ 0.88f, 0.98f, 1.0f, 0.90f }
-                          : (m_mood == 4) ? Color4{ 0.98f, 0.76f, 0.24f, 0.88f }
-                          : (m_mood == 5) ? Color4{ 0.98f, 0.40f, 0.54f, 0.80f }
-                          : (m_mood == 6) ? Color4{ 0.20f, 1.0f, 0.76f, 0.86f }
-                          : isBloodMoon   ? Color4{ 1.0f, 0.18f, 0.34f, 0.84f }
-                          : (isNight      ? Color4{ 0.10f, 0.96f, 1.0f, 0.80f }
-                          : (isDusk       ? Color4{ 1.0f, 0.28f, 0.58f, 0.72f }
-                                          : Color4{ 0.08f, 0.88f, 0.96f, 0.60f }));
-    const Color4 coreTop = (m_mood == 9) ? Color4{ 0.14f, 0.09f, 0.24f, 0.86f }
-                         : (m_mood == 8) ? Color4{ 0.60f, 0.50f, 0.37f, 0.76f }
-                         : (m_mood == 7) ? Color4{ 0.46f, 0.58f, 0.69f, 0.74f }
-                         : (m_mood == 4) ? Color4{ 0.73f, 0.72f, 0.69f, 0.78f }
-                         : (m_mood == 5) ? Color4{ 0.50f, 0.41f, 0.43f, 0.76f }
-                         : (m_mood == 6) ? Color4{ 0.08f, 0.20f, 0.21f, 0.85f }
-                         : isBloodMoon   ? Color4{ 0.14f, 0.08f, 0.10f, 0.86f }
-                         : (isNight      ? Color4{ 0.08f, 0.11f, 0.16f, 0.88f }
-                         : (isDusk       ? Color4{ 0.15f, 0.10f, 0.12f, 0.84f }
-                                         : Color4{ 0.13f, 0.20f, 0.21f, 0.78f }));
-    const Color4 coreBot = (m_mood == 9) ? Color4{ 0.07f, 0.04f, 0.14f, 0.92f }
-                         : (m_mood == 8) ? Color4{ 0.39f, 0.30f, 0.21f, 0.84f }
-                         : (m_mood == 7) ? Color4{ 0.28f, 0.38f, 0.50f, 0.82f }
-                         : (m_mood == 4) ? Color4{ 0.54f, 0.54f, 0.54f, 0.86f }
-                         : (m_mood == 5) ? Color4{ 0.31f, 0.24f, 0.27f, 0.84f }
-                         : (m_mood == 6) ? Color4{ 0.04f, 0.11f, 0.12f, 0.91f }
-                         : isBloodMoon   ? Color4{ 0.06f, 0.03f, 0.05f, 0.92f }
-                         : (isNight      ? Color4{ 0.03f, 0.05f, 0.09f, 0.94f }
-                         : (isDusk       ? Color4{ 0.07f, 0.04f, 0.06f, 0.90f }
-                                         : Color4{ 0.06f, 0.11f, 0.12f, 0.86f }));
+    const bool isCyberDark = (m_mood == 1 || m_mood == 2 || m_mood == 3 || m_mood == 6 || m_mood == 9 ||
+                              m_mood == 11 || m_mood == 12 || m_mood == 13);
+    const Color4 mossGrad = (m_mood == 13) ? Color4{ 0.46f, 0.42f, 0.82f, 0.34f }
+                          : (m_mood == 12) ? Color4{ 0.86f, 0.28f, 0.10f, 0.42f }
+                          : (m_mood == 11) ? Color4{ 0.10f, 0.72f, 0.80f, 0.40f }
+                          : (m_mood == 10) ? Color4{ 0.18f, 0.64f, 0.42f, 0.36f }
+                          : (m_mood == 9)  ? Color4{ 0.72f, 0.32f, 0.94f, 0.34f }
+                          : (m_mood == 8)  ? Color4{ 0.96f, 0.76f, 0.30f, 0.30f }
+                          : (m_mood == 7)  ? Color4{ 0.42f, 0.88f, 0.98f, 0.30f }
+                          : (m_mood == 4)  ? Color4{ 0.96f, 0.84f, 0.46f, 0.28f }
+                          : (m_mood == 5)  ? Color4{ 0.96f, 0.58f, 0.66f, 0.32f }
+                          : (m_mood == 6)  ? Color4{ 0.16f, 0.72f, 0.60f, 0.36f }
+                          : isBloodMoon    ? Color4{ 0.52f, 0.14f, 0.15f, 0.42f }
+                          : (isNight       ? Color4{ 0.20f, 0.34f, 0.44f, 0.42f }
+                          : (isDusk        ? Color4{ 0.78f, 0.42f, 0.20f, 0.46f }
+                                           : Color4{ 0.16f, 0.44f, 0.37f, 0.44f }));
+    const Color4 mossLip  = (m_mood == 13) ? Color4{ 0.98f, 0.86f, 0.48f, 0.86f }
+                          : (m_mood == 12) ? Color4{ 1.00f, 0.56f, 0.16f, 0.88f }
+                          : (m_mood == 11) ? Color4{ 0.16f, 0.98f, 1.00f, 0.86f }
+                          : (m_mood == 10) ? Color4{ 0.28f, 0.90f, 0.58f, 0.80f }
+                          : (m_mood == 9)  ? Color4{ 0.92f, 0.42f, 1.00f, 0.86f }
+                          : (m_mood == 8)  ? Color4{ 0.98f, 0.78f, 0.24f, 0.84f }
+                          : (m_mood == 7)  ? Color4{ 0.32f, 0.94f, 1.0f, 0.82f }
+                          : (m_mood == 4)  ? Color4{ 0.98f, 0.82f, 0.30f, 0.80f }
+                          : (m_mood == 5)  ? Color4{ 0.96f, 0.44f, 0.56f, 0.76f }
+                          : (m_mood == 6)  ? Color4{ 0.24f, 1.0f, 0.80f, 0.76f }
+                          : isBloodMoon    ? Color4{ 0.96f, 0.20f, 0.30f, 0.68f }
+                          : (isNight       ? Color4{ 0.14f, 0.94f, 1.0f, 0.66f }
+                          : (isDusk        ? Color4{ 1.0f, 0.34f, 0.62f, 0.64f }
+                                           : Color4{ 0.12f, 0.88f, 0.94f, 0.54f }));
+    const Color4 neonRim  = (m_mood == 13) ? Color4{ 0.98f, 0.92f, 0.66f, 0.90f }
+                          : (m_mood == 12) ? Color4{ 1.00f, 0.62f, 0.20f, 0.90f }
+                          : (m_mood == 11) ? Color4{ 0.18f, 0.98f, 1.00f, 0.90f }
+                          : (m_mood == 10) ? Color4{ 0.46f, 0.96f, 0.66f, 0.78f }
+                          : (m_mood == 9)  ? Color4{ 0.96f, 0.42f, 1.00f, 0.86f }
+                          : (m_mood == 8)  ? Color4{ 1.0f, 0.92f, 0.56f, 0.92f }
+                          : (m_mood == 7)  ? Color4{ 0.88f, 0.98f, 1.0f, 0.90f }
+                          : (m_mood == 4)  ? Color4{ 0.98f, 0.76f, 0.24f, 0.88f }
+                          : (m_mood == 5)  ? Color4{ 0.98f, 0.40f, 0.54f, 0.80f }
+                          : (m_mood == 6)  ? Color4{ 0.20f, 1.0f, 0.76f, 0.86f }
+                          : isBloodMoon    ? Color4{ 1.0f, 0.18f, 0.34f, 0.84f }
+                          : (isNight       ? Color4{ 0.10f, 0.96f, 1.0f, 0.80f }
+                          : (isDusk        ? Color4{ 1.0f, 0.28f, 0.58f, 0.72f }
+                                           : Color4{ 0.08f, 0.88f, 0.96f, 0.60f }));
+    const Color4 coreTop = (m_mood == 13) ? Color4{ 0.12f, 0.13f, 0.26f, 0.88f }
+                         : (m_mood == 12) ? Color4{ 0.12f, 0.08f, 0.08f, 0.92f }
+                         : (m_mood == 11) ? Color4{ 0.08f, 0.19f, 0.26f, 0.88f }
+                         : (m_mood == 10) ? Color4{ 0.24f, 0.36f, 0.32f, 0.80f }
+                         : (m_mood == 9)  ? Color4{ 0.14f, 0.09f, 0.24f, 0.86f }
+                         : (m_mood == 8)  ? Color4{ 0.60f, 0.50f, 0.37f, 0.76f }
+                         : (m_mood == 7)  ? Color4{ 0.46f, 0.58f, 0.69f, 0.74f }
+                         : (m_mood == 4)  ? Color4{ 0.73f, 0.72f, 0.69f, 0.78f }
+                         : (m_mood == 5)  ? Color4{ 0.50f, 0.41f, 0.43f, 0.76f }
+                         : (m_mood == 6)  ? Color4{ 0.08f, 0.20f, 0.21f, 0.85f }
+                         : isBloodMoon    ? Color4{ 0.14f, 0.08f, 0.10f, 0.86f }
+                         : (isNight       ? Color4{ 0.08f, 0.11f, 0.16f, 0.88f }
+                         : (isDusk        ? Color4{ 0.15f, 0.10f, 0.12f, 0.84f }
+                                          : Color4{ 0.13f, 0.20f, 0.21f, 0.78f }));
+    const Color4 coreBot = (m_mood == 13) ? Color4{ 0.06f, 0.07f, 0.16f, 0.94f }
+                         : (m_mood == 12) ? Color4{ 0.05f, 0.03f, 0.035f, 0.96f }
+                         : (m_mood == 11) ? Color4{ 0.04f, 0.10f, 0.16f, 0.94f }
+                         : (m_mood == 10) ? Color4{ 0.12f, 0.21f, 0.19f, 0.88f }
+                         : (m_mood == 9)  ? Color4{ 0.07f, 0.04f, 0.14f, 0.92f }
+                         : (m_mood == 8)  ? Color4{ 0.39f, 0.30f, 0.21f, 0.84f }
+                         : (m_mood == 7)  ? Color4{ 0.28f, 0.38f, 0.50f, 0.82f }
+                         : (m_mood == 4)  ? Color4{ 0.54f, 0.54f, 0.54f, 0.86f }
+                         : (m_mood == 5)  ? Color4{ 0.31f, 0.24f, 0.27f, 0.84f }
+                         : (m_mood == 6)  ? Color4{ 0.04f, 0.11f, 0.12f, 0.91f }
+                         : isBloodMoon    ? Color4{ 0.06f, 0.03f, 0.05f, 0.92f }
+                         : (isNight       ? Color4{ 0.03f, 0.05f, 0.09f, 0.94f }
+                         : (isDusk        ? Color4{ 0.07f, 0.04f, 0.06f, 0.90f }
+                                          : Color4{ 0.06f, 0.11f, 0.12f, 0.86f }));
     const Color4 mortarCol = isCyberDark ? Color4{ 0.015f, 0.020f, 0.032f, 0.66f }
                                          : Color4{ 0.12f, 0.14f, 0.17f, 0.38f };
     const Color4 brickGlint = isCyberDark ? Color4{ 0.72f, 0.86f, 0.96f, 0.08f }
                                           : Color4{ 0.98f, 0.97f, 0.92f, 0.22f };
-    const Color4 inlayAccent = (m_mood == 9) ? Color4{ 0.88f, 0.38f, 1.00f, 0.34f }
-                             : (m_mood == 8) ? Color4{ 0.98f, 0.78f, 0.28f, 0.32f }
-                             : (m_mood == 7) ? Color4{ 0.42f, 0.94f, 1.00f, 0.28f }
-                             : (m_mood == 4) ? Color4{ 0.96f, 0.82f, 0.36f, 0.28f }
-                             : (m_mood == 5) ? Color4{ 0.98f, 0.56f, 0.68f, 0.26f }
-                             : (m_mood == 6) ? Color4{ 0.18f, 0.96f, 0.74f, 0.32f }
-                             : isBloodMoon   ? Color4{ 0.98f, 0.20f, 0.34f, 0.32f }
-                             : (isNight      ? Color4{ 0.12f, 0.92f, 1.00f, 0.32f }
-                             : (isDusk       ? Color4{ 1.00f, 0.38f, 0.56f, 0.28f }
-                                             : Color4{ 0.28f, 0.74f, 0.68f, 0.26f }));
-    const Color4 capCol = (m_mood == 9) ? Color4{ 0.25f, 0.18f, 0.40f, 0.94f }
-                        : (m_mood == 8) ? Color4{ 0.80f, 0.70f, 0.52f, 0.92f }
-                        : (m_mood == 7) ? Color4{ 0.68f, 0.80f, 0.90f, 0.90f }
-                        : (m_mood == 4) ? Color4{ 0.88f, 0.86f, 0.81f, 0.94f }
-                        : (m_mood == 5) ? Color4{ 0.70f, 0.59f, 0.60f, 0.90f }
-                        : (m_mood == 6) ? Color4{ 0.14f, 0.34f, 0.34f, 0.94f }
-                        : isBloodMoon   ? Color4{ 0.24f, 0.14f, 0.17f, 0.94f }
-                        : (isNight      ? Color4{ 0.16f, 0.22f, 0.30f, 0.94f }
-                        : (isDusk       ? Color4{ 0.27f, 0.18f, 0.20f, 0.92f }
-                                        : Color4{ 0.22f, 0.34f, 0.33f, 0.90f }));
-    const Color4 bounceCol = (m_mood == 9) ? Color4{ 0.84f, 0.40f, 1.00f, 0.24f }
-                           : (m_mood == 8) ? Color4{ 1.00f, 0.86f, 0.48f, 0.24f }
-                           : (m_mood == 7) ? Color4{ 0.58f, 0.94f, 1.00f, 0.22f }
-                           : (m_mood == 6) ? Color4{ 0.22f, 0.96f, 0.74f, 0.24f }
-                           : (m_mood == 5) ? Color4{ 1.00f, 0.78f, 0.84f, 0.20f }
-                           : (m_mood == 4) ? Color4{ 1.00f, 0.92f, 0.68f, 0.24f }
-                           : (m_mood == 3) ? Color4{ 0.96f, 0.24f, 0.34f, 0.24f }
-                           : (m_mood == 2) ? Color4{ 0.26f, 0.74f, 1.00f, 0.24f }
-                           : (m_mood == 1) ? Color4{ 1.00f, 0.54f, 0.30f, 0.22f }
-                                           : Color4{ 0.78f, 0.94f, 0.88f, 0.20f };
+    const Color4 inlayAccent = (m_mood == 13) ? Color4{ 0.98f, 0.84f, 0.38f, 0.38f }
+                             : (m_mood == 12) ? Color4{ 1.00f, 0.42f, 0.12f, 0.42f }
+                             : (m_mood == 11) ? Color4{ 0.16f, 0.94f, 0.98f, 0.34f }
+                             : (m_mood == 10) ? Color4{ 0.42f, 0.88f, 0.62f, 0.28f }
+                             : (m_mood == 9)  ? Color4{ 0.88f, 0.38f, 1.00f, 0.34f }
+                             : (m_mood == 8)  ? Color4{ 0.98f, 0.78f, 0.28f, 0.32f }
+                             : (m_mood == 7)  ? Color4{ 0.42f, 0.94f, 1.00f, 0.28f }
+                             : (m_mood == 4)  ? Color4{ 0.96f, 0.82f, 0.36f, 0.28f }
+                             : (m_mood == 5)  ? Color4{ 0.98f, 0.56f, 0.68f, 0.26f }
+                             : (m_mood == 6)  ? Color4{ 0.18f, 0.96f, 0.74f, 0.32f }
+                             : isBloodMoon    ? Color4{ 0.98f, 0.20f, 0.34f, 0.32f }
+                             : (isNight       ? Color4{ 0.12f, 0.92f, 1.00f, 0.32f }
+                             : (isDusk        ? Color4{ 1.00f, 0.38f, 0.56f, 0.28f }
+                                              : Color4{ 0.28f, 0.74f, 0.68f, 0.26f }));
+    const Color4 capCol = (m_mood == 13) ? Color4{ 0.22f, 0.24f, 0.42f, 0.94f }
+                        : (m_mood == 12) ? Color4{ 0.20f, 0.13f, 0.12f, 0.95f }
+                        : (m_mood == 11) ? Color4{ 0.14f, 0.32f, 0.40f, 0.94f }
+                        : (m_mood == 10) ? Color4{ 0.36f, 0.50f, 0.44f, 0.92f }
+                        : (m_mood == 9)  ? Color4{ 0.25f, 0.18f, 0.40f, 0.94f }
+                        : (m_mood == 8)  ? Color4{ 0.80f, 0.70f, 0.52f, 0.92f }
+                        : (m_mood == 7)  ? Color4{ 0.68f, 0.80f, 0.90f, 0.90f }
+                        : (m_mood == 4)  ? Color4{ 0.88f, 0.86f, 0.81f, 0.94f }
+                        : (m_mood == 5)  ? Color4{ 0.70f, 0.59f, 0.60f, 0.90f }
+                        : (m_mood == 6)  ? Color4{ 0.14f, 0.34f, 0.34f, 0.94f }
+                        : isBloodMoon    ? Color4{ 0.24f, 0.14f, 0.17f, 0.94f }
+                        : (isNight       ? Color4{ 0.16f, 0.22f, 0.30f, 0.94f }
+                        : (isDusk        ? Color4{ 0.27f, 0.18f, 0.20f, 0.92f }
+                                         : Color4{ 0.22f, 0.34f, 0.33f, 0.90f }));
+    const Color4 bounceCol = (m_mood == 13) ? Color4{ 0.84f, 0.80f, 1.00f, 0.24f }
+                           : (m_mood == 12) ? Color4{ 1.00f, 0.36f, 0.10f, 0.42f }
+                           : (m_mood == 11) ? Color4{ 0.20f, 0.96f, 0.98f, 0.30f }
+                           : (m_mood == 10) ? Color4{ 0.72f, 0.94f, 0.66f, 0.24f }
+                           : (m_mood == 9)  ? Color4{ 0.84f, 0.40f, 1.00f, 0.24f }
+                           : (m_mood == 8)  ? Color4{ 1.00f, 0.86f, 0.48f, 0.24f }
+                           : (m_mood == 7)  ? Color4{ 0.58f, 0.94f, 1.00f, 0.22f }
+                           : (m_mood == 6)  ? Color4{ 0.22f, 0.96f, 0.74f, 0.24f }
+                           : (m_mood == 5)  ? Color4{ 1.00f, 0.78f, 0.84f, 0.20f }
+                           : (m_mood == 4)  ? Color4{ 1.00f, 0.92f, 0.68f, 0.24f }
+                           : (m_mood == 3)  ? Color4{ 0.96f, 0.24f, 0.34f, 0.24f }
+                           : (m_mood == 2)  ? Color4{ 0.26f, 0.74f, 1.00f, 0.24f }
+                           : (m_mood == 1)  ? Color4{ 1.00f, 0.54f, 0.30f, 0.22f }
+                                            : Color4{ 0.78f, 0.94f, 0.88f, 0.20f };
 
     auto hash2i = [](int x, int y) -> uint32_t {
         uint32_t h = (uint32_t)(x * 374761393) ^ (uint32_t)(y * 668265263);
@@ -989,7 +1098,32 @@ void InkEngineRenderer::RebuildStaticTerrainCache(const std::vector<GameRect>& r
                         emitRect(rawBx1, by1, 1.3f, bh, mCol);
                     }
                     if (by1 > r.y1 + 16.0f && bw >= 22.0f && bh >= 14.0f) {
-                        if (isCyberDark && (hv & 7u) == 0u) {
+                        if (m_mood == 12 && (hv % 5u) == 0u) {
+                            // VolcanicForge: glowing molten vermilion-gold hairline veins inside dark basalt masonry
+                            const float vx = bx1 + bw * 0.18f;
+                            const float vy = by1 + bh * 0.48f;
+                            const float vLen = bw * 0.58f;
+                            const float vAng = ((hv & 8u) != 0u) ? 14.0f : -16.0f;
+                            emitRotQuad(vx + vLen * 0.5f, vy, vLen, 1.4f, vAng, { 1.00f, 0.36f, 0.10f, 0.62f * ra });
+                            emitRect(vx + vLen * 0.2f, vy - 0.5f, vLen * 0.55f, 1.0f, { 1.00f, 0.80f, 0.26f, 0.42f * ra }, true);
+                            if ((hv & 16u) == 0u) {
+                                const float pPhase = (float)((hv >> 12) & 255u) / 256.0f;
+                                m_animCircuits.push_back({ vx, vy, vLen, ((hv & 8u) != 0u) ? 3.5f : -3.5f, pPhase, ra });
+                            }
+                        } else if (m_mood == 13 && (hv & 7u) == 2u) {
+                            // AstralObservatory: gilded star-gold inlay filigree & celestial star medallions on midnight marble
+                            const float fx = bx1 + 5.0f;
+                            const float fy = by1 + 5.0f;
+                            Color4 tr = inlayAccent; tr.a *= ra;
+                            emitRect(fx, fy, bw - 10.0f, 1.1f, tr);
+                            emitRect(fx + 4.0f, fy + bh - 10.0f, (bw - 14.0f) * 0.70f, 1.0f, { 0.82f, 0.86f, 1.00f, 0.22f * ra });
+                            if ((hv & 15u) == 10u && bw >= 32.0f && bh >= 16.0f) {
+                                const float mx = bx1 + bw * 0.5f;
+                                const float my = by1 + bh * 0.52f;
+                                emitRotQuad(mx, my, 6.4f, 6.4f, 45.0f, { 0.98f, 0.84f, 0.36f, 0.40f * ra });
+                                emitRotQuad(mx, my, 2.8f, 2.8f, 45.0f, { 1.00f, 0.98f, 0.88f, 0.42f * ra });
+                            }
+                        } else if (isCyberDark && (hv & 7u) == 0u) {
                             const float cx = bx1 + bw * 0.22f;
                             const float cy = by1 + bh * 0.52f;
                             const float len = bw * 0.50f;
@@ -1005,7 +1139,7 @@ void InkEngineRenderer::RebuildStaticTerrainCache(const std::vector<GameRect>& r
                             Color4 tr = inlayAccent; tr.a *= ra;
                             emitRect(cx, cy, bw - 12.0f, 1.1f, tr);
                             emitRect(cx, cy + bh - 10.0f, (bw - 12.0f) * 0.62f, 1.0f, { 0.08f, 0.10f, 0.12f, 0.16f * ra });
-                            if ((m_mood == 4 || m_mood == 5 || m_mood == 8) && (hv & 15u) == 10u && bw >= 34.0f && bh >= 18.0f) {
+                            if ((m_mood == 4 || m_mood == 5 || m_mood == 8 || m_mood == 10) && (hv & 15u) == 10u && bw >= 34.0f && bh >= 18.0f) {
                                 const float mx = bx1 + bw * 0.5f;
                                 const float my = by1 + bh * 0.52f;
                                 emitRotQuad(mx, my, 6.2f, 6.2f, 45.0f, { tr.r, tr.g, tr.b, 0.28f * ra });
@@ -1074,12 +1208,16 @@ void InkEngineRenderer::RebuildStaticTerrainCache(const std::vector<GameRect>& r
                         wx + sw * 0.92f, sy + 1.4f, { 0.90f, 0.96f, 1.00f, 0.92f },
                         wx, sy + 1.8f + drop, { 0.82f, 0.93f, 0.99f, 0.88f });
             }
-        } else if ((m_mood == 0 || m_mood == 6 || m_mood == 9) && w > 28.0f) {
-            const Color4 mCol = (m_mood == 9) ? Color4{ 0.56f, 0.24f, 0.78f, 0.74f }
-                              : (m_mood == 6) ? Color4{ 0.14f, 0.58f, 0.48f, 0.78f }
-                                              : Color4{ 0.16f, 0.38f, 0.30f, 0.76f };
-            const Color4 mHi  = (m_mood == 9) ? Color4{ 0.86f, 0.46f, 1.00f, 0.58f }
-                                              : Color4{ 0.28f, 0.74f, 0.56f, 0.55f };
+        } else if ((m_mood == 0 || m_mood == 6 || m_mood == 9 || m_mood == 10 || m_mood == 11) && w > 28.0f) {
+            const Color4 mCol = (m_mood == 11) ? Color4{ 0.08f, 0.50f, 0.58f, 0.80f }
+                              : (m_mood == 10) ? Color4{ 0.14f, 0.54f, 0.34f, 0.78f }
+                              : (m_mood == 9)  ? Color4{ 0.56f, 0.24f, 0.78f, 0.74f }
+                              : (m_mood == 6)  ? Color4{ 0.14f, 0.58f, 0.48f, 0.78f }
+                                               : Color4{ 0.16f, 0.38f, 0.30f, 0.76f };
+            const Color4 mHi  = (m_mood == 11) ? Color4{ 0.22f, 0.98f, 1.00f, 0.68f }
+                              : (m_mood == 10) ? Color4{ 0.36f, 0.90f, 0.56f, 0.62f }
+                              : (m_mood == 9)  ? Color4{ 0.86f, 0.46f, 1.00f, 0.58f }
+                                               : Color4{ 0.28f, 0.74f, 0.56f, 0.55f };
             const int mStart = (int)std::floor((e.a + 4.0f) / 36.0f);
             const int mEnd = (int)std::floor((e.b - 4.0f) / 36.0f);
             for (int mi = mStart; mi <= mEnd; ++mi) {
@@ -1093,6 +1231,26 @@ void InkEngineRenderer::RebuildStaticTerrainCache(const std::vector<GameRect>& r
                         wx + (float)((int)(hv % 5u) - 2), sy + 2.0f + drop,
                         { mCol.r * 0.7f, mCol.g * 0.7f, mCol.b * 0.7f, 0.45f });
                 emitRect(wx - mw * 0.75f, sy + 0.4f, mw * 1.5f, 1.6f, mHi);
+            }
+        } else if (m_mood == 12 && w > 24.0f) {
+            // VolcanicForge: glowing molten ember hairline ticks along dark basalt coping rim
+            const int fStart = (int)std::floor((e.a + 4.0f) / 32.0f);
+            const int fEnd = (int)std::floor((e.b - 4.0f) / 32.0f);
+            for (int fi = fStart; fi <= fEnd; ++fi) {
+                const uint32_t hv = hash2i(fi, yKey + 67);
+                if ((hv & 1u) != 0u) continue;
+                const float wx = (float)fi * 32.0f + 10.0f + (float)(hv % 14u);
+                if (wx <= e.a + 6.0f || wx >= e.b - 6.0f) continue;
+                emitRect(wx, sy + 3.2f, 8.0f + (float)(hv % 8u), 1.2f, { 1.00f, 0.56f, 0.16f, 0.62f }, true);
+            }
+        } else if (m_mood == 13 && w > 24.0f) {
+            // AstralObservatory: gilded celestial star-gold filigree notches along polished marble rim
+            const int gStart = (int)std::floor((e.a + 4.0f) / 34.0f);
+            const int gEnd = (int)std::floor((e.b - 4.0f) / 34.0f);
+            for (int gi = gStart; gi <= gEnd; ++gi) {
+                const float wx = (float)gi * 34.0f + 17.0f;
+                if (wx <= e.a + 8.0f || wx >= e.b - 8.0f) continue;
+                emitRotQuad(wx, sy + 4.6f, 3.4f, 3.4f, 45.0f, { 0.98f, 0.86f, 0.42f, 0.72f });
             }
         } else if (m_mood == 5 && w > 24.0f) {
             const int pStart = (int)std::floor((e.a + 4.0f) / 28.0f);
@@ -1175,9 +1333,13 @@ void InkEngineRenderer::RebuildStaticTerrainCache(const std::vector<GameRect>& r
             }
         }
         if (w > 12.0f) {
-            emitGradV(e.a + 2.0f, sy - 11.0f, w - 4.0f, 11.0f,
+            const float bBandH = (m_mood == 12) ? 18.0f : ((m_mood == 11) ? 15.0f : 11.0f);
+            emitGradV(e.a + 2.0f, sy - bBandH, w - 4.0f, bBandH,
                       { bounceCol.r, bounceCol.g, bounceCol.b, 0.0f },
-                      { bounceCol.r, bounceCol.g, bounceCol.b, bounceCol.a * 0.85f }, true);
+                      { bounceCol.r, bounceCol.g, bounceCol.b, bounceCol.a * ((m_mood == 12) ? 1.05f : 0.85f) }, true);
+            if (m_mood == 12) {
+                emitRect(e.a + 3.0f, sy - 2.0f, w - 6.0f, 1.8f, { 1.00f, 0.68f, 0.22f, 0.30f }, true);
+            }
         }
         if (m_mood == 7 && w > 24.0f) {
             const int icStart = (int)std::floor((e.a + 6.0f) / 22.0f);
@@ -1200,15 +1362,15 @@ void InkEngineRenderer::RebuildStaticTerrainCache(const std::vector<GameRect>& r
         }
     }
 
-    // Left & right edge contact AO gradients & gilded palace pilaster trims
+    // Left & right edge contact AO gradients & gilded palace/observatory pilaster trims
     for (const auto& e : m_leftEdges) {
         const float h = e.b - e.a;
         if (h <= 4.0f) continue;
         emitGradH(e.fixedCoord + 1.5f, e.a + 1.5f, 13.0f, h - 3.0f,
                   { 0.02f, 0.04f, 0.06f, isCyberDark ? 0.44f : 0.28f },
                   { 0.02f, 0.04f, 0.06f, 0.0f });
-        if ((m_mood == 4 || m_mood == 8) && h > 42.0f) {
-            emitRect(e.fixedCoord + 4.5f, e.a + 12.0f, 1.3f, h - 22.0f, { 0.98f, 0.82f, 0.34f, 0.34f });
+        if ((m_mood == 4 || m_mood == 8 || m_mood == 13) && h > 42.0f) {
+            emitRect(e.fixedCoord + 4.5f, e.a + 12.0f, 1.3f, h - 22.0f, { 0.98f, 0.82f, 0.34f, 0.36f });
         }
     }
     for (const auto& e : m_rightEdges) {
@@ -1217,8 +1379,8 @@ void InkEngineRenderer::RebuildStaticTerrainCache(const std::vector<GameRect>& r
         emitGradH(e.fixedCoord - 14.5f, e.a + 1.5f, 13.0f, h - 3.0f,
                   { 0.02f, 0.04f, 0.06f, 0.0f },
                   { 0.02f, 0.04f, 0.06f, isCyberDark ? 0.44f : 0.28f });
-        if ((m_mood == 4 || m_mood == 8) && h > 42.0f) {
-            emitRect(e.fixedCoord - 5.8f, e.a + 12.0f, 1.3f, h - 22.0f, { 0.98f, 0.82f, 0.34f, 0.34f });
+        if ((m_mood == 4 || m_mood == 8 || m_mood == 13) && h > 42.0f) {
+            emitRect(e.fixedCoord - 5.8f, e.a + 12.0f, 1.3f, h - 22.0f, { 0.98f, 0.82f, 0.34f, 0.36f });
         }
     }
 }
@@ -1230,17 +1392,22 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
     const bool isDusk = (m_mood == 1);
     const bool isNight = (m_mood == 2);
     const bool isBloodMoon = (m_mood == 3);
-    const bool isCyberDark = (m_mood == 1 || m_mood == 2 || m_mood == 3 || m_mood == 6 || m_mood == 9);
-    const Color4 inlayAccent = (m_mood == 9) ? Color4{ 0.88f, 0.38f, 1.00f, 0.34f }
-                             : (m_mood == 8) ? Color4{ 0.98f, 0.78f, 0.28f, 0.32f }
-                             : (m_mood == 7) ? Color4{ 0.42f, 0.94f, 1.00f, 0.28f }
-                             : (m_mood == 4) ? Color4{ 0.96f, 0.82f, 0.36f, 0.28f }
-                             : (m_mood == 5) ? Color4{ 0.98f, 0.56f, 0.68f, 0.26f }
-                             : (m_mood == 6) ? Color4{ 0.18f, 0.96f, 0.74f, 0.32f }
-                             : isBloodMoon   ? Color4{ 0.98f, 0.20f, 0.34f, 0.32f }
-                             : (isNight      ? Color4{ 0.12f, 0.92f, 1.00f, 0.32f }
-                             : (isDusk       ? Color4{ 1.00f, 0.38f, 0.56f, 0.28f }
-                                             : Color4{ 0.28f, 0.74f, 0.68f, 0.26f }));
+    const bool isCyberDark = (m_mood == 1 || m_mood == 2 || m_mood == 3 || m_mood == 6 || m_mood == 9 ||
+                              m_mood == 11 || m_mood == 12 || m_mood == 13);
+    const Color4 inlayAccent = (m_mood == 13) ? Color4{ 0.98f, 0.84f, 0.38f, 0.38f }
+                             : (m_mood == 12) ? Color4{ 1.00f, 0.42f, 0.12f, 0.42f }
+                             : (m_mood == 11) ? Color4{ 0.16f, 0.94f, 0.98f, 0.34f }
+                             : (m_mood == 10) ? Color4{ 0.42f, 0.88f, 0.62f, 0.28f }
+                             : (m_mood == 9)  ? Color4{ 0.88f, 0.38f, 1.00f, 0.34f }
+                             : (m_mood == 8)  ? Color4{ 0.98f, 0.78f, 0.28f, 0.32f }
+                             : (m_mood == 7)  ? Color4{ 0.42f, 0.94f, 1.00f, 0.28f }
+                             : (m_mood == 4)  ? Color4{ 0.96f, 0.82f, 0.36f, 0.28f }
+                             : (m_mood == 5)  ? Color4{ 0.98f, 0.56f, 0.68f, 0.26f }
+                             : (m_mood == 6)  ? Color4{ 0.18f, 0.96f, 0.74f, 0.32f }
+                             : isBloodMoon    ? Color4{ 0.98f, 0.20f, 0.34f, 0.32f }
+                             : (isNight       ? Color4{ 0.12f, 0.92f, 1.00f, 0.32f }
+                             : (isDusk        ? Color4{ 1.00f, 0.38f, 0.56f, 0.28f }
+                                              : Color4{ 0.28f, 0.74f, 0.68f, 0.26f }));
 
     auto hash2i = [](int x, int y) -> uint32_t {
         uint32_t h = (uint32_t)(x * 374761393) ^ (uint32_t)(y * 668265263);
@@ -1313,9 +1480,13 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
                                   ex + 0.5f, ey, { 0.14f, 0.14f, 0.16f, 0.62f },
                                   ex - 0.5f, ey, { 0.14f, 0.14f, 0.16f, 0.62f });
         if ((hc & 1u) == 0u) {
-            const Color4 slipCol = (m_mood == 2 || m_mood == 6 || m_mood == 7)
-                ? Color4{ 0.42f, 0.92f, 1.00f, 0.82f }
-                : Color4{ 0.96f, 0.32f, 0.22f, 0.84f };
+            const Color4 slipCol = (m_mood == 13) ? Color4{ 0.98f, 0.86f, 0.40f, 0.86f }
+                                 : (m_mood == 12) ? Color4{ 1.00f, 0.42f, 0.14f, 0.86f }
+                                 : (m_mood == 11) ? Color4{ 0.22f, 0.96f, 0.98f, 0.84f }
+                                 : (m_mood == 10) ? Color4{ 0.34f, 0.92f, 0.60f, 0.82f }
+                                 : (m_mood == 2 || m_mood == 6 || m_mood == 7)
+                                     ? Color4{ 0.42f, 0.92f, 1.00f, 0.82f }
+                                     : Color4{ 0.96f, 0.32f, 0.22f, 0.84f };
             WinPlatform::DrawRotatedQuad(ex + sway * 0.2f, ey + 4.5f, 3.4f, 9.0f, sway * -2.2f, slipCol);
             WinPlatform::DrawRotatedQuad(ex + sway * 0.2f, ey + 2.0f, 3.6f, 1.6f, sway * -2.2f, { 1.0f, 0.86f, 0.34f, 0.92f });
         } else {
@@ -1324,11 +1495,14 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
         }
     }
 
-    // Rainy / Gorge biomes (Moods 2, 3, 6): slow dripping roof water droplets detaching from overhangs
-    if (m_mood == 2 || m_mood == 3 || m_mood == 6) {
-        const Color4 dripCol = (m_mood == 6) ? Color4{ 0.48f, 1.00f, 0.86f, 0.80f }
-                             : (m_mood == 3) ? Color4{ 1.00f, 0.66f, 0.74f, 0.76f }
-                                             : Color4{ 0.68f, 0.94f, 1.00f, 0.82f };
+    // Rainy / Gorge / Misty / Sunken / Forge biomes (Moods 2, 3, 6, 10, 11, 12): slow dripping overhang droplets / lava drops
+    if (m_mood == 2 || m_mood == 3 || m_mood == 6 || m_mood == 10 || m_mood == 11 || m_mood == 12) {
+        const Color4 dripCol = (m_mood == 12) ? Color4{ 1.00f, 0.56f, 0.16f, 0.88f }
+                             : (m_mood == 11) ? Color4{ 0.38f, 0.98f, 1.00f, 0.84f }
+                             : (m_mood == 10) ? Color4{ 0.76f, 0.98f, 0.84f, 0.76f }
+                             : (m_mood == 6)  ? Color4{ 0.48f, 1.00f, 0.86f, 0.80f }
+                             : (m_mood == 3)  ? Color4{ 1.00f, 0.66f, 0.74f, 0.76f }
+                                              : Color4{ 0.68f, 0.94f, 1.00f, 0.82f };
         for (const auto& e : m_botEdges) {
             float x0 = e.a - camX, x1 = e.b - camX, sy = e.fixedCoord - camY;
             if (x1 < -kCullPad || x0 > viewW + kCullPad || sy + 72.0f < -kCullPad || sy - 16.0f > viewH + kCullPad) continue;
@@ -1371,12 +1545,18 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
             if (ch.maxX < vMinX || ch.minX > vMaxX || ch.maxY < vMinY || ch.minY > vMaxY) continue;
             WinPlatform::DrawPrebakedQuadsOffset(ch.addQuads.data(), ch.addQuads.size(), -camX, -camY);
         }
-        if (m_mood == 2 || m_mood == 3 || m_mood == 6 || m_mood == 7 || m_mood == 9) {
-            const Color4 caustCol = (m_mood == 9) ? Color4{ 0.88f, 0.46f, 1.00f, 0.24f }
-                                  : (m_mood == 7) ? Color4{ 0.62f, 0.96f, 1.00f, 0.26f }
-                                  : (m_mood == 6) ? Color4{ 0.26f, 0.98f, 0.80f, 0.28f }
-                                  : (m_mood == 3) ? Color4{ 0.98f, 0.34f, 0.42f, 0.20f }
-                                                  : Color4{ 0.32f, 0.84f, 1.00f, 0.24f };
+        if (m_mood == 2 || m_mood == 3 || m_mood == 6 || m_mood == 7 || m_mood == 9 ||
+            m_mood == 10 || m_mood == 11 || m_mood == 12 || m_mood == 13) {
+            const Color4 caustCol = (m_mood == 13) ? Color4{ 0.98f, 0.86f, 0.48f, 0.22f }
+                                  : (m_mood == 12) ? Color4{ 1.00f, 0.38f, 0.12f, 0.36f }
+                                  : (m_mood == 11) ? Color4{ 0.20f, 0.98f, 1.00f, 0.42f }
+                                  : (m_mood == 10) ? Color4{ 0.62f, 0.96f, 0.68f, 0.20f }
+                                  : (m_mood == 9)  ? Color4{ 0.88f, 0.46f, 1.00f, 0.24f }
+                                  : (m_mood == 7)  ? Color4{ 0.62f, 0.96f, 1.00f, 0.26f }
+                                  : (m_mood == 6)  ? Color4{ 0.26f, 0.98f, 0.80f, 0.28f }
+                                  : (m_mood == 3)  ? Color4{ 0.98f, 0.34f, 0.42f, 0.20f }
+                                                   : Color4{ 0.32f, 0.84f, 1.00f, 0.24f };
+            const float caustH = (m_mood == 11) ? 10.5f : ((m_mood == 12) ? 10.0f : 6.5f);
             for (const auto& e : m_botEdges) {
                 float x0 = e.a - camX, x1 = e.b - camX, sy = e.fixedCoord - camY;
                 if (x1 < -kCullPad || x0 > viewW + kCullPad || sy + 24.0f < -kCullPad || sy - 24.0f > viewH + kCullPad) continue;
@@ -1393,7 +1573,7 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
                     const float lum = wave * wave2;
                     if (lum < 0.18f) continue;
                     const float cw = 10.0f + lum * 14.0f;
-                    WinPlatform::DrawGradientQuad(wx - cw * 0.5f - camX, sy - 7.5f, cw, 6.5f,
+                    WinPlatform::DrawGradientQuad(wx - cw * 0.5f - camX, sy - caustH - 1.0f, cw, caustH,
                                                   { caustCol.r, caustCol.g, caustCol.b, 0.0f },
                                                   { caustCol.r, caustCol.g, caustCol.b, caustCol.a * lum });
                 }
@@ -1405,16 +1585,20 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
     // 0b2. Wet / Polished Floor Reflections now run pixel-exact in GPU HLSL (ApplyPlanarSSR)!
     // Keep only a whisper-subtle 4px surface moisture lip along wet top edges to ground contact.
     {
-        const Color4 wetSheen = (m_mood == 9) ? Color4{ 0.72f, 0.46f, 0.96f, 0.10f }
-                              : (m_mood == 8) ? Color4{ 1.00f, 0.86f, 0.48f, 0.10f }
-                              : (m_mood == 7) ? Color4{ 0.68f, 0.94f, 1.00f, 0.11f }
-                              : (m_mood == 4) ? Color4{ 0.92f, 0.95f, 1.00f, 0.09f }
-                              : (m_mood == 5) ? Color4{ 1.00f, 0.76f, 0.82f, 0.08f }
-                              : (m_mood == 6) ? Color4{ 0.28f, 0.92f, 0.78f, 0.10f }
-                              : isBloodMoon   ? Color4{ 0.92f, 0.26f, 0.34f, 0.10f }
-                              : (isNight      ? Color4{ 0.28f, 0.78f, 0.96f, 0.11f }
-                              : (isDusk       ? Color4{ 0.98f, 0.52f, 0.44f, 0.09f }
-                                              : Color4{ 0.46f, 0.82f, 0.80f, 0.08f }));
+        const Color4 wetSheen = (m_mood == 13) ? Color4{ 0.94f, 0.86f, 0.56f, 0.11f }
+                              : (m_mood == 12) ? Color4{ 1.00f, 0.48f, 0.18f, 0.11f }
+                              : (m_mood == 11) ? Color4{ 0.20f, 0.94f, 1.00f, 0.13f }
+                              : (m_mood == 10) ? Color4{ 0.44f, 0.88f, 0.66f, 0.09f }
+                              : (m_mood == 9)  ? Color4{ 0.72f, 0.46f, 0.96f, 0.10f }
+                              : (m_mood == 8)  ? Color4{ 1.00f, 0.86f, 0.48f, 0.10f }
+                              : (m_mood == 7)  ? Color4{ 0.68f, 0.94f, 1.00f, 0.11f }
+                              : (m_mood == 4)  ? Color4{ 0.92f, 0.95f, 1.00f, 0.09f }
+                              : (m_mood == 5)  ? Color4{ 1.00f, 0.76f, 0.82f, 0.08f }
+                              : (m_mood == 6)  ? Color4{ 0.28f, 0.92f, 0.78f, 0.10f }
+                              : isBloodMoon    ? Color4{ 0.92f, 0.26f, 0.34f, 0.10f }
+                              : (isNight       ? Color4{ 0.28f, 0.78f, 0.96f, 0.11f }
+                              : (isDusk        ? Color4{ 0.98f, 0.52f, 0.44f, 0.09f }
+                                               : Color4{ 0.46f, 0.82f, 0.80f, 0.08f }));
         for (const auto& e : m_topEdges) {
             const float x0 = e.a - camX, x1 = e.b - camX, sy = e.fixedCoord - camY;
             if (x1 < -kCullPad || x0 > viewW + kCullPad || sy + 18.0f < -kCullPad || sy - 10.0f > viewH + kCullPad) continue;
@@ -1427,13 +1611,14 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
         }
     }
 
-    // 0b3. Deterministic surface raindrop splash ripples & V-droplets in rainy / misty moods (1, 2, 3, 6)
-    if (m_mood == 1 || m_mood == 2 || m_mood == 3 || m_mood == 6) {
+    // 0b3. Deterministic surface raindrop splash ripples & V-droplets in rainy / misty moods (1, 2, 3, 6, 10)
+    if (m_mood == 1 || m_mood == 2 || m_mood == 3 || m_mood == 6 || m_mood == 10) {
         const float splashPeriod = (m_mood == 2 || m_mood == 3) ? 0.56f : 0.94f;
-        const Color4 dropCol = (m_mood == 3) ? Color4{ 1.00f, 0.72f, 0.78f, 0.72f }
-                             : (m_mood == 6) ? Color4{ 0.62f, 1.00f, 0.90f, 0.68f }
-                             : (m_mood == 1) ? Color4{ 1.00f, 0.84f, 0.72f, 0.54f }
-                                             : Color4{ 0.74f, 0.94f, 1.00f, 0.76f };
+        const Color4 dropCol = (m_mood == 10) ? Color4{ 0.74f, 0.98f, 0.84f, 0.58f }
+                             : (m_mood == 3)  ? Color4{ 1.00f, 0.72f, 0.78f, 0.72f }
+                             : (m_mood == 6)  ? Color4{ 0.62f, 1.00f, 0.90f, 0.68f }
+                             : (m_mood == 1)  ? Color4{ 1.00f, 0.84f, 0.72f, 0.54f }
+                                              : Color4{ 0.74f, 0.94f, 1.00f, 0.76f };
         for (const auto& e : m_topEdges) {
             const float x0 = e.a - camX;
             const float x1 = e.b - camX;
@@ -1601,9 +1786,13 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
         const float sx = r.x1 - camX;
         const float sy = r.y1 - camY;
         if (sx + w < -kCullPad || sx > viewW + kCullPad || sy + h < -kCullPad || sy > viewH + kCullPad) continue;
-        const Color4 deepCol = isNight ? Color4{ 0.045f, 0.075f, 0.130f, 0.34f * r.rectColor.a }
-                             : (isDusk ? Color4{ 0.24f, 0.13f, 0.11f, 0.28f * r.rectColor.a }
-                                       : Color4{ 0.17f, 0.27f, 0.25f, 0.25f * r.rectColor.a });
+        const Color4 deepCol = (m_mood == 13) ? Color4{ 0.05f, 0.06f, 0.14f, 0.34f * r.rectColor.a }
+                             : (m_mood == 12) ? Color4{ 0.08f, 0.03f, 0.03f, 0.38f * r.rectColor.a }
+                             : (m_mood == 11) ? Color4{ 0.03f, 0.10f, 0.16f, 0.36f * r.rectColor.a }
+                             : (m_mood == 10) ? Color4{ 0.10f, 0.24f, 0.19f, 0.26f * r.rectColor.a }
+                             : isNight        ? Color4{ 0.045f, 0.075f, 0.130f, 0.34f * r.rectColor.a }
+                             : (isDusk        ? Color4{ 0.24f, 0.13f, 0.11f, 0.28f * r.rectColor.a }
+                                              : Color4{ 0.17f, 0.27f, 0.25f, 0.25f * r.rectColor.a });
         const float shadeStart = sy + h * 0.42f;
         const float shadeH = h * 0.58f;
         WinPlatform::DrawGradientQuad(sx + 1.5f, shadeStart, std::max(2.0f, w - 3.0f), shadeH,
@@ -1627,9 +1816,13 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
         if (ex2 < -kCullPad || ex1 > viewW + kCullPad || ey2 < -kCullPad || ey1 > viewH + kCullPad) continue;
         WinPlatform::DrawTriangle(ex1 + 2.0f, ey1 + 1.5f, ex1 - 11.0f, ey1 - 5.5f, ex1 + 1.0f, ey1 + 7.0f, eaveInk);
         WinPlatform::DrawTriangle(ex2 - 2.0f, ey1 + 1.5f, ex2 + 11.0f, ey1 - 5.5f, ex2 - 1.0f, ey1 + 7.0f, eaveInk);
-        const Color4 eaveBeacon = isBloodMoon ? Color4{ 1.0f, 0.16f, 0.34f, 0.92f }
-                                : (isDusk ? Color4{ 1.0f, 0.26f, 0.62f, 0.90f }
-                                          : Color4{ 0.10f, 0.96f, 1.0f, 0.92f });
+        const Color4 eaveBeacon = (m_mood == 13) ? Color4{ 0.98f, 0.86f, 0.42f, 0.94f }
+                                : (m_mood == 12) ? Color4{ 1.00f, 0.44f, 0.14f, 0.94f }
+                                : (m_mood == 11) ? Color4{ 0.16f, 0.98f, 1.00f, 0.94f }
+                                : (m_mood == 10) ? Color4{ 0.32f, 0.94f, 0.62f, 0.90f }
+                                : isBloodMoon    ? Color4{ 1.0f, 0.16f, 0.34f, 0.92f }
+                                : (isDusk        ? Color4{ 1.0f, 0.26f, 0.62f, 0.90f }
+                                                 : Color4{ 0.10f, 0.96f, 1.0f, 0.92f });
         DrawInkSoftHalo(ex1 - 10.5f, ey1 - 4.8f, 4.2f, eaveBeacon, { eaveBeacon.r, eaveBeacon.g, eaveBeacon.b, 0.0f }, 8);
         DrawInkSoftHalo(ex2 + 10.5f, ey1 - 4.8f, 4.2f, eaveBeacon, { eaveBeacon.r, eaveBeacon.g, eaveBeacon.b, 0.0f }, 8);
         WinPlatform::DrawQuad(ex1 - 11.6f, ey1 - 5.8f, 2.2f, 2.2f, { 0.96f, 0.98f, 1.0f, 0.96f });
@@ -1664,7 +1857,15 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
             WinPlatform::DrawPolyQuad(x0, y0, cL, x1, y1, cR, x2, y2, cR, x3, y3, cL);
         } else {
             float x3 = f.x3 - camX, y3 = f.y3 - camY;
-            Color4 cPeak = isNight
+            Color4 cPeak = (m_mood == 13)
+                ? ((f.kind == 1) ? Color4{ 0.68f, 0.56f, 0.24f, f.alpha * 0.72f } : Color4{ 0.14f, 0.16f, 0.34f, f.alpha * 0.92f })
+                : (m_mood == 12)
+                ? ((f.kind == 1) ? Color4{ 0.72f, 0.24f, 0.10f, f.alpha * 0.85f } : Color4{ 0.14f, 0.08f, 0.08f, f.alpha * 0.95f })
+                : (m_mood == 11)
+                ? ((f.kind == 1) ? Color4{ 0.16f, 0.62f, 0.66f, f.alpha * 0.82f } : Color4{ 0.08f, 0.24f, 0.34f, f.alpha * 0.94f })
+                : (m_mood == 10)
+                ? ((f.kind == 1) ? Color4{ 0.42f, 0.64f, 0.44f, f.alpha * 0.80f } : Color4{ 0.14f, 0.38f, 0.28f, f.alpha * 0.90f })
+                : isNight
                 ? ((f.kind == 1) ? Color4{ 0.24f, 0.34f, 0.42f, f.alpha * 0.72f } : Color4{ 0.10f, 0.16f, 0.24f, f.alpha * 0.95f })
                 : (isDusk
                     ? ((f.kind == 1) ? Color4{ 0.68f, 0.36f, 0.18f, f.alpha * 0.90f } : Color4{ 0.30f, 0.16f, 0.14f, f.alpha })
@@ -1848,8 +2049,75 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
             const int pid = std::max(0, std::min(3, (int)std::round(r.param1)));
             const Color4 pc = kPairCols[pid];
             const float pulse = 1.0f + 0.07f * std::sin(globalTime * 4.5f + (float)r.uid);
-            DrawInkSoftHalo(cx, cy, 36.0f * pulse, { pc.r, pc.g, pc.b, 0.30f * a }, { pc.r, pc.g, pc.b, 0.0f }, 16);
+            if (m_lightHaloTex == 0) {
+                DrawInkSoftHalo(cx, cy, 36.0f * pulse, { pc.r, pc.g, pc.b, 0.30f * a }, { pc.r, pc.g, pc.b, 0.0f }, 16);
+            }
             if (visPortalCount < 24) visPortals[visPortalCount++] = &r;
+            continue;
+        }
+
+        // Hand-painted HDR-pass World Props: Stone Lantern (185), Resonance Bell (950), Exit Shrine Torii Gate (ExitDoor / 58)
+        if (r.typeId == 185 && m_lanternTex != 0) {
+            const float lx = r.CenterX() - camX;
+            const float lBotY = r.y2 - camY;
+            const float lh = r.Height();
+            if (lx < -72.0f || lx > viewW + 72.0f || lBotY < -72.0f || lBotY - lh > viewH + 72.0f) continue;
+            const float drawSz = std::max(48.0f, lh * 1.12f);
+            // Stone base bottom sits at y=242/256 in ink_prop_lantern.png; align flush with ground lBotY.
+            const float drawY = lBotY - drawSz * (242.0f / 256.0f);
+            WinPlatform::DrawTexturedQuad(m_lanternTex, lx - drawSz * 0.5f, drawY, drawSz, drawSz,
+                                          0.0f, 0.0f, 1.0f, 1.0f, { 1.0f, 0.99f, 0.96f, a });
+            const float eu = std::fmod(globalTime * 0.95f + (float)(r.uid % 7) * 0.17f, 1.0f);
+            const float fireY = drawY + drawSz * (106.0f / 256.0f);
+            WinPlatform::DrawQuad(lx + std::sin(globalTime * 5.0f + (float)r.uid) * 2.5f,
+                                  fireY - 4.0f - eu * 14.0f, 1.4f, 1.4f,
+                                  { 1.00f, 0.86f, 0.42f, (1.0f - eu) * 0.78f * a });
+            continue;
+        }
+        if (r.typeId == InkTid::kResonanceBell && m_bellTex != 0) {
+            const float bx = r.CenterX() - camX;
+            const float bTopY = r.y1 - camY;
+            const float bw = r.Width();
+            const float bh = r.Height();
+            if (bx < -72.0f || bx > viewW + 72.0f || bTopY + bh < -72.0f || bTopY > viewH + 72.0f) continue;
+            const float ringFrac = (r.mechTimer > 0.0f) ? (1.0f - std::max(0.0f, std::min(1.0f, r.mechTimer / 0.65f))) : 0.0f;
+            const float swayAng = (r.mechTimer > 0.0f)
+                ? (std::sin(ringFrac * 22.0f) * 11.5f * (1.0f - ringFrac))
+                : (std::sin(globalTime * 2.2f + bx * 0.03f) * 1.5f);
+            const float drawSz = std::max(bw, bh) * 1.18f;
+            // Top beam spans y=18..48/256 (center y=33/256) in ink_prop_bell.png; pivot cleanly around beam center.
+            const float sa = swayAng * kInkDegToRad;
+            const float beamCenterFrac = 33.0f / 256.0f;
+            const float pivotY = bTopY + drawSz * beamCenterFrac;
+            const float pivotDist = drawSz * (0.5f - beamCenterFrac);
+            const float bcx = bx - std::sin(sa) * pivotDist;
+            const float bcy = pivotY + std::cos(sa) * pivotDist;
+            const bool lit = (r.portalCooldown > 0.0f || r.mechTimer > 0.0f);
+            const Color4 bellTint = lit ? Color4{ 1.00f, 0.97f, 0.88f, a } : Color4{ 0.98f, 0.98f, 0.96f, a };
+            WinPlatform::DrawTexturedQuad(m_bellTex, bcx - drawSz * 0.5f, bcy - drawSz * 0.5f, drawSz, drawSz,
+                                          0.0f, 0.0f, 1.0f, 1.0f, bellTint, swayAng);
+            continue;
+        }
+        if (r.kind == RectKind::ExitDoor && m_toriiExitTex != 0) {
+            const float gx = r.CenterX() - camX;
+            const float gBotY = r.y2 - camY;
+            const float gw = r.Width();
+            const float gh = r.Height();
+            if (gx < -96.0f || gx > viewW + 96.0f || gBotY < -96.0f || gBotY - gh > viewH + 96.0f) continue;
+            const float trigAnim = r.doorTriggered ? std::min(1.0f, r.doorAnimFrame / 18.0f) : 0.0f;
+            const float drawSz = std::max(66.0f, gh * 1.24f) * (1.0f + trigAnim * 0.06f);
+            // Stone plinth bases sit at y=366/384 in ink_prop_torii_exit.png; align flush with ground gBotY.
+            const float drawY = gBotY - drawSz * (366.0f / 384.0f);
+            WinPlatform::DrawTexturedQuad(m_toriiExitTex, gx - drawSz * 0.5f, drawY, drawSz, drawSz,
+                                          0.0f, 0.0f, 1.0f, 1.0f, { 1.0f, 0.99f, 0.96f, a });
+            for (int ek = 0; ek < 3; ++ek) {
+                const float eu = std::fmod(globalTime * 0.65f + (float)ek * 0.33f, 1.0f);
+                const float ex = gx + std::sin(globalTime * 3.0f + (float)ek * 2.1f) * (gw * 0.24f);
+                const float ey = gBotY - 6.0f - eu * (gh * 0.78f);
+                const Color4 spCol = (ek == 1) ? Color4{ 1.00f, 0.94f, 0.56f, (1.0f - eu) * 0.88f * a }
+                                               : Color4{ 0.56f, 1.00f, 0.78f, (1.0f - eu) * 0.86f * a };
+                WinPlatform::DrawQuad(ex - 1.0f, ey - 1.0f, 2.0f, 2.0f, spCol);
+            }
             continue;
         }
 
@@ -1958,14 +2226,21 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
                 WinPlatform::DrawRotatedQuad(cx, cy, 34.0f, 34.0f, globalTime * 110.0f, { pc.r, pc.g, pc.b, 0.65f * a });
                 DrawInkCircleApprox(cx, cy, 18.0f, { pc.r, pc.g, pc.b, 0.85f * a });
             }
-            DrawInkSoftHalo(cx, cy, 10.0f * pulse, { 1.0f, 0.99f, 1.0f, 0.75f * a }, { pc.r, pc.g, pc.b, 0.0f }, 10);
+            if (m_lightHaloTex != 0) {
+                const float coreSz = 32.0f * pulse;
+                WinPlatform::DrawTexturedQuad(m_lightHaloTex, cx - coreSz * 0.5f, cy - coreSz * 0.5f, coreSz, coreSz,
+                                              0.0f, 0.0f, 1.0f, 1.0f, { 1.0f, 0.99f, 1.0f, 0.68f * a }, -globalTime * 45.0f);
+            } else {
+                DrawInkSoftHalo(cx, cy, 10.0f * pulse, { 1.0f, 0.99f, 1.0f, 0.75f * a }, { pc.r, pc.g, pc.b, 0.0f }, 10);
+            }
         }
         WinPlatform::SetAdditiveBlending(false);
     }
 
-    // 2b. Distant Living Ambient Silhouettes (gliding sky birds on bright moods / subtle skyline beacons on cyber nights)
-    if (m_mood == 0 || m_mood == 4 || m_mood == 5 || m_mood == 8) {
+    // 2b. Distant Living Ambient Silhouettes (gliding sky birds / underwater pearl bubbles / forge embers / starlight glints)
+    if (m_mood == 0 || m_mood == 4 || m_mood == 5 || m_mood == 8 || m_mood == 10) {
         const Color4 craneCol = (m_mood == 4 || m_mood == 8) ? Color4{ 0.36f, 0.30f, 0.24f, 0.34f }
+                              : (m_mood == 10)               ? Color4{ 0.10f, 0.24f, 0.18f, 0.38f }
                                                              : Color4{ 0.14f, 0.20f, 0.20f, 0.36f };
         for (int b = 0; b < 3; ++b) {
             const float spd = 16.0f + (float)b * 4.5f;
@@ -1975,6 +2250,59 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
             WinPlatform::DrawTriangle(bx - 5.5f, by - flap, bx, by, bx - 1.5f, by + 1.4f, craneCol);
             WinPlatform::DrawTriangle(bx + 5.5f, by - flap, bx, by, bx + 1.5f, by + 1.4f, craneCol);
         }
+    } else if (m_mood == 11) {
+        // SunkenShrine: rising subtle translucent pearl/bubble wisps drifting upward through underwater ruins
+        WinPlatform::SetAdditiveBlending(true);
+        for (int bi = 0; bi < 16; ++bi) {
+            const uint32_t hv = hash2i(bi * 29, 711);
+            const float seedX = (float)(hv & 1023u) / 1024.0f;
+            const float seedY = (float)((hv >> 10) & 1023u) / 1024.0f;
+            const float riseSpd = 12.0f + (float)((hv >> 20) & 7u) * 2.6f;
+            const float bx = std::fmod(seedX * viewW - camX * 0.26f + 4000.0f, viewW + 40.0f) - 20.0f
+                           + std::sin(globalTime * (1.2f + (float)(bi % 4) * 0.3f) + (float)bi * 1.7f) * 7.0f;
+            const float by = std::fmod(seedY * viewH - globalTime * riseSpd - camY * 0.16f + 8000.0f, viewH + 36.0f) - 18.0f;
+            const float bRad = 2.0f + (float)(bi % 4) * 0.95f;
+            const float yEdge = std::min(1.0f, std::min((by + 16.0f) / 36.0f, (viewH + 16.0f - by) / 36.0f));
+            const float ba = 0.24f * std::max(0.0f, yEdge);
+            DrawInkSoftHalo(bx, by, bRad * 2.2f, { 0.32f, 0.96f, 1.00f, ba }, { 0.18f, 0.88f, 1.00f, 0.0f }, 8);
+            DrawInkCircleApprox(bx, by, bRad * 1.35f, { 0.72f, 0.98f, 1.00f, ba * 0.75f });
+            WinPlatform::DrawQuad(bx - bRad * 0.35f, by - bRad * 0.35f, 1.2f, 1.2f, { 0.98f, 1.00f, 1.00f, ba * 1.4f });
+        }
+        WinPlatform::SetAdditiveBlending(false);
+    } else if (m_mood == 12) {
+        // VolcanicForge: rising glowing molten forge embers drifting upward from abyssal foundry
+        WinPlatform::SetAdditiveBlending(true);
+        for (int ei = 0; ei < 14; ++ei) {
+            const uint32_t hv = hash2i(ei * 31, 812);
+            const float seedX = (float)(hv & 1023u) / 1024.0f;
+            const float seedY = (float)((hv >> 10) & 1023u) / 1024.0f;
+            const float riseSpd = 18.0f + (float)((hv >> 20) & 7u) * 3.8f;
+            const float ex = std::fmod(seedX * viewW + globalTime * 6.0f - camX * 0.24f + 4000.0f, viewW + 40.0f) - 20.0f
+                           + std::sin(globalTime * 2.1f + (float)ei * 1.4f) * 8.0f;
+            const float ey = std::fmod(seedY * viewH - globalTime * riseSpd - camY * 0.14f + 8000.0f, viewH + 36.0f) - 18.0f;
+            const float flick = 0.55f + 0.45f * std::sin(globalTime * 7.0f + (float)ei * 2.3f);
+            const Color4 eCol = (ei & 1) ? Color4{ 1.00f, 0.42f, 0.12f, 0.48f * flick }
+                                         : Color4{ 1.00f, 0.80f, 0.26f, 0.44f * flick };
+            DrawInkSoftHalo(ex, ey, 4.8f, eCol, { eCol.r, eCol.g, eCol.b, 0.0f }, 6);
+            WinPlatform::DrawQuad(ex - 0.9f, ey - 0.9f, 1.8f, 1.8f, { 1.00f, 0.94f, 0.72f, 0.65f * flick });
+        }
+        WinPlatform::SetAdditiveBlending(false);
+    } else if (m_mood == 13) {
+        // AstralObservatory: delicate twinkling starlight glints & celestial dust across upper sky
+        WinPlatform::SetAdditiveBlending(true);
+        for (int si = 0; si < 12; ++si) {
+            const uint32_t hv = hash2i(si * 37, 913);
+            const float sxS = std::fmod((float)(hv & 1023u) / 1024.0f * viewW - camX * 0.06f + 4000.0f, viewW + 40.0f) - 20.0f;
+            const float syS = viewH * (0.06f + (float)((hv >> 10) & 255u) / 256.0f * 0.36f);
+            const float twk = 0.30f + 0.70f * std::pow(0.5f + 0.5f * std::sin(globalTime * (1.6f + (float)(si % 5) * 0.45f) + (float)si * 1.9f), 2.0f);
+            const Color4 stCol = (si & 1) ? Color4{ 0.98f, 0.88f, 0.52f, 0.48f * twk }
+                                          : Color4{ 0.78f, 0.84f, 1.00f, 0.44f * twk };
+            const float arm = 3.2f + twk * 3.0f;
+            WinPlatform::DrawQuad(sxS - arm, syS - 0.5f, arm * 2.0f, 1.0f, stCol);
+            WinPlatform::DrawQuad(sxS - 0.5f, syS - arm, 1.0f, arm * 2.0f, stCol);
+            WinPlatform::DrawQuad(sxS - 0.9f, syS - 0.9f, 1.8f, 1.8f, { 1.00f, 0.98f, 0.94f, 0.62f * twk });
+        }
+        WinPlatform::SetAdditiveBlending(false);
     } else if (m_mood == 1 || m_mood == 2 || m_mood == 3) {
         WinPlatform::SetAdditiveBlending(true);
         for (int k = 0; k < 4; ++k) {
@@ -1992,17 +2320,25 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
 
     // 2c. 2D Volumetric God Rays (Tyndall sun/moon/aurora shafts) + Light-Caught Floating Dust Motes
     {
-        const Color4 rayCol = (m_mood == 9) ? Color4{ 0.82f, 0.44f, 1.00f, 0.072f }
-                            : (m_mood == 8) ? Color4{ 1.00f, 0.86f, 0.44f, 0.095f }
-                            : (m_mood == 7) ? Color4{ 0.32f, 0.96f, 0.88f, 0.085f }
-                            : (m_mood == 6) ? Color4{ 0.28f, 0.96f, 0.78f, 0.078f }
-                            : (m_mood == 5) ? Color4{ 1.00f, 0.78f, 0.84f, 0.080f }
-                            : (m_mood == 4) ? Color4{ 1.00f, 0.95f, 0.78f, 0.090f }
-                            : (m_mood == 3) ? Color4{ 1.00f, 0.28f, 0.36f, 0.068f }
-                            : (m_mood == 2) ? Color4{ 0.38f, 0.78f, 1.00f, 0.058f }
-                            : (m_mood == 1) ? Color4{ 1.00f, 0.62f, 0.34f, 0.092f }
-                                            : Color4{ 0.88f, 0.98f, 0.92f, 0.082f };
-        const float slantX = (m_mood == 7) ? -48.0f
+        const Color4 rayCol = (m_mood == 13) ? Color4{ 0.88f, 0.82f, 1.00f, 0.078f }
+                            : (m_mood == 12) ? Color4{ 1.00f, 0.52f, 0.18f, 0.075f }
+                            : (m_mood == 11) ? Color4{ 0.24f, 0.96f, 1.00f, 0.095f }
+                            : (m_mood == 10) ? Color4{ 0.72f, 0.98f, 0.74f, 0.088f }
+                            : (m_mood == 9)  ? Color4{ 0.82f, 0.44f, 1.00f, 0.072f }
+                            : (m_mood == 8)  ? Color4{ 1.00f, 0.86f, 0.44f, 0.095f }
+                            : (m_mood == 7)  ? Color4{ 0.32f, 0.96f, 0.88f, 0.085f }
+                            : (m_mood == 6)  ? Color4{ 0.28f, 0.96f, 0.78f, 0.078f }
+                            : (m_mood == 5)  ? Color4{ 1.00f, 0.78f, 0.84f, 0.080f }
+                            : (m_mood == 4)  ? Color4{ 1.00f, 0.95f, 0.78f, 0.090f }
+                            : (m_mood == 3)  ? Color4{ 1.00f, 0.28f, 0.36f, 0.068f }
+                            : (m_mood == 2)  ? Color4{ 0.38f, 0.78f, 1.00f, 0.058f }
+                            : (m_mood == 1)  ? Color4{ 1.00f, 0.62f, 0.34f, 0.092f }
+                                             : Color4{ 0.88f, 0.98f, 0.92f, 0.082f };
+        const float slantX = (m_mood == 7)  ? -48.0f
+                           : (m_mood == 11) ? -68.0f
+                           : (m_mood == 13) ? -110.0f
+                           : (m_mood == 12) ? -140.0f
+                           : (m_mood == 10) ? -160.0f
                            : (m_mood == 2 || m_mood == 3) ? -125.0f
                                                           : -175.0f;
         float rayTopX[4]{};
@@ -2041,8 +2377,9 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
             const float seedX = (float)(hv & 1023u) / 1024.0f;
             const float seedY = (float)((hv >> 10) & 1023u) / 1024.0f;
             const float spdX = 5.0f + (float)((hv >> 20) & 7u) * 1.8f;
-            const float spdY = (m_mood == 6 || m_mood == 9) ? -(6.0f + (float)(mi % 5) * 1.4f)
-                                                            : (2.0f + (float)(mi % 4) * 1.1f);
+            const float spdY = (m_mood == 6 || m_mood == 9 || m_mood == 11 || m_mood == 12)
+                                   ? -(6.0f + (float)(mi % 5) * 1.4f)
+                                   : (2.0f + (float)(mi % 4) * 1.1f);
             float mx = std::fmod(seedX * viewW + globalTime * spdX - camX * 0.22f + 4000.0f, viewW + 40.0f) - 20.0f;
             float my = std::fmod(seedY * viewH + globalTime * spdY - camY * 0.14f + 4000.0f, viewH + 30.0f) - 15.0f;
             mx += std::sin(globalTime * 1.3f + (float)mi * 1.7f) * 6.5f;
@@ -2071,18 +2408,22 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
         WinPlatform::SetAdditiveBlending(false);
     }
 
-    // 3. Two-Layer Smooth Undulating Abyss Cloud Sea / Valley Mist pinned to bottom edge (10-mood tailored)
+    // 3. Two-Layer Smooth Undulating Abyss Cloud Sea / Valley Mist pinned to bottom edge (14-mood tailored)
     {
-        const Color4 seaCol = (m_mood == 9) ? Color4{ 0.38f, 0.18f, 0.58f, 0.32f }
-                            : (m_mood == 8) ? Color4{ 0.98f, 0.88f, 0.64f, 0.34f }
-                            : (m_mood == 7) ? Color4{ 0.72f, 0.92f, 0.98f, 0.32f }
-                            : (m_mood == 6) ? Color4{ 0.14f, 0.56f, 0.50f, 0.32f }
-                            : (m_mood == 5) ? Color4{ 0.98f, 0.84f, 0.86f, 0.32f }
-                            : (m_mood == 4) ? Color4{ 0.98f, 0.96f, 0.90f, 0.38f }
-                            : (m_mood == 3) ? Color4{ 0.36f, 0.10f, 0.16f, 0.34f }
-                            : (m_mood == 2) ? Color4{ 0.12f, 0.20f, 0.32f, 0.34f }
-                            : (m_mood == 1) ? Color4{ 0.86f, 0.48f, 0.34f, 0.30f }
-                                            : Color4{ 0.92f, 0.94f, 0.90f, 0.34f };
+        const Color4 seaCol = (m_mood == 13) ? Color4{ 0.20f, 0.18f, 0.44f, 0.34f }
+                            : (m_mood == 12) ? Color4{ 0.88f, 0.24f, 0.08f, 0.38f }
+                            : (m_mood == 11) ? Color4{ 0.08f, 0.38f, 0.48f, 0.36f }
+                            : (m_mood == 10) ? Color4{ 0.78f, 0.94f, 0.84f, 0.36f }
+                            : (m_mood == 9)  ? Color4{ 0.38f, 0.18f, 0.58f, 0.32f }
+                            : (m_mood == 8)  ? Color4{ 0.98f, 0.88f, 0.64f, 0.34f }
+                            : (m_mood == 7)  ? Color4{ 0.72f, 0.92f, 0.98f, 0.32f }
+                            : (m_mood == 6)  ? Color4{ 0.14f, 0.56f, 0.50f, 0.32f }
+                            : (m_mood == 5)  ? Color4{ 0.98f, 0.84f, 0.86f, 0.32f }
+                            : (m_mood == 4)  ? Color4{ 0.98f, 0.96f, 0.90f, 0.38f }
+                            : (m_mood == 3)  ? Color4{ 0.36f, 0.10f, 0.16f, 0.34f }
+                            : (m_mood == 2)  ? Color4{ 0.12f, 0.20f, 0.32f, 0.34f }
+                            : (m_mood == 1)  ? Color4{ 0.86f, 0.48f, 0.34f, 0.30f }
+                                             : Color4{ 0.92f, 0.94f, 0.90f, 0.34f };
         const Color4 seaZero{ seaCol.r, seaCol.g, seaCol.b, 0.0f };
         const float mistTopY = viewH * 0.82f;
         WinPlatform::DrawGradientQuad(0.0f, mistTopY, viewW, viewH - mistTopY, seaZero, { seaCol.r, seaCol.g, seaCol.b, seaCol.a * 0.72f });
@@ -2111,30 +2452,50 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
         }
     }
 
-    // 3b. Soft Emissive Bloom Layering (Ori / Hyper Light Drifter / Animal Well style two-tier velvety luminance)
+    // 3b. Soft Emissive Bloom Layering (HDR additive painterly m_lightHaloTex blooms + m_shockRingTex acoustic waves)
     {
         WinPlatform::SetAdditiveBlending(true);
-        auto drawVelvetBloom = [&](float sx, float sy, float innerR, float outerR, const Color4& col, float inten) {
-            const float dayDim = (!isCyberDark && m_mood != 0) ? 0.58f : 1.0f;
-            const float aOut = 0.16f * inten * dayDim;
-            const float aIn  = 0.34f * inten * dayDim;
-            DrawInkSoftHalo(sx, sy, outerR, { col.r, col.g, col.b, aOut }, { col.r, col.g, col.b, 0.0f }, 14);
-            DrawInkSoftHalo(sx, sy, innerR, { std::min(1.0f, col.r + 0.18f), std::min(1.0f, col.g + 0.18f), std::min(1.0f, col.b + 0.18f), aIn },
-                            { col.r, col.g, col.b, 0.0f }, 12);
+        auto drawVelvetBloom = [&](float bx, float by, float innerR, float outerR, const Color4& col, float inten) {
+            const float dayDim = (!isCyberDark && m_mood != 0 && m_mood != 10) ? 0.58f : 1.0f;
+            const float aOut = 0.24f * inten * dayDim;
+            const float aIn  = 0.42f * inten * dayDim;
+            const Color4 coreTint{ std::min(1.0f, col.r + 0.20f), std::min(1.0f, col.g + 0.20f), std::min(1.0f, col.b + 0.20f), aIn };
+            if (m_lightHaloTex != 0) {
+                const float outSz = outerR * 2.35f;
+                const float inSz  = innerR * 2.30f;
+                WinPlatform::DrawTexturedQuad(m_lightHaloTex, bx - outSz * 0.5f, by - outSz * 0.5f, outSz, outSz,
+                                              0.0f, 0.0f, 1.0f, 1.0f, { col.r, col.g, col.b, aOut });
+                WinPlatform::DrawTexturedQuad(m_lightHaloTex, bx - inSz * 0.5f, by - inSz * 0.5f, inSz, inSz,
+                                              0.0f, 0.0f, 1.0f, 1.0f, coreTint);
+            } else {
+                DrawInkSoftHalo(bx, by, outerR, { col.r, col.g, col.b, aOut * 0.72f }, { col.r, col.g, col.b, 0.0f }, 14);
+                DrawInkSoftHalo(bx, by, innerR, { coreTint.r, coreTint.g, coreTint.b, aIn * 0.80f }, { col.r, col.g, col.b, 0.0f }, 12);
+            }
         };
         for (const auto& r : rects) {
             if (!r.active || !r.visible || r.collected || r.rectColor.a <= 0.05f) continue;
             const float sx = r.CenterX() - camX;
             const float sy = r.CenterY() - camY;
-            if (sx < -90.0f || sx > viewW + 90.0f || sy < -90.0f || sy > viewH + 90.0f) continue;
+            const float cullR = (r.typeId == InkTid::kResonanceBell && r.mechTimer > 0.0f) ? 240.0f : 96.0f;
+            if (sx < -cullR || sx > viewW + cullR || sy < -cullR || sy > viewH + cullR) continue;
             const float ra = r.rectColor.a;
             if (r.typeId == 185 || r.typeId == 70 || r.typeId == 74) {
-                const float fl = 0.88f + 0.12f * std::sin(globalTime * 6.2f + (float)r.uid);
-                const float lampY = r.y1 + std::min(22.0f, r.Height() * 0.26f) - camY;
-                drawVelvetBloom(sx, lampY, 16.0f * fl, 44.0f * fl, { 1.00f, 0.64f, 0.22f, 1.0f }, fl * ra);
+                const float fl = 0.86f + 0.10f * std::sin(globalTime * 6.4f + (float)r.uid)
+                               + 0.05f * std::sin(globalTime * 14.8f + (float)r.uid * 1.9f);
+                const float lampY = (r.typeId == 185 && m_lanternTex != 0)
+                    ? (r.y2 - std::max(48.0f, r.Height() * 1.12f) * (136.0f / 256.0f) - camY)
+                    : (r.y1 + std::min(16.0f, r.Height() * 0.30f) - camY);
+                drawVelvetBloom(sx, lampY, 17.0f * fl, 46.0f * fl, { 1.00f, 0.68f, 0.24f, 1.0f }, fl * ra);
             } else if (r.kind == RectKind::ExitDoor) {
-                const float pl = 0.90f + 0.10f * std::sin(globalTime * 3.6f);
-                drawVelvetBloom(sx, sy, 28.0f * pl, 74.0f * pl, { 1.00f, 0.44f, 0.18f, 1.0f }, pl * ra);
+                const float trigBoost = r.doorTriggered ? (1.0f + std::min(1.0f, r.doorAnimFrame / 18.0f) * 0.45f) : 1.0f;
+                const float pl = 0.88f + 0.12f * std::sin(globalTime * 3.6f);
+                const float gateGlowY = (m_toriiExitTex != 0)
+                    ? (r.y2 - std::max(66.0f, r.Height() * 1.24f) * (130.0f / 384.0f) - camY)
+                    : (sy + 2.0f);
+                const Color4 gateCol = (m_toriiExitTex != 0)
+                    ? Color4{ 0.54f, 1.00f, 0.78f, 1.0f }
+                    : Color4{ 1.00f, 0.56f, 0.24f, 1.0f };
+                drawVelvetBloom(sx, gateGlowY, 28.0f * pl * trigBoost, 72.0f * pl * trigBoost, gateCol, pl * ra);
             } else if (r.typeId == 911) {
                 static const Color4 kPCols[4] = {
                     { 0.16f, 0.96f, 1.00f, 1.0f }, { 1.00f, 0.24f, 0.72f, 1.0f },
@@ -2142,6 +2503,36 @@ void InkEngineRenderer::DrawPostAtmosphere(const std::vector<GameRect>& rects,
                 };
                 const int pid = std::max(0, std::min(3, (int)std::round(r.param1)));
                 drawVelvetBloom(sx, sy, 22.0f, 56.0f, kPCols[pid], ra);
+            } else if (r.typeId == InkTid::kBoostRing) {
+                const float cd = std::max(0.0f, std::min(1.0f, r.mechTimer / 0.28f));
+                const float pop = 1.0f + cd * 0.28f;
+                drawVelvetBloom(sx, sy, 18.0f * pop, 44.0f * pop, kSafeJade, (0.92f + 0.45f * cd) * ra);
+            } else if (r.typeId == InkTid::kSplitPrism) {
+                const bool lit = r.mechOn || (r.mechTimer > 0.0f);
+                const float pop = 1.0f + ((r.mechTimer > 0.0f) ? (std::min(1.0f, r.mechTimer / 0.26f) * 0.24f) : 0.0f);
+                const Color4 pCol = lit ? Color4{ 1.00f, 0.86f, 0.34f, 1.0f } : Color4{ 0.20f, 0.88f, 1.00f, 1.0f };
+                drawVelvetBloom(sx, sy, 16.0f * pop, 40.0f * pop, pCol, (lit ? 1.05f : 0.72f) * ra);
+            } else if (r.typeId == InkTid::kResonanceBell) {
+                const bool lit = (r.portalCooldown > 0.0f || r.mechTimer > 0.0f);
+                const float bellGlowY = (m_bellTex != 0)
+                    ? (r.y1 + std::max(r.Width(), r.Height()) * 1.18f * (176.0f / 256.0f) - camY)
+                    : (sy + 2.0f);
+                drawVelvetBloom(sx, bellGlowY, lit ? 20.0f : 14.0f, lit ? 46.0f : 32.0f,
+                                lit ? kSafeGold : Color4{ 0.34f, 0.96f, 0.92f, 1.0f }, (lit ? 1.08f : 0.66f) * ra);
+                if (r.mechTimer > 0.0f && m_shockRingTex != 0) {
+                    const float ringFrac = 1.0f - std::max(0.0f, std::min(1.0f, r.mechTimer / 0.65f));
+                    const float bellRad = (r.param2 > 40.0f) ? r.param2 : 185.0f;
+                    const float curR = 16.0f + ringFrac * bellRad;
+                    const float fade = (1.0f - ringFrac) * ra;
+                    const float ringSz = curR * 2.85f;
+                    const float innerSz = curR * 2.15f;
+                    WinPlatform::DrawTexturedQuad(m_shockRingTex, sx - ringSz * 0.5f, bellGlowY - ringSz * 0.5f, ringSz, ringSz,
+                                                  0.0f, 0.0f, 1.0f, 1.0f,
+                                                  { 1.00f, 0.96f, 0.78f, 0.90f * fade }, ringFrac * 42.0f);
+                    WinPlatform::DrawTexturedQuad(m_shockRingTex, sx - innerSz * 0.5f, bellGlowY - innerSz * 0.5f, innerSz, innerSz,
+                                                  0.0f, 0.0f, 1.0f, 1.0f,
+                                                  { 0.42f, 1.00f, 0.90f, 0.56f * fade }, -ringFrac * 56.0f);
+                }
             } else if (r.typeId == InkTid::kCheckpoint && r.buttonPressed) {
                 drawVelvetBloom(sx, r.y1 + 10.0f - camY, 18.0f, 48.0f, { 1.00f, 0.86f, 0.34f, 1.0f }, ra);
             } else if (r.typeId == InkTid::kDashCrystal) {
@@ -2187,7 +2578,8 @@ void InkEngineRenderer::DrawUnifiedPaperFinish(float viewW, float viewH, float g
 
     // Ultra-restrained 3.4% full-frame Xuan-paper fiber & film micro-grain overlay unifying bg + stone + sprites
     if (m_grainTex != 0) {
-        const float grainA = (m_mood == 4 || m_mood == 7 || m_mood == 8) ? 0.030f : 0.038f;
+        const float grainA = (m_mood == 4 || m_mood == 7 || m_mood == 8) ? 0.030f
+                           : (m_mood == 10)                              ? 0.034f : 0.038f;
         const Color4 gCol{ 1.0f, 1.0f, 1.0f, grainA };
         for (float gy = 0.0f; gy < viewH; gy += 256.0f) {
             for (float gx = 0.0f; gx < viewW; gx += 256.0f) {
@@ -2197,9 +2589,13 @@ void InkEngineRenderer::DrawUnifiedPaperFinish(float viewW, float viewH, float g
     }
 
     // 2. Soft restrained cinematic lens corner vignette (never darkens playable center or HUD legibility)
-    const bool brightMood = (m_mood == 0 || m_mood == 4 || m_mood == 5 || m_mood == 7 || m_mood == 8);
-    const Color4 vDark = brightMood ? Color4{ 0.14f, 0.15f, 0.18f, 0.13f }
-                                    : Color4{ 0.01f, 0.015f, 0.03f, 0.22f };
+    const bool brightMood = (m_mood == 0 || m_mood == 4 || m_mood == 5 || m_mood == 7 || m_mood == 8 || m_mood == 10);
+    const Color4 vDark = (m_mood == 10) ? Color4{ 0.08f, 0.16f, 0.13f, 0.14f }
+                       : (m_mood == 11) ? Color4{ 0.01f, 0.04f, 0.07f, 0.22f }
+                       : (m_mood == 12) ? Color4{ 0.05f, 0.012f, 0.01f, 0.24f }
+                       : (m_mood == 13) ? Color4{ 0.02f, 0.015f, 0.055f, 0.22f }
+                       : (brightMood    ? Color4{ 0.14f, 0.15f, 0.18f, 0.13f }
+                                        : Color4{ 0.01f, 0.015f, 0.03f, 0.22f });
     const Color4 vZero{ vDark.r, vDark.g, vDark.b, 0.0f };
     const float edgeW = viewW * 0.11f;
     const float edgeH = viewH * 0.11f;
@@ -2212,16 +2608,20 @@ void InkEngineRenderer::DrawUnifiedPaperFinish(float viewW, float viewH, float g
 
 void InkEngineRenderer::DrawForegroundParallax(float camX, float camY, float viewW, float viewH,
                                                float globalTime) const {
-    const Color4 fgInk = (m_mood == 9) ? Color4{ 0.10f, 0.06f, 0.20f, 0.72f }
-                       : (m_mood == 8) ? Color4{ 0.94f, 0.84f, 0.62f, 0.34f }
-                       : (m_mood == 7) ? Color4{ 0.22f, 0.38f, 0.52f, 0.52f }
-                       : (m_mood == 4) ? Color4{ 0.96f, 0.94f, 0.88f, 0.38f }
-                       : (m_mood == 5) ? Color4{ 0.24f, 0.14f, 0.18f, 0.62f }
-                       : (m_mood == 6) ? Color4{ 0.05f, 0.20f, 0.20f, 0.68f }
-                       : (m_mood == 3) ? Color4{ 0.045f, 0.018f, 0.026f, 0.86f }
-                       : (m_mood == 2) ? Color4{ 0.022f, 0.032f, 0.052f, 0.86f }
-                       : (m_mood == 1) ? Color4{ 0.08f, 0.045f, 0.055f, 0.80f }
-                                       : Color4{ 0.065f, 0.085f, 0.080f, 0.76f };
+    const Color4 fgInk = (m_mood == 13) ? Color4{ 0.06f, 0.06f, 0.16f, 0.76f }
+                       : (m_mood == 12) ? Color4{ 0.05f, 0.025f, 0.025f, 0.86f }
+                       : (m_mood == 11) ? Color4{ 0.03f, 0.14f, 0.20f, 0.72f }
+                       : (m_mood == 10) ? Color4{ 0.055f, 0.14f, 0.10f, 0.74f }
+                       : (m_mood == 9)  ? Color4{ 0.10f, 0.06f, 0.20f, 0.72f }
+                       : (m_mood == 8)  ? Color4{ 0.94f, 0.84f, 0.62f, 0.34f }
+                       : (m_mood == 7)  ? Color4{ 0.22f, 0.38f, 0.52f, 0.52f }
+                       : (m_mood == 4)  ? Color4{ 0.96f, 0.94f, 0.88f, 0.38f }
+                       : (m_mood == 5)  ? Color4{ 0.24f, 0.14f, 0.18f, 0.62f }
+                       : (m_mood == 6)  ? Color4{ 0.05f, 0.20f, 0.20f, 0.68f }
+                       : (m_mood == 3)  ? Color4{ 0.045f, 0.018f, 0.026f, 0.86f }
+                       : (m_mood == 2)  ? Color4{ 0.022f, 0.032f, 0.052f, 0.86f }
+                       : (m_mood == 1)  ? Color4{ 0.08f, 0.045f, 0.055f, 0.80f }
+                                        : Color4{ 0.065f, 0.085f, 0.080f, 0.76f };
     const Color4 fgBlur{ fgInk.r, fgInk.g, fgInk.b, fgInk.a * 0.26f };
     const Color4 fgMid{ fgInk.r, fgInk.g, fgInk.b, fgInk.a * 0.62f };
 
@@ -2242,6 +2642,60 @@ void InkEngineRenderer::DrawForegroundParallax(float camX, float camY, float vie
         if (h < 0) h = -h;
         const float px = (float)idx * kPeriod - sx + 70.0f + (float)(h % 110);
         const float sway = std::sin(globalTime * 1.55f + (float)idx * 1.35f) * 5.2f;
+
+        if (m_mood == 11) {
+            // SunkenShrine: swaying underwater kelp fronds & glowing bioluminescent aqua coral buds along extreme edges
+            const Color4 aquaBokeh{ 0.18f, 0.96f, 1.00f, 0.24f };
+            for (int b = -2; b <= 2; ++b) {
+                const float kx = px + (float)b * 15.0f;
+                const float kLen = 24.0f + (float)((h >> (b + 2)) % 16);
+                drawSoftLeaf(kx, viewH + 8.0f, (float)b * 14.0f + sway * 1.4f, kLen, 3.4f, fgMid, fgBlur);
+            }
+            DrawInkSoftHalo(px + sway * 0.8f, viewH - 12.0f, 16.0f, aquaBokeh, { aquaBokeh.r, aquaBokeh.g, aquaBokeh.b, 0.0f }, 10);
+            if ((h & 1) == 0) {
+                const float tx = px + 160.0f;
+                drawSoftLeaf(tx, -2.0f, 172.0f + sway * 1.3f, 24.0f, 3.0f, fgMid, fgBlur);
+                drawSoftLeaf(tx + 14.0f, -2.0f, 192.0f + sway * 1.1f, 20.0f, 2.6f, fgMid, fgBlur);
+            }
+            continue;
+        }
+
+        if (m_mood == 12) {
+            // VolcanicForge: jagged charred obsidian shards at extreme bottom + hanging iron chains & molten bokeh
+            const Color4 lavaBokeh{ 1.00f, 0.36f, 0.10f, 0.26f };
+            for (int b = -1; b <= 1; ++b) {
+                const float sxF = px + (float)b * 20.0f;
+                const float shF = 20.0f + (float)((h >> (b + 2)) % 18);
+                const float tipY = std::max(viewH * 0.88f, viewH + 6.0f - shF - sy);
+                WinPlatform::DrawTriangle(sxF - 11.0f, viewH + 10.0f, fgBlur, sxF + 11.0f, viewH + 10.0f, fgBlur, sxF + (float)b * 6.0f, tipY - 2.0f, fgBlur);
+                WinPlatform::DrawTriangle(sxF - 7.5f, viewH + 10.0f, fgInk, sxF + 7.5f, viewH + 10.0f, fgInk, sxF + (float)b * 6.0f, tipY, { 0.88f, 0.30f, 0.10f, 0.45f });
+            }
+            DrawInkSoftHalo(px + 22.0f, viewH - 8.0f, 20.0f, lavaBokeh, { lavaBokeh.r, lavaBokeh.g, lavaBokeh.b, 0.0f }, 10);
+            if ((h % 3) == 0) {
+                const float cxF = px + 175.0f;
+                const float cLen = 24.0f + (float)(h % 14);
+                const float endX = cxF + sway * 0.75f;
+                WinPlatform::DrawPolyQuad(cxF - 2.6f, -4.0f, fgBlur, cxF + 2.6f, -4.0f, fgBlur, endX + 2.2f, cLen, fgBlur, endX - 2.2f, cLen, fgBlur);
+                WinPlatform::DrawPolyQuad(cxF - 1.1f, -4.0f, fgInk, cxF + 1.1f, -4.0f, fgInk, endX + 0.9f, cLen, fgMid, endX - 0.9f, cLen, fgMid);
+                DrawInkSoftHalo(endX, cLen + 2.0f, 9.0f, lavaBokeh, { lavaBokeh.r, lavaBokeh.g, lavaBokeh.b, 0.0f }, 8);
+            }
+            continue;
+        }
+
+        if (m_mood == 13) {
+            // AstralObservatory: dark-indigo celestial astrolabe arc corner flourishes & star-gold bokeh glints
+            const Color4 starBokeh{ 0.98f, 0.84f, 0.40f, 0.24f };
+            const float cy = viewH - 6.0f - sy * 0.4f;
+            WinPlatform::DrawRotatedQuad(px, cy, 52.0f, 2.2f, -24.0f + sway * 0.35f, { 0.96f, 0.84f, 0.44f, 0.22f });
+            WinPlatform::DrawRotatedQuad(px + 18.0f, cy - 6.0f, 12.0f, 12.0f, 45.0f + globalTime * 18.0f, fgMid);
+            DrawInkSoftHalo(px + 18.0f, cy - 6.0f, 18.0f, starBokeh, { starBokeh.r, starBokeh.g, starBokeh.b, 0.0f }, 10);
+            if ((h & 1) == 0) {
+                const float tx = px + 180.0f;
+                WinPlatform::DrawRotatedQuad(tx, 6.0f, 44.0f, 1.8f, 18.0f - sway * 0.25f, { 0.86f, 0.82f, 1.00f, 0.20f });
+                DrawInkSoftHalo(tx + 16.0f, 8.0f, 14.0f, starBokeh, { starBokeh.r, starBokeh.g, starBokeh.b, 0.0f }, 8);
+            }
+            continue;
+        }
 
         if (m_mood == 4 || m_mood == 8) {
             // Sky Palace & Golden Citadel: billowing translucent golden-ivory foreground cloud puffs & drifting incense ribbons
@@ -2786,19 +3240,42 @@ void InkEngineRenderer::DrawInkSlash(float heroCX, float heroCY, float angleRad,
             px[i + 1] - ox[i + 1] * (wc1 - 1.1f), py[i + 1] - oy[i + 1] * (wc1 - 1.1f), coreIn);
     }
 
-    // 4. Wave R4: HDR additive neon blade aura (writes >1.0 into g_hdrComposeRT -> velvety 3-tier Bloom + glowing SSR!)
+    // 4. Wave R4 + Enhanced Sprite: HDR additive calligraphic brush sweep (writes >1.0 into g_hdrComposeRT -> 3-tier Bloom + GPU SSR!)
     WinPlatform::SetAdditiveBlending(true);
-    for (int i = 0; i < kSegs; ++i) {
-        const float wa0 = 5.4f * prof[i];
-        const float wa1 = 5.4f * prof[i + 1];
-        const Color4 hdrEdge = swingFlip ? Color4{ 1.0f, 0.24f, 0.64f, 0.56f * fade }
-                                         : Color4{ 0.14f, 0.98f, 1.0f, 0.56f * fade };
-        const Color4 hdrZero = { hdrEdge.r, hdrEdge.g, hdrEdge.b, 0.0f };
-        WinPlatform::DrawPolyQuad(
-            px[i]     - ox[i]     * wa0,  py[i]     - oy[i]     * wa0,  hdrZero,
-            px[i]     + ox[i]     * 2.6f, py[i]     + oy[i]     * 2.6f, hdrEdge,
-            px[i + 1] + ox[i + 1] * 2.6f, py[i + 1] + oy[i + 1] * 2.6f, hdrEdge,
-            px[i + 1] - ox[i + 1] * wa1,  py[i + 1] - oy[i + 1] * wa1,  hdrZero);
+    if (m_slashArcTex != 0) {
+        const float arcW = 86.0f + 12.0f * headT;
+        const float arcH = 74.0f + 10.0f * headT;
+        const float sweepDeg = angleRad * kInkRadToDeg + flipSign * (-22.0f + progress * 44.0f);
+        const float v0 = swingFlip ? 1.0f : 0.0f;
+        const float v1 = swingFlip ? 0.0f : 1.0f;
+        const Color4 slashTint = swingFlip ? Color4{ 1.00f, 0.34f, 0.86f, 0.88f * fade }
+                                           : Color4{ 0.56f, 1.00f, 1.00f, 0.90f * fade };
+        WinPlatform::DrawTexturedQuad(m_slashArcTex, arcCX - arcW * 0.5f, arcCY - arcH * 0.5f, arcW, arcH,
+                                      0.0f, v0, 1.0f, v1, slashTint, sweepDeg);
+        // Blazing white-hot inner sweep highlight aligned with brush stroke
+        const float coreW = arcW * 0.86f;
+        const float coreH = arcH * 0.86f;
+        WinPlatform::DrawTexturedQuad(m_slashArcTex, arcCX - coreW * 0.5f, arcCY - coreH * 0.5f, coreW, coreH,
+                                      0.0f, v0, 1.0f, v1, { 0.96f, 0.99f, 1.00f, 0.38f * fade }, sweepDeg);
+        if (m_lightHaloTex != 0) {
+            const float tipSz = 26.0f * (0.75f + 0.35f * headT);
+            WinPlatform::DrawTexturedQuad(m_lightHaloTex, px[kSegs] - tipSz * 0.5f, py[kSegs] - tipSz * 0.5f, tipSz, tipSz,
+                                          0.0f, 0.0f, 1.0f, 1.0f,
+                                          { slashTint.r, slashTint.g, slashTint.b, 0.52f * fade });
+        }
+    } else {
+        for (int i = 0; i < kSegs; ++i) {
+            const float wa0 = 5.4f * prof[i];
+            const float wa1 = 5.4f * prof[i + 1];
+            const Color4 hdrEdge = swingFlip ? Color4{ 1.0f, 0.24f, 0.64f, 0.56f * fade }
+                                             : Color4{ 0.14f, 0.98f, 1.0f, 0.56f * fade };
+            const Color4 hdrZero = { hdrEdge.r, hdrEdge.g, hdrEdge.b, 0.0f };
+            WinPlatform::DrawPolyQuad(
+                px[i]     - ox[i]     * wa0,  py[i]     - oy[i]     * wa0,  hdrZero,
+                px[i]     + ox[i]     * 2.6f, py[i]     + oy[i]     * 2.6f, hdrEdge,
+                px[i + 1] + ox[i + 1] * 2.6f, py[i + 1] + oy[i + 1] * 2.6f, hdrEdge,
+                px[i + 1] - ox[i + 1] * wa1,  py[i + 1] - oy[i + 1] * wa1,  hdrZero);
+        }
     }
     WinPlatform::SetAdditiveBlending(false);
 

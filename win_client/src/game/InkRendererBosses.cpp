@@ -2169,6 +2169,29 @@ void InkEngineRenderer::DrawInkBossPost(const InkBossState& boss, float globalTi
         }
     };
 
+    // HDR Additive Charge Telegraph Shock-Ring + Soft Volumetric Flare (feeds cleanly into 3-tier Bloom & GPU SSR)
+    auto drawTelegraphRing = [&](float rcx, float rcy, float rad, const Color4& ringCol, float spinSpd) {
+        if (m_shockRingTex == 0 && m_lightHaloTex == 0) return;
+        WinPlatform::SetAdditiveBlending(true);
+        if (m_lightHaloTex != 0) {
+            const float haloSz = rad * 2.25f;
+            WinPlatform::DrawTexturedQuad(m_lightHaloTex, rcx - haloSz * 0.5f, rcy - haloSz * 0.5f, haloSz, haloSz,
+                                          0.0f, 0.0f, 1.0f, 1.0f,
+                                          { ringCol.r, ringCol.g, ringCol.b, ringCol.a * 0.52f }, globalTime * (spinSpd * 0.35f));
+        }
+        if (m_shockRingTex != 0) {
+            const float outerSz = rad * 2.75f;
+            const float innerSz = rad * 1.80f;
+            WinPlatform::DrawTexturedQuad(m_shockRingTex, rcx - outerSz * 0.5f, rcy - outerSz * 0.5f, outerSz, outerSz,
+                                          0.0f, 0.0f, 1.0f, 1.0f,
+                                          { ringCol.r, ringCol.g, ringCol.b, ringCol.a * 0.86f }, globalTime * spinSpd);
+            WinPlatform::DrawTexturedQuad(m_shockRingTex, rcx - innerSz * 0.5f, rcy - innerSz * 0.5f, innerSz, innerSz,
+                                          0.0f, 0.0f, 1.0f, 1.0f,
+                                          { 1.0f, 0.97f, 0.86f, ringCol.a * 0.48f }, -globalTime * (spinSpd * 1.35f));
+        }
+        WinPlatform::SetAdditiveBlending(false);
+    };
+
     if (boss.bossType == 1) {
         const bool phase2 = (boss.hp <= 3);
         drawSealArc(sx, sy - 54.0f, 14.0f,
@@ -2176,8 +2199,15 @@ void InkEngineRenderer::DrawInkBossPost(const InkBossState& boss, float globalTi
                     { 0.98f, 0.78f, 0.28f, 1.0f });
         if (boss.state == InkBossState::LaserTelegraph) {
             const float pulse = 0.75f + 0.35f * std::sin(globalTime * 46.0f);
-            DrawInkSoftHalo(sx, sy + 18.0f, 22.0f * pulse, { 1.0f, 0.16f, 0.34f, 0.85f }, { 1.0f, 0.10f, 0.24f, 0.0f }, 12);
+            if (m_shockRingTex != 0 || m_lightHaloTex != 0) {
+                drawTelegraphRing(sx, sy + 18.0f, 24.0f * pulse, { 1.0f, 0.18f, 0.38f, 0.92f }, 125.0f);
+            } else {
+                DrawInkSoftHalo(sx, sy + 18.0f, 22.0f * pulse, { 1.0f, 0.16f, 0.34f, 0.85f }, { 1.0f, 0.10f, 0.24f, 0.0f }, 12);
+            }
             DrawInkCircleApprox(sx, sy + 18.0f, 7.5f * pulse, { 1.0f, 0.94f, 0.86f, 0.98f });
+        } else if (boss.state == InkBossState::DiveTelegraph) {
+            const float pulse = 0.78f + 0.28f * std::sin(globalTime * 40.0f);
+            drawTelegraphRing(sx, sy, 26.0f * pulse, { 0.14f, 0.96f, 1.0f, 0.78f }, -110.0f);
         }
         return;
     }
@@ -2186,6 +2216,7 @@ void InkEngineRenderer::DrawInkBossPost(const InkBossState& boss, float globalTi
         if ((boss.state == InkBossState::FanGustCast || boss.state == InkBossState::FanVaultArc ||
              boss.state == InkBossState::FanCycloneCast) && boss.comboStep == 0) {
             const float pulse = 0.75f + 0.35f * std::sin(globalTime * 42.0f);
+            drawTelegraphRing(sx, sy - 26.0f, 24.0f * pulse, { 1.0f, 0.30f, 0.58f, 0.84f }, 115.0f);
             WinPlatform::DrawRotatedQuad(sx, sy - 26.0f, 22.0f * pulse, 2.2f, 0.0f, { 1.0f, 0.96f, 0.90f, 0.98f });
             WinPlatform::DrawRotatedQuad(sx, sy - 26.0f, 2.2f, 22.0f * pulse, 0.0f, { 1.0f, 0.30f, 0.56f, 0.98f });
         }
@@ -2195,6 +2226,7 @@ void InkEngineRenderer::DrawInkBossPost(const InkBossState& boss, float globalTi
         drawSealArc(sx, sy - 46.0f, 11.0f, { 0.90f, 0.44f, 1.0f, 0.98f }, { 0.98f, 0.80f, 0.30f, 1.0f });
         if (boss.state == InkBossState::CocoonBurst || boss.state == InkBossState::NeedleTelegraph) {
             const float pulse = 0.75f + 0.35f * std::sin(globalTime * 40.0f);
+            drawTelegraphRing(sx, sy - 10.0f, 26.0f * pulse, { 0.90f, 0.38f, 1.0f, 0.86f }, -120.0f);
             WinPlatform::DrawRotatedQuad(sx, sy - 10.0f, 24.0f * pulse, 2.2f, 0.0f, { 1.0f, 0.96f, 1.0f, 0.98f });
             WinPlatform::DrawRotatedQuad(sx, sy - 10.0f, 2.2f, 24.0f * pulse, 0.0f, { 0.90f, 0.38f, 1.0f, 0.98f });
         }
@@ -2206,6 +2238,7 @@ void InkEngineRenderer::DrawInkBossPost(const InkBossState& boss, float globalTi
             const float ty = boss.targetY - camY;
             drawSealArc(tx, ty - 74.0f, 12.0f, { 0.98f, 0.78f, 0.24f, 0.98f }, { 0.14f, 0.96f, 1.0f, 1.0f });
             const float pulse = 0.80f + 0.36f * std::sin(globalTime * 48.0f);
+            drawTelegraphRing(tx, ty - 26.0f, 32.0f * pulse, { 0.14f, 0.96f, 1.0f, 0.90f }, 140.0f);
             WinPlatform::DrawRotatedQuad(tx, ty - 26.0f, 32.0f * pulse, 2.8f, 0.0f, { 1.0f, 0.98f, 0.86f, 1.0f });
             WinPlatform::DrawRotatedQuad(tx, ty - 26.0f, 2.8f, 32.0f * pulse, 0.0f, { 0.98f, 0.82f, 0.28f, 1.0f });
             WinPlatform::DrawRotatedQuad(tx, ty - 26.0f, 18.0f * pulse, 18.0f * pulse, 45.0f, { 0.14f, 0.96f, 1.0f, 0.55f });
@@ -2214,6 +2247,7 @@ void InkEngineRenderer::DrawInkBossPost(const InkBossState& boss, float globalTi
         drawSealArc(sx, sy - 74.0f, 12.0f, { 0.98f, 0.78f, 0.24f, 0.98f }, { 0.94f, 0.18f, 0.16f, 1.0f });
         if (boss.state == InkBossState::ComboTelegraph || boss.state == InkBossState::WaveCast) {
             const float pulse = 0.75f + 0.35f * std::sin(globalTime * 46.0f);
+            drawTelegraphRing(sx, sy - 43.0f, 28.0f * pulse, { 0.98f, 0.78f, 0.24f, 0.86f }, 120.0f);
             WinPlatform::DrawRotatedQuad(sx, sy - 43.0f, 28.0f * pulse, 2.5f, 0.0f, { 1.0f, 0.98f, 0.84f, 1.0f });
             WinPlatform::DrawRotatedQuad(sx, sy - 43.0f, 2.5f, 28.0f * pulse, 0.0f, { 0.98f, 0.78f, 0.24f, 1.0f });
         }
@@ -2223,6 +2257,7 @@ void InkEngineRenderer::DrawInkBossPost(const InkBossState& boss, float globalTi
         drawSealArc(sx, sy - 58.0f, 10.5f, { 1.0f, 0.24f, 0.72f, 0.98f }, { 0.98f, 0.84f, 0.28f, 1.0f });
         if (boss.state == InkBossState::SlotRoulette || boss.state == InkBossState::MagicianClap) {
             const float pulse = 0.75f + 0.35f * std::sin(globalTime * 42.0f);
+            drawTelegraphRing(sx, sy - 14.0f, 26.0f * pulse, { 1.0f, 0.24f, 0.72f, 0.86f }, -115.0f);
             WinPlatform::DrawRotatedQuad(sx, sy - 14.0f, 24.0f * pulse, 2.2f, 0.0f, { 1.0f, 0.96f, 0.84f, 1.0f });
             WinPlatform::DrawRotatedQuad(sx, sy - 14.0f, 2.2f, 24.0f * pulse, 0.0f, { 1.0f, 0.24f, 0.72f, 1.0f });
         }
@@ -2233,6 +2268,7 @@ void InkEngineRenderer::DrawInkBossPost(const InkBossState& boss, float globalTi
         drawSealArc(sx, sealY, 9.2f, { 1.0f, 0.50f, 0.16f, 0.98f }, { 0.14f, 0.96f, 1.0f, 1.0f });
         if (boss.state == InkBossState::SteamCharge || boss.state == InkBossState::BoilerMortar) {
             const float pulse = 0.75f + 0.35f * std::sin(globalTime * 44.0f);
+            drawTelegraphRing(sx, sy - 42.0f, 28.0f * pulse, { 1.0f, 0.44f, 0.14f, 0.86f }, 110.0f);
             WinPlatform::DrawRotatedQuad(sx, sy - 42.0f, 26.0f * pulse, 2.4f, 0.0f, { 1.0f, 0.96f, 0.78f, 1.0f });
             WinPlatform::DrawRotatedQuad(sx, sy - 42.0f, 2.4f, 26.0f * pulse, 0.0f, { 1.0f, 0.44f, 0.12f, 1.0f });
         }
@@ -2243,6 +2279,7 @@ void InkEngineRenderer::DrawInkBossPost(const InkBossState& boss, float globalTi
         if (boss.state == InkBossState::PlumeWhip || boss.state == InkBossState::MaskCarousel ||
             boss.state == InkBossState::CurtainDrop || boss.state == InkBossState::MarionetteFinale) {
             const float pulse = 0.75f + 0.35f * std::sin(globalTime * 42.0f);
+            drawTelegraphRing(sx, sy - 18.0f, 28.0f * pulse, { 0.20f, 0.94f, 0.66f, 0.84f }, 105.0f);
             WinPlatform::DrawRotatedQuad(sx, sy - 18.0f, 26.0f * pulse, 2.2f, 0.0f, { 1.0f, 0.98f, 0.84f, 1.0f });
             WinPlatform::DrawRotatedQuad(sx, sy - 18.0f, 2.2f, 26.0f * pulse, 0.0f, { 0.20f, 0.94f, 0.66f, 1.0f });
         }
@@ -2253,6 +2290,7 @@ void InkEngineRenderer::DrawInkBossPost(const InkBossState& boss, float globalTi
         if (boss.state == InkBossState::LotusLunge || boss.state == InkBossState::SeedBarrage ||
             boss.state == InkBossState::PetalBoomerang || boss.state == InkBossState::VineRumble) {
             const float pulse = 0.75f + 0.35f * std::sin(globalTime * 40.0f);
+            drawTelegraphRing(sx - 4.0f, sy - 74.0f, 30.0f * pulse, { 1.0f, 0.16f, 0.41f, 0.84f }, -100.0f);
             WinPlatform::DrawRotatedQuad(sx - 4.0f, sy - 74.0f, 26.0f * pulse, 2.2f, 0.0f, { 1.0f, 0.96f, 0.80f, 1.0f });
             WinPlatform::DrawRotatedQuad(sx - 4.0f, sy - 74.0f, 2.2f, 26.0f * pulse, 0.0f, { 1.0f, 0.16f, 0.41f, 1.0f });
         }
@@ -2265,6 +2303,7 @@ void InkEngineRenderer::DrawInkBossPost(const InkBossState& boss, float globalTi
             boss.state == InkBossState::MedusaGaze) {
             const float pulse = 0.75f + 0.35f * std::sin(globalTime * 42.0f);
             const float gy = (boss.hp <= 4) ? sy : (sy - 62.0f);
+            drawTelegraphRing(sx - 18.0f, gy, 28.0f * pulse, { 0.09f, 0.92f, 1.0f, 0.86f }, 118.0f);
             WinPlatform::DrawRotatedQuad(sx - 18.0f, gy, 26.0f * pulse, 2.4f, 0.0f, { 0.94f, 1.0f, 1.0f, 1.0f });
             WinPlatform::DrawRotatedQuad(sx - 18.0f, gy, 2.4f, 26.0f * pulse, 0.0f, { 0.09f, 0.92f, 1.0f, 1.0f });
         }
@@ -2294,12 +2333,27 @@ void InkEngineRenderer::DrawInkBossPost(const InkBossState& boss, float globalTi
             drawMiniSeals(boss.twinX - camX, boss.twinY - camY - 34.0f, boss.twinHp, boss.twinMaxHp,
                           { 1.0f, 0.84f, 0.32f, 0.98f }, { 0.18f, 0.96f, 1.0f, 1.0f });
         }
+        if (boss.state == InkBossState::TwinAbsorb) {
+            const float ax = (boss.mainHp > 0 ? boss.x : boss.twinX) - camX;
+            const float ay = (boss.mainHp > 0 ? (boss.y - 24.0f) : boss.twinY) - camY;
+            drawTelegraphRing(ax, ay, 34.0f, { 1.0f, 0.84f, 0.32f, 0.85f }, 130.0f);
+        }
+        return;
+    }
+    if (boss.bossType == 11) {
+        // Boss #12 Rhythm Drum-Fiend: crimson-gold HP seals + rhythmic expanding beat shockwave ring!
+        drawSealArc(sx, sy - 58.0f, 9.6f, { 0.98f, 0.80f, 0.24f, 0.98f }, { 0.94f, 0.18f, 0.28f, 1.0f });
+        if (boss.beatPulse > 0.08f) {
+            const float expR = 34.0f + (1.0f - boss.beatPulse) * 32.0f;
+            drawTelegraphRing(sx, sy, expR, { 0.98f, 0.78f, 0.24f, boss.beatPulse * 0.82f }, 95.0f);
+        }
         return;
     }
     if (boss.bossType == 12) {
         drawSealArc(sx, sy - 58.0f, 9.2f, { 0.98f, 0.84f, 0.34f, 0.98f }, { 0.18f, 0.88f, 1.0f, 1.0f });
         if (boss.state == InkBossState::ResonantBarrier && boss.comboStep == 1) {
             const float pulse = 0.72f + 0.36f * std::sin(globalTime * 42.0f);
+            drawTelegraphRing(sx, sy, 32.0f * pulse, { 0.18f, 0.92f, 1.0f, 0.88f }, 125.0f);
             WinPlatform::DrawRotatedQuad(sx, sy, 28.0f * pulse, 2.4f, 45.0f, { 1.0f, 0.96f, 0.80f, 0.98f });
             WinPlatform::DrawRotatedQuad(sx, sy, 2.4f, 28.0f * pulse, 45.0f, { 0.18f, 0.92f, 1.0f, 0.98f });
         }
@@ -2315,7 +2369,11 @@ void InkEngineRenderer::DrawInkBossPost(const InkBossState& boss, float globalTi
         const float gx = sx + (boss.state == InkBossState::IaiTelegraph ? (-dir * 18.0f) : 0.0f);
         const float gy = sy - (boss.state == InkBossState::IaiTelegraph ? 14.0f : 52.0f);
         const float pulse = 0.75f + 0.35f * std::sin(globalTime * 42.0f);
-        DrawInkSoftHalo(gx, gy, 18.0f * pulse, { 1.0f, 0.90f, 0.42f, 0.70f }, { 0.98f, 0.22f, 0.12f, 0.0f }, 12);
+        if (m_shockRingTex != 0 || m_lightHaloTex != 0) {
+            drawTelegraphRing(gx, gy, 22.0f * pulse, { 1.0f, 0.82f, 0.32f, 0.88f }, 135.0f);
+        } else {
+            DrawInkSoftHalo(gx, gy, 18.0f * pulse, { 1.0f, 0.90f, 0.42f, 0.70f }, { 0.98f, 0.22f, 0.12f, 0.0f }, 12);
+        }
         WinPlatform::DrawRotatedQuad(gx, gy, 24.0f * pulse, 2.4f, 0.0f, { 1.0f, 0.98f, 0.86f, 0.98f });
         WinPlatform::DrawRotatedQuad(gx, gy, 2.4f, 24.0f * pulse, 0.0f, { 1.0f, 0.98f, 0.86f, 0.98f });
     }

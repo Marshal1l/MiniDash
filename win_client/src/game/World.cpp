@@ -44,7 +44,7 @@ bool World::Init(const std::string& assetsRoot) {
 
 void World::EnsureInkCyberTexturesLoaded() {
     if (m_inkCyberBgsLoaded) return;
-    static const char* kPaths[13] = {
+    static const char* kPaths[17] = {
         "backgrounds/ink_cyber_dawn.jpg",
         "backgrounds/ink_cyber_dusk.jpg",
         "backgrounds/ink_cyber_storm.jpg",
@@ -57,7 +57,11 @@ void World::EnsureInkCyberTexturesLoaded() {
         "backgrounds/ink_bg_jade_crystal.jpg",
         "backgrounds/ink_bg_aurora_peak.jpg",
         "backgrounds/ink_bg_golden_citadel.jpg",
-        "backgrounds/ink_bg_crystal_cavern.jpg"
+        "backgrounds/ink_bg_crystal_cavern.jpg",
+        "backgrounds/ink_bg_bamboo_mist.jpg",
+        "backgrounds/ink_bg_sunken_shrine.jpg",
+        "backgrounds/ink_bg_volcanic_forge.jpg",
+        "backgrounds/ink_bg_astral_observatory.jpg"
     };
     static const char* kSpritePaths[4] = {
         "backgrounds/ink_sprite_boss2.png",
@@ -65,8 +69,21 @@ void World::EnsureInkCyberTexturesLoaded() {
         "backgrounds/ink_vfx_portal.png",
         "backgrounds/ink_vfx_burst.png"
     };
+    static const char* kEnhancedSpritePaths[6] = {
+        "backgrounds/ink_vfx_slash_arc.png",
+        "backgrounds/ink_vfx_light_halo.png",
+        "backgrounds/ink_vfx_shockring.png",
+        "backgrounds/ink_prop_lantern.png",
+        "backgrounds/ink_prop_bell.png",
+        "backgrounds/ink_prop_torii_exit.png"
+    };
+    static const char* kMaterialTexPaths[3] = {
+        "backgrounds/ink_tex_stone_albedo.png",
+        "backgrounds/ink_tex_caustics.png",
+        "backgrounds/ink_tex_cloud_noise.png"
+    };
     bool allOk = true;
-    for (int i = 0; i < 13; ++i) {
+    for (int i = 0; i < 17; ++i) {
         if (const Texture* t = m_atlases.LoadStandalone(kPaths[i])) {
             m_inkCyberBgs[i] = *t;
         } else {
@@ -80,14 +97,33 @@ void World::EnsureInkCyberTexturesLoaded() {
             allOk = false;
         }
     }
+    for (int i = 0; i < 6; ++i) {
+        if (const Texture* t = m_atlases.LoadStandalone(kEnhancedSpritePaths[i])) {
+            m_inkEnhancedSprites[i] = *t;
+        } else {
+            allOk = false;
+        }
+    }
+    for (int i = 0; i < 3; ++i) {
+        if (const Texture* t = m_atlases.LoadStandalone(kMaterialTexPaths[i])) {
+            m_inkMaterialTexs[i] = *t;
+        } else {
+            allOk = false;
+        }
+    }
     m_inkRenderer.SetCustomSprites(m_inkSprites[0].id, m_inkSprites[1].id,
                                    m_inkSprites[2].id, m_inkSprites[3].id);
+    m_inkRenderer.SetEnhancedSprites(m_inkEnhancedSprites[0].id, m_inkEnhancedSprites[1].id,
+                                     m_inkEnhancedSprites[2].id, m_inkEnhancedSprites[3].id,
+                                     m_inkEnhancedSprites[4].id, m_inkEnhancedSprites[5].id);
+    WinPlatform::SetMaterialTextures(m_inkMaterialTexs[0].id, m_inkMaterialTexs[1].id,
+                                     m_inkMaterialTexs[2].id);
     m_inkCyberBgsLoaded = allOk;
 }
 
 const Texture& World::GetInkCyberBg(int idx) const {
     static const Texture kEmpty{};
-    if (idx < 0 || idx >= 13) return kEmpty;
+    if (idx < 0 || idx >= 17) return kEmpty;
     return m_inkCyberBgs[idx];
 }
 
@@ -95,6 +131,18 @@ const Texture& World::GetInkSprite(int idx) const {
     static const Texture kEmpty{};
     if (idx < 0 || idx >= 4) return kEmpty;
     return m_inkSprites[idx];
+}
+
+const Texture& World::GetInkEnhancedSprite(int idx) const {
+    static const Texture kEmpty{};
+    if (idx < 0 || idx >= 6) return kEmpty;
+    return m_inkEnhancedSprites[idx];
+}
+
+const Texture& World::GetInkMaterialTex(int idx) const {
+    static const Texture kEmpty{};
+    if (idx < 0 || idx >= 3) return kEmpty;
+    return m_inkMaterialTexs[idx];
 }
 
 void World::SpawnInkBurstFx(float x, float y, float size, const Color4& tint) {
@@ -1905,12 +1953,12 @@ bool World::LoadLevelFromData(const LevelFileData& data, int worldThemeLevelInde
 }
 
 void World::SetInkStageMood(int mood) {
-    m_ink.mood = std::max(0, std::min(9, mood));
+    m_ink.mood = std::max(0, std::min(13, mood));
     m_inkRenderer.SetMood(m_ink.mood);
 }
 
 void World::SetInkStageBgIdx(int idx) {
-    m_ink.bgIdx = std::max(0, std::min(12, idx));
+    m_ink.bgIdx = std::max(0, std::min(16, idx));
 }
 
 void World::SetInkEngineStage(bool enabled) {

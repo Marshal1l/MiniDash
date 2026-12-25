@@ -27,6 +27,8 @@ cl /nologo /MT /EHsc /O2 /GL /Gy /Gw /fp:precise /MP /std:c++17 /W4 /utf-8 /D_CR
   src\game\InkRendererEntities.cpp ^
   src\game\InkRendererBosses.cpp ^
   src\game\InkStageBuilder.cpp ^
+  src\game\InkStagesParkourEx.cpp ^
+  src\game\InkStagesPuzzleEx.cpp ^
   src\game\InkEdition.cpp ^
   src\game\World.cpp ^
   src\game\WorldInkBoss.cpp ^

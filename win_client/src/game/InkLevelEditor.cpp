@@ -73,7 +73,11 @@ namespace {
         { "JADE",    "翡翠", "Jade",    "翡翠", 9,  { 0.24f, 1.00f, 0.74f, 1.0f } },
         { "AURORA",  "极光", "Aurora",  "极光", 10, { 0.48f, 0.96f, 1.00f, 1.0f } },
         { "GOLDEN",  "金殿", "Citadel", "金殿", 11, { 1.00f, 0.82f, 0.28f, 1.0f } },
-        { "CRYSTAL", "紫晶", "Crystal", "紫晶", 12, { 0.90f, 0.48f, 1.00f, 1.0f } }
+        { "CRYSTAL", "紫晶", "Crystal", "紫晶", 12, { 0.90f, 0.48f, 1.00f, 1.0f } },
+        { "BAMBOO",  "竹海", "Bamboo",  "竹海", 13, { 0.34f, 0.96f, 0.62f, 1.0f } },
+        { "SHRINE",  "沉祠", "Shrine",  "沉祠", 14, { 0.16f, 0.92f, 0.96f, 1.0f } },
+        { "FORGE",   "熔渊", "Forge",   "熔渊", 15, { 1.00f, 0.44f, 0.18f, 1.0f } },
+        { "ASTRAL",  "星仪", "Astral",  "星仪", 16, { 0.72f, 0.62f, 1.00f, 1.0f } }
     };
 
     struct InkBgInfo {
@@ -95,7 +99,11 @@ namespace {
         { "Jade",     "翡翠", 6 },
         { "Aurora",   "雪巅", 7 },
         { "Citadel",  "金殿", 8 },
-        { "Crystal",  "紫晶", 9 }
+        { "Crystal",  "紫晶", 9 },
+        { "MistSea",  "竹海", 10 },
+        { "Shrine",   "沉祠", 11 },
+        { "Forge",    "熔渊", 12 },
+        { "Astral",   "星仪", 13 }
     };
 
     const char* kTabEn[kTabCount] = { "TERRAIN", "PARKOUR", "HAZARDS", "GIZMOS", "FOES" };
@@ -622,6 +630,9 @@ void InkLevelEditor::RebuildPreview(World& world) {
 
     m_previewRenderer.SetCustomSprites(world.GetInkSprite(0).id, world.GetInkSprite(1).id,
                                        world.GetInkSprite(2).id, world.GetInkSprite(3).id);
+    m_previewRenderer.SetEnhancedSprites(world.GetInkEnhancedSprite(0).id, world.GetInkEnhancedSprite(1).id,
+                                         world.GetInkEnhancedSprite(2).id, world.GetInkEnhancedSprite(3).id,
+                                         world.GetInkEnhancedSprite(4).id, world.GetInkEnhancedSprite(5).id);
     m_previewRenderer.SetMood(m_mood);
     m_previewRenderer.RebuildGeometry(m_previewRects);
 }
@@ -1915,20 +1926,20 @@ void InkLevelEditor::UpdateSceneModal(float dt, World& world) {
     if (PointInRect(mx, my, mx0 + 298.0f, my0 + 4.0f, 106.0f, 16.0f)) { m_syncMoodWithBg = !m_syncMoodWithBg; return; }
 
     for (int i = 0; i < kMoodCount; ++i) {
-        int col = i % 5, row = i / 5;
-        float x = mx0 + 12.0f + (float)col * 83.0f;
-        float y = my0 + 26.0f + (float)row * 20.0f;
-        if (PointInRect(mx, my, x, y, 79.0f, 17.0f)) {
+        int col = i % 7, row = i / 7;
+        float x = mx0 + 10.0f + (float)col * 59.5f;
+        float y = my0 + 25.0f + (float)row * 18.0f;
+        if (PointInRect(mx, my, x, y, 57.0f, 16.0f)) {
             int nextBg = m_syncMoodWithBg ? kMoods[i].defaultBg : m_bgIdx;
             SetScene(i, nextBg, world);
             return;
         }
     }
     for (int i = 0; i < kBgCount; ++i) {
-        int col = i % 5, row = i / 5;
-        float x = mx0 + 12.0f + (float)col * 83.0f;
-        float y = my0 + 72.0f + (float)row * 50.0f;
-        if (PointInRect(mx, my, x, y, 79.0f, 45.0f)) {
+        int col = i % 6, row = i / 6;
+        float x = mx0 + 10.0f + (float)col * 69.5f;
+        float y = my0 + 68.0f + (float)row * 50.0f;
+        if (PointInRect(mx, my, x, y, 66.0f, 46.0f)) {
             int nextMood = m_syncMoodWithBg ? kBgs[i].recMood : m_mood;
             SetScene(nextMood, i, world);
             return;
@@ -3201,7 +3212,7 @@ void InkLevelEditor::DrawSceneModal(World& world, const HgeFont& font, float bas
     WinPlatform::DrawQuad(mx0, my0, 436.0f, 252.0f, kUiBorder);
     WinPlatform::DrawGradientQuad(mx0 + 1.2f, my0 + 1.2f, 433.6f, 249.6f, kUiBgTop, kUiBgBot);
     DrawTextFitLeft(font, mx0 + 10.0f, my0 + 4.0f, 280.0f, 18.0f,
-                    Loc::L("SCENE: 10 MOODS & 13 BACKDROPS", "场景: 10种光影氛围 & 13张背景"), 0.21f, kJade);
+                    Loc::L("SCENE: 14 MOODS & 17 BACKDROPS", "场景: 14种光影氛围 & 17张背景"), 0.21f, kJade);
     DrawCyberBtn(mx0 + 298.0f, my0 + 4.0f, 106.0f, 16.0f, m_syncMoodWithBg, PointInRect(mx, my, mx0 + 298.0f, my0 + 4.0f, 106.0f, 16.0f));
     DrawTextFitCentered(font, mx0 + 298.0f, my0 + 4.0f, 106.0f, 16.0f,
                         m_syncMoodWithBg ? Loc::L("SYNC MOOD: ON", "联动氛围: 开") : Loc::L("SYNC MOOD: OFF", "联动氛围: 关"),
@@ -3210,27 +3221,27 @@ void InkLevelEditor::DrawSceneModal(World& world, const HgeFont& font, float bas
     DrawTextFitCentered(font, mx0 + 410.0f, my0 + 4.0f, 20.0f, 16.0f, "X", 0.20f, kCinnabar);
 
     for (int i = 0; i < kMoodCount; ++i) {
-        int col = i % 5, row = i / 5;
-        float x = mx0 + 12.0f + (float)col * 83.0f;
-        float y = my0 + 26.0f + (float)row * 20.0f;
+        int col = i % 7, row = i / 7;
+        float x = mx0 + 10.0f + (float)col * 59.5f;
+        float y = my0 + 25.0f + (float)row * 18.0f;
         bool act = (i == m_mood);
-        DrawCyberBtn(x, y, 79.0f, 17.0f, act, PointInRect(mx, my, x, y, 79.0f, 17.0f), act ? kJade : kUiBorder);
-        DrawTextFitCentered(font, x, y, 79.0f, 17.0f, Loc::L(kMoods[i].nameEn, kMoods[i].nameZh), 0.16f,
+        DrawCyberBtn(x, y, 57.0f, 16.0f, act, PointInRect(mx, my, x, y, 57.0f, 16.0f), act ? kJade : kUiBorder);
+        DrawTextFitCentered(font, x, y, 57.0f, 16.0f, Loc::L(kMoods[i].nameEn, kMoods[i].nameZh), 0.15f,
                             act ? Color4{0.99f, 0.97f, 0.95f, 1.0f} : kInkDark);
     }
 
     for (int i = 0; i < kBgCount; ++i) {
-        int col = i % 5, row = i / 5;
-        float x = mx0 + 12.0f + (float)col * 83.0f;
-        float y = my0 + 72.0f + (float)row * 50.0f;
+        int col = i % 6, row = i / 6;
+        float x = mx0 + 10.0f + (float)col * 69.5f;
+        float y = my0 + 68.0f + (float)row * 50.0f;
         bool act = (i == m_bgIdx);
-        WinPlatform::DrawQuad(x, y, 79.0f, 45.0f, act ? kSelCrimson : kUiBorder);
+        WinPlatform::DrawQuad(x, y, 66.0f, 46.0f, act ? kSelCrimson : kUiBorder);
         const Texture& tex = world.GetInkCyberBg(i);
         if (tex.id != 0) {
-            WinPlatform::DrawTexturedQuad(tex.id, x + 1.5f, y + 1.5f, 76.0f, 42.0f, 0.0f, 0.0f, 1.0f, 1.0f, {1.0f, 1.0f, 1.0f, 0.96f});
+            WinPlatform::DrawTexturedQuad(tex.id, x + 1.5f, y + 1.5f, 63.0f, 43.0f, 0.0f, 0.0f, 1.0f, 1.0f, {1.0f, 1.0f, 1.0f, 0.96f});
         }
-        WinPlatform::DrawGradientQuad(x + 1.5f, y + 26.0f, 76.0f, 17.5f, {0.02f, 0.04f, 0.08f, 0.12f}, {0.02f, 0.04f, 0.08f, 0.86f});
-        DrawTextFitCentered(font, x + 2.0f, y + 28.0f, 75.0f, 15.0f, Loc::L(kBgs[i].nameEn, kBgs[i].nameZh), 0.15f,
+        WinPlatform::DrawGradientQuad(x + 1.5f, y + 27.0f, 63.0f, 17.5f, {0.02f, 0.04f, 0.08f, 0.12f}, {0.02f, 0.04f, 0.08f, 0.86f});
+        DrawTextFitCentered(font, x + 2.0f, y + 29.0f, 62.0f, 15.0f, Loc::L(kBgs[i].nameEn, kBgs[i].nameZh), 0.145f,
                             act ? Color4{1.0f, 0.92f, 0.42f, 1.0f} : Color4{0.96f, 0.98f, 1.0f, 1.0f});
     }
 
@@ -3247,6 +3258,9 @@ void InkLevelEditor::Draw(World& world, const HgeFont& font) {
     world.EnsureInkCyberTexturesLoaded();
     m_previewRenderer.SetCustomSprites(world.GetInkSprite(0).id, world.GetInkSprite(1).id,
                                        world.GetInkSprite(2).id, world.GetInkSprite(3).id);
+    m_previewRenderer.SetEnhancedSprites(world.GetInkEnhancedSprite(0).id, world.GetInkEnhancedSprite(1).id,
+                                         world.GetInkEnhancedSprite(2).id, world.GetInkEnhancedSprite(3).id,
+                                         world.GetInkEnhancedSprite(4).id, world.GetInkEnhancedSprite(5).id);
     const float baseW = WinPlatform::GetBaseVirtualWidth();
     const float baseH = WinPlatform::GetBaseVirtualHeight();
     const float worldViewW = baseW / m_zoom;
@@ -3268,7 +3282,7 @@ void InkLevelEditor::Draw(World& world, const HgeFont& font) {
     fx.timeSec = m_animTime;
     fx.lightCount = 0;
 
-    if (m_mood == 2 || m_mood == 3) {
+    if (m_mood == 2 || m_mood == 3 || m_mood == 11 || m_mood == 12 || m_mood == 13) {
         ShaderLight2D& key = fx.lights[fx.lightCount++];
         key.u = 0.5f; key.v = 0.5f; key.radius = 1.65f; key.intensity = 0.64f;
         key.r = 1.0f; key.g = 1.0f; key.b = 1.0f;

@@ -22,12 +22,15 @@ int RunBenchPerf(GameApp& app) {
         const BenchCase cases[] = {
             { "Classic_L01",    false, 1   },
             { "Classic_Hyb251", false, 251 },
+            { "Classic_Hyb257", false, 257 },
             { "Ink_S15_Long",   true,  14  },
             { "Ink_S26_Lotus",  true,  25  },
             { "Ink_S36_Enigma", true,  35  },
             { "Ink_S38_Drum",   true,  37  },
             { "Ink_S39_Tide",   true,  38  },
             { "Ink_S40_Surge",  true,  39  },
+            { "Ink_S45_Bamboo", true,  44  },
+            { "Ink_S47_Shrine", true,  46  },
         };
         for (const auto& bc : cases) {
             if (bc.isInk) {
@@ -845,7 +848,7 @@ int RunTestP0P1(GameApp& app) {
             app.AbortWorldRush();
             app.GetSave().unlockedCharsMask = savedMask;
             app.GetSave().selectedCharacter = origSaveChar;
-            rushRuleOk = blockedInRush && (app.GetMaxEarnableStars() >= 528 && ((app.GetMaxEarnableStars() - 528) % 3 == 0));
+            rushRuleOk = blockedInRush && (app.GetMaxEarnableStars() == 555);
         }
 
         bool edLibOk = false;
@@ -2351,7 +2354,7 @@ int RunTestP0P1(GameApp& app) {
             // Stage 4: Blood-Moon Temple Boss (5 HP seals, parry orb damage, Leap Slam shockwaves, Kill Climax)
             bool bossStageOk = false;
             {
-                const bool cntOk = (InkStageBuilder::GetStageCount() == 44);
+                const bool cntOk = (InkStageBuilder::GetStageCount() == 48);
                 app.StartInkEngineStage(3);
                 w.SetHitstopEnabled(true);
                 const bool initOk = w.IsInkBossActive() && (w.GetInkMood() == 3) &&
@@ -3386,11 +3389,17 @@ int RunTestP0P1(GameApp& app) {
 
             app.StartInkEngineStage(0);
             bool cyberTexOk = true;
-            for (int ti = 0; ti < 13; ++ti) {
+            for (int ti = 0; ti < 17; ++ti) {
                 if (w.GetInkCyberBg(ti).id == 0) cyberTexOk = false;
             }
             for (int si = 0; si < 4; ++si) {
                 if (w.GetInkSprite(si).id == 0) cyberTexOk = false;
+            }
+            for (int ei = 0; ei < 6; ++ei) {
+                if (w.GetInkEnhancedSprite(ei).id == 0) cyberTexOk = false;
+            }
+            for (int mi = 0; mi < 3; ++mi) {
+                if (w.GetInkMaterialTex(mi).id == 0) cyberTexOk = false;
             }
             bool engActiveOk = launcherOk && hubOk && stagesOk && nightLightsOk &&
                                dashShatterOk && dashConsumed && dashRefreshed && dashCamStableOk &&
@@ -3466,12 +3475,12 @@ int RunTestP0P1(GameApp& app) {
                     allTmpl = false; break;
                 }
             }
-            inkEdTmplOk = allTmpl && (InkStageBuilder::GetStageCount() == 44);
+            inkEdTmplOk = allTmpl && (InkStageBuilder::GetStageCount() == 48);
 
-            ied.SetScene(9, 12, w);
-            bool sc0 = (ied.GetMood() == 9 && ied.GetBgIdx() == 12);
-            ied.SetScene(8, 11, w);
-            bool sc1 = (ied.GetMood() == 8 && ied.GetBgIdx() == 11);
+            ied.SetScene(13, 16, w);
+            bool sc0 = (ied.GetMood() == 13 && ied.GetBgIdx() == 16);
+            ied.SetScene(10, 13, w);
+            bool sc1 = (ied.GetMood() == 10 && ied.GetBgIdx() == 13);
             ied.SetScene(2, 2, w);
             bool sc2 = (ied.GetMood() == 2 && ied.GetBgIdx() == 2);
             inkEdSceneOk = sc0 && sc1 && sc2;
@@ -3622,14 +3631,14 @@ int RunTestP0P1(GameApp& app) {
         bool pzlHubOk = false, pzlPrismOk = false, pzlBlkOk = false, pzlYyOk = false, pzlVltOk = false;
         bool pzl33Ok = false, pzl34Ok = false, pzl35Ok = false, pzl36Ok = false;
         {
-            // 1. 4-Tab Hub Filter counts: 19 Parkour + 9 Puzzle + 12 Boss = 40 Total
+            // 1. 4-Tab Hub Filter counts: 23 Parkour + 12 Puzzle + 13 Boss = 48 Total
             InkEditionSession hubSess;
             hubSess.Init("");
             hubSess.SetHubFilter(0); const int cntAll = (int)hubSess.BuildFilteredIndices().size();
             hubSess.SetHubFilter(1); const int cntRun = (int)hubSess.BuildFilteredIndices().size();
             hubSess.SetHubFilter(2); const int cntPzl = (int)hubSess.BuildFilteredIndices().size();
             hubSess.SetHubFilter(3); const int cntBos = (int)hubSess.BuildFilteredIndices().size();
-            pzlHubOk = (cntAll == 44 && cntRun == 21 && cntPzl == 10 && cntBos == 13);
+            pzlHubOk = (cntAll == 48 && cntRun == 23 && cntPzl == 12 && cntBos == 13);
 
             // 2. Stage 29 (PRISM): Mirror slash rotates 0->1, redirects laser down into Receiver #1 -> ch=1 ON!
             app.StartInkEngineStage(28);
@@ -3852,10 +3861,40 @@ int RunTestP0P1(GameApp& app) {
             sess.AbortBossRush();
             const bool stRushOk = rushStartOk && rushBoss2Ok && rushChainOk && rushFinalIs13 && rushFinished && rushReloadOk;
 
+            // 15. Wave 6 New Biome Stages 45..48 (BambooMist / VolcanicForge / SunkenShrine / AstralObservatory)
+            bool st45to48Ok = true;
+            {
+                struct NewStageSpec { int idx; int mood; int bgIdx; };
+                constexpr NewStageSpec kNewSpecs[4] = {
+                    { 44, 10, 13 }, // Stage 45: 竹海 (BAMBOO)
+                    { 45, 12, 15 }, // Stage 46: 熔渊 (FORGE)
+                    { 46, 11, 14 }, // Stage 47: 沉祠 (SHRINE)
+                    { 47, 13, 16 }  // Stage 48: 星仪 (ASTRAL)
+                };
+                for (const auto& sp : kNewSpecs) {
+                    app.StartInkEngineStage(sp.idx);
+                    bool sOk = app.IsInkStageMode() && w.IsInkEngineStage() &&
+                               (w.GetInkMood() == sp.mood) && (w.GetInkBgIdx() == sp.bgIdx) &&
+                               w.HasExitDoor() && (w.GetTotalCollectibles() == 3) &&
+                               (w.GetInkMergedEdgeCount() > 20);
+                    for (int f = 0; f < 40; ++f) w.Update(1.0f / 60.0f, false, false, false, false);
+                    if (w.GetDeaths() != 0 || w.IsHeroDead()) sOk = false;
+                    WinPlatform::BeginFrame(0.06f, 0.08f, 0.12f);
+                    app.Draw();
+                    WinPlatform::EndFrame();
+                    if (!sOk) {
+                        st45to48Ok = false;
+                        if (rf) std::fprintf(rf, "FAIL newInkStage idx=%d mood=%d bg=%d exit=%d pearls=%d deaths=%d\n",
+                                             sp.idx, w.GetInkMood(), w.GetInkBgIdx(), w.HasExitDoor() ? 1 : 0,
+                                             w.GetTotalCollectibles(), w.GetDeaths());
+                    }
+                }
+            }
+
             pzl33Ok = st33Ok && st37Ok && st41BoostOk;
             pzl34Ok = st34Ok && st38Ok && st42BellOk;
             pzl35Ok = st35Ok && st39Ok && st43SplitOk;
-            pzl36Ok = st36Ok && st40Ok && st44Ok && stRushOk;
+            pzl36Ok = st36Ok && st40Ok && st44Ok && stRushOk && st45to48Ok;
             inkPuzzleOk = pzlHubOk && pzlPrismOk && pzlBlkOk && pzlYyOk && pzlVltOk &&
                           pzl33Ok && pzl34Ok && pzl35Ok && pzl36Ok;
             app.SetScreen(AppScreen::MainMenu);
@@ -3979,10 +4018,10 @@ int RunTestPlay(GameApp& app) {
         WinPlatform::EndFrame();
 
         bool hybridOk = true;
-        int hybridIds[6] = { 251, 252, 253, 254, 255, 256 };
-        int hybridWantMush[6] = { 3, 1, 1, 2, 1, 3 };
+        int hybridIds[9] = { 251, 252, 253, 254, 255, 256, 257, 258, 259 };
+        int hybridWantMush[9] = { 3, 1, 1, 2, 1, 3, 2, 2, 3 };
         int hybridFailCount = 0;
-        for (int hi = 0; hi < 6; ++hi) {
+        for (int hi = 0; hi < 9; ++hi) {
             const int hid = hybridIds[hi];
             if (!w.LoadLevel(hid)) { hybridOk = false; hybridFailCount++; continue; }
             if (w.GetTotalCollectibles() != hybridWantMush[hi] || !w.HasExitDoor()) {

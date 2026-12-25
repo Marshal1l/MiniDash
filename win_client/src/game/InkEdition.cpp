@@ -105,7 +105,7 @@ namespace {
     }
 
     bool IsPuzzleStageId(int stageId) {
-        return (stageId >= 28 && stageId <= 36) || stageId == 42;
+        return (stageId >= 28 && stageId <= 36) || stageId == 42 || stageId == 46 || stageId == 47;
     }
 
     // Crisp single-pass Ink HUD text: dark pine-soot / vermilion on light paper, clean shadow only when night/effectMode==0
@@ -297,8 +297,8 @@ bool InkEditionSession::EnterCustomStage(const LevelFileData& data, int mood, in
     world.SetGhostEnabled(false);
     world.SetJuiceEnabled(juiceEnabled);
     world.SetHitstopEnabled(hitstopEnabled);
-    world.SetInkStageMood(std::max(0, std::min(9, mood)));
-    world.SetInkStageBgIdx(std::max(0, std::min(12, bgIdx)));
+    world.SetInkStageMood(std::max(0, std::min(13, mood)));
+    world.SetInkStageBgIdx(std::max(0, std::min(16, bgIdx)));
     world.SetInkEngineStage(true);
     if (!world.LoadLevelFromData(data, 1, true)) {
         Exit(world);
@@ -401,7 +401,7 @@ const char* InkEditionSession::ResolveBgmTrack(const World& world) const {
 
 bool InkEditionSession::IsLightHudSurface(const World& world) const {
     const int m = world.GetInkMood();
-    return m_active && (m == 0 || m == 4 || m == 5 || m == 7 || m == 8);
+    return m_active && (m == 0 || m == 4 || m == 5 || m == 7 || m == 8 || m == 10);
 }
 
 void InkEditionSession::PollPlayingInput(const World& world, float mx, float my, bool mouseInHudBtn,
@@ -979,10 +979,34 @@ void InkEditionSession::DrawHubContent(const World& world, const HgeFont& font, 
 
 void InkEditionSession::DrawPlayingHud(const World& world, const HgeFont& font, float baseW) const {
     const int mood = world.GetInkMood();
-    const bool lightPaper = (mood == 0 || mood == 4 || mood == 5 || mood == 7 || mood == 8);
+    const bool lightPaper = (mood == 0 || mood == 4 || mood == 5 || mood == 7 || mood == 8 || mood == 10);
 
     // Mood-matched soft edge scrims with subtle Cyber-Ink / daylight hairline accents
-    if (mood == 9) {
+    if (mood == 13) {
+        WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, 32.0f,
+                                      {0.05f, 0.04f, 0.13f, 0.78f}, {0.05f, 0.04f, 0.13f, 0.0f});
+        WinPlatform::DrawGradientQuad(0.0f, 288.0f, baseW, 32.0f,
+                                      {0.05f, 0.04f, 0.13f, 0.0f}, {0.05f, 0.04f, 0.13f, 0.78f});
+        WinPlatform::DrawQuad(0.0f, 19.5f, baseW, 0.9f, {0.96f, 0.80f, 0.36f, 0.40f});
+    } else if (mood == 12) {
+        WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, 32.0f,
+                                      {0.09f, 0.03f, 0.02f, 0.82f}, {0.09f, 0.03f, 0.02f, 0.0f});
+        WinPlatform::DrawGradientQuad(0.0f, 288.0f, baseW, 32.0f,
+                                      {0.09f, 0.03f, 0.02f, 0.0f}, {0.09f, 0.03f, 0.02f, 0.82f});
+        WinPlatform::DrawQuad(0.0f, 19.5f, baseW, 0.9f, {1.00f, 0.48f, 0.14f, 0.42f});
+    } else if (mood == 11) {
+        WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, 32.0f,
+                                      {0.02f, 0.11f, 0.16f, 0.78f}, {0.02f, 0.11f, 0.16f, 0.0f});
+        WinPlatform::DrawGradientQuad(0.0f, 288.0f, baseW, 32.0f,
+                                      {0.02f, 0.11f, 0.16f, 0.0f}, {0.02f, 0.11f, 0.16f, 0.78f});
+        WinPlatform::DrawQuad(0.0f, 19.5f, baseW, 0.9f, {0.16f, 0.92f, 0.98f, 0.40f});
+    } else if (mood == 10) {
+        WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, 32.0f,
+                                      {0.91f, 0.96f, 0.92f, 0.86f}, {0.91f, 0.96f, 0.92f, 0.0f});
+        WinPlatform::DrawGradientQuad(0.0f, 288.0f, baseW, 32.0f,
+                                      {0.91f, 0.96f, 0.92f, 0.0f}, {0.91f, 0.96f, 0.92f, 0.82f});
+        WinPlatform::DrawQuad(0.0f, 19.5f, baseW, 0.9f, {0.18f, 0.68f, 0.48f, 0.44f});
+    } else if (mood == 9) {
         WinPlatform::DrawGradientQuad(0.0f, 0.0f, baseW, 32.0f,
                                       {0.07f, 0.04f, 0.14f, 0.76f}, {0.07f, 0.04f, 0.14f, 0.0f});
         WinPlatform::DrawGradientQuad(0.0f, 288.0f, baseW, 32.0f,

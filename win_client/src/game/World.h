@@ -335,6 +335,8 @@ public:
     bool IsInkWashMode() const { return m_ink.active || (m_vfxEnabled && m_vfxRetro == 8); }
     const Texture& GetInkCyberBg(int idx) const;
     const Texture& GetInkSprite(int idx) const;
+    const Texture& GetInkEnhancedSprite(int idx) const;
+    const Texture& GetInkMaterialTex(int idx) const;
     void EnsureInkCyberTexturesLoaded();
     size_t GetInkMergedEdgeCount() const { return m_inkRenderer.GetMergedEdgeCount(); }
     bool GetFirstRectCenterByKind(RectKind k, float& outX, float& outY) const;
@@ -445,8 +447,10 @@ private:
     HgeFont m_font;
     AudioSystem m_audio;
     Texture m_bgTex{};
-    Texture m_inkCyberBgs[13]{};
+    Texture m_inkCyberBgs[17]{};
     Texture m_inkSprites[4]{};
+    Texture m_inkEnhancedSprites[6]{};
+    Texture m_inkMaterialTexs[3]{};
     bool m_inkCyberBgsLoaded = false;
     int m_bgId = 10;
     Color4 m_bgTint{ 1.0f, 1.0f, 1.0f, 1.0f };

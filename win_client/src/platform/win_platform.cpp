@@ -89,6 +89,7 @@ namespace {
     ComPtr<ID3D11Buffer>             g_cbLight;
     ComPtr<ID3D11SamplerState>       g_samplerLinear;
     ComPtr<ID3D11SamplerState>       g_samplerPoint;
+    ComPtr<ID3D11SamplerState>       g_samplerWrap;
     ComPtr<ID3D11BlendState>         g_blendAlpha;
     ComPtr<ID3D11BlendState>         g_blendAdditive;
     ComPtr<ID3D11RasterizerState>    g_rasterState;
@@ -181,8 +182,12 @@ namespace {
     float g_fps = 60.0f;
     float g_frameTimeMs = 16.67f;
     constexpr int kMaxTexSlots = 8;
+    constexpr int kMaxPostSrvs = 9;
     uint32_t g_boundTexSlots[kMaxTexSlots] = { UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX,
                                                UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX };
+    uint32_t g_matStoneTexId = 0;
+    uint32_t g_matCausticTexId = 0;
+    uint32_t g_matCloudTexId = 0;
     int g_fpsFrameCount = 0;
     double g_fpsAccumSec = 0.0;
     int g_displayHz = 60;
@@ -576,7 +581,11 @@ Texture2D gBloomQ : register(t2);
 Texture2D gInkBg : register(t3);
 Texture2D gBloomE : register(t4);
 Texture2D gOccluder : register(t5);
+Texture2D gStoneTex : register(t6);
+Texture2D gCausticTex : register(t7);
+Texture2D gCloudTex : register(t8);
 SamplerState gLinear : register(s0);
+SamplerState gWrap : register(s2);
 
 cbuffer CbBlur : register(b0) {
     float4 uBlur; // x=texelX, y=texelY, z=threshold, w=knee
@@ -642,7 +651,7 @@ struct GpuReflectPlane {
 
 cbuffer CbLighting : register(b1) {
     float4 uL0; // x=viewW, y=viewH, z=hasOccluder, w=enableShadows
-    float4 uL1; // x=enableGodRays, y=reflCount, z=isCyberInk, w=pad
+    float4 uL1; // x=enableGodRays, y=reflCount, z=isCyberInk, w=matTexFlags (bit0=stone, bit1=caustic, bit2=cloud)
     GpuReflectPlane uReflPlanes[24];
 };
 
@@ -788,10 +797,62 @@ float ComputeContactAO2D(float2 uv, float selfOcc) {
     return 1.0f - crevice * 0.26f;
 }
 
-// Wave R3: True GPU Screen-Space Planar Reflections (SSR) + Raindrop Ripple Rings + Water Caustics
+// Dual-scrolling GPU Voronoi Water Caustics with chromatic RGB dispersion shimmer (graceful procedural fallback)
+float3 SampleCausticsRGB(float2 wPos, float timeSec, float scale, float speed, bool hasCausticTex) {
+    float3 result = float3(0.0f, 0.0f, 0.0f);
+    if (hasCausticTex) {
+        float2 warp = float2(sin(wPos.y * 0.022f + timeSec * 1.15f),
+                             cos(wPos.x * 0.020f - timeSec * 0.95f)) * 0.018f;
+        float2 uvA = wPos * scale + float2( timeSec * speed * 0.042f,  timeSec * speed * 0.026f) + warp;
+        float2 uvB = wPos * (scale * 1.37f) + float2(-timeSec * speed * 0.034f,  timeSec * speed * 0.038f) - warp * 0.85f + float2(0.41f, 0.27f);
+        float2 disp = float2(0.0085f, 0.0042f);
+        float3 cA = float3(
+            gCausticTex.SampleLevel(gWrap, uvA + disp, 0).r,
+            gCausticTex.SampleLevel(gWrap, uvA,        0).g,
+            gCausticTex.SampleLevel(gWrap, uvA - disp, 0).b
+        );
+        float3 cB = float3(
+            gCausticTex.SampleLevel(gWrap, uvB - disp * 0.80f, 0).r,
+            gCausticTex.SampleLevel(gWrap, uvB,                0).g,
+            gCausticTex.SampleLevel(gWrap, uvB + disp * 0.80f, 0).b
+        );
+        cA = saturate((cA - 0.05f) * 1.06f);
+        cB = saturate((cB - 0.05f) * 1.06f);
+        float3 combined = saturate((cA + cB) * 0.48f + (cA * cB) * 1.10f);
+        result = pow(max(combined, 0.0f), 1.25f);
+    } else {
+        float c1 = sin(wPos.x * 0.13f + timeSec * 2.4f + sin(wPos.y * 0.11f - timeSec * 1.7f) * 2.0f);
+        float c2 = cos(wPos.x * 0.19f - timeSec * 2.1f + cos(wPos.y * 0.15f + timeSec * 1.9f) * 1.8f);
+        float v = pow(saturate(0.5f + 0.5f * (c1 * c2)), 3.2f);
+        result = float3(v * 0.72f, v * 0.96f, v * 1.05f);
+    }
+    return result;
+}
+
+// Multi-layer parallax-scrolling painterly cloud / mist density (graceful procedural fallback)
+float SampleCloudMist(float2 uv, float scrollX, float scrollY, float timeSec, bool hasCloudTex) {
+    float result = 0.0f;
+    if (hasCloudTex) {
+        float2 uvFar  = float2(uv.x * 1.15f + scrollX * 0.00028f - timeSec * 0.018f,
+                               uv.y * 0.95f + scrollY * 0.00014f + sin(timeSec * 0.12f) * 0.02f);
+        float2 uvNear = float2(uv.x * 2.10f + scrollX * 0.00056f - timeSec * 0.036f + 0.37f,
+                               uv.y * 1.65f + scrollY * 0.00028f - timeSec * 0.010f + 0.61f);
+        float cFar  = gCloudTex.SampleLevel(gWrap, uvFar, 0).r;
+        float cNear = gCloudTex.SampleLevel(gWrap, uvNear, 0).r;
+        result = saturate(cFar * 0.58f + cNear * 0.42f);
+    } else {
+        float n1 = ValueNoise2D(float2(uv.x * 5.2f + timeSec * 0.06f + scrollX * 0.00022f, uv.y * 8.0f));
+        float n2 = ValueNoise2D(float2(uv.x * 9.6f - timeSec * 0.04f + scrollX * 0.00040f, uv.y * 12.0f + 3.1f));
+        result = n1 * 0.62f + n2 * 0.38f;
+    }
+    return result;
+}
+
+// Wave R3: True GPU Screen-Space Planar Reflections (SSR) + Raindrop Ripple Rings + Dual-Scrolling Voronoi Water Caustics
 float3 ApplyPlanarSSR(float3 baseCol, float2 uv, float2 wPos, float timeSec, float mortarMask, bool isRainyMood, bool isDarkMood) {
     int rCount = (int)(uL1.y + 0.5f);
     if (rCount <= 0) return baseCol;
+    bool hasCausticTex = (((int)(uL1.w + 0.5f) & 2) != 0);
 
     [loop]
     for (int ri = 0; ri < rCount && ri < 24; ++ri) {
@@ -837,13 +898,13 @@ float3 ApplyPlanarSSR(float3 baseCol, float2 uv, float2 wPos, float timeSec, flo
         float fresnel = pow(1.0f - depthNorm, isDarkMood ? 1.24f : 1.50f) * edgeX * edgeBot;
 
         if (pr.w > 0.5f && pr.w < 1.5f) {
-            // Kind 1: Classic Water Pool — mirrored SSR + dual-layer animated underwater caustics + bright meniscus
-            float c1 = sin(wPos.x * 0.13f + timeSec * 2.4f + sin(wPos.y * 0.11f - timeSec * 1.7f) * 2.0f);
-            float c2 = cos(wPos.x * 0.19f - timeSec * 2.1f + cos(wPos.y * 0.15f + timeSec * 1.9f) * 1.8f);
-            float caustic = pow(saturate(0.5f + 0.5f * (c1 * c2)), 3.2f);
+            // Kind 1: Classic Water Pool — mirrored SSR + dual-scrolling Voronoi GPU caustics with RGB dispersion + crisp meniscus
+            float3 causticRGB = SampleCausticsRGB(wPos, timeSec, 0.0054f, 1.0f, hasCausticTex);
             float meniscus = exp(-depthNorm * 14.0f) * (0.65f + 0.35f * sin(wPos.x * 0.18f + timeSec * 4.5f));
             float3 waterCol = lerp(baseCol, reflCol * float3(0.78f, 0.95f, 1.06f), fresnel * pr.x);
-            waterCol += float3(0.45f, 0.92f, 1.00f) * (caustic * (0.28f * (1.0f - depthNorm * 0.45f)) * edgeX);
+            float3 cTint = hasCausticTex ? float3(0.64f, 0.98f, 1.08f) : float3(0.45f, 0.92f, 1.00f);
+            float cGain = hasCausticTex ? 0.38f : 0.28f;
+            waterCol += (causticRGB * cTint) * (cGain * (1.0f - depthNorm * 0.42f) * edgeX);
             waterCol += float3(0.86f, 0.98f, 1.00f) * (meniscus * 0.34f * edgeX);
             return waterCol;
         } else if (pr.w >= 1.5f) {
@@ -1196,7 +1257,7 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
         bool isJadeGorge = (inkMood >= 5.5f && inkMood < 6.5f);
         bool isAuroraPeak = (inkMood >= 6.5f && inkMood < 7.5f);
         bool isGoldenCitadel = (inkMood >= 7.5f && inkMood < 8.5f);
-        bool isCrystalCavern = (inkMood >= 8.5f);
+        bool isCrystalCavern = (inkMood >= 8.5f && inkMood < 9.5f);
         bool isBrightAlt = (inkMood >= 3.5f);
 
         float fH = ValueNoise2D(uv * float2(18.0f, 160.0f));
@@ -1474,7 +1535,8 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
         float3 composed = lerp(bgCol, fgCol, fgAlpha);
         float silHalo = (1.0f - fgAlpha) * smoothstep(0.24f, 0.82f, edgeBleed) * 0.22f;
         composed = lerp(composed, (isNight ? float3(0.03f, 0.05f, 0.08f) : float3(0.14f, 0.15f, 0.14f)) * paperFiber, silHalo);
-
+)";
+    constexpr const char* kHlslPostSrcE = R"(
         // Subtle atmospheric volumetric light shafts (open-sky outdoor moods) & cool abyssal under-mist (dark moods)
         if (hasInkBg > 0.5f) {
             float skyOpen = (1.0f - fgAlpha * 0.72f);
@@ -1510,7 +1572,7 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
             composed += float3(1.0f, 0.16f, 0.64f) * (fringeR * dashFlash * 0.42f);
         }
 
-        // Multi-mood 16-light volumetric illumination & atmospheric haze across all 10 Cyber-Ink moods
+        // Multi-mood 16-light volumetric illumination & atmospheric haze across all Cyber-Ink moods
         if (lightCount > 0) {
             float3 lightAcc = float3(0.0f, 0.0f, 0.0f);
             float3 hazeAcc = float3(0.0f, 0.0f, 0.0f);
@@ -1560,8 +1622,6 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
         }
 
         // Restrained ACES Filmic tone mapping + per-mood shadow/highlight split-toning for indie-AAA depth
-)";
-    constexpr const char* kHlslPostSrcE = R"(
         {
             float3 x = max(composed, 0.0f) * 1.06f;
             float3 aces = saturate((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f));
@@ -1630,16 +1690,20 @@ float4 PS_InkResolve(FSPosUV i) : SV_TARGET {
     float cyberAmt = saturate(uP8.y);
     float2 uv = i.uv;
 
-    bool isDusk          = (inkMood >= 0.5f && inkMood < 1.5f);
-    bool isNight         = (inkMood >= 1.5f && inkMood < 3.5f);
-    bool isBloodMoon     = (inkMood >= 2.5f && inkMood < 3.5f);
-    bool isSkyPalace     = (inkMood >= 3.5f && inkMood < 4.5f);
-    bool isSakuraDay     = (inkMood >= 4.5f && inkMood < 5.5f);
-    bool isJadeGorge     = (inkMood >= 5.5f && inkMood < 6.5f);
-    bool isAuroraPeak    = (inkMood >= 6.5f && inkMood < 7.5f);
-    bool isGoldenCitadel = (inkMood >= 7.5f && inkMood < 8.5f);
-    bool isCrystalCavern = (inkMood >= 8.5f);
-    bool isBrightAlt     = (inkMood >= 3.5f);
+    bool isDusk              = (inkMood >= 0.5f  && inkMood < 1.5f);
+    bool isNight             = (inkMood >= 1.5f  && inkMood < 3.5f);
+    bool isBloodMoon         = (inkMood >= 2.5f  && inkMood < 3.5f);
+    bool isSkyPalace         = (inkMood >= 3.5f  && inkMood < 4.5f);
+    bool isSakuraDay         = (inkMood >= 4.5f  && inkMood < 5.5f);
+    bool isJadeGorge         = (inkMood >= 5.5f  && inkMood < 6.5f);
+    bool isAuroraPeak        = (inkMood >= 6.5f  && inkMood < 7.5f);
+    bool isGoldenCitadel     = (inkMood >= 7.5f  && inkMood < 8.5f);
+    bool isCrystalCavern     = (inkMood >= 8.5f  && inkMood < 9.5f);
+    bool isBambooMist        = (inkMood >= 9.5f  && inkMood < 10.5f);
+    bool isSunkenShrine      = (inkMood >= 10.5f && inkMood < 11.5f);
+    bool isVolcanicForge     = (inkMood >= 11.5f && inkMood < 12.5f);
+    bool isAstralObservatory = (inkMood >= 12.5f);
+    bool isBrightAlt         = (inkMood >= 3.5f);
 
     float fH = ValueNoise2D(uv * float2(18.0f, 160.0f));
     float fD = ValueNoise2D((uv.xy + float2(uv.y * 0.35f, -uv.x * 0.25f)) * float2(60.0f, 18.0f));
@@ -1658,7 +1722,14 @@ float4 PS_InkResolve(FSPosUV i) : SV_TARGET {
             bgUv = float2(clamp(0.5f + (uv.x - 0.5f) * 0.90f + offX, 0.015f, 0.985f),
                           clamp(0.5f + (uv.y - 0.5f) * 0.94f, 0.015f, 0.985f));
         } else {
-            float panRate = isCrystalCavern ? 0.000038f : (isGoldenCitadel ? 0.000019f : (isAuroraPeak ? 0.000025f : (isBrightAlt ? 0.000072f : 0.000115f)));
+            float panRate = isAstralObservatory ? 0.000048f
+                          : (isVolcanicForge    ? 0.000058f
+                          : (isSunkenShrine     ? 0.000055f
+                          : (isBambooMist       ? 0.000068f
+                          : (isCrystalCavern    ? 0.000038f
+                          : (isGoldenCitadel    ? 0.000019f
+                          : (isAuroraPeak       ? 0.000025f
+                          : (isBrightAlt        ? 0.000072f : 0.000115f)))))));
             float panX = clamp((scrollX - 4860.0f) * panRate, 0.0f, 0.21f);
             bgUv = float2(clamp(uv.x * 0.78f + panX + 0.005f, 0.005f, 0.995f),
                           clamp(0.5f + (uv.y - 0.5f) * 0.94f, 0.01f, 0.99f));
@@ -1675,23 +1746,31 @@ float4 PS_InkResolve(FSPosUV i) : SV_TARGET {
         }
         float mistN1 = ValueNoise2D(float2(uv.x * 3.6f - timeSec * 0.042f + scrollX * 0.00016f, uv.y * 9.5f));
         float mistBand = smoothstep(0.46f, 0.68f, uv.y) * smoothstep(0.99f, 0.76f, uv.y);
-        float mistAmt = smoothstep(0.56f, 0.88f, mistN1) * mistBand * (isBrightAlt ? 0.16f : (isNight ? 0.12f : 0.20f));
-        float3 mistCol = isGoldenCitadel ? float3(0.99f, 0.94f, 0.82f)
-                       : (isAuroraPeak ? float3(0.90f, 0.97f, 1.00f)
-                       : (isSkyPalace ? float3(0.98f, 0.96f, 0.90f)
-                       : (isSakuraDay ? float3(0.99f, 0.91f, 0.92f)
-                       : (isJadeGorge ? float3(0.74f, 0.96f, 0.92f)
-                       : (isBloodMoon ? float3(0.28f, 0.10f, 0.14f)
-                       : (isNight ? float3(0.10f, 0.22f, 0.30f)
-                       : (isDusk ? float3(0.96f, 0.56f, 0.38f)
-                                 : float3(0.88f, 0.94f, 0.93f))))))));
+        float mistAmt = smoothstep(0.56f, 0.88f, mistN1) * mistBand * (isBambooMist ? 0.19f : (isBrightAlt ? 0.15f : (isNight ? 0.12f : 0.20f)));
+        float3 mistCol = isAstralObservatory ? float3(0.24f, 0.22f, 0.46f)
+                       : (isVolcanicForge    ? float3(0.44f, 0.15f, 0.06f)
+                       : (isSunkenShrine     ? float3(0.08f, 0.36f, 0.44f)
+                       : (isBambooMist       ? float3(0.80f, 0.95f, 0.86f)
+                       : (isGoldenCitadel    ? float3(0.99f, 0.94f, 0.82f)
+                       : (isAuroraPeak       ? float3(0.90f, 0.97f, 1.00f)
+                       : (isSkyPalace        ? float3(0.98f, 0.96f, 0.90f)
+                       : (isSakuraDay        ? float3(0.99f, 0.91f, 0.92f)
+                       : (isJadeGorge        ? float3(0.74f, 0.96f, 0.92f)
+                       : (isBloodMoon        ? float3(0.28f, 0.10f, 0.14f)
+                       : (isNight            ? float3(0.10f, 0.22f, 0.30f)
+                       : (isDusk             ? float3(0.96f, 0.56f, 0.38f)
+                                             : float3(0.88f, 0.94f, 0.93f))))))))))));
         bgCol = lerp(bgCol, mistCol, mistAmt);
         if (!isBrightAlt) {
             float scan = 1.0f - (0.5f + 0.5f * sin(uv.y * uP4.y * 3.1415926f)) * 0.038f * cyberAmt;
             bgCol *= scan * (1.0f + audioBass * audioReact * 0.050f * cyberAmt);
         }
     } else {
-        bgCol = xuanPaper * (isNight ? 0.22f : 0.92f);
+        bgCol = isAstralObservatory ? float3(0.08f, 0.09f, 0.20f)
+              : (isVolcanicForge    ? float3(0.14f, 0.06f, 0.05f)
+              : (isSunkenShrine     ? float3(0.05f, 0.18f, 0.24f)
+              : (isBambooMist       ? float3(0.78f, 0.90f, 0.83f)
+                                    : (xuanPaper * (isNight ? 0.22f : 0.92f)))));
     }
 
     float4 scSample = gScene.Sample(gLinear, uv);
@@ -1734,60 +1813,82 @@ float4 PS_InkResolve(FSPosUV i) : SV_TARGET {
     float bristle = ValueNoise2D(wUv * float2(96.0f, 18.0f));
     float bristle2 = ValueNoise2D(wUv * float2(30.0f, 88.0f));
     float feibai = smoothstep(0.60f, 0.85f, bristle * 0.72f + bristle2 * 0.28f) * saturate(midDarkBand * 0.85f + inkLine * 0.45f) * (1.0f - accentKeep);
+)";
 
-    float3 pineSoot = isCrystalCavern ? float3(0.09f, 0.07f, 0.16f)
-                    : (isGoldenCitadel ? float3(0.16f, 0.12f, 0.09f)
-                    : (isAuroraPeak ? float3(0.11f, 0.17f, 0.25f)
-                    : (isSkyPalace ? float3(0.14f, 0.17f, 0.23f)
-                    : (isSakuraDay ? float3(0.18f, 0.12f, 0.14f)
-                    : (isJadeGorge ? float3(0.06f, 0.15f, 0.17f)
-                    : (isBloodMoon ? float3(0.06f, 0.035f, 0.045f)
-                    : (isNight ? float3(0.04f, 0.05f, 0.07f)
-                    : (isDusk ? lerp(float3(0.11f, 0.075f, 0.08f), float3(0.05f, 0.032f, 0.052f), cyberAmt)
-                              : lerp(float3(0.085f, 0.088f, 0.082f), float3(0.042f, 0.072f, 0.082f), cyberAmt)))))))));
-    float3 stoneMid = isCrystalCavern ? (float3(0.28f, 0.22f, 0.44f) * paperFiber)
-                    : (isGoldenCitadel ? (float3(0.76f, 0.67f, 0.52f) * paperFiber)
-                    : (isAuroraPeak ? (float3(0.60f, 0.72f, 0.82f) * paperFiber)
-                    : (isSkyPalace ? (float3(0.64f, 0.68f, 0.74f) * paperFiber)
-                    : (isSakuraDay ? (float3(0.62f, 0.52f, 0.50f) * paperFiber)
-                    : (isJadeGorge ? (float3(0.18f, 0.48f, 0.46f) * paperFiber)
-                    : (isBloodMoon ? (lerp(float3(0.22f, 0.14f, 0.17f), float3(0.34f, 0.18f, 0.20f), celadonExcess * 0.5f) * paperFiber)
-                    : (isNight ? (lerp(float3(0.16f, 0.21f, 0.26f), float3(0.22f, 0.30f, 0.36f), celadonExcess * 0.6f) * paperFiber)
-                    : (isDusk ? (lerp(lerp(float3(0.42f, 0.27f, 0.22f), float3(0.58f, 0.40f, 0.26f), celadonExcess * 0.5f),
-                                      float3(0.17f, 0.11f, 0.15f), cyberAmt) * paperFiber)
-                              : (lerp(lerp(float3(0.38f, 0.41f, 0.39f), float3(0.50f, 0.64f, 0.60f), celadonExcess * 0.82f),
-                                      float3(0.13f, 0.21f, 0.23f), cyberAmt) * paperFiber)))))))));
-    float3 stoneLite = isCrystalCavern ? (float3(0.56f, 0.46f, 0.74f) * paperFiber)
-                     : (isGoldenCitadel ? (float3(0.95f, 0.91f, 0.80f) * paperFiber)
-                     : (isAuroraPeak ? (float3(0.89f, 0.94f, 0.98f) * paperFiber)
-                     : (isSkyPalace ? (float3(0.93f, 0.92f, 0.88f) * paperFiber)
-                     : (isSakuraDay ? (float3(0.92f, 0.86f, 0.82f) * paperFiber)
-                     : (isJadeGorge ? (float3(0.56f, 0.86f, 0.82f) * paperFiber)
-                     : (isBloodMoon ? (float3(0.42f, 0.28f, 0.29f) * paperFiber)
-                     : (isNight ? (float3(0.34f, 0.42f, 0.48f) * paperFiber)
-                     : (isDusk ? (lerp(float3(0.84f, 0.68f, 0.48f), float3(0.30f, 0.19f, 0.24f), cyberAmt) * paperFiber)
-                               : (lerp(float3(0.84f, 0.85f, 0.80f), float3(0.25f, 0.35f, 0.36f), cyberAmt) * paperFiber)))))))));
+    constexpr const char* kHlslPostSrcF2 = R"(
+    float3 pineSoot = isAstralObservatory ? float3(0.055f, 0.065f, 0.145f)
+                    : (isVolcanicForge    ? float3(0.065f, 0.042f, 0.046f)
+                    : (isSunkenShrine     ? float3(0.035f, 0.095f, 0.145f)
+                    : (isBambooMist       ? float3(0.060f, 0.140f, 0.130f)
+                    : (isCrystalCavern    ? float3(0.09f, 0.07f, 0.16f)
+                    : (isGoldenCitadel    ? float3(0.16f, 0.12f, 0.09f)
+                    : (isAuroraPeak       ? float3(0.11f, 0.17f, 0.25f)
+                    : (isSkyPalace        ? float3(0.14f, 0.17f, 0.23f)
+                    : (isSakuraDay        ? float3(0.18f, 0.12f, 0.14f)
+                    : (isJadeGorge        ? float3(0.06f, 0.15f, 0.17f)
+                    : (isBloodMoon        ? float3(0.06f, 0.035f, 0.045f)
+                    : (isNight            ? float3(0.04f, 0.05f, 0.07f)
+                    : (isDusk             ? lerp(float3(0.11f, 0.075f, 0.08f), float3(0.05f, 0.032f, 0.052f), cyberAmt)
+                                          : lerp(float3(0.085f, 0.088f, 0.082f), float3(0.042f, 0.072f, 0.082f), cyberAmt)))))))))))));
+    float3 stoneMid = isAstralObservatory ? (float3(0.22f, 0.25f, 0.42f) * paperFiber)
+                    : (isVolcanicForge    ? (float3(0.24f, 0.16f, 0.16f) * paperFiber)
+                    : (isSunkenShrine     ? (float3(0.12f, 0.32f, 0.40f) * paperFiber)
+                    : (isBambooMist       ? (float3(0.24f, 0.44f, 0.39f) * paperFiber)
+                    : (isCrystalCavern    ? (float3(0.28f, 0.22f, 0.44f) * paperFiber)
+                    : (isGoldenCitadel    ? (float3(0.76f, 0.67f, 0.52f) * paperFiber)
+                    : (isAuroraPeak       ? (float3(0.60f, 0.72f, 0.82f) * paperFiber)
+                    : (isSkyPalace        ? (float3(0.64f, 0.68f, 0.74f) * paperFiber)
+                    : (isSakuraDay        ? (float3(0.62f, 0.52f, 0.50f) * paperFiber)
+                    : (isJadeGorge        ? (float3(0.18f, 0.48f, 0.46f) * paperFiber)
+                    : (isBloodMoon        ? (lerp(float3(0.22f, 0.14f, 0.17f), float3(0.34f, 0.18f, 0.20f), celadonExcess * 0.5f) * paperFiber)
+                    : (isNight            ? (lerp(float3(0.16f, 0.21f, 0.26f), float3(0.22f, 0.30f, 0.36f), celadonExcess * 0.6f) * paperFiber)
+                    : (isDusk             ? (lerp(lerp(float3(0.42f, 0.27f, 0.22f), float3(0.58f, 0.40f, 0.26f), celadonExcess * 0.5f),
+                                                  float3(0.17f, 0.11f, 0.15f), cyberAmt) * paperFiber)
+                                          : (lerp(lerp(float3(0.38f, 0.41f, 0.39f), float3(0.50f, 0.64f, 0.60f), celadonExcess * 0.82f),
+                                                  float3(0.13f, 0.21f, 0.23f), cyberAmt) * paperFiber)))))))))))));
+    float3 stoneLite = isAstralObservatory ? (float3(0.64f, 0.66f, 0.84f) * paperFiber)
+                     : (isVolcanicForge    ? (float3(0.56f, 0.36f, 0.26f) * paperFiber)
+                     : (isSunkenShrine     ? (float3(0.36f, 0.72f, 0.78f) * paperFiber)
+                     : (isBambooMist       ? (float3(0.62f, 0.82f, 0.72f) * paperFiber)
+                     : (isCrystalCavern    ? (float3(0.56f, 0.46f, 0.74f) * paperFiber)
+                     : (isGoldenCitadel    ? (float3(0.95f, 0.91f, 0.80f) * paperFiber)
+                     : (isAuroraPeak       ? (float3(0.89f, 0.94f, 0.98f) * paperFiber)
+                     : (isSkyPalace        ? (float3(0.93f, 0.92f, 0.88f) * paperFiber)
+                     : (isSakuraDay        ? (float3(0.92f, 0.86f, 0.82f) * paperFiber)
+                     : (isJadeGorge        ? (float3(0.56f, 0.86f, 0.82f) * paperFiber)
+                     : (isBloodMoon        ? (float3(0.42f, 0.28f, 0.29f) * paperFiber)
+                     : (isNight            ? (float3(0.34f, 0.42f, 0.48f) * paperFiber)
+                     : (isDusk             ? (lerp(float3(0.84f, 0.68f, 0.48f), float3(0.30f, 0.19f, 0.24f), cyberAmt) * paperFiber)
+                                           : (lerp(float3(0.84f, 0.85f, 0.80f), float3(0.25f, 0.35f, 0.36f), cyberAmt) * paperFiber)))))))))))));
     float3 fgCol = lerp(pineSoot, stoneMid, smoothstep(0.06f, 0.34f, washT));
     fgCol = lerp(fgCol, stoneLite, smoothstep(0.34f, 0.82f, washT));
-    float3 paperCap = isCrystalCavern ? (float3(0.84f, 0.72f, 0.96f) * paperFiber)
-                    : (isGoldenCitadel ? (float3(0.99f, 0.97f, 0.90f) * paperFiber)
-                    : (isAuroraPeak ? (float3(0.96f, 0.99f, 1.00f) * paperFiber)
-                    : (isSkyPalace ? (float3(0.98f, 0.96f, 0.91f) * paperFiber)
-                    : (isSakuraDay ? (float3(0.98f, 0.94f, 0.90f) * paperFiber)
-                    : (isJadeGorge ? (float3(0.82f, 0.96f, 0.94f) * paperFiber)
-                    : lerp(xuanPaper, isDusk ? (float3(0.38f, 0.24f, 0.28f) * paperFiber) : (float3(0.34f, 0.44f, 0.44f) * paperFiber), cyberAmt * (isNight ? 0.0f : 1.0f)))))));
+    float3 paperCap = isAstralObservatory ? (float3(0.96f, 0.91f, 0.78f) * paperFiber)
+                    : (isVolcanicForge    ? (float3(0.95f, 0.72f, 0.44f) * paperFiber)
+                    : (isSunkenShrine     ? (float3(0.72f, 0.95f, 0.96f) * paperFiber)
+                    : (isBambooMist       ? (float3(0.88f, 0.96f, 0.88f) * paperFiber)
+                    : (isCrystalCavern    ? (float3(0.84f, 0.72f, 0.96f) * paperFiber)
+                    : (isGoldenCitadel    ? (float3(0.99f, 0.97f, 0.90f) * paperFiber)
+                    : (isAuroraPeak       ? (float3(0.96f, 0.99f, 1.00f) * paperFiber)
+                    : (isSkyPalace        ? (float3(0.98f, 0.96f, 0.91f) * paperFiber)
+                    : (isSakuraDay        ? (float3(0.98f, 0.94f, 0.90f) * paperFiber)
+                    : (isJadeGorge        ? (float3(0.82f, 0.96f, 0.94f) * paperFiber)
+                    : lerp(xuanPaper, isDusk ? (float3(0.38f, 0.24f, 0.28f) * paperFiber) : (float3(0.34f, 0.44f, 0.44f) * paperFiber), cyberAmt * (isNight ? 0.0f : 1.0f)))))))))));
     fgCol = lerp(fgCol, paperCap, smoothstep(0.82f, 1.0f, washT));
     fgCol = lerp(fgCol, xuanPaper * (isNight ? 1.15f : 1.02f), feibai * (isBrightAlt ? 0.14f : (isNight ? 0.28f : lerp(0.62f, 0.16f, cyberAmt))));
-    fgCol = lerp(fgCol, isNight ? float3(0.02f, 0.03f, 0.05f) : float3(0.065f, 0.068f, 0.064f), saturate(inkLine * 0.82f + inkHalo * 0.20f));
+    fgCol = lerp(fgCol, (isNight || isSunkenShrine || isVolcanicForge || isAstralObservatory) ? float3(0.02f, 0.03f, 0.05f) : float3(0.065f, 0.068f, 0.064f), saturate(inkLine * 0.82f + inkHalo * 0.20f));
 
-    float3 holoRimCol = isCrystalCavern ? float3(0.92f, 0.44f, 1.00f)
-                      : (isGoldenCitadel ? float3(1.00f, 0.80f, 0.28f)
-                      : (isAuroraPeak ? float3(0.32f, 0.94f, 1.00f)
-                      : (isSkyPalace ? float3(1.0f, 0.82f, 0.34f)
-                      : (isSakuraDay ? float3(0.98f, 0.46f, 0.60f)
-                      : (isJadeGorge ? float3(0.30f, 1.0f, 0.78f)
-                      : (isBloodMoon ? float3(0.98f, 0.18f, 0.34f)
-                      : (isDusk ? float3(1.0f, 0.28f, 0.56f) : float3(0.12f, 0.94f, 1.0f))))))));
+    float3 holoRimCol = isAstralObservatory ? float3(0.92f, 0.78f, 0.44f)
+                      : (isVolcanicForge    ? float3(1.00f, 0.48f, 0.14f)
+                      : (isSunkenShrine     ? float3(0.16f, 0.96f, 1.00f)
+                      : (isBambooMist       ? float3(0.42f, 0.98f, 0.70f)
+                      : (isCrystalCavern    ? float3(0.92f, 0.44f, 1.00f)
+                      : (isGoldenCitadel    ? float3(1.00f, 0.80f, 0.28f)
+                      : (isAuroraPeak       ? float3(0.32f, 0.94f, 1.00f)
+                      : (isSkyPalace        ? float3(1.0f, 0.82f, 0.34f)
+                      : (isSakuraDay        ? float3(0.98f, 0.46f, 0.60f)
+                      : (isJadeGorge        ? float3(0.30f, 1.0f, 0.78f)
+                      : (isBloodMoon        ? float3(0.98f, 0.18f, 0.34f)
+                      : (isDusk             ? float3(1.0f, 0.28f, 0.56f) : float3(0.12f, 0.94f, 1.0f))))))))))));
     fgCol += holoRimCol * (inkLine * cyberAmt * 0.12f);
 
     float3 cinBase = float3(0.92f, 0.19f, 0.11f) * (isNight ? (0.82f + 0.52f * saturate(rawFg.r)) : (0.58f + 0.48f * saturate(rawFg.r))) * (isNight ? 1.0f : paperFiber);
@@ -1835,16 +1936,26 @@ float4 PS_LightingAndSSR(FSPosUV i) : SV_TARGET {
     float scrollX = uP7.x;
     float inkMood = uP7.z;
 
-    bool isDusk          = (inkMood >= 0.5f && inkMood < 1.5f);
-    bool isNight         = (inkMood >= 1.5f && inkMood < 3.5f);
-    bool isBloodMoon     = (inkMood >= 2.5f && inkMood < 3.5f);
-    bool isSkyPalace     = (inkMood >= 3.5f && inkMood < 4.5f);
-    bool isSakuraDay     = (inkMood >= 4.5f && inkMood < 5.5f);
-    bool isJadeGorge     = (inkMood >= 5.5f && inkMood < 6.5f);
-    bool isAuroraPeak    = (inkMood >= 6.5f && inkMood < 7.5f);
-    bool isGoldenCitadel = (inkMood >= 7.5f && inkMood < 8.5f);
-    bool isCrystalCavern = (inkMood >= 8.5f);
-    bool isBrightAlt     = (inkMood >= 3.5f);
+    int matFlags = (int)(uL1.w + 0.5f);
+    bool hasStoneTex   = ((matFlags & 1) != 0);
+    bool hasCausticTex = ((matFlags & 2) != 0);
+    bool hasCloudTex   = ((matFlags & 4) != 0);
+
+    bool isDusk              = (inkMood >= 0.5f  && inkMood < 1.5f);
+    bool isNight             = (inkMood >= 1.5f  && inkMood < 3.5f);
+    bool isBloodMoon         = (inkMood >= 2.5f  && inkMood < 3.5f);
+    bool isSkyPalace         = (inkMood >= 3.5f  && inkMood < 4.5f);
+    bool isSakuraDay         = (inkMood >= 4.5f  && inkMood < 5.5f);
+    bool isJadeGorge         = (inkMood >= 5.5f  && inkMood < 6.5f);
+    bool isAuroraPeak        = (inkMood >= 6.5f  && inkMood < 7.5f);
+    bool isGoldenCitadel     = (inkMood >= 7.5f  && inkMood < 8.5f);
+    bool isCrystalCavern     = (inkMood >= 8.5f  && inkMood < 9.5f);
+    bool isBambooMist        = (inkMood >= 9.5f  && inkMood < 10.5f);
+    bool isSunkenShrine      = (inkMood >= 10.5f && inkMood < 11.5f);
+    bool isVolcanicForge     = (inkMood >= 11.5f && inkMood < 12.5f);
+    bool isAstralObservatory = (inkMood >= 12.5f);
+    bool isBrightAlt         = (inkMood >= 3.5f);
+    bool isMoodyNew          = (isSunkenShrine || isVolcanicForge || isAstralObservatory);
 
     float2 uv = i.uv;
     float2 uvOffset = float2(0.0f, 0.0f);
@@ -1904,40 +2015,71 @@ float4 PS_LightingAndSSR(FSPosUV i) : SV_TARGET {
     float2 occSample = (uL0.z > 0.5f) ? gOccluder.SampleLevel(gLinear, sampleUv, 0).rg : float2(0.0f, 0.0f);
     float selfOcc = saturate(occSample.r);
     float stoneMask = saturate(occSample.g);
+    float2 wPos = float2(scrollX, uP7.y) + sampleUv * uL0.xy;
 
-    // Wave R2: World-space procedural 48x24px ashlar brick-bevel normal + wet-stone specular materiality
+    // World-space procedural 48x24px ashlar brick-bevel normal + real hand-painted stone micro-detail (gStoneTex on t6)
     float mortarMask = 1.0f;
     float roughVar = 0.75f;
     float3 stoneN = float3(0.0f, 0.0f, 1.0f);
     if (stoneMask > 0.08f) {
-        float2 wPos = float2(scrollX, uP7.y) + sampleUv * uL0.xy;
         stoneN = ComputeStoneNormal(wPos, mortarMask, roughVar);
+        if (hasStoneTex) {
+            float2 stUv1 = wPos * 0.0055f;
+            float2 stUv2 = wPos * 0.013f + float2(0.37f, 0.19f);
+            float g1 = dot(gStoneTex.SampleLevel(gWrap, stUv1, 0).rgb, float3(0.299f, 0.587f, 0.114f));
+            float g2 = dot(gStoneTex.SampleLevel(gWrap, stUv2, 0).rgb, float3(0.299f, 0.587f, 0.114f));
+            float stoneGrain = saturate(g1 * 0.72f + g2 * 0.28f);
+
+            float du = 0.0045f;
+            float g1X = dot(gStoneTex.SampleLevel(gWrap, stUv1 + float2(du, 0.0f), 0).rgb, float3(0.299f, 0.587f, 0.114f));
+            float g1Y = dot(gStoneTex.SampleLevel(gWrap, stUv1 + float2(0.0f, du), 0).rgb, float3(0.299f, 0.587f, 0.114f));
+            float g2X = dot(gStoneTex.SampleLevel(gWrap, stUv2 + float2(du * 1.4f, 0.0f), 0).rgb, float3(0.299f, 0.587f, 0.114f));
+            float g2Y = dot(gStoneTex.SampleLevel(gWrap, stUv2 + float2(0.0f, du * 1.4f), 0).rgb, float3(0.299f, 0.587f, 0.114f));
+            float2 chiselGrad = float2((g1 - g1X) * 1.65f + (g2 - g2X) * 0.65f,
+                                       (g1 - g1Y) * 1.65f + (g2 - g2Y) * 0.65f);
+            stoneN = normalize(float3(stoneN.xy + chiselGrad * (0.42f * mortarMask), stoneN.z));
+            roughVar = saturate(roughVar * (0.78f + 0.44f * stoneGrain));
+
+            float albedoMod = lerp(1.0f, lerp(0.84f, 1.18f, stoneGrain), smoothstep(0.08f, 0.42f, stoneMask));
+            col = lerp(col * albedoMod, col, emissiveMask);
+        }
     }
-    bool isWetMood = (isNight || isBloodMoon || isJadeGorge || isCrystalCavern || isAuroraPeak);
+    bool isWetMood = (isNight || isBloodMoon || isJadeGorge || isCrystalCavern || isAuroraPeak ||
+                      isBambooMist || isSunkenShrine || isVolcanicForge || isAstralObservatory);
     float wetSpecPow = isWetMood ? 26.0f : 15.0f;
     float wetSpecGain = isWetMood ? 0.38f : 0.22f;
 
     // Key atmospheric sun/moon origin per mood (drives BOTH directional masonry relief AND occluded volumetric god-rays!)
-    float2 sunUv = isJadeGorge     ? float2(0.32f, -0.18f)
-                 : (isSkyPalace    ? float2(0.74f, -0.16f)
-                 : (isGoldenCitadel? float2(0.24f, -0.16f)
-                 : (isSakuraDay    ? float2(0.76f, -0.14f)
-                 : (isAuroraPeak   ? float2(0.50f, -0.18f)
-                 : (isCrystalCavern? float2(0.50f, -0.12f)
-                 : (isBloodMoon    ? float2(0.66f,  0.22f)
-                 : (isNight        ? float2(0.36f, -0.16f)
-                 : (isDusk         ? float2(0.78f,  0.16f)
-                                   : float2(0.76f, -0.14f)))))))));
-    float3 sunTint = isGoldenCitadel ? float3(1.00f, 0.86f, 0.52f)
-                   : (isSakuraDay    ? float3(1.00f, 0.86f, 0.90f)
-                   : (isAuroraPeak   ? float3(0.44f, 0.96f, 1.00f)
-                   : (isJadeGorge    ? float3(0.76f, 1.00f, 0.88f)
-                   : (isSkyPalace    ? float3(1.00f, 0.96f, 0.86f)
-                   : (isCrystalCavern? float3(0.78f, 0.44f, 1.00f)
-                   : (isBloodMoon    ? float3(0.98f, 0.24f, 0.32f)
-                   : (isNight        ? float3(0.28f, 0.80f, 1.00f)
-                   : (isDusk         ? float3(1.00f, 0.56f, 0.32f)
-                                     : float3(0.96f, 0.94f, 0.82f)))))))));
+    float2 sunUv = isAstralObservatory ? float2(0.62f, -0.14f)
+                 : (isVolcanicForge    ? float2(0.22f, -0.14f)
+                 : (isSunkenShrine     ? float2(0.50f, -0.18f)
+                 : (isBambooMist       ? float2(0.28f, -0.16f)
+                 : (isJadeGorge        ? float2(0.32f, -0.18f)
+                 : (isSkyPalace        ? float2(0.74f, -0.16f)
+                 : (isGoldenCitadel    ? float2(0.24f, -0.16f)
+                 : (isSakuraDay        ? float2(0.76f, -0.14f)
+                 : (isAuroraPeak       ? float2(0.50f, -0.18f)
+                 : (isCrystalCavern    ? float2(0.50f, -0.12f)
+                 : (isBloodMoon        ? float2(0.66f,  0.22f)
+                 : (isNight            ? float2(0.36f, -0.16f)
+                 : (isDusk             ? float2(0.78f,  0.16f)
+                                       : float2(0.76f, -0.14f)))))))))))));
+    float3 astralNebTint = lerp(float3(0.76f, 0.66f, 1.00f), float3(1.00f, 0.86f, 0.56f),
+                                0.38f + 0.28f * sin(uv.x * 5.0f + timeSec * 0.25f));
+    float3 sunTint = isAstralObservatory ? astralNebTint
+                   : (isVolcanicForge    ? float3(1.00f, 0.62f, 0.24f)
+                   : (isSunkenShrine     ? float3(0.34f, 0.98f, 1.00f)
+                   : (isBambooMist       ? float3(0.82f, 1.00f, 0.78f)
+                   : (isGoldenCitadel    ? float3(1.00f, 0.86f, 0.52f)
+                   : (isSakuraDay        ? float3(1.00f, 0.86f, 0.90f)
+                   : (isAuroraPeak       ? float3(0.44f, 0.96f, 1.00f)
+                   : (isJadeGorge        ? float3(0.76f, 1.00f, 0.88f)
+                   : (isSkyPalace        ? float3(1.00f, 0.96f, 0.86f)
+                   : (isCrystalCavern    ? float3(0.78f, 0.44f, 1.00f)
+                   : (isBloodMoon        ? float3(0.98f, 0.24f, 0.32f)
+                   : (isNight            ? float3(0.28f, 0.80f, 1.00f)
+                   : (isDusk             ? float3(1.00f, 0.56f, 0.32f)
+                                         : float3(0.96f, 0.94f, 0.82f)))))))))))));
 
     // Subtle directional key-sun masonry chisel bevel relief on static cliffs (gives bright & dark walls tactile 3D blocks)
     if (stoneMask > 0.12f) {
@@ -1946,12 +2088,21 @@ float4 PS_LightingAndSSR(FSPosUV i) : SV_TARGET {
         float sunNdl = saturate(dot(stoneN, sunDir3));
         float3 sunH = normalize(sunDir3 + float3(0.0f, 0.0f, 1.0f));
         float sunSpec = pow(saturate(dot(stoneN, sunH)), isWetMood ? 20.0f : 14.0f) * mortarMask * roughVar;
-        float reliefAmt = isBrightAlt ? 0.16f : 0.22f;
+        float reliefAmt = (isBrightAlt && !isMoodyNew && !isCrystalCavern) ? 0.16f : 0.22f;
         float bevelMod = lerp(1.0f, (0.86f + 0.34f * sunNdl) * lerp(0.88f, 1.0f, mortarMask), stoneMask * reliefAmt * 4.0f);
-        col = lerp(col * bevelMod + sunTint * (sunSpec * stoneMask * (isBrightAlt ? 0.085f : 0.055f)), col, emissiveMask);
+        float3 sunSpecCol = isVolcanicForge ? float3(1.05f, 0.58f, 0.26f) : sunTint;
+        float3 litStone = col * bevelMod + sunSpecCol * (sunSpec * stoneMask * ((isBrightAlt && !isMoodyNew) ? 0.085f : 0.072f));
+        if (isVolcanicForge) {
+            // Upward molten lava bounce light kissing downward-facing basalt undersides & bevels
+            float downFace = saturate(stoneN.y * 1.45f + 0.22f) * smoothstep(0.18f, 0.96f, uv.y) * mortarMask;
+            litStone += float3(0.86f, 0.30f, 0.08f) * (downFace * stoneMask * 0.14f);
+        }
+        col = lerp(litStone, col, emissiveMask);
     }
+)";
 
-    // Wave R2: 16-light Volumetric Illumination with 2D Soft-Penumbra Raymarched Shadows + Brick-Bevel Normals & Wet Specular
+    constexpr const char* kHlslPostSrcG2 = R"(
+    // Wave R2: 16-light Volumetric Illumination with 2D Soft-Penumbra Raymarched Shadows + Chisel Brick Normals & Specular
     if (lightCount > 0) {
         float3 lightAcc = float3(0.0f, 0.0f, 0.0f);
         float3 specAcc = float3(0.0f, 0.0f, 0.0f);
@@ -1994,19 +2145,48 @@ float4 PS_LightingAndSSR(FSPosUV i) : SV_TARGET {
         } else if (isCrystalCavern) {
             float3 ccAmb = lerp(float3(0.72f, 0.66f, 0.82f), float3(0.80f, 0.76f, 0.88f), stoneMask * 0.48f);
             baseLit = col * min(ccAmb + lightAcc * 0.64f, float3(1.30f, 1.28f, 1.34f)) + specAcc * 0.82f + hazeAcc * 0.066f;
+        } else if (isSunkenShrine) {
+            float3 ssAmb = lerp(float3(0.64f, 0.78f, 0.86f), float3(0.76f, 0.88f, 0.94f), stoneMask * 0.50f);
+            baseLit = col * min(ssAmb + lightAcc * 0.66f, float3(1.32f, 1.36f, 1.40f)) + specAcc * float3(0.72f, 1.05f, 1.12f) * 0.88f + hazeAcc * 0.072f;
+        } else if (isVolcanicForge) {
+            float3 vfAmb = lerp(float3(0.66f, 0.58f, 0.55f), float3(0.78f, 0.68f, 0.64f), stoneMask * 0.50f);
+            baseLit = col * min(vfAmb + lightAcc * 0.72f, float3(1.38f, 1.30f, 1.24f)) + specAcc * float3(1.18f, 0.78f, 0.50f) * 0.92f + hazeAcc * 0.072f;
+        } else if (isAstralObservatory) {
+            float3 aoAmb = lerp(float3(0.68f, 0.70f, 0.86f), float3(0.80f, 0.82f, 0.94f), stoneMask * 0.48f);
+            baseLit = col * min(aoAmb + lightAcc * 0.66f, float3(1.32f, 1.32f, 1.38f)) + specAcc * float3(0.96f, 0.94f, 1.10f) * 0.86f + hazeAcc * 0.068f;
         } else if (isDusk) {
             float3 duskAmb = lerp(float3(0.86f, 0.82f, 0.84f), float3(0.90f, 0.88f, 0.88f), stoneMask * 0.45f);
             baseLit = col * min(duskAmb + lightAcc * 0.36f, float3(1.16f, 1.14f, 1.14f)) + specAcc * 0.52f + hazeAcc * 0.040f;
         } else {
-            // Bright Daylight, Jade Gorge, Sky Palace & Golden Citadel: rich specular glints on wet stone without white blowout!
-            float dayScale = (isAuroraPeak || isSkyPalace || isJadeGorge) ? 0.38f : 0.62f;
+            // Bright Daylight, Bamboo Mist, Jade Gorge, Sky Palace & Golden Citadel: rich specular glints without white blowout!
+            float dayScale = (isAuroraPeak || isSkyPalace || isJadeGorge || isBambooMist) ? 0.42f : 0.62f;
             baseLit = col * min(float3(1.0f, 1.0f, 1.0f) + lightAcc * (0.08f * dayScale), float3(1.09f, 1.09f, 1.09f))
-                    + specAcc * (isJadeGorge ? 0.52f : 0.34f) + hazeAcc * (0.022f * dayScale);
+                    + specAcc * ((isJadeGorge || isBambooMist) ? 0.50f : 0.34f) + hazeAcc * (0.022f * dayScale);
         }
         col = lerp(baseLit, max(col, baseLit), emissiveMask);
     } else if (isNight) {
         float3 nightAmb = lerp(float3(0.44f, 0.50f, 0.64f), float3(0.70f, 0.75f, 0.84f), stoneMask * 0.54f);
         col = lerp(col * nightAmb, col, emissiveMask);
+    }
+
+    // Physically shaded GPU Voronoi water-refraction caustics dancing across upward-facing wet stone & ledges!
+    if (stoneMask > 0.20f && (isJadeGorge || isSunkenShrine || isNight || isCrystalCavern)) {
+        float occAbove = (uL0.z > 0.5f) ? gOccluder.SampleLevel(gLinear, saturate(sampleUv - float2(0.0f, uP4.w * 18.0f)), 0).r : 0.0f;
+        float ledgeTop = 1.0f - smoothstep(0.15f, 0.75f, occAbove);
+        float upFace = saturate(-stoneN.y * 1.35f + 0.32f);
+        float projMask = isSunkenShrine ? saturate(upFace * 0.65f + ledgeTop * 0.70f)
+                                        : saturate(ledgeTop * 0.72f + upFace * 0.32f);
+        projMask *= smoothstep(0.20f, 0.55f, stoneMask) * lerp(0.35f, 1.0f, mortarMask);
+        float cScale = isSunkenShrine ? 0.0046f : 0.0058f;
+        float cSpeed = isSunkenShrine ? 0.85f : 0.65f;
+        float3 caustRGB = SampleCausticsRGB(wPos, timeSec, cScale, cSpeed, hasCausticTex);
+        float3 caustCol = isSunkenShrine   ? float3(0.26f, 0.96f, 1.00f)
+                        : (isJadeGorge     ? float3(0.42f, 1.00f, 0.86f)
+                        : (isCrystalCavern ? float3(0.68f, 0.52f, 1.00f)
+                                           : float3(0.34f, 0.78f, 1.00f)));
+        float caustStr = isSunkenShrine ? 0.30f : (isJadeGorge ? 0.14f : (isCrystalCavern ? 0.12f : 0.11f));
+        float depthAtten = isSunkenShrine ? lerp(1.12f, 0.58f, uv.y) : 1.0f;
+        col = lerp(col + (caustRGB * caustCol) * (projMask * caustStr * depthAtten), col, emissiveMask);
     }
 
     // Wave R4: 2D Screen-Space Contact Crevice AO grounding inside L-corners & undersides (preserves self-lit emissives)
@@ -2017,34 +2197,88 @@ float4 PS_LightingAndSSR(FSPosUV i) : SV_TARGET {
 
     // Wave R3: True GPU Screen-Space Planar Reflections on wet/polished stone ledges & raindrop rings!
     if (uL1.y > 0.5f) {
-        float2 ssrWPos = float2(scrollX, uP7.y) + sampleUv * uL0.xy;
-        bool isRainy = (isDusk || isNight || isBloodMoon || isJadeGorge);
-        bool isDarkSsr = (isNight || isBloodMoon || isCrystalCavern || isJadeGorge);
-        col = ApplyPlanarSSR(col, sampleUv, ssrWPos, timeSec, mortarMask, isRainy, isDarkSsr);
+        bool isRainy = (isDusk || isNight || isBloodMoon || isJadeGorge || isSunkenShrine);
+        bool isDarkSsr = (isNight || isBloodMoon || isCrystalCavern || isJadeGorge || isMoodyNew);
+        col = ApplyPlanarSSR(col, sampleUv, wPos, timeSec, mortarMask, isRainy, isDarkSsr);
     }
 
-    // Wave R2: True 12-step 2D Occluded Volumetric God-Rays streaming around floating platforms & towers!
+    // Wave R2 + Painterly Dust Scattering: 12-step 2D Occluded Volumetric God-Rays modulated by parallax gCloudTex (t8)!
     float godRay = ComputeGodRays2D(uv, sunUv, selfOcc, timeSec, scrollX);
     if (godRay > 0.001f) {
-        float rayStr = isJadeGorge     ? 0.115f
-                     : (isBloodMoon    ? 0.115f
-                     : (isCrystalCavern? 0.105f
-                     : (isAuroraPeak   ? 0.105f
-                     : (isGoldenCitadel? 0.095f
-                     : (isNight        ? (0.088f + lightningFlash * 0.10f)
-                     : (isDusk         ? 0.092f
-                     : (isSkyPalace    ? 0.082f
-                     : (isSakuraDay    ? 0.082f : 0.072f))))))));
+        if (hasCloudTex) {
+            float2 dustUv1 = float2(uv.x * 1.65f + scrollX * 0.00045f - timeSec * 0.024f,
+                                    uv.y * 1.45f + uP7.y * 0.00025f + timeSec * 0.016f);
+            float2 dustUv2 = float2(uv.x * 3.10f + scrollX * 0.00075f + timeSec * 0.019f + 0.29f,
+                                    uv.y * 2.60f + uP7.y * 0.00042f - timeSec * 0.014f + 0.53f);
+            float dustVal = gCloudTex.SampleLevel(gWrap, dustUv1, 0).r * 0.60f +
+                            gCloudTex.SampleLevel(gWrap, dustUv2, 0).r * 0.40f;
+            godRay *= lerp(0.62f, 1.42f, saturate(dustVal));
+        }
+        float rayStr = isSunkenShrine      ? 0.145f
+                     : (isVolcanicForge    ? 0.125f
+                     : (isAstralObservatory? 0.120f
+                     : (isBambooMist       ? 0.110f
+                     : (isJadeGorge        ? 0.115f
+                     : (isBloodMoon        ? 0.115f
+                     : (isCrystalCavern    ? 0.105f
+                     : (isAuroraPeak       ? 0.105f
+                     : (isGoldenCitadel    ? 0.095f
+                     : (isNight            ? (0.088f + lightningFlash * 0.10f)
+                     : (isDusk             ? 0.092f
+                     : (isSkyPalace        ? 0.082f
+                     : (isSakuraDay        ? 0.082f : 0.072f))))))))))));
         col += sunTint * (godRay * rayStr);
     }
-    if (isNight || isBloodMoon || isCrystalCavern) {
-        float lowFog = smoothstep(0.72f, 1.00f, uv.y) * (1.0f - selfOcc);
-        float fogN = ValueNoise2D(float2(uv.x * 5.2f + timeSec * 0.06f + scrollX * 0.00022f, uv.y * 8.0f));
-        float3 fogCol = isBloodMoon ? float3(0.46f, 0.08f, 0.14f)
-                      : (isCrystalCavern ? float3(0.32f, 0.16f, 0.52f)
-                                         : float3(0.06f, 0.24f, 0.34f));
-        col += fogCol * (lowFog * (0.048f + 0.042f * fogN));
+
+    // Multi-layer painterly atmospheric fog & open-air depth mist driven by parallax-scrolling gCloudTex (t8)
+    float openAir = 1.0f - selfOcc;
+    if (openAir > 0.02f) {
+        float mistCloud = SampleCloudMist(uv, scrollX, uP7.y, timeSec, hasCloudTex);
+        if (isVolcanicForge) {
+            float forgeFlow = hasCloudTex
+                ? (gCloudTex.SampleLevel(gWrap, float2(uv.x * 1.45f + scrollX * 0.00038f, uv.y * 1.15f + timeSec * 0.085f), 0).r * 0.60f +
+                   gCloudTex.SampleLevel(gWrap, float2(uv.x * 2.60f + scrollX * 0.00065f - timeSec * 0.020f + 0.31f, uv.y * 1.95f + timeSec * 0.145f), 0).r * 0.40f)
+                : mistCloud;
+            float lowForge = smoothstep(0.54f, 1.00f, uv.y) * openAir;
+            float3 lavaCol = lerp(float3(0.76f, 0.16f, 0.04f), float3(1.00f, 0.56f, 0.14f), smoothstep(0.30f, 0.88f, forgeFlow));
+            col += lavaCol * (lowForge * (0.068f + 0.115f * forgeFlow));
+            float2 emCoord = float2(uv.x * 58.0f + scrollX * 0.025f, uv.y * 34.0f + timeSec * 2.6f);
+            float emSeed = Hash21(floor(emCoord));
+            if (emSeed > 0.945f) {
+                float2 emPos = float2(0.5f + 0.25f * sin(timeSec * 3.1f + emSeed * 40.0f), 0.5f);
+                float emSpark = smoothstep(0.19f, 0.02f, length(frac(emCoord) - emPos)) * smoothstep(0.36f, 0.92f, uv.y) * openAir;
+                col += float3(1.15f, 0.58f, 0.16f) * (emSpark * (0.45f + 0.55f * sin(timeSec * 9.0f + emSeed * 60.0f)));
+            }
+        } else if (isSunkenShrine) {
+            float lowSub = smoothstep(0.50f, 1.00f, uv.y) * openAir;
+            float midSub = smoothstep(0.18f, 0.72f, uv.y) * smoothstep(0.98f, 0.60f, uv.y) * openAir;
+            col += float3(0.04f, 0.34f, 0.44f) * (lowSub * (0.055f + 0.090f * mistCloud));
+            col += float3(0.10f, 0.46f, 0.54f) * (midSub * smoothstep(0.38f, 0.88f, mistCloud) * 0.050f);
+        } else if (isAstralObservatory) {
+            float lowAst = smoothstep(0.56f, 1.00f, uv.y) * openAir;
+            float3 nebCol = lerp(float3(0.12f, 0.14f, 0.40f), float3(0.38f, 0.26f, 0.54f), mistCloud);
+            col += nebCol * (lowAst * (0.052f + 0.075f * mistCloud));
+        } else if (isBambooMist) {
+            float valleyBand = smoothstep(0.42f, 0.96f, uv.y) * openAir * (1.0f - emissiveMask);
+            col = lerp(col, float3(0.76f, 0.93f, 0.84f), saturate(valleyBand * smoothstep(0.26f, 0.86f, mistCloud) * 0.135f));
+        } else if (isNight || isBloodMoon || isCrystalCavern) {
+            float lowFog = smoothstep(0.64f, 1.00f, uv.y) * openAir;
+            float3 fogCol = isBloodMoon ? float3(0.46f, 0.08f, 0.14f)
+                          : (isCrystalCavern ? float3(0.32f, 0.16f, 0.52f)
+                                             : float3(0.06f, 0.24f, 0.34f));
+            col += fogCol * (lowFog * (0.045f + 0.075f * mistCloud));
+        } else {
+            float dayMist = smoothstep(0.58f, 0.98f, uv.y) * openAir * (1.0f - emissiveMask) * smoothstep(0.32f, 0.88f, mistCloud);
+            float3 dayMistCol = isGoldenCitadel ? float3(1.00f, 0.92f, 0.74f)
+                              : (isAuroraPeak   ? float3(0.76f, 0.95f, 1.00f)
+                              : (isJadeGorge    ? float3(0.62f, 0.96f, 0.88f)
+                              : (isSakuraDay    ? float3(0.98f, 0.88f, 0.91f)
+                              : (isDusk         ? float3(0.96f, 0.58f, 0.36f)
+                                                : float3(0.92f, 0.95f, 0.91f)))));
+            col = lerp(col, dayMistCol, saturate(dayMist * (isJadeGorge ? 0.095f : 0.055f)));
+        }
     }
+
     if (ringGlow > 0.001f) col += shockTint * ringGlow;
     if (heatMask > 0.001f) {
         float shimmer = 0.5f + 0.5f * sin(uv.y * 56.0f + timeSec * 11.5f);
@@ -2063,16 +2297,21 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
     float audioReact = max(0.0f, uP6.w);
     float inkMood = uP7.z;
 
-    bool isDusk          = (inkMood >= 0.5f && inkMood < 1.5f);
-    bool isNight         = (inkMood >= 1.5f && inkMood < 3.5f);
-    bool isBloodMoon     = (inkMood >= 2.5f && inkMood < 3.5f);
-    bool isSkyPalace     = (inkMood >= 3.5f && inkMood < 4.5f);
-    bool isSakuraDay     = (inkMood >= 4.5f && inkMood < 5.5f);
-    bool isJadeGorge     = (inkMood >= 5.5f && inkMood < 6.5f);
-    bool isAuroraPeak    = (inkMood >= 6.5f && inkMood < 7.5f);
-    bool isGoldenCitadel = (inkMood >= 7.5f && inkMood < 8.5f);
-    bool isCrystalCavern = (inkMood >= 8.5f);
-    bool isBrightAlt     = (inkMood >= 3.5f);
+    bool isDusk              = (inkMood >= 0.5f  && inkMood < 1.5f);
+    bool isNight             = (inkMood >= 1.5f  && inkMood < 3.5f);
+    bool isBloodMoon         = (inkMood >= 2.5f  && inkMood < 3.5f);
+    bool isSkyPalace         = (inkMood >= 3.5f  && inkMood < 4.5f);
+    bool isSakuraDay         = (inkMood >= 4.5f  && inkMood < 5.5f);
+    bool isJadeGorge         = (inkMood >= 5.5f  && inkMood < 6.5f);
+    bool isAuroraPeak        = (inkMood >= 6.5f  && inkMood < 7.5f);
+    bool isGoldenCitadel     = (inkMood >= 7.5f  && inkMood < 8.5f);
+    bool isCrystalCavern     = (inkMood >= 8.5f  && inkMood < 9.5f);
+    bool isBambooMist        = (inkMood >= 9.5f  && inkMood < 10.5f);
+    bool isSunkenShrine      = (inkMood >= 10.5f && inkMood < 11.5f);
+    bool isVolcanicForge     = (inkMood >= 11.5f && inkMood < 12.5f);
+    bool isAstralObservatory = (inkMood >= 12.5f);
+    bool isBrightAlt         = (inkMood >= 3.5f);
+    bool isMoodyNew          = (isSunkenShrine || isVolcanicForge || isAstralObservatory);
 
     float3 col = gScene.Sample(gLinear, uv).rgb;
     // Wave R4: Zero-ringing 5-tap Contrast Adaptive Sharpening (CAS) on pre-bloom HDR lit image
@@ -2096,7 +2335,7 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
         float3 bH = gBloomH.Sample(gLinear, uv).rgb;
         float3 bQ = gBloomQ.Sample(gLinear, uv).rgb;
         float3 bE = gBloomE.Sample(gLinear, uv).rgb;
-        float moodScale = isBrightAlt ? 0.68f : 0.96f;
+        float moodScale = isMoodyNew ? 0.86f : (isBambooMist ? 0.72f : (isBrightAlt ? 0.68f : 0.96f));
         col += (bH * 0.36f + bQ * 0.44f + bE * 0.32f) * (effBloom * moodScale);
     }
     if (slowMo > 0.001f) {
@@ -2108,25 +2347,33 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
     // Restrained ACES Filmic tone mapping + per-mood shadow/highlight split-toning
     float3 x = max(col, 0.0f) * 1.05f;
     float3 aces = saturate((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f));
-    float filmMix = isBrightAlt ? 0.36f : 0.48f;
+    float filmMix = isMoodyNew ? 0.44f : (isBrightAlt ? 0.36f : 0.48f);
     col = lerp(saturate(col), aces, filmMix);
 
     float lumF = dot(col, float3(0.299f, 0.587f, 0.114f));
     float shMask = saturate((0.36f - lumF) / 0.36f);
     float hiMask = saturate((lumF - 0.56f) / 0.44f);
-    float3 shTint = isCrystalCavern ? float3(0.024f, 0.008f, 0.046f)
-                  : (isBloodMoon    ? float3(0.034f, 0.006f, 0.016f)
-                  : (isNight        ? float3(0.008f, 0.018f, 0.038f)
-                  : (isJadeGorge    ? float3(0.006f, 0.024f, 0.024f)
-                  : (isDusk         ? float3(0.024f, 0.010f, 0.020f)
-                  : (isAuroraPeak   ? float3(0.008f, 0.020f, 0.034f)
-                                    : float3(0.010f, 0.014f, 0.016f))))));
-    float3 hiTint = isGoldenCitadel ? float3(0.032f, 0.020f, 0.004f)
-                  : (isSkyPalace    ? float3(0.022f, 0.018f, 0.009f)
-                  : (isSakuraDay    ? float3(0.026f, 0.012f, 0.015f)
-                  : (isDusk         ? float3(0.030f, 0.015f, 0.008f)
-                  : (isAuroraPeak   ? float3(0.008f, 0.024f, 0.032f)
-                                    : float3(0.016f, 0.018f, 0.013f)))));
+    float3 shTint = isAstralObservatory ? float3(0.014f, 0.016f, 0.044f)
+                  : (isVolcanicForge    ? float3(0.028f, 0.010f, 0.014f)
+                  : (isSunkenShrine     ? float3(0.006f, 0.022f, 0.044f)
+                  : (isBambooMist       ? float3(0.008f, 0.024f, 0.020f)
+                  : (isCrystalCavern    ? float3(0.024f, 0.008f, 0.046f)
+                  : (isBloodMoon        ? float3(0.034f, 0.006f, 0.016f)
+                  : (isNight            ? float3(0.008f, 0.018f, 0.038f)
+                  : (isJadeGorge        ? float3(0.006f, 0.024f, 0.024f)
+                  : (isDusk             ? float3(0.024f, 0.010f, 0.020f)
+                  : (isAuroraPeak       ? float3(0.008f, 0.020f, 0.034f)
+                                        : float3(0.010f, 0.014f, 0.016f))))))))));
+    float3 hiTint = isAstralObservatory ? float3(0.026f, 0.022f, 0.014f)
+                  : (isVolcanicForge    ? float3(0.036f, 0.018f, 0.004f)
+                  : (isSunkenShrine     ? float3(0.008f, 0.030f, 0.032f)
+                  : (isBambooMist       ? float3(0.024f, 0.022f, 0.008f)
+                  : (isGoldenCitadel    ? float3(0.032f, 0.020f, 0.004f)
+                  : (isSkyPalace        ? float3(0.022f, 0.018f, 0.009f)
+                  : (isSakuraDay        ? float3(0.026f, 0.012f, 0.015f)
+                  : (isDusk             ? float3(0.030f, 0.015f, 0.008f)
+                  : (isAuroraPeak       ? float3(0.008f, 0.024f, 0.032f)
+                                        : float3(0.016f, 0.018f, 0.013f)))))))));
     col = saturate(col + shTint * shMask * 0.68f + hiTint * hiMask * 0.54f);
 
     // Organic Xuan scroll ink-bleed border vignette
@@ -2134,7 +2381,13 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
     float edgeR = max(abs(vcInk.x), abs(vcInk.y));
     float borderNoise = ValueNoise2D(uv * float2(14.0f, 10.0f)) * 0.13f;
     float scrollEdge = smoothstep(0.80f, 1.06f, edgeR + borderNoise);
-    float3 borderCol = isNight ? float3(0.02f, 0.03f, 0.05f) : (isDusk ? float3(0.24f, 0.12f, 0.10f) : float3(0.22f, 0.25f, 0.24f));
+    float3 borderCol = isAstralObservatory ? float3(0.04f, 0.04f, 0.11f)
+                     : (isVolcanicForge    ? float3(0.10f, 0.03f, 0.02f)
+                     : (isSunkenShrine     ? float3(0.02f, 0.08f, 0.12f)
+                     : (isBambooMist       ? float3(0.14f, 0.24f, 0.20f)
+                     : (isNight            ? float3(0.02f, 0.03f, 0.05f)
+                     : (isDusk             ? float3(0.24f, 0.12f, 0.10f)
+                                           : float3(0.22f, 0.25f, 0.24f))))));
     col = lerp(col, borderCol, scrollEdge * 0.24f);
 
     float vig = vigBase + slowMo * 0.20f;
@@ -2215,8 +2468,8 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
         if (g_sceneRTV && g_hdrComposeRTV && g_litRTV && g_occluderRTV && g_rtVpW == vpW && g_rtVpH == vpH) return true;
         if (!g_device) return false;
 
-        ID3D11ShaderResourceView* nullSrvs[6] = { nullptr, nullptr, nullptr, nullptr, nullptr, nullptr };
-        g_ctx->PSSetShaderResources(0, 6, nullSrvs);
+        ID3D11ShaderResourceView* nullSrvs[kMaxPostSrvs]{};
+        g_ctx->PSSetShaderResources(0, kMaxPostSrvs, nullSrvs);
         ReleaseSceneAndBloomTargets();
 
         const DXGI_FORMAT hdrFmt = DXGI_FORMAT_R16G16B16A16_FLOAT;
@@ -2384,7 +2637,7 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
         };
         if (FAILED(g_device->CreateInputLayout(ied, 4, vsSpBlob->GetBufferPointer(), vsSpBlob->GetBufferSize(), &g_spriteLayout))) return false;
 
-        std::string postSrc = std::string(kHlslPostSrcA) + kHlslPostSrcA2 + kHlslPostSrcA3 + kHlslPostSrcB + kHlslPostSrcC + kHlslPostSrcD + kHlslPostSrcE + kHlslPostSrcF + kHlslPostSrcG + kHlslPostSrcH;
+        std::string postSrc = std::string(kHlslPostSrcA) + kHlslPostSrcA2 + kHlslPostSrcA3 + kHlslPostSrcB + kHlslPostSrcC + kHlslPostSrcD + kHlslPostSrcE + kHlslPostSrcF + kHlslPostSrcF2 + kHlslPostSrcG + kHlslPostSrcG2 + kHlslPostSrcH;
         ComPtr<ID3DBlob> psInkResBlob, psLightBlob, psToneBlob;
         g_shadersReady =
             CompileHlsl(postSrc.c_str(), "VS_Fullscreen", "vs_4_0", vsFsBlob) &&
@@ -2440,7 +2693,7 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
         if (!makeCB(sizeof(CbPost), g_cbPost)) return false;
         if (!makeCB(sizeof(CbLighting), g_cbLight)) return false;
 
-        // Samplers
+        // Samplers (s0=linear clamp, s1=point clamp, s2=linear wrap for world-space material maps)
         D3D11_SAMPLER_DESC sd{};
         sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
         sd.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
@@ -2450,6 +2703,11 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
         if (FAILED(g_device->CreateSamplerState(&sd, &g_samplerLinear))) return false;
         sd.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
         if (FAILED(g_device->CreateSamplerState(&sd, &g_samplerPoint))) return false;
+        sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        sd.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
+        sd.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
+        sd.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+        if (FAILED(g_device->CreateSamplerState(&sd, &g_samplerWrap))) return false;
 
         // Blend states (alpha & additive)
         D3D11_BLEND_DESC bd{};
@@ -3324,8 +3582,12 @@ void Shutdown() {
     g_rasterState.Reset();
     g_blendAdditive.Reset();
     g_blendAlpha.Reset();
+    g_samplerWrap.Reset();
     g_samplerPoint.Reset();
     g_samplerLinear.Reset();
+    g_matStoneTexId = 0;
+    g_matCausticTexId = 0;
+    g_matCloudTexId = 0;
     g_cbLight.Reset();
     g_cbPost.Reset();
     g_cbBlur.Reset();
@@ -4049,6 +4311,9 @@ bool RasterizeSingleGlyph(const std::string& ttfPath, const std::string& systemF
 void FreeTexture(Texture& tex) {
     if (tex.id) {
         FlushBatchInternal();
+        if (g_matStoneTexId == tex.id) g_matStoneTexId = 0;
+        if (g_matCausticTexId == tex.id) g_matCausticTexId = 0;
+        if (g_matCloudTexId == tex.id) g_matCloudTexId = 0;
         if (tex.id < g_textures.size() && g_textures[tex.id].alive) {
             bool wasBound = false;
             for (int s = 0; s < kMaxTexSlots; ++s) {
@@ -4191,6 +4456,21 @@ const PostFxParams& GetPostFxParams() {
     return g_postFx;
 }
 
+void SetMaterialTextures(uint32_t stoneTexId, uint32_t causticTexId, uint32_t cloudNoiseTexId) {
+    g_matStoneTexId = stoneTexId;
+    g_matCausticTexId = causticTexId;
+    g_matCloudTexId = cloudNoiseTexId;
+}
+
+static ID3D11ShaderResourceView* ResolveMaterialTextureSRV(uint32_t texId, bool* outValid = nullptr) {
+    if (texId > 0 && texId < g_textures.size() && g_textures[texId].alive && g_textures[texId].srv != nullptr) {
+        if (outValid) *outValid = true;
+        return g_textures[texId].srv.Get();
+    }
+    if (outValid) *outValid = false;
+    return g_whiteSRV.Get();
+}
+
 const char* GetRendererBackendName() {
     return g_backendName;
 }
@@ -4204,16 +4484,16 @@ RenderFrameStats GetLastFrameStats() {
 }
 
 static void SetupFullscreenPassState() {
-    ID3D11ShaderResourceView* nullSrvs[kMaxTexSlots]{};
-    g_ctx->PSSetShaderResources(0, kMaxTexSlots, nullSrvs);
+    ID3D11ShaderResourceView* nullSrvs[kMaxPostSrvs]{};
+    g_ctx->PSSetShaderResources(0, kMaxPostSrvs, nullSrvs);
     g_ctx->IASetInputLayout(nullptr);
     g_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     g_ctx->VSSetShader(g_vsFullscreen.Get(), nullptr, 0);
     g_ctx->RSSetState(g_rasterState.Get());
     g_ctx->OMSetDepthStencilState(g_depthState.Get(), 0);
     g_ctx->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
-    ID3D11SamplerState* linSamp = g_samplerLinear.Get();
-    g_ctx->PSSetSamplers(0, 1, &linSamp);
+    ID3D11SamplerState* samps[3] = { g_samplerLinear.Get(), g_samplerPoint.Get(), g_samplerWrap.Get() };
+    g_ctx->PSSetSamplers(0, 3, samps);
 }
 
 static void RunBloomPyramid(ID3D11ShaderResourceView* srcSRV, float bloomStr) {
@@ -4308,7 +4588,12 @@ static void UploadPostAndLightCBs(int retroMode, int darkMode, float bloomStr, b
         int rc = std::max(0, std::min(24, g_postFx.reflectPlaneCount));
         cl->reflCountF = (float)rc;
         cl->isCyberInk = isCyberInk ? 1.0f : 0.0f;
-        cl->pad0 = 0.0f;
+        bool hasStone = false, hasCaustic = false, hasCloud = false;
+        ResolveMaterialTextureSRV(g_matStoneTexId, &hasStone);
+        ResolveMaterialTextureSRV(g_matCausticTexId, &hasCaustic);
+        ResolveMaterialTextureSRV(g_matCloudTexId, &hasCloud);
+        const int matFlags = (hasStone ? 1 : 0) | (hasCaustic ? 2 : 0) | (hasCloud ? 4 : 0);
+        cl->pad0 = (float)matFlags;
         for (int i = 0; i < 24; ++i) {
             cl->reflPlanes[i] = (i < rc) ? g_postFx.reflectPlanes[i] : ShaderReflectPlane{};
         }
@@ -4320,8 +4605,8 @@ void BeginOccluderPass() {
     if (!g_postFx.masterEnabled || !g_shadersReady || !g_ctx) return;
     if (!EnsureSceneAndBloomTargets(g_vpW, g_vpH)) return;
     FlushBatchInternal();
-    ID3D11ShaderResourceView* nullSrvs[kMaxTexSlots]{};
-    g_ctx->PSSetShaderResources(0, kMaxTexSlots, nullSrvs);
+    ID3D11ShaderResourceView* nullSrvs[kMaxPostSrvs]{};
+    g_ctx->PSSetShaderResources(0, kMaxPostSrvs, nullSrvs);
     ID3D11RenderTargetView* rtv = g_occluderRTV.Get();
     g_ctx->OMSetRenderTargets(1, &rtv, nullptr);
     const float clearCol[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
@@ -4359,8 +4644,8 @@ void BeginScenePass(float r, float g, float b, float a) {
     if (!EnsureSceneAndBloomTargets(g_vpW, g_vpH)) return;
     if (g_inOccluderPass) EndOccluderPass();
     FlushBatchInternal();
-    ID3D11ShaderResourceView* nullSrvs[kMaxTexSlots]{};
-    g_ctx->PSSetShaderResources(0, kMaxTexSlots, nullSrvs);
+    ID3D11ShaderResourceView* nullSrvs[kMaxPostSrvs]{};
+    g_ctx->PSSetShaderResources(0, kMaxPostSrvs, nullSrvs);
     ID3D11RenderTargetView* rtv = g_sceneRTV.Get();
     g_ctx->OMSetRenderTargets(1, &rtv, nullptr);
     const float clearCol[4] = { r, g, b, a };
@@ -4434,34 +4719,37 @@ void EndHdrLightingAndCompositePass() {
     UploadPostAndLightCBs(7, 0, bloomStr, hasInkTex, true);
 
     ID3D11Buffer* cbs[2] = { g_cbPost.Get(), g_cbLight.Get() };
-    ID3D11ShaderResourceView* nullSrvs[6]{};
+    ID3D11ShaderResourceView* nullSrvs[kMaxPostSrvs]{};
 
-    // Subpass A: Unified 2D Shadows, Procedural Brick Normals, Occluded God-Rays & GPU SSR -> g_litRT
-    g_ctx->PSSetShaderResources(0, 6, nullSrvs);
+    // Subpass A: Unified 2D Shadows, Hand-Painted Stone Micro-Detail, Caustics, Cloud-Dusted God-Rays & GPU SSR -> g_litRT
+    g_ctx->PSSetShaderResources(0, kMaxPostSrvs, nullSrvs);
     ID3D11RenderTargetView* litRtv = g_litRTV.Get();
     g_ctx->OMSetRenderTargets(1, &litRtv, nullptr);
     D3D11_VIEWPORT rtVp{ 0.0f, 0.0f, (float)g_rtVpW, (float)g_rtVpH, 0.0f, 1.0f };
     g_ctx->RSSetViewports(1, &rtVp);
     g_ctx->PSSetShader(g_psLightingAndSSR.Get(), nullptr, 0);
     g_ctx->PSSetConstantBuffers(0, 2, cbs);
-    ID3D11ShaderResourceView* litSrvs[6] = {
+    ID3D11ShaderResourceView* litSrvs[kMaxPostSrvs] = {
         g_hdrComposeSRV.Get(),
         g_whiteSRV.Get(),
         g_whiteSRV.Get(),
         hasInkTex ? g_textures[g_postFx.inkBgTexId].srv.Get() : g_whiteSRV.Get(),
         g_whiteSRV.Get(),
-        g_occluderSRV.Get()
+        g_occluderSRV.Get(),
+        ResolveMaterialTextureSRV(g_matStoneTexId),
+        ResolveMaterialTextureSRV(g_matCausticTexId),
+        ResolveMaterialTextureSRV(g_matCloudTexId)
     };
-    g_ctx->PSSetShaderResources(0, 6, litSrvs);
+    g_ctx->PSSetShaderResources(0, kMaxPostSrvs, litSrvs);
     g_ctx->Draw(3, 0);
     g_curFrameStats.postPasses++;
 
     // Subpass B: 3-Tier Karis + 7-Tap Gaussian Bloom Pyramid on g_litRT
-    g_ctx->PSSetShaderResources(0, 6, nullSrvs);
+    g_ctx->PSSetShaderResources(0, kMaxPostSrvs, nullSrvs);
     RunBloomPyramid(g_litSRV.Get(), bloomStr);
 
     // Subpass C: Final Bloom Combine + ACES Filmic Tonemap + Split-Tone + Vignette -> Backbuffer
-    g_ctx->PSSetShaderResources(0, 6, nullSrvs);
+    g_ctx->PSSetShaderResources(0, kMaxPostSrvs, nullSrvs);
     ID3D11RenderTargetView* bbRtv = g_backBufferRTV.Get();
     g_ctx->OMSetRenderTargets(1, &bbRtv, nullptr);
     D3D11_VIEWPORT vp{ (float)g_vpX, (float)g_vpY, (float)g_vpW, (float)g_vpH, 0.0f, 1.0f };
@@ -4480,7 +4768,7 @@ void EndHdrLightingAndCompositePass() {
     g_ctx->Draw(3, 0);
     g_curFrameStats.postPasses++;
 
-    g_ctx->PSSetShaderResources(0, 6, nullSrvs);
+    g_ctx->PSSetShaderResources(0, kMaxPostSrvs, nullSrvs);
     g_additiveBlend = false;
     g_orthoValid = false;
     BindSpritePipeline();
@@ -4527,8 +4815,8 @@ void EndScenePass() {
         default: darkMode = 0; break;
     }
 
-    ID3D11ShaderResourceView* nullSrvs[6]{};
-    g_ctx->PSSetShaderResources(0, 6, nullSrvs);
+    ID3D11ShaderResourceView* nullSrvs[kMaxPostSrvs]{};
+    g_ctx->PSSetShaderResources(0, kMaxPostSrvs, nullSrvs);
     ID3D11RenderTargetView* bbRtv = g_backBufferRTV.Get();
     g_ctx->OMSetRenderTargets(1, &bbRtv, nullptr);
     D3D11_VIEWPORT vp{ (float)g_vpX, (float)g_vpY, (float)g_vpW, (float)g_vpH, 0.0f, 1.0f };
@@ -4543,19 +4831,22 @@ void EndScenePass() {
     ID3D11Buffer* cbs[2] = { g_cbPost.Get(), g_cbLight.Get() };
     g_ctx->PSSetShader(g_psPostComposite.Get(), nullptr, 0);
     g_ctx->PSSetConstantBuffers(0, 2, cbs);
-    ID3D11ShaderResourceView* srvs[6] = {
+    ID3D11ShaderResourceView* srvs[kMaxPostSrvs] = {
         g_sceneSRV.Get(),
         g_bloomHalfSRV[0].Get(),
         g_bloomQuarterSRV[0].Get(),
         hasInkTex ? g_textures[g_postFx.inkBgTexId].srv.Get() : g_whiteSRV.Get(),
         g_bloomEighthSRV[0].Get(),
-        g_occluderSRV.Get()
+        g_occluderSRV.Get(),
+        ResolveMaterialTextureSRV(g_matStoneTexId),
+        ResolveMaterialTextureSRV(g_matCausticTexId),
+        ResolveMaterialTextureSRV(g_matCloudTexId)
     };
-    g_ctx->PSSetShaderResources(0, 6, srvs);
+    g_ctx->PSSetShaderResources(0, kMaxPostSrvs, srvs);
     g_ctx->Draw(3, 0);
     g_curFrameStats.postPasses++;
 
-    g_ctx->PSSetShaderResources(0, 6, nullSrvs);
+    g_ctx->PSSetShaderResources(0, kMaxPostSrvs, nullSrvs);
     g_additiveBlend = false;
     g_orthoValid = false;
     BindSpritePipeline();
