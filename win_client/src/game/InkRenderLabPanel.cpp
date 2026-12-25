@@ -22,6 +22,13 @@ namespace {
         RectF ecoBtn;
         float div1Y = 0.0f;
 
+        RectF artRow;
+        RectF artLbl;
+        RectF artPrevBtn;
+        RectF artPillBtn;
+        RectF artNextBtn;
+        float divArtY = 0.0f;
+
         RectF toggleRows[InkRenderLabPanel::kToggleCount];
         float div2Y = 0.0f;
 
@@ -37,6 +44,10 @@ namespace {
 
     inline float ClampF(float v, float lo, float hi) {
         return std::max(lo, std::min(hi, v));
+    }
+
+    inline int ClampArtStyle(int mode) {
+        return std::max(0, std::min(RenderLabSettings::kArtStyleCount - 1, mode));
     }
 
     inline bool PointInRect(float px, float py, const RectF& r) {
@@ -145,35 +156,102 @@ namespace {
         const float innerW = w - padX * 2.0f;
 
         L.panel  = { panelX, panelY, w, h };
-        L.header = { panelX + 1.0f, panelY + 1.5f, w - 2.0f, 20.0f };
+        L.header = { panelX + 1.0f, panelY + 1.5f, w - 2.0f, 18.5f };
 
         const float pillW = ClampF(w * 0.20f, 34.0f, 48.0f);
-        const float pillH = 13.5f;
-        const float pillY = panelY + 4.5f;
+        const float pillH = 13.0f;
+        const float pillY = panelY + 4.0f;
         const float pillGap = 3.0f;
 
         L.ecoBtn    = { panelX + w - padX - pillW, pillY, pillW, pillH };
         L.ultraBtn  = { L.ecoBtn.x - pillGap - pillW, pillY, pillW, pillH };
-        L.titleRect = { panelX + 9.5f, panelY + 2.0f, std::max(28.0f, L.ultraBtn.x - (panelX + 12.0f)), 19.0f };
-        L.div1Y     = panelY + 22.0f;
+        L.titleRect = { panelX + 9.5f, panelY + 2.0f, std::max(28.0f, L.ultraBtn.x - (panelX + 12.0f)), 17.5f };
+        L.div1Y     = panelY + 20.5f;
 
-        constexpr float kRowStartY = 24.0f;
-        constexpr float kRowPitch  = 13.0f;
-        constexpr float kRowH      = 11.8f;
+        // Prominent Art-Style Shader Mode selector bar
+        L.artRow = { innerX, panelY + 22.0f, innerW, 14.5f };
+        const float ctrlW  = ClampF(innerW * 0.66f, 88.0f, 158.0f);
+        const float arrowW = 14.5f;
+        const float gapA   = 1.5f;
+        const float ctrlX  = innerX + innerW - ctrlW - 1.0f;
+        const float btnY   = L.artRow.y + 1.15f;
+        const float btnH   = L.artRow.h - 2.3f;
+        L.artLbl     = { innerX + 6.5f, L.artRow.y, std::max(28.0f, ctrlX - (innerX + 8.0f)), L.artRow.h };
+        L.artPrevBtn = { ctrlX, btnY, arrowW, btnH };
+        L.artPillBtn = { ctrlX + arrowW + gapA, btnY, std::max(44.0f, ctrlW - arrowW * 2.0f - gapA * 2.0f), btnH };
+        L.artNextBtn = { L.artPillBtn.x + L.artPillBtn.w + gapA, btnY, arrowW, btnH };
+        L.divArtY    = panelY + 37.8f;
+
+        constexpr float kRowStartY = 39.2f;
+        constexpr float kRowPitch  = 11.5f;
+        constexpr float kRowH      = 10.5f;
         for (int i = 0; i < InkRenderLabPanel::kToggleCount; ++i) {
             L.toggleRows[i] = { innerX, panelY + kRowStartY + (float)i * kRowPitch, innerW, kRowH };
         }
-        L.div2Y = panelY + 115.5f;
+        L.div2Y = panelY + 120.2f;
 
-        L.ftHeader   = { innerX, panelY + 117.5f, innerW, 9.5f };
-        L.sparkWell  = { innerX, panelY + 128.0f, innerW, 26.5f };
-        L.metricsBar = { innerX, panelY + 156.0f, innerW, 11.5f };
-        L.div3Y      = panelY + 169.5f;
+        L.ftHeader   = { innerX, panelY + 121.8f, innerW, 9.0f };
+        L.sparkWell  = { innerX, panelY + 131.5f, innerW, 24.0f };
+        L.metricsBar = { innerX, panelY + 157.0f, innerW, 11.0f };
+        L.div3Y      = panelY + 169.8f;
 
-        L.bgmHeader = { innerX, panelY + 171.5f, innerW, 8.5f };
-        L.bgmBar    = { innerX, panelY + 181.0f, innerW, 6.0f };
-        L.foleyRow  = { innerX, panelY + 189.5f, innerW, 13.0f };
+        L.bgmHeader = { innerX, panelY + 171.5f, innerW, 8.3f };
+        L.bgmBar    = { innerX, panelY + 180.8f, innerW, 6.0f };
+        L.foleyRow  = { innerX, panelY + 189.2f, innerW, 13.0f };
         return L;
+    }
+
+    struct ArtStyleVisual {
+        Color4 accent;
+        Color4 accentSecondary;
+        Color4 fillLeft;
+        Color4 fillRight;
+        Color4 text;
+    };
+
+    ArtStyleVisual ResolveArtStyleVisual(int mode, bool isLight) {
+        switch (ClampArtStyle(mode)) {
+            case 1: // Ukiyo-e Woodblock: Edo Vermilion-Ochre
+                return isLight
+                    ? ArtStyleVisual{ { 0.74f, 0.26f, 0.12f, 1.0f }, { 0.78f, 0.50f, 0.14f, 1.0f },
+                                      { 0.92f, 0.78f, 0.68f, 0.88f }, { 0.94f, 0.86f, 0.70f, 0.88f },
+                                      { 0.42f, 0.12f, 0.06f, 1.0f } }
+                    : ArtStyleVisual{ { 0.98f, 0.46f, 0.24f, 1.0f }, { 0.96f, 0.74f, 0.30f, 1.0f },
+                                      { 0.34f, 0.13f, 0.08f, 0.88f }, { 0.30f, 0.20f, 0.09f, 0.88f },
+                                      { 1.00f, 0.88f, 0.72f, 1.0f } };
+            case 2: // Cel-Sols: Imperial Gold
+                return isLight
+                    ? ArtStyleVisual{ { 0.68f, 0.46f, 0.06f, 1.0f }, { 0.14f, 0.50f, 0.54f, 1.0f },
+                                      { 0.96f, 0.90f, 0.72f, 0.90f }, { 0.92f, 0.84f, 0.62f, 0.90f },
+                                      { 0.38f, 0.24f, 0.04f, 1.0f } }
+                    : ArtStyleVisual{ { 1.00f, 0.82f, 0.28f, 1.0f }, { 0.34f, 0.92f, 0.96f, 1.0f },
+                                      { 0.30f, 0.23f, 0.07f, 0.90f }, { 0.20f, 0.20f, 0.12f, 0.90f },
+                                      { 1.00f, 0.94f, 0.72f, 1.0f } };
+            case 3: // Anamorphic Cinema: Teal-Amber Optical Streak
+                return isLight
+                    ? ArtStyleVisual{ { 0.10f, 0.46f, 0.64f, 1.0f }, { 0.76f, 0.42f, 0.12f, 1.0f },
+                                      { 0.78f, 0.90f, 0.95f, 0.90f }, { 0.96f, 0.86f, 0.74f, 0.90f },
+                                      { 0.08f, 0.22f, 0.34f, 1.0f } }
+                    : ArtStyleVisual{ { 0.28f, 0.86f, 1.00f, 1.0f }, { 1.00f, 0.66f, 0.26f, 1.0f },
+                                      { 0.08f, 0.24f, 0.34f, 0.92f }, { 0.34f, 0.19f, 0.08f, 0.92f },
+                                      { 0.94f, 0.98f, 1.00f, 1.0f } };
+            case 4: // Sumi-e Noir: Stark Ivory-Crimson
+                return isLight
+                    ? ArtStyleVisual{ { 0.76f, 0.14f, 0.18f, 1.0f }, { 0.12f, 0.12f, 0.12f, 1.0f },
+                                      { 0.96f, 0.95f, 0.93f, 0.96f }, { 0.90f, 0.88f, 0.86f, 0.96f },
+                                      { 0.10f, 0.10f, 0.10f, 1.0f } }
+                    : ArtStyleVisual{ { 0.96f, 0.26f, 0.34f, 1.0f }, { 0.96f, 0.96f, 0.96f, 1.0f },
+                                      { 0.08f, 0.08f, 0.09f, 0.96f }, { 0.18f, 0.07f, 0.09f, 0.94f },
+                                      { 0.98f, 0.97f, 0.96f, 1.0f } };
+            default: // 0: Cyber-Ink Standard (Cyan-Jade)
+                return isLight
+                    ? ArtStyleVisual{ { 0.12f, 0.48f, 0.46f, 1.0f }, { 0.22f, 0.62f, 0.60f, 1.0f },
+                                      { 0.80f, 0.92f, 0.91f, 0.88f }, { 0.86f, 0.94f, 0.93f, 0.88f },
+                                      { 0.08f, 0.32f, 0.30f, 1.0f } }
+                    : ArtStyleVisual{ { 0.26f, 0.92f, 0.90f, 1.0f }, { 0.36f, 0.84f, 1.00f, 1.0f },
+                                      { 0.08f, 0.24f, 0.28f, 0.88f }, { 0.10f, 0.18f, 0.28f, 0.88f },
+                                      { 0.84f, 1.00f, 0.99f, 1.0f } };
+        }
     }
 
     Color4 PickFrametimeColor(float ms, bool isLight) {
@@ -245,6 +323,17 @@ namespace {
     }
 }
 
+const char* RenderLabSettings::ArtStyleName(int mode, bool zh) {
+    static constexpr const char* kEn[kArtStyleCount] = {
+        "CYBER-INK", "UKIYO-E", "CEL-SOLS", "ANAMORPHIC", "SUMI-NOIR"
+    };
+    static constexpr const char* kZh[kArtStyleCount] = {
+        "赛博水墨", "浮世绘版画", "九日赛璐璐", "电影眩光", "高反差水墨"
+    };
+    const int idx = ClampArtStyle(mode);
+    return zh ? kZh[idx] : kEn[idx];
+}
+
 void RenderLabSettings::ApplyPresetUltra() {
     shadows2D     = true;
     planarSSR     = true;
@@ -291,6 +380,11 @@ void RenderLabSettings::ApplyToPostFx(PostFxParams& fx) const {
     fx.enableCaustics        = caustics;
     fx.enableContactAO       = contactAO;
     fx.enableGodRays         = godRays;
+    fx.inkArtStyle           = ClampArtStyle(artStyleMode);
+}
+
+void InkRenderLabPanel::SetArtStyleMode(int mode) {
+    m_settings.artStyleMode = ClampArtStyle(mode);
 }
 
 void InkRenderLabPanel::RecordFrameSample(float frameMs, const RenderFrameStats& stats) {
@@ -367,6 +461,16 @@ bool InkRenderLabPanel::Update(float panelX, float panelY, float panelW,
         m_settings.ApplyPresetEco();
         return true;
     }
+    if (PointInRect(mx, my, L.artPrevBtn)) {
+        const int cur = ClampArtStyle(m_settings.artStyleMode);
+        m_settings.artStyleMode = (cur + RenderLabSettings::kArtStyleCount - 1) % RenderLabSettings::kArtStyleCount;
+        return true;
+    }
+    if (PointInRect(mx, my, L.artNextBtn) || PointInRect(mx, my, L.artPillBtn)) {
+        const int cur = ClampArtStyle(m_settings.artStyleMode);
+        m_settings.artStyleMode = (cur + 1) % RenderLabSettings::kArtStyleCount;
+        return true;
+    }
     for (int i = 0; i < kToggleCount; ++i) {
         if (PointInRect(mx, my, L.toggleRows[i])) {
             if (bool* field = ToggleFieldByIndex(m_settings, i)) {
@@ -393,37 +497,97 @@ void InkRenderLabPanel::Draw(const HgeFont& font, float panelX, float panelY, fl
     const Color4 colEco      = isLight ? Color4{ 0.16f, 0.52f, 0.32f, 1.0f }
                                        : Color4{ 0.32f, 0.92f, 0.58f, 1.0f };
 
+    const int activeArt = ClampArtStyle(m_settings.artStyleMode);
+    const ArtStyleVisual artVis = ResolveArtStyleVisual(activeArt, isLight);
+
     // 1. Outer recessed cyber-glass dock container
     const Color4 outerBorder = UiTheme::Lerp(pal.border, colOnShader, 0.28f);
     const Color4 bgTop = isLight ? pal.cardTop : UiTheme::Lerp(pal.cardTop, pal.well, 0.38f);
     const Color4 bgBot = isLight ? pal.cardBot : UiTheme::Lerp(pal.cardBot, pal.well, 0.56f);
+    const Color4 wellBg = isLight ? pal.well : Color4{ pal.well.r * 0.72f, pal.well.g * 0.72f, pal.well.b * 0.76f, 0.96f };
     WinPlatform::DrawQuad(L.panel.x, L.panel.y, L.panel.w, L.panel.h, WithAlpha(outerBorder, isLight ? 0.58f : 0.62f));
     WinPlatform::DrawGradientQuad(L.panel.x + 1.0f, L.panel.y + 1.0f, L.panel.w - 2.0f, L.panel.h - 2.0f, bgTop, bgBot);
-    WinPlatform::DrawQuad(L.panel.x + 1.0f, L.panel.y + 1.0f, L.panel.w - 2.0f, 1.5f, WithAlpha(colOnShader, isLight ? 0.62f : 0.80f));
+    WinPlatform::DrawQuad(L.panel.x + 1.0f, L.panel.y + 1.0f, L.panel.w - 2.0f, 1.5f, WithAlpha(artVis.accent, isLight ? 0.66f : 0.84f));
 
     // 2. Header band + ULTRA / ECO preset pills
     WinPlatform::DrawGradientQuad(L.header.x, L.header.y + 0.5f, L.header.w, L.header.h,
                                   WithAlpha(pal.barTop, isLight ? 0.65f : 0.72f),
                                   WithAlpha(pal.barBot, isLight ? 0.45f : 0.50f));
-    WinPlatform::DrawQuad(L.panel.x + 5.0f, L.panel.y + 5.0f, 2.5f, 12.0f, colOnShader);
-    DrawTextLeft(font, L.titleRect, Loc::L("RENDER LAB", "渲染实验室"), 0.21f, pal.text, 0.0f, 2.0f);
+    WinPlatform::DrawQuad(L.panel.x + 5.0f, L.panel.y + 4.5f, 2.5f, 11.5f, colOnShader);
+    DrawTextLeft(font, L.titleRect, Loc::L("RENDER LAB", "渲染实验室"), 0.205f, pal.text, 0.0f, 2.0f);
 
     auto drawPresetPill = [&](const RectF& r, const char* lbl, bool active, bool hovered, const Color4& accent) {
-        const Color4 brd = active ? accent : (hovered ? WithAlpha(accent, 0.78f) : pal.line);
+        const Color4 brd = active ? accent : (hovered ? WithAlpha(accent, 0.80f) : pal.line);
         const Color4 fill = active
-            ? WithAlpha(accent, isLight ? 0.18f : 0.24f)
+            ? WithAlpha(UiTheme::Lerp(isLight ? pal.panelTop : wellBg, accent, isLight ? 0.16f : 0.20f), 0.96f)
             : (hovered ? pal.btnTop : pal.btnBot);
-        WinPlatform::DrawQuad(r.x, r.y, r.w, r.h, brd);
-        WinPlatform::DrawQuad(r.x + 0.8f, r.y + 0.8f, r.w - 1.6f, r.h - 1.6f, fill);
+        WinPlatform::DrawQuad(r.x, r.y, r.w, r.h, fill);
+        DrawRectBorder(r, 0.85f, brd);
         if (active) {
-            WinPlatform::DrawQuad(r.x + 1.0f, r.y + r.h - 1.6f, r.w - 2.0f, 1.2f, accent);
+            WinPlatform::DrawQuad(r.x + 1.0f, r.y + r.h - 1.7f, r.w - 2.0f, 1.3f, accent);
         }
-        const Color4 txtCol = active ? (isLight ? accent : pal.text) : (hovered ? pal.text : pal.sub);
-        DrawTextCentered(font, r, lbl, 0.175f, txtCol, 3.0f);
+        const Color4 txtCol = active
+            ? (isLight ? accent : UiTheme::Lerp(accent, pal.text, 0.42f))
+            : (hovered ? pal.text : pal.sub);
+        DrawTextCentered(font, r, lbl, 0.17f, txtCol, 3.0f);
     };
     drawPresetPill(L.ultraBtn, Loc::L("ULTRA", "极致"), m_settings.IsUltra(), PointInRect(mx, my, L.ultraBtn), colOnShader);
     drawPresetPill(L.ecoBtn,   Loc::L("ECO",   "省电"), m_settings.IsEco(),   PointInRect(mx, my, L.ecoBtn),   colEco);
     WinPlatform::DrawQuad(L.panel.x + 5.0f, L.div1Y, L.panel.w - 10.0f, 0.8f, pal.line);
+
+    // 2B. Creative Art-Style Shader Mode Selector Bar (0..4)
+    {
+        const bool hovPrev = PointInRect(mx, my, L.artPrevBtn);
+        const bool hovPill = PointInRect(mx, my, L.artPillBtn);
+        const bool hovNext = PointInRect(mx, my, L.artNextBtn);
+        const bool hovAny  = hovPrev || hovPill || hovNext;
+
+        WinPlatform::DrawGradientQuadH(L.artRow.x, L.artRow.y, L.artRow.w, L.artRow.h,
+                                       WithAlpha(artVis.accent, isLight ? 0.10f : 0.12f),
+                                       WithAlpha(artVis.accentSecondary, isLight ? 0.06f : 0.08f));
+        WinPlatform::DrawQuad(L.artRow.x + 2.5f, L.artRow.y + 2.2f, 2.4f, L.artRow.h - 4.4f, artVis.accent);
+        DrawTextLeft(font, L.artLbl, Loc::L("ART STYLE", "画风"), 0.17f,
+                     hovAny ? pal.text : pal.sub, 0.5f, 1.5f);
+
+        auto drawArrowBtn = [&](const RectF& r, const char* sym, bool hov) {
+            const Color4 brd  = hov ? artVis.accent : WithAlpha(artVis.accent, 0.45f);
+            const Color4 fill = hov ? pal.btnTop : pal.btnBot;
+            WinPlatform::DrawQuad(r.x, r.y, r.w, r.h, brd);
+            WinPlatform::DrawQuad(r.x + 0.7f, r.y + 0.7f, r.w - 1.4f, r.h - 1.4f, fill);
+            DrawTextCentered(font, r, sym, 0.17f, hov ? artVis.accent : pal.text, 1.0f);
+        };
+        drawArrowBtn(L.artPrevBtn, "<", hovPrev);
+        drawArrowBtn(L.artNextBtn, ">", hovNext);
+
+        // Signature color-coded Style Pill + 5-dot active-mode progress bar
+        const Color4 pillBrd = hovPill ? artVis.accent : WithAlpha(artVis.accent, isLight ? 0.78f : 0.86f);
+        WinPlatform::DrawQuad(L.artPillBtn.x, L.artPillBtn.y, L.artPillBtn.w, L.artPillBtn.h, pillBrd);
+        WinPlatform::DrawGradientQuadH(L.artPillBtn.x + 0.8f, L.artPillBtn.y + 0.8f,
+                                       L.artPillBtn.w - 1.6f, L.artPillBtn.h - 1.6f,
+                                       artVis.fillLeft, artVis.fillRight);
+        if (hovPill) {
+            WinPlatform::DrawQuad(L.artPillBtn.x + 0.8f, L.artPillBtn.y + 0.8f,
+                                  L.artPillBtn.w - 1.6f, L.artPillBtn.h - 1.6f,
+                                  WithAlpha(artVis.accent, isLight ? 0.12f : 0.14f));
+        }
+
+        // 5 tiny mode segments along bottom edge of style pill
+        const float segPad = 3.0f;
+        const float segGap = 1.5f;
+        const float segTotW = std::max(10.0f, L.artPillBtn.w - segPad * 2.0f);
+        const float segW = (segTotW - segGap * (float)(RenderLabSettings::kArtStyleCount - 1)) / (float)RenderLabSettings::kArtStyleCount;
+        const float segY = L.artPillBtn.y + L.artPillBtn.h - 2.0f;
+        for (int s = 0; s < RenderLabSettings::kArtStyleCount; ++s) {
+            const float sx = L.artPillBtn.x + segPad + (float)s * (segW + segGap);
+            const Color4 sc = (s == activeArt) ? artVis.accent : WithAlpha(artVis.accent, isLight ? 0.24f : 0.28f);
+            WinPlatform::DrawQuad(sx, segY, segW, 1.2f, sc);
+        }
+
+        const RectF pillTxtRect = { L.artPillBtn.x + 1.5f, L.artPillBtn.y, L.artPillBtn.w - 3.0f, L.artPillBtn.h - 1.8f };
+        DrawTextCentered(font, pillTxtRect, RenderLabSettings::ArtStyleName(activeArt, Loc::IsZh()),
+                         0.17f, artVis.text, 2.0f);
+    }
+    WinPlatform::DrawQuad(L.panel.x + 5.0f, L.divArtY, L.panel.w - 10.0f, 0.8f, pal.line);
 
     // 3. 7 clickable color-coded toggle rows
     const char* toggleNames[kToggleCount] = {
@@ -446,7 +610,7 @@ void InkRenderLabPanel::Draw(const HgeFont& font, float panelX, float panelY, fl
 
         if (hov) {
             WinPlatform::DrawGradientQuadH(rr.x, rr.y, rr.w, rr.h, pal.rowSelA, pal.rowSelB);
-            WinPlatform::DrawQuad(rr.x, rr.y + 0.8f, 2.0f, rr.h - 1.6f, isOn ? onCol : pal.sub);
+            WinPlatform::DrawQuad(rr.x, rr.y + 0.6f, 2.0f, rr.h - 1.2f, isOn ? onCol : pal.sub);
         } else {
             const Color4 rowTint = isOn
                 ? WithAlpha(onCol, isLight ? 0.05f : 0.06f)
@@ -455,28 +619,29 @@ void InkRenderLabPanel::Draw(const HgeFont& font, float panelX, float panelY, fl
         }
 
         // Left status LED indicator
-        WinPlatform::DrawQuad(rr.x + 3.0f, rr.y + 2.4f, 2.2f, rr.h - 4.8f,
+        WinPlatform::DrawQuad(rr.x + 3.0f, rr.y + 2.0f, 2.2f, rr.h - 4.0f,
                               isOn ? onCol : WithAlpha(colOffSlate, 0.55f));
 
         // Feature label
         const float badgeW = ClampF(rr.w * 0.17f, 28.0f, 34.0f);
         const RectF lblRect = { rr.x + 7.0f, rr.y, std::max(40.0f, rr.w - badgeW - 10.5f), rr.h };
         const Color4 lblCol = isOn ? pal.text : (hov ? pal.sub : pal.mute);
-        DrawTextLeft(font, lblRect, toggleNames[i], 0.185f, lblCol, 0.5f, 2.0f);
+        DrawTextLeft(font, lblRect, toggleNames[i], 0.175f, lblCol, 0.5f, 2.0f);
 
-        // Right [ON] / [OFF] color-coded badge
-        const RectF badgeRect = { rr.x + rr.w - badgeW - 1.5f, rr.y + 0.9f, badgeW, rr.h - 1.8f };
+        // Right [ON] / [OFF] high-contrast color-coded badge
+        const RectF badgeRect = { rr.x + rr.w - badgeW - 1.5f, rr.y + 0.75f, badgeW, rr.h - 1.5f };
         const Color4 badgeBrd = isOn
-            ? WithAlpha(onCol, hov ? 0.95f : 0.72f)
-            : WithAlpha(colOffSlate, hov ? 0.72f : 0.42f);
+            ? WithAlpha(onCol, hov ? 1.00f : 0.86f)
+            : WithAlpha(colOffSlate, hov ? 0.75f : 0.48f);
         const Color4 badgeBg = isOn
-            ? WithAlpha(onCol, isLight ? 0.16f : 0.22f)
-            : WithAlpha(pal.well, isLight ? 0.78f : 0.86f);
-        WinPlatform::DrawQuad(badgeRect.x, badgeRect.y, badgeRect.w, badgeRect.h, badgeBrd);
-        WinPlatform::DrawQuad(badgeRect.x + 0.7f, badgeRect.y + 0.7f,
-                              badgeRect.w - 1.4f, badgeRect.h - 1.4f, badgeBg);
-        DrawTextCentered(font, badgeRect, isOn ? onTxt : offTxt, 0.165f,
-                         isOn ? onCol : colOffSlate, 2.0f);
+            ? WithAlpha(UiTheme::Lerp(isLight ? pal.panelTop : wellBg, onCol, isLight ? 0.14f : 0.15f), 0.96f)
+            : WithAlpha(wellBg, 0.92f);
+        const Color4 badgeTxt = isOn
+            ? (isLight ? onCol : UiTheme::Lerp(onCol, pal.text, 0.30f))
+            : colOffSlate;
+        WinPlatform::DrawQuad(badgeRect.x, badgeRect.y, badgeRect.w, badgeRect.h, badgeBg);
+        DrawRectBorder(badgeRect, 0.8f, badgeBrd);
+        DrawTextCentered(font, badgeRect, isOn ? onTxt : offTxt, 0.16f, badgeTxt, 2.0f);
     }
     WinPlatform::DrawQuad(L.panel.x + 5.0f, L.div2Y, L.panel.w - 10.0f, 0.8f, pal.line);
 
@@ -524,7 +689,7 @@ void InkRenderLabPanel::Draw(const HgeFont& font, float panelX, float panelY, fl
     // Sparkline header line
     const RectF ftLeft  = { L.ftHeader.x, L.ftHeader.y, L.ftHeader.w * 0.54f, L.ftHeader.h };
     const RectF ftRight = { L.ftHeader.x + L.ftHeader.w * 0.54f, L.ftHeader.y, L.ftHeader.w * 0.46f, L.ftHeader.h };
-    DrawTextLeft(font, ftLeft, Loc::L("FRAMETIME 60F", "帧耗时 (60帧)"), 0.165f, pal.sub, 1.0f, 2.0f);
+    DrawTextLeft(font, ftLeft, Loc::L("FRAMETIME 60F", "帧耗时 (60帧)"), 0.16f, pal.sub, 1.0f, 2.0f);
     char fpsTxt[32]{};
     if (dispTel.sampleCount > 0) {
         std::snprintf(fpsTxt, sizeof(fpsTxt), "%.0f FPS  %.1fms", dispTel.fps, dispTel.avgMs);
@@ -532,10 +697,9 @@ void InkRenderLabPanel::Draw(const HgeFont& font, float panelX, float panelY, fl
         std::snprintf(fpsTxt, sizeof(fpsTxt), "-- FPS");
     }
     const Color4 fpsCol = (dispTel.sampleCount > 0) ? PickFrametimeColor(dispTel.avgMs, isLight) : pal.mute;
-    DrawTextRight(font, ftRight, fpsTxt, 0.165f, fpsCol, 2.0f, 1.0f);
+    DrawTextRight(font, ftRight, fpsTxt, 0.16f, fpsCol, 2.0f, 1.0f);
 
     // Sparkline well background & reference threshold hairlines (8.0ms / 16.7ms on 0..33.3ms scale)
-    const Color4 wellBg = isLight ? pal.well : Color4{ pal.well.r * 0.72f, pal.well.g * 0.72f, pal.well.b * 0.76f, 0.94f };
     WinPlatform::DrawQuad(L.sparkWell.x, L.sparkWell.y, L.sparkWell.w, L.sparkWell.h, wellBg);
     DrawRectBorder(L.sparkWell, 0.8f, WithAlpha(pal.border, isLight ? 0.50f : 0.42f));
 
@@ -667,13 +831,12 @@ void InkRenderLabPanel::Draw(const HgeFont& font, float panelX, float panelY, fl
 
     DrawTextLeft(font, foleyLbl, Loc::L("FOLEY MAT", "材质音效"), 0.165f, pal.sub, 1.0f, 2.0f);
 
-    WinPlatform::DrawQuad(foleyPill.x, foleyPill.y, foleyPill.w, foleyPill.h, WithAlpha(surfCol, isLight ? 0.65f : 0.72f));
-    WinPlatform::DrawQuad(foleyPill.x + 0.8f, foleyPill.y + 0.8f,
-                          foleyPill.w - 1.6f, foleyPill.h - 1.6f,
-                          WithAlpha(surfCol, isLight ? 0.14f : 0.18f));
+    const Color4 foleyBg = WithAlpha(UiTheme::Lerp(isLight ? pal.panelTop : wellBg, surfCol, isLight ? 0.14f : 0.16f), 0.96f);
+    const Color4 foleyTxt = isLight ? pal.text : UiTheme::Lerp(surfCol, pal.text, 0.34f);
+    WinPlatform::DrawQuad(foleyPill.x, foleyPill.y, foleyPill.w, foleyPill.h, foleyBg);
+    DrawRectBorder(foleyPill, 0.85f, WithAlpha(surfCol, isLight ? 0.72f : 0.82f));
     WinPlatform::DrawQuad(foleyPill.x + 1.0f, foleyPill.y + 1.0f, 3.0f, foleyPill.h - 2.0f, surfCol);
 
     const RectF pillTxtRect = { foleyPill.x + 5.0f, foleyPill.y, foleyPill.w - 6.5f, foleyPill.h };
-    DrawTextCentered(font, pillTxtRect, Loc::L(surf.labelEn, surf.labelZh), 0.165f,
-                     isLight ? pal.text : surfCol, 2.0f);
+    DrawTextCentered(font, pillTxtRect, Loc::L(surf.labelEn, surf.labelZh), 0.165f, foleyTxt, 2.0f);
 }

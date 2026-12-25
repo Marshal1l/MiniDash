@@ -190,6 +190,8 @@ public:
     void DrawInkTrail(const TrailSample* pts, int count, float camX, float camY) const;
     void DrawInkSlash(float heroCX, float heroCY, float angleRad, bool swingFlip,
                       float progress, float camX, float camY) const;
+    void DrawInkImpactCleave(float wx, float wy, float angleRad, float progress,
+                             bool heavy, float camX, float camY) const;
     void DrawInkProjectile(float px, float py, float vx, float vy, float radius,
                            float globalTime, float camX, float camY, bool reflected = false) const;
     void DrawInkBoss(const InkBossState& boss, float globalTime, float camX, float camY) const;

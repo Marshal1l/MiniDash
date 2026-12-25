@@ -1006,18 +1006,18 @@ void InkEngineRenderer::RebuildStaticTerrainCache(const std::vector<GameRect>& r
         StaticTerrainChunk& ch = chunkForX(x + w * 0.5f);
         pushQuadTo(ch, additive, { x, y, x + w, y, x + w, y + h, x, y + h, lC, rC, rC, lC });
     };
-    auto emitTri = [&](float x0, float y0, const Color4& c0, float x1, float y1, const Color4& c1, float x2, float y2, const Color4& c2) {
+    auto emitTri = [&](float x0, float y0, const Color4& c0, float x1, float y1, const Color4& c1, float x2, float y2, const Color4& c2, bool additive = false) {
         StaticTerrainChunk& ch = chunkForX((x0 + x1 + x2) * (1.0f / 3.0f));
-        pushQuadTo(ch, false, { x0, y0, x1, y1, x2, y2, x2, y2, c0, c1, c2, c2 });
+        pushQuadTo(ch, additive, { x0, y0, x1, y1, x2, y2, x2, y2, c0, c1, c2, c2 });
     };
-    auto emitRotQuad = [&](float cx, float cy, float w, float h, float deg, const Color4& c) {
+    auto emitRotQuad = [&](float cx, float cy, float w, float h, float deg, const Color4& c, bool additive = false) {
         const float rad = deg * kInkDegToRad;
         const float cs = std::cos(rad), sn = std::sin(rad);
         const float hw = w * 0.5f, hh = h * 0.5f;
         const float ax = -hw * cs + hh * sn, ay = -hw * sn - hh * cs;
         const float bx =  hw * cs + hh * sn, by =  hw * sn - hh * cs;
         StaticTerrainChunk& ch = chunkForX(cx);
-        pushQuadTo(ch, false, { cx + ax, cy + ay, cx + bx, cy + by, cx - ax, cy - ay, cx - bx, cy - by, c, c, c, c });
+        pushQuadTo(ch, additive, { cx + ax, cy + ay, cx + bx, cy + by, cx - ax, cy - ay, cx - bx, cy - by, c, c, c, c });
     };
 
     auto querySlabThickness = [&](float wx, float topY) -> float {
@@ -1032,9 +1032,15 @@ void InkEngineRenderer::RebuildStaticTerrainCache(const std::vector<GameRect>& r
         return maxThick;
     };
 
-    // 0a. Pre-bake solid cliff interior stonework, masonry courses & static inlays
-    constexpr float kBlockW = 48.0f;
-    constexpr float kBlockH = 24.0f;
+    // 0a. Pre-bake 4 Biome-Specific Structural Terrain Architectures (breaks universal 48x24 brick monoculture!)
+    //   Family 0 (0, 5, 10): Woodblock Timber & Shoji Pavilion
+    //   Family 1 (1, 2, 12): Cyber-Industrial Bolted Steel & Diagonal Truss
+    //   Family 2 (6, 9, 11): Organic Ax-Cut Cliff Rock & Crystal Strata (ZERO rectangular brick grids!)
+    //   Family 3 (3, 4, 7, 8, 13): Monumental Fluted Marble & Gilded Temple
+    const int archFamily = (m_mood == 0 || m_mood == 5 || m_mood == 10) ? 0
+                         : ((m_mood == 1 || m_mood == 2 || m_mood == 12) ? 1
+                         : ((m_mood == 6 || m_mood == 9 || m_mood == 11) ? 2 : 3));
+
     for (size_t idx : m_staticSolidIndices) {
         const GameRect& r = rects[idx];
         if (!r.active || !r.visible || r.rectColor.a <= 0.002f) continue;
@@ -1055,105 +1061,468 @@ void InkEngineRenderer::RebuildStaticTerrainCache(const std::vector<GameRect>& r
             sx = segX2;
         }
 
-        if (h >= 18.0f) {
-            const int rowStart = (int)std::floor(inY1 / kBlockH);
-            const int rowEnd = (int)std::floor(inY2 / kBlockH);
-            for (int row = rowStart; row <= rowEnd; ++row) {
-                const float rawBy1 = (float)row * kBlockH;
-                const float by1 = std::max(inY1, rawBy1);
-                const float by2 = std::min(inY2, rawBy1 + kBlockH);
-                const float bh = by2 - by1;
-                if (bh < 3.0f) continue;
+        if (h < 18.0f) continue;
 
-                if (rawBy1 > inY1 + 3.0f && rawBy1 < inY2 - 2.0f) {
-                    Color4 mCol = mortarCol; mCol.a *= ra;
-                    Color4 gCol = brickGlint; gCol.a *= ra;
-                    for (float sx = inX1; sx < inX2; ) {
-                        const float nextBound = worldMinX + (std::floor((sx - worldMinX) / kChunkW) + 1.0f) * kChunkW;
-                        const float segX2 = std::min(inX2, std::max(sx + 64.0f, nextBound));
-                        emitRect(sx, rawBy1, segX2 - sx, 1.4f, mCol);
-                        if (rawBy1 + 2.4f < inY2) emitRect(sx, rawBy1 + 1.4f, segX2 - sx, 1.0f, gCol);
-                        sx = segX2;
-                    }
-                }
+        if (archFamily == 0) {
+            // FAMILY A — Woodblock Timber & Shoji Pavilion (Dawn 0, SakuraDay 5, BambooMist 10)
+            // Architectural zoning: upper 1-2 stories = shoji lattice gallery; mid story = heavy horizontal cedar wainscoting;
+            // deep base rows (rowFromTop >= 3) = solid dressed mountain stone foundation plinth blocks!
+            const Color4 beamDark = (m_mood == 5)  ? Color4{ 0.22f, 0.12f, 0.14f, 0.92f * ra }
+                                  : (m_mood == 10) ? Color4{ 0.10f, 0.19f, 0.15f, 0.92f * ra }
+                                                   : Color4{ 0.14f, 0.13f, 0.11f, 0.90f * ra };
+            const Color4 beamHi   = (m_mood == 5)  ? Color4{ 0.54f, 0.36f, 0.38f, 0.42f * ra }
+                                  : (m_mood == 10) ? Color4{ 0.34f, 0.54f, 0.42f, 0.40f * ra }
+                                                   : Color4{ 0.46f, 0.40f, 0.32f, 0.40f * ra };
+            const Color4 shojiTop = (m_mood == 5)  ? Color4{ 0.96f, 0.88f, 0.86f, 0.28f * ra }
+                                  : (m_mood == 10) ? Color4{ 0.84f, 0.95f, 0.88f, 0.25f * ra }
+                                                   : Color4{ 0.95f, 0.92f, 0.84f, 0.25f * ra };
+            const Color4 shojiBot = (m_mood == 5)  ? Color4{ 0.68f, 0.54f, 0.56f, 0.14f * ra }
+                                  : (m_mood == 10) ? Color4{ 0.46f, 0.64f, 0.54f, 0.14f * ra }
+                                                   : Color4{ 0.62f, 0.64f, 0.58f, 0.14f * ra };
+            const Color4 muntinC  = { beamDark.r * 0.95f, beamDark.g * 0.95f, beamDark.b * 0.95f, 0.56f * ra };
+            const Color4 wainscot = { beamDark.r * 0.78f, beamDark.g * 0.82f, beamDark.b * 0.80f, 0.44f * ra };
+            const Color4 foundStn = { coreBot.r * 0.76f, coreBot.g * 0.78f, coreBot.b * 0.82f, 0.56f * ra };
 
-                const float rowOff = ((row & 1) != 0) ? (kBlockW * 0.5f) : 0.0f;
-                const int colStart = (int)std::floor((inX1 - rowOff) / kBlockW);
-                const int colEnd = (int)std::floor((inX2 - rowOff) / kBlockW);
-                for (int col = colStart; col <= colEnd; ++col) {
-                    const float rawBx1 = (float)col * kBlockW + rowOff;
-                    const float bx1 = std::max(inX1, rawBx1);
-                    const float bx2 = std::min(inX2, rawBx1 + kBlockW);
-                    const float bw = bx2 - bx1;
-                    if (bw < 3.0f) continue;
+            constexpr float kBayW = 56.0f;
+            constexpr float kBayH = 42.0f;
+            const int rowStart = (int)std::floor(inY1 / kBayH);
+            const int rowEnd   = (int)std::floor(inY2 / kBayH);
+            const int colStart = (int)std::floor(inX1 / kBayW);
+            const int colEnd   = (int)std::floor(inX2 / kBayW);
+            const float timberZoneBot = std::min(inY2, (float)(rowStart + 3) * kBayH);
 
-                    const uint32_t hv = hash2i(col, row);
-                    const int tone = (int)(hv % 5u);
-                    if (tone == 0) {
-                        emitRect(bx1, by1, bw, bh, { 1.0f, 1.0f, 1.0f, (isCyberDark ? 0.036f : 0.065f) * ra });
-                    } else if (tone == 1) {
-                        emitRect(bx1, by1, bw, bh, { 0.0f, 0.0f, 0.0f, (isCyberDark ? 0.14f : 0.085f) * ra });
-                    }
-                    if (rawBx1 > inX1 + 3.0f && rawBx1 < inX2 - 2.0f) {
-                        Color4 mCol = mortarCol; mCol.a *= ra;
-                        emitRect(rawBx1, by1, 1.3f, bh, mCol);
-                    }
-                    if (by1 > r.y1 + 16.0f && bw >= 22.0f && bh >= 14.0f) {
-                        if (m_mood == 12 && (hv % 5u) == 0u) {
-                            // VolcanicForge: glowing molten vermilion-gold hairline veins inside dark basalt masonry
-                            const float vx = bx1 + bw * 0.18f;
-                            const float vy = by1 + bh * 0.48f;
-                            const float vLen = bw * 0.58f;
-                            const float vAng = ((hv & 8u) != 0u) ? 14.0f : -16.0f;
-                            emitRotQuad(vx + vLen * 0.5f, vy, vLen, 1.4f, vAng, { 1.00f, 0.36f, 0.10f, 0.62f * ra });
-                            emitRect(vx + vLen * 0.2f, vy - 0.5f, vLen * 0.55f, 1.0f, { 1.00f, 0.80f, 0.26f, 0.42f * ra }, true);
-                            if ((hv & 16u) == 0u) {
-                                const float pPhase = (float)((hv >> 12) & 255u) / 256.0f;
-                                m_animCircuits.push_back({ vx, vy, vLen, ((hv & 8u) != 0u) ? 3.5f : -3.5f, pPhase, ra });
+            if (h >= 34.0f) {
+                for (int row = rowStart; row <= rowEnd; ++row) {
+                    const int rowFromTop = row - rowStart;
+                    const float ry1 = std::max(inY1 + 7.0f, (float)row * kBayH + 6.0f);
+                    const float ry2 = std::min(inY2 - 4.0f, (float)(row + 1) * kBayH - 1.5f);
+                    const float sh = ry2 - ry1;
+                    if (sh < 10.0f) continue;
+
+                    if (rowFromTop <= 1) {
+                        // Upper 1-2 stories beneath eave: authentic recessed translucent shoji lattice gallery
+                        for (int col = colStart; col <= colEnd; ++col) {
+                            const float rx1 = std::max(inX1 + 5.0f, (float)col * kBayW + 5.5f);
+                            const float rx2 = std::min(inX2 - 5.0f, (float)(col + 1) * kBayW - 1.5f);
+                            const float sw = rx2 - rx1;
+                            if (sw < 18.0f) continue;
+                            const uint32_t hv = hash2i(col, row + 10);
+                            if ((hv % 4u) != 0u) {
+                                emitGradV(rx1, ry1, sw, sh, shojiTop, shojiBot);
+                                emitRect(rx1, ry1 + sh * 0.50f - 0.55f, sw, 1.1f, muntinC);
+                                emitRect(rx1 + sw * 0.34f - 0.55f, ry1, 1.1f, sh, muntinC);
+                                emitRect(rx1 + sw * 0.67f - 0.55f, ry1, 1.1f, sh, muntinC);
+                            } else {
+                                // Solid lacquered timber panel bay alternating rhythmically with shoji bays
+                                emitRect(rx1, ry1, sw, sh, wainscot);
+                                emitRect(rx1, ry1 + sh * 0.50f, sw, 1.2f, { mortarCol.r, mortarCol.g, mortarCol.b, 0.45f * ra });
                             }
-                        } else if (m_mood == 13 && (hv & 7u) == 2u) {
-                            // AstralObservatory: gilded star-gold inlay filigree & celestial star medallions on midnight marble
-                            const float fx = bx1 + 5.0f;
-                            const float fy = by1 + 5.0f;
-                            Color4 tr = inlayAccent; tr.a *= ra;
-                            emitRect(fx, fy, bw - 10.0f, 1.1f, tr);
-                            emitRect(fx + 4.0f, fy + bh - 10.0f, (bw - 14.0f) * 0.70f, 1.0f, { 0.82f, 0.86f, 1.00f, 0.22f * ra });
-                            if ((hv & 15u) == 10u && bw >= 32.0f && bh >= 16.0f) {
-                                const float mx = bx1 + bw * 0.5f;
-                                const float my = by1 + bh * 0.52f;
-                                emitRotQuad(mx, my, 6.4f, 6.4f, 45.0f, { 0.98f, 0.84f, 0.36f, 0.40f * ra });
-                                emitRotQuad(mx, my, 2.8f, 2.8f, 45.0f, { 1.00f, 0.98f, 0.88f, 0.42f * ra });
+                        }
+                    } else if (rowFromTop == 2) {
+                        // Mid story: heavy horizontal dark lacquered cedar plank wainscoting
+                        for (float sx = inX1; sx < inX2; ) {
+                            const float nextBound = worldMinX + (std::floor((sx - worldMinX) / kChunkW) + 1.0f) * kChunkW;
+                            const float segX2 = std::min(inX2, std::max(sx + 64.0f, nextBound));
+                            emitRect(sx, ry1 - 1.0f, segX2 - sx, sh + 2.0f, wainscot);
+                            for (float py = ry1 + 9.0f; py < ry2 - 2.0f; py += 10.5f) {
+                                emitRect(sx, py, segX2 - sx, 1.4f, { 0.02f, 0.03f, 0.03f, 0.50f * ra });
+                                emitRect(sx, py + 1.4f, segX2 - sx, 0.9f, { beamHi.r, beamHi.g, beamHi.b, 0.24f * ra });
                             }
-                        } else if (isCyberDark && (hv & 7u) == 0u) {
-                            const float cx = bx1 + bw * 0.22f;
-                            const float cy = by1 + bh * 0.52f;
-                            const float len = bw * 0.50f;
-                            const float elbow = ((hv & 8u) != 0u) ? -4.5f : 4.5f;
-                            const float pPhase = (float)((hv >> 12) & 255u) / 256.0f;
-                            Color4 tr = inlayAccent; tr.a *= ra;
-                            emitRect(cx, cy, len, 1.2f, tr);
-                            emitRect(cx + len - 1.2f, std::min(cy, cy + elbow), 1.2f, std::fabs(elbow) + 1.2f, tr);
-                            m_animCircuits.push_back({ cx, cy, len, elbow, pPhase, ra });
-                        } else if (!isCyberDark && (hv & 7u) == 2u) {
-                            const float cx = bx1 + 6.0f;
-                            const float cy = by1 + 5.0f;
-                            Color4 tr = inlayAccent; tr.a *= ra;
-                            emitRect(cx, cy, bw - 12.0f, 1.1f, tr);
-                            emitRect(cx, cy + bh - 10.0f, (bw - 12.0f) * 0.62f, 1.0f, { 0.08f, 0.10f, 0.12f, 0.16f * ra });
-                            if ((m_mood == 4 || m_mood == 5 || m_mood == 8 || m_mood == 10) && (hv & 15u) == 10u && bw >= 34.0f && bh >= 18.0f) {
-                                const float mx = bx1 + bw * 0.5f;
-                                const float my = by1 + bh * 0.52f;
-                                emitRotQuad(mx, my, 6.2f, 6.2f, 45.0f, { tr.r, tr.g, tr.b, 0.28f * ra });
-                                emitRotQuad(mx, my, 3.0f, 3.0f, 45.0f, { 1.0f, 0.96f, 0.86f, 0.24f * ra });
+                            sx = segX2;
+                        }
+                    } else {
+                        // Deep lower foundation (rowFromTop >= 3): solid dressed mountain stone foundation plinths
+                        const float fStag = ((row & 1) != 0) ? 32.0f : 0.0f;
+                        const int fColS = (int)std::floor((inX1 - fStag) / 64.0f);
+                        const int fColE = (int)std::floor((inX2 - fStag) / 64.0f);
+                        for (float sx = inX1; sx < inX2; ) {
+                            const float nextBound = worldMinX + (std::floor((sx - worldMinX) / kChunkW) + 1.0f) * kChunkW;
+                            const float segX2 = std::min(inX2, std::max(sx + 64.0f, nextBound));
+                            emitRect(sx, ry1 - 2.0f, segX2 - sx, sh + 3.5f, foundStn);
+                            emitRect(sx, ry1 - 2.0f, segX2 - sx, 1.5f, { mortarCol.r, mortarCol.g, mortarCol.b, 0.52f * ra });
+                            emitRect(sx, ry1 - 0.5f, segX2 - sx, 1.0f, { brickGlint.r, brickGlint.g, brickGlint.b, 0.45f * ra });
+                            sx = segX2;
+                        }
+                        for (int fc = fColS; fc <= fColE; ++fc) {
+                            const float rawFx = (float)fc * 64.0f + fStag;
+                            const float fx1 = std::max(inX1, rawFx);
+                            const float fx2 = std::min(inX2, rawFx + 64.0f);
+                            const float fw = fx2 - fx1;
+                            if (fw < 6.0f) continue;
+                            const uint32_t hv = hash2i(fc, row + 89);
+                            if ((hv % 3u) == 0u) emitRect(fx1, ry1, fw, sh, { 0.0f, 0.0f, 0.0f, 0.10f * ra });
+                            else if ((hv % 3u) == 1u) emitRect(fx1, ry1, fw, sh, { 1.0f, 1.0f, 1.0f, 0.045f * ra });
+                            if (rawFx > inX1 + 3.0f && rawFx < inX2 - 3.0f) {
+                                emitRect(rawFx, ry1 - 1.5f, 1.5f, sh + 3.0f, { mortarCol.r, mortarCol.g, mortarCol.b, 0.54f * ra });
                             }
                         }
                     }
                 }
             }
+
+            // Horizontal lacquered cedar sill & lintel beams across upper timber/wainscot stories (+ heavy foundation sill!)
+            for (int row = rowStart; row <= rowEnd; ++row) {
+                const int rowFromTop = row - rowStart;
+                if (rowFromTop > 3) break;
+                const float by = (float)row * kBayH;
+                if (by > inY1 + 5.0f && by < inY2 - 4.0f) {
+                    const float beamH = (rowFromTop == 3) ? 7.0f : 5.4f;
+                    for (float sx = inX1; sx < inX2; ) {
+                        const float nextBound = worldMinX + (std::floor((sx - worldMinX) / kChunkW) + 1.0f) * kChunkW;
+                        const float segX2 = std::min(inX2, std::max(sx + 64.0f, nextBound));
+                        emitRect(sx, by, segX2 - sx, beamH, beamDark);
+                        emitRect(sx, by, segX2 - sx, 1.2f, beamHi);
+                        emitRect(sx, by + beamH, segX2 - sx, 1.6f, { 0.02f, 0.03f, 0.03f, 0.42f * ra });
+                        sx = segX2;
+                    }
+                }
+            }
+            // Vertical structural timber posts every 56px ONLY down to the stone foundation sill (never cutting through plinth stone!)
+            const float postH = timberZoneBot - (inY1 + 2.0f);
+            if (postH > 8.0f) {
+                for (int col = colStart; col <= colEnd; ++col) {
+                    const float px = (float)col * kBayW;
+                    if (px <= inX1 + 3.0f || px >= inX2 - 5.0f) continue;
+                    emitRect(px, inY1 + 2.0f, 5.2f, postH, beamDark);
+                    emitRect(px + 0.8f, inY1 + 2.0f, 1.2f, postH, beamHi);
+                }
+            }
+        } else if (archFamily == 1) {
+            // FAMILY B — Cyber-Industrial Bolted Steel & Diagonal Truss (Dusk 1, StormNight 2, VolcanicForge 12)
+            // Forged bolted 48x48 armor plates + high-contrast brushed-steel X-trusses + sparse continuous conduit pipes!
+            constexpr float kPlate = 48.0f;
+            const Color4 seamC  = { 0.01f, 0.015f, 0.025f, 0.84f * ra };
+            const Color4 specC  = (m_mood == 12) ? Color4{ 0.92f, 0.58f, 0.38f, 0.20f * ra }
+                                : (m_mood == 1)  ? Color4{ 0.94f, 0.64f, 0.72f, 0.16f * ra }
+                                                 : Color4{ 0.56f, 0.84f, 0.98f, 0.20f * ra };
+            const Color4 trussFlange = { 0.015f, 0.02f, 0.03f, 0.92f * ra };
+            const Color4 trussWeb    = (m_mood == 12) ? Color4{ 0.21f, 0.17f, 0.18f, 0.90f * ra }
+                                     : (m_mood == 1)  ? Color4{ 0.22f, 0.17f, 0.22f, 0.88f * ra }
+                                                      : Color4{ 0.15f, 0.21f, 0.29f, 0.90f * ra };
+            const Color4 trussBevel  = (m_mood == 12) ? Color4{ 0.66f, 0.64f, 0.68f, 0.34f * ra }
+                                     : (m_mood == 1)  ? Color4{ 0.74f, 0.68f, 0.78f, 0.30f * ra }
+                                                      : Color4{ 0.58f, 0.80f, 0.94f, 0.34f * ra };
+            const Color4 rivetD = { 0.01f, 0.015f, 0.025f, 0.90f * ra };
+            const Color4 rivetH = { std::min(1.0f, specC.r + 0.22f), std::min(1.0f, specC.g + 0.22f), std::min(1.0f, specC.b + 0.22f), 0.42f * ra };
+
+            const int rowStart = (int)std::floor(inY1 / kPlate);
+            const int rowEnd   = (int)std::floor(inY2 / kPlate);
+            const int colStart = (int)std::floor(inX1 / kPlate);
+            const int colEnd   = (int)std::floor(inX2 / kPlate);
+
+            for (int row = rowStart; row <= rowEnd; ++row) {
+                const float rawY1 = (float)row * kPlate;
+                const float py1 = std::max(inY1, rawY1);
+                const float py2 = std::min(inY2, rawY1 + kPlate);
+                const float ph = py2 - py1;
+                if (ph < 4.0f) continue;
+
+                // Continuous recessed horizontal power/molten conduit channel on sparse structural rows (~25%)
+                const bool hasHorizPipe = (h >= 40.0f && ph >= 28.0f && ((row & 3) == 1));
+                if (hasHorizPipe) {
+                    const float pipeY = py1 + ph * 0.50f;
+                    Color4 pipeGlow = inlayAccent;
+                    pipeGlow.a = (m_mood == 12 ? 0.56f : 0.48f) * ra;
+                    for (float sx = inX1 + 2.0f; sx < inX2 - 2.0f; ) {
+                        const float nextBound = worldMinX + (std::floor((sx - worldMinX) / kChunkW) + 1.0f) * kChunkW;
+                        const float segX2 = std::min(inX2 - 2.0f, std::max(sx + 64.0f, nextBound));
+                        emitRect(sx, pipeY - 3.2f, segX2 - sx, 6.4f, { 0.01f, 0.015f, 0.025f, 0.68f * ra });
+                        emitRect(sx, pipeY - 1.3f, segX2 - sx, 2.6f, pipeGlow, true);
+                        emitRect(sx, pipeY - 0.5f, segX2 - sx, 1.0f, { 1.00f, 0.94f, 0.78f, 0.32f * ra }, true);
+                        sx = segX2;
+                    }
+                }
+
+                if (rawY1 > inY1 + 3.0f && rawY1 < inY2 - 2.0f) {
+                    for (float sx = inX1; sx < inX2; ) {
+                        const float nextBound = worldMinX + (std::floor((sx - worldMinX) / kChunkW) + 1.0f) * kChunkW;
+                        const float segX2 = std::min(inX2, std::max(sx + 64.0f, nextBound));
+                        emitRect(sx, rawY1, segX2 - sx, 1.8f, seamC);
+                        if (rawY1 + 3.0f < inY2) emitRect(sx, rawY1 + 1.8f, segX2 - sx, 1.2f, specC);
+                        sx = segX2;
+                    }
+                }
+
+                for (int col = colStart; col <= colEnd; ++col) {
+                    const float rawX1 = (float)col * kPlate;
+                    const float px1 = std::max(inX1, rawX1);
+                    const float px2 = std::min(inX2, rawX1 + kPlate);
+                    const float pw = px2 - px1;
+                    if (pw < 4.0f) continue;
+
+                    const uint32_t hv = hash2i(col, row + 31);
+                    const int tone = (int)(hv % 4u);
+                    if (tone == 0) {
+                        emitRect(px1, py1, pw, ph, { 1.0f, 1.0f, 1.0f, 0.045f * ra });
+                    } else if (tone == 1) {
+                        emitRect(px1, py1, pw, ph, { 0.0f, 0.0f, 0.0f, 0.16f * ra });
+                    }
+                    if (rawX1 > inX1 + 3.0f && rawX1 < inX2 - 2.0f) {
+                        emitRect(rawX1, py1, 1.8f, ph, seamC);
+                        if (rawX1 + 3.0f < inX2) emitRect(rawX1 + 1.8f, py1, 1.0f, ph, specC);
+                    }
+
+                    // Sparse vertical recessed power conduit shaft (~20% of columns, running behind trusses)
+                    const bool hasVertPipe = (h >= 44.0f && pw >= 32.0f && ((col % 5) == 2));
+                    if (hasVertPipe) {
+                        const float pipeX = px1 + pw * 0.50f;
+                        Color4 pipeGlow = inlayAccent;
+                        pipeGlow.a = (m_mood == 12 ? 0.50f : 0.44f) * ra;
+                        emitRect(pipeX - 3.0f, py1 + 2.0f, 6.0f, ph - 4.0f, { 0.01f, 0.015f, 0.025f, 0.62f * ra });
+                        emitRect(pipeX - 1.2f, py1 + 2.0f, 2.4f, ph - 4.0f, pipeGlow, true);
+                    }
+
+                    // High-contrast brushed-steel diagonal X-truss girder bays (clearly readable metallic steel relief!)
+                    if (h >= 40.0f && pw >= 34.0f && ph >= 32.0f && ((col + row) & 1) == 0) {
+                        const float mcx = px1 + pw * 0.5f;
+                        const float mcy = py1 + ph * 0.5f;
+                        const float diagL = std::hypot(pw - 8.0f, ph - 8.0f);
+                        const float diagA = std::atan2(ph - 8.0f, pw - 8.0f) * kInkRadToDeg;
+                        // Recessed dark truss bay well (drawn softly if pipe runs through so pipe remains visible behind X!)
+                        emitRect(px1 + 4.5f, py1 + 4.5f, pw - 9.0f, ph - 9.0f,
+                                 { 0.01f, 0.015f, 0.025f, (hasHorizPipe || hasVertPipe) ? (0.20f * ra) : (0.44f * ra) });
+                        if (hasHorizPipe && (hv & 3u) == 0u) {
+                            const float pPhase = (float)((hv >> 12) & 255u) / 256.0f;
+                            m_animCircuits.push_back({ px1 + 6.0f, mcy, pw - 12.0f, 0.0f, pPhase, ra });
+                        }
+                        // Crossing forged steel X-girders with dark flange, gunmetal web, cool brushed-steel bevel & central hub plate
+                        emitRotQuad(mcx, mcy, diagL, 6.0f,  diagA, trussFlange);
+                        emitRotQuad(mcx, mcy, diagL, 6.0f, -diagA, trussFlange);
+                        emitRotQuad(mcx, mcy, diagL, 4.0f,  diagA, trussWeb);
+                        emitRotQuad(mcx, mcy, diagL, 4.0f, -diagA, trussWeb);
+                        emitRotQuad(mcx - 0.5f, mcy - 0.8f, diagL * 0.96f, 1.3f,  diagA, trussBevel);
+                        emitRotQuad(mcx - 0.5f, mcy - 0.8f, diagL * 0.96f, 1.3f, -diagA, trussBevel);
+                        emitRect(mcx - 4.0f, mcy - 4.0f, 8.0f, 8.0f, trussFlange);
+                        emitRect(mcx - 2.6f, mcy - 2.6f, 5.2f, 5.2f, trussWeb);
+                        emitRect(mcx - 2.6f, mcy - 2.6f, 5.2f, 1.1f, trussBevel);
+                    } else if (m_mood == 12 && !hasHorizPipe && !hasVertPipe && pw >= 26.0f && ph >= 22.0f && (hv % 9u) == 0u) {
+                        // VolcanicForge: ultra-sparse organic molten hairline crack (~11% of non-truss plates)
+                        const float vx = px1 + pw * 0.22f;
+                        const float vy = py1 + ph * 0.52f;
+                        const float vLen = pw * 0.54f;
+                        const float vAng = ((hv & 8u) != 0u) ? 20.0f : -22.0f;
+                        emitRotQuad(vx + vLen * 0.5f, vy, vLen, 1.5f, vAng, { 1.00f, 0.38f, 0.12f, 0.60f * ra });
+                        emitRotQuad(vx + vLen * 0.5f, vy, vLen * 0.68f, 0.85f, vAng, { 1.00f, 0.84f, 0.30f, 0.44f * ra }, true);
+                    }
+
+                    // 4 tiny metallic corner rivets per bolted steel plate
+                    if (pw >= 26.0f && ph >= 24.0f) {
+                        const float rxL = px1 + 4.5f, rxR = px2 - 6.7f;
+                        const float ryT = py1 + 4.5f, ryB = py2 - 6.7f;
+                        emitRect(rxL, ryT, 2.2f, 2.2f, rivetD); emitRect(rxL, ryT, 1.1f, 1.1f, rivetH);
+                        emitRect(rxR, ryT, 2.2f, 2.2f, rivetD); emitRect(rxR, ryT, 1.1f, 1.1f, rivetH);
+                        emitRect(rxL, ryB, 2.2f, 2.2f, rivetD); emitRect(rxL, ryB, 1.1f, 1.1f, rivetH);
+                        emitRect(rxR, ryB, 2.2f, 2.2f, rivetD); emitRect(rxR, ryB, 1.1f, 1.1f, rivetH);
+                    }
+                }
+            }
+        } else if (archFamily == 2) {
+            // FAMILY C — Organic Ax-Cut Cliff Rock & Multi-Facet Crystal Clusters (JadeGorge 6, CrystalCavern 9, SunkenShrine 11)
+            // ZERO rectangular brick grids & ZERO repeating checkerboard triangles: broad hash-jittered overlapping rock strata slabs
+            // (64..112px wide slanted polygons) + sparse multi-shard polygonal crystal clusters (~18% of seams)!
+            const Color4 slabShade = { 0.010f, 0.022f, 0.038f, 0.48f * ra };
+            const Color4 slabDark  = (m_mood == 11) ? Color4{ 0.04f, 0.14f, 0.22f, 0.42f * ra }
+                                   : (m_mood == 9)  ? Color4{ 0.12f, 0.06f, 0.22f, 0.42f * ra }
+                                                    : Color4{ 0.04f, 0.14f, 0.14f, 0.42f * ra };
+            const Color4 slabMid   = (m_mood == 11) ? Color4{ 0.11f, 0.34f, 0.42f, 0.32f * ra }
+                                   : (m_mood == 9)  ? Color4{ 0.28f, 0.16f, 0.46f, 0.32f * ra }
+                                                    : Color4{ 0.11f, 0.34f, 0.30f, 0.32f * ra };
+            const Color4 slabLit   = (m_mood == 11) ? Color4{ 0.26f, 0.84f, 0.94f, 0.16f * ra }
+                                   : (m_mood == 9)  ? Color4{ 0.78f, 0.46f, 1.00f, 0.16f * ra }
+                                                    : Color4{ 0.28f, 0.86f, 0.70f, 0.16f * ra };
+            const Color4 crysFaceL = (m_mood == 11) ? Color4{ 0.34f, 0.98f, 1.00f, 0.88f * ra }
+                                   : (m_mood == 9)  ? Color4{ 0.94f, 0.56f, 1.00f, 0.88f * ra }
+                                                    : Color4{ 0.34f, 1.00f, 0.80f, 0.88f * ra };
+            const Color4 crysFaceD = (m_mood == 11) ? Color4{ 0.06f, 0.56f, 0.72f, 0.88f * ra }
+                                   : (m_mood == 9)  ? Color4{ 0.52f, 0.16f, 0.76f, 0.88f * ra }
+                                                    : Color4{ 0.08f, 0.58f, 0.46f, 0.88f * ra };
+            const Color4 crysRoot  = { 0.015f, 0.025f, 0.045f, 0.94f * ra };
+
+            auto drawCrystalShard = [&](float bx, float by, float angDeg, float len, float halfW) {
+                const float rad = angDeg * kInkDegToRad;
+                const float fx = std::cos(rad), fy = std::sin(rad);
+                const float rx = -fy, ry = fx;
+                const float tipX = bx + fx * len, tipY = by + fy * len;
+                const float shdX = bx + fx * (len * 0.42f), shdY = by + fy * (len * 0.42f);
+                // Dark obsidian outline backing
+                emitTri(bx - rx * (halfW + 1.6f), by - ry * (halfW + 1.6f), crysRoot,
+                        bx + rx * (halfW + 1.6f), by + ry * (halfW + 1.6f), crysRoot,
+                        tipX + fx * 2.0f, tipY + fy * 2.0f, crysRoot);
+                // Lit left prism facet + shaded right prism facet (genuine 3D faceted crystal!)
+                emitTri(bx, by, crysFaceL, shdX - rx * halfW, shdY - ry * halfW, crysFaceL, tipX, tipY, { 0.94f, 0.99f, 1.00f, 0.95f * ra });
+                emitTri(bx, by, crysFaceD, tipX, tipY, crysFaceL, shdX + rx * halfW, shdY + ry * halfW, crysFaceD);
+                // Subtle additive inner crystal gleam along spine
+                emitTri(bx + fx * 2.0f, by + fy * 2.0f, { crysFaceL.r, crysFaceL.g, crysFaceL.b, 0.36f * ra },
+                        shdX - rx * (halfW * 0.45f), shdY - ry * (halfW * 0.45f), { crysFaceL.r, crysFaceL.g, crysFaceL.b, 0.22f * ra },
+                        tipX, tipY, { 1.00f, 1.00f, 1.00f, 0.42f * ra }, true);
+            };
+
+            constexpr float kBandH = 44.0f;
+            constexpr float kStrideX = 82.0f;
+            const int rowStart = (int)std::floor(inY1 / kBandH);
+            const int rowEnd   = (int)std::floor(inY2 / kBandH);
+            for (int row = rowStart; row <= rowEnd; ++row) {
+                const uint32_t rowH = hash2i(row * 31, 611 + m_mood);
+                const float rowShift = (float)(rowH % 67u);
+                const int colStart = (int)std::floor((inX1 - rowShift) / kStrideX) - 1;
+                const int colEnd   = (int)std::floor((inX2 - rowShift) / kStrideX) + 1;
+                for (int col = colStart; col <= colEnd; ++col) {
+                    const uint32_t hv = hash2i(col * 53 + row * 19, row * 41 + m_mood * 7);
+                    const float jitterX = (float)((int)(hv & 31u) - 15) * 1.3f;
+                    const float jitterY = (float)((int)((hv >> 5) & 15u) - 7) * 1.4f;
+                    const float slabW = 64.0f + (float)((hv >> 9) % 49u); // 64..112px broad organic rock strata slabs!
+                    const float slabH = 30.0f + (float)((hv >> 15) % 24u);
+                    const float rawX0 = (float)col * kStrideX + rowShift + jitterX;
+                    const float rawY0 = (float)row * kBandH + jitterY;
+                    const float x0 = std::max(inX1 + 1.0f, rawX0);
+                    const float x1 = std::min(inX2 - 1.0f, rawX0 + slabW);
+                    const float y0 = std::max(inY1 + 2.0f, rawY0);
+                    const float y1 = std::min(inY2 - 2.0f, rawY0 + slabH);
+                    const float sw = x1 - x0;
+                    const float sh = y1 - y0;
+                    if (sw < 18.0f || sh < 12.0f) continue;
+
+                    // Slanted overlapping rock strata polygon (skewed top/bottom edges break all horizontal/vertical grid lines!)
+                    const float slant = ((hv & 1u) != 0u) ? 1.0f : -1.0f;
+                    const float dropL = (slant > 0.0f) ? (sh * 0.28f) : 0.0f;
+                    const float dropR = (slant > 0.0f) ? 0.0f : (sh * 0.28f);
+                    const float topLx = x0, topLy = std::min(y1 - 4.0f, y0 + dropL);
+                    const float topRx = x1, topRy = std::min(y1 - 4.0f, y0 + dropR);
+                    const float botLx = x0, botLy = y1;
+                    const float botRx = x1, botRy = std::max(topRy + 5.0f, y1 - dropL * 0.55f);
+                    const Color4 fillA = ((hv & 6u) == 0u) ? slabLit : (((hv & 6u) == 2u) ? slabDark : slabMid);
+                    const Color4 fillB = ((hv & 2u) == 0u) ? slabShade : slabDark;
+                    // Broad organic slanted rock slab (2 triangles forming a skewed geological stratum)
+                    emitTri(topLx, topLy, fillA, topRx, topRy, slabMid, botLx, botLy, fillB);
+                    emitTri(topRx, topRy, slabMid, botRx, botRy, slabShade, botLx, botLy, fillB);
+                    // Crisp Song ax-cut top cleavage seam highlight & deep underside fissure line along slanted strata top
+                    const float seamL = std::hypot(topRx - topLx, topRy - topLy);
+                    const float seamAng = std::atan2(topRy - topLy, topRx - topLx) * kInkRadToDeg;
+                    const float smX = (topLx + topRx) * 0.5f;
+                    const float smY = (topLy + topRy) * 0.5f;
+                    emitRotQuad(smX, smY, seamL * 0.94f, 1.8f, seamAng, slabShade);
+                    emitRotQuad(smX, smY + 1.5f, seamL * 0.88f, 1.0f, seamAng, slabLit);
+
+                    // Sparse (~18% of rock seams) genuine 3-shard multi-facet polygonal crystal clusters!
+                    if (sw >= 36.0f && sh >= 20.0f && (hv % 6u) == 0u && y0 > inY1 + 10.0f && y1 < inY2 - 8.0f) {
+                        const float cx = x0 + sw * (0.35f + (float)((hv >> 18) & 3u) * 0.10f);
+                        const float cy = y0 + sh * 0.56f;
+                        const float baseAng = -90.0f + slant * (18.0f + (float)((hv >> 20) & 7u) * 3.0f);
+                        // Obsidian mineral root bed anchoring the crystal cluster into the rock fissure
+                        emitRotQuad(cx, cy + 1.5f, 14.0f, 5.5f, seamAng, crysRoot);
+                        // 3 radiating angled faceted crystal shards (tall center + flanking side prongs)
+                        drawCrystalShard(cx - 2.5f, cy, baseAng - 28.0f, 11.5f + (float)((hv >> 22) & 3u) * 1.4f, 2.8f);
+                        drawCrystalShard(cx + 2.8f, cy, baseAng + 26.0f, 10.5f + (float)((hv >> 24) & 3u) * 1.2f, 2.6f);
+                        drawCrystalShard(cx,        cy, baseAng,         16.0f + (float)((hv >> 26) & 3u) * 1.8f, 3.6f);
+                    }
+                }
+            }
+        } else {
+            // FAMILY D — Monumental Fluted Marble & Gilded Temple (BloodMoon 3, SkyPalace 4, Aurora 7, GoldenCitadel 8, Astral 13)
+            constexpr float kAshW = 64.0f;
+            constexpr float kAshH = 36.0f;
+            // Softened marble flute relief (~42% softer highlight so flutes feel like sculpted stone, never neon pinstripes!)
+            const Color4 fluteRib = isCyberDark ? Color4{ 0.76f, 0.84f, 1.00f, 0.068f * ra }
+                                                : Color4{ 1.00f, 0.99f, 0.94f, 0.128f * ra };
+            const Color4 fluteShd = isCyberDark ? Color4{ 0.01f, 0.015f, 0.04f, 0.36f * ra }
+                                                : Color4{ 0.16f, 0.18f, 0.24f, 0.16f * ra };
+            Color4 goldFret = inlayAccent;
+            goldFret.a = (isCyberDark ? 0.44f : 0.36f) * ra;
+
+            // 1. Monumental 64x36px temple ashlar plinth blocks
+            const int rowStart = (int)std::floor(inY1 / kAshH);
+            const int rowEnd   = (int)std::floor(inY2 / kAshH);
+            for (int row = rowStart; row <= rowEnd; ++row) {
+                const float rawY1 = (float)row * kAshH;
+                const float py1 = std::max(inY1, rawY1);
+                const float py2 = std::min(inY2, rawY1 + kAshH);
+                const float ph = py2 - py1;
+                if (ph < 4.0f) continue;
+                if (rawY1 > inY1 + 3.0f && rawY1 < inY2 - 2.0f) {
+                    Color4 mCol = mortarCol; mCol.a *= ra;
+                    Color4 gCol = brickGlint; gCol.a *= ra;
+                    for (float sx = inX1; sx < inX2; ) {
+                        const float nextBound = worldMinX + (std::floor((sx - worldMinX) / kChunkW) + 1.0f) * kChunkW;
+                        const float segX2 = std::min(inX2, std::max(sx + 64.0f, nextBound));
+                        emitRect(sx, rawY1, segX2 - sx, 1.4f, mCol);
+                        if (rawY1 + 2.4f < inY2) emitRect(sx, rawY1 + 1.4f, segX2 - sx, 1.0f, gCol);
+                        sx = segX2;
+                    }
+                }
+                const float rowOff = ((row & 1) != 0) ? (kAshW * 0.5f) : 0.0f;
+                const int colStart = (int)std::floor((inX1 - rowOff) / kAshW);
+                const int colEnd   = (int)std::floor((inX2 - rowOff) / kAshW);
+                for (int col = colStart; col <= colEnd; ++col) {
+                    const float rawX1 = (float)col * kAshW + rowOff;
+                    const float px1 = std::max(inX1, rawX1);
+                    const float px2 = std::min(inX2, rawX1 + kAshW);
+                    const float pw = px2 - px1;
+                    if (pw < 5.0f) continue;
+                    const uint32_t hv = hash2i(col, row + 73);
+                    if ((hv % 4u) == 0u) emitRect(px1, py1, pw, ph, { 1.0f, 1.0f, 1.0f, (isCyberDark ? 0.032f : 0.055f) * ra });
+                    else if ((hv % 4u) == 1u) emitRect(px1, py1, pw, ph, { 0.0f, 0.0f, 0.0f, (isCyberDark ? 0.11f : 0.065f) * ra });
+                    if (rawX1 > inX1 + 3.0f && rawX1 < inX2 - 2.0f) {
+                        Color4 mCol = mortarCol; mCol.a *= ra;
+                        emitRect(rawX1, py1, 1.3f, ph, mCol);
+                    }
+                    // Carved gilded star / lotus relief medallions on grand plinth bays
+                    if (py1 > r.y1 + 18.0f && pw >= 38.0f && ph >= 22.0f && (hv % 3u) == 1u) {
+                        const float mx = px1 + pw * 0.5f;
+                        const float my = py1 + ph * 0.50f;
+                        emitRotQuad(mx, my, 9.2f, 9.2f, 45.0f, goldFret);
+                        emitRotQuad(mx, my, 4.6f, 4.6f, 45.0f, { 1.00f, 0.97f, 0.86f, (isCyberDark ? 0.44f : 0.34f) * ra });
+                    }
+                }
+            }
+
+            // 2. Grand vertical fluted marble pilaster columns (12px flute rhythm!) spanning taller walls
+            if (h >= 44.0f) {
+                const float colY1 = inY1 + 12.0f;
+                const float colY2 = inY2 - 6.0f;
+                const float colH  = colY2 - colY1;
+                if (colH >= 24.0f) {
+                    const int pStart = (int)std::floor(inX1 / kAshW);
+                    const int pEnd   = (int)std::floor(inX2 / kAshW);
+                    for (int pi = pStart; pi <= pEnd; ++pi) {
+                        const float px = (float)pi * kAshW + 10.0f;
+                        if (px <= inX1 + 3.0f || px + 24.0f >= inX2 - 3.0f) continue;
+                        // Column capital & plinth moldings
+                        emitRect(px - 2.0f, colY1 - 2.5f, 28.0f, 3.0f, goldFret);
+                        emitRect(px - 2.0f, colY2 - 0.5f, 28.0f, 3.0f, goldFret);
+                        // 2 fluted channels at 12px rhythm (shadow trough + bright specular rib)
+                        for (int f = 0; f < 2; ++f) {
+                            const float fx = px + (float)f * 12.0f;
+                            emitRect(fx, colY1 + 1.0f, 4.5f, colH - 2.0f, fluteShd);
+                            emitRect(fx + 4.5f, colY1 + 1.0f, 2.2f, colH - 2.0f, fluteRib);
+                            emitRect(fx + 6.7f, colY1 + 1.0f, 3.5f, colH - 2.0f, { fluteShd.r, fluteShd.g, fluteShd.b, fluteShd.a * 0.55f });
+                        }
+                    }
+                }
+            }
+
+            // 3. Inlaid gilded geometric fretwork (回纹 key-border horizontal frieze) near upper temple cornice
+            if (h >= 28.0f && w >= 36.0f) {
+                const float fy = inY1 + 12.0f;
+                for (float sx = inX1 + 4.0f; sx < inX2 - 4.0f; ) {
+                    const float nextBound = worldMinX + (std::floor((sx - worldMinX) / kChunkW) + 1.0f) * kChunkW;
+                    const float segX2 = std::min(inX2 - 4.0f, std::max(sx + 64.0f, nextBound));
+                    emitRect(sx, fy, segX2 - sx, 1.1f, goldFret);
+                    emitRect(sx, fy + 4.5f, segX2 - sx, 1.0f, { goldFret.r, goldFret.g, goldFret.b, goldFret.a * 0.72f });
+                    sx = segX2;
+                }
+                const int kStart = (int)std::floor((inX1 + 8.0f) / 16.0f);
+                const int kEnd   = (int)std::floor((inX2 - 8.0f) / 16.0f);
+                for (int ki = kStart; ki <= kEnd; ++ki) {
+                    const float kx = (float)ki * 16.0f;
+                    if (kx <= inX1 + 6.0f || kx >= inX2 - 8.0f) continue;
+                    emitRect(kx, fy + 1.1f, 1.2f, 3.4f, goldFret);
+                    emitRect(kx + 4.5f, fy + 1.1f, 3.0f, 2.0f, { goldFret.r, goldFret.g, goldFret.b, goldFret.a * 0.80f });
+                }
+            }
         }
     }
 
-    // 0b. Pre-bake top coping stones, joints, contact AO, biome surface overhangs & additive neon glow strips
+    // 0b. Pre-bake biome-tailored top coping ledges, joints/corbels/gussets/cornices, contact AO & additive neon glow strips
     for (const auto& e : m_topEdges) {
         const float w = e.b - e.a;
         if (w <= 4.0f) continue;
@@ -1162,16 +1531,84 @@ void InkEngineRenderer::RebuildStaticTerrainCache(const std::vector<GameRect>& r
         const float capH = std::max(4.5f, std::min(10.5f, (slabH > 4.0f) ? (slabH * 0.45f) : 8.0f));
         const float aoH = std::min(6.5f, std::max(0.0f, slabH - capH - 2.0f));
 
-        emitGradV(e.a + 1.5f, sy + 1.4f, w - 3.0f, capH,
-                  capCol, { capCol.r * 0.76f, capCol.g * 0.76f, capCol.b * 0.80f, capCol.a });
-
-        const int jStart = (int)std::floor((e.a + 4.0f) / 34.0f);
-        const int jEnd = (int)std::floor((e.b - 4.0f) / 34.0f);
-        for (int j = jStart; j <= jEnd; ++j) {
-            const float jx = (float)j * 34.0f;
-            if (jx <= e.a + 3.0f || jx >= e.b - 3.0f) continue;
-            emitRect(jx, sy + 2.0f, 1.3f, capH - 0.8f, { 0.02f, 0.03f, 0.05f, isCyberDark ? 0.62f : 0.34f });
-            emitRect(jx + 1.3f, sy + 2.2f, 1.0f, capH - 1.4f, { 1.0f, 1.0f, 1.0f, isCyberDark ? 0.09f : 0.18f });
+        if (archFamily == 2) {
+            // Family C (Organic Rock & Crystal): irregular rough-hewn stone brow overhang plates (NO uniform coping joints!)
+            emitGradV(e.a + 1.5f, sy + 1.4f, w - 3.0f, capH * 0.85f,
+                      capCol, { capCol.r * 0.70f, capCol.g * 0.72f, capCol.b * 0.78f, capCol.a });
+            const int rStart = (int)std::floor((e.a + 4.0f) / 28.0f);
+            const int rEnd   = (int)std::floor((e.b - 4.0f) / 28.0f);
+            const int yKeyC  = (int)std::round(sy);
+            for (int ri = rStart; ri <= rEnd; ++ri) {
+                const uint32_t hv = hash2i(ri, yKeyC + 41);
+                const float lx = std::max(e.a + 2.0f, (float)ri * 28.0f);
+                const float rx = std::min(e.b - 2.0f, lx + 28.0f);
+                if (rx - lx < 8.0f) continue;
+                const float drop = capH + 2.0f + (float)(hv % 5u);
+                const float tipX = lx + (rx - lx) * (0.30f + (float)((hv >> 4) & 7u) * 0.06f);
+                emitTri(lx, sy + 2.0f, { capCol.r * 0.82f, capCol.g * 0.84f, capCol.b * 0.88f, 0.90f },
+                        rx, sy + 2.0f, { coreBot.r * 0.95f, coreBot.g * 0.95f, coreBot.b * 1.00f, 0.86f },
+                        tipX, sy + drop, { 0.015f, 0.025f, 0.04f, 0.52f });
+            }
+        } else {
+            emitGradV(e.a + 1.5f, sy + 1.4f, w - 3.0f, capH,
+                      capCol, { capCol.r * 0.76f, capCol.g * 0.76f, capCol.b * 0.80f, capCol.a });
+            if (archFamily == 0) {
+                // Family A (Timber & Shoji): layered ceramic roof-tile ribs every 18px + carved wood corbels (斗拱) every 56px
+                const int tStart = (int)std::floor((e.a + 4.0f) / 18.0f);
+                const int tEnd   = (int)std::floor((e.b - 4.0f) / 18.0f);
+                for (int ti = tStart; ti <= tEnd; ++ti) {
+                    const float tx = (float)ti * 18.0f;
+                    if (tx <= e.a + 3.0f || tx >= e.b - 3.0f) continue;
+                    emitRect(tx, sy + 1.8f, 1.2f, capH - 0.8f, { 0.04f, 0.06f, 0.06f, 0.42f });
+                    emitRect(tx + 1.2f, sy + 2.0f, 1.0f, capH - 1.5f, { 1.0f, 0.98f, 0.92f, 0.16f });
+                }
+                if (slabH >= 22.0f) {
+                    const int cStart = (int)std::floor((e.a + 12.0f) / 56.0f);
+                    const int cEnd   = (int)std::floor((e.b - 12.0f) / 56.0f);
+                    const Color4 corbC = (m_mood == 5) ? Color4{ 0.24f, 0.13f, 0.15f, 0.92f }
+                                       : (m_mood == 10) ? Color4{ 0.11f, 0.20f, 0.16f, 0.92f }
+                                                        : Color4{ 0.15f, 0.14f, 0.12f, 0.90f };
+                    for (int ci = cStart; ci <= cEnd; ++ci) {
+                        const float cx = (float)ci * 56.0f + 2.6f;
+                        if (cx <= e.a + 10.0f || cx >= e.b - 10.0f) continue;
+                        emitRect(cx - 7.0f, sy + capH + 1.0f, 14.0f, 2.8f, corbC);
+                        emitRect(cx - 4.5f, sy + capH + 3.8f, 9.0f, 2.6f, { corbC.r * 0.85f, corbC.g * 0.85f, corbC.b * 0.85f, 0.88f });
+                    }
+                }
+            } else if (archFamily == 1) {
+                // Family B (Industrial Steel): 48px heavy deck plate seams + industrial bracket gussets & conduit pips
+                const int jStart = (int)std::floor((e.a + 4.0f) / 48.0f);
+                const int jEnd   = (int)std::floor((e.b - 4.0f) / 48.0f);
+                for (int j = jStart; j <= jEnd; ++j) {
+                    const float jx = (float)j * 48.0f;
+                    if (jx <= e.a + 4.0f || jx >= e.b - 4.0f) continue;
+                    emitRect(jx, sy + 1.6f, 1.8f, capH - 0.5f, { 0.01f, 0.015f, 0.025f, 0.78f });
+                    emitRect(jx + 1.8f, sy + 2.0f, 1.0f, capH - 1.2f, { 0.85f, 0.92f, 1.00f, 0.16f });
+                    if (slabH >= 22.0f) {
+                        // Triangular industrial deck gusset bracket beneath plate seam
+                        emitTri(jx - 6.0f, sy + capH + 1.2f, { 0.03f, 0.04f, 0.06f, 0.84f },
+                                jx + 6.0f, sy + capH + 1.2f, { 0.03f, 0.04f, 0.06f, 0.84f },
+                                jx, sy + capH + 7.2f, { 0.05f, 0.06f, 0.09f, 0.65f });
+                    }
+                    // Glowing power/forge conduit pip centered between deck seams
+                    if (jx + 24.0f < e.b - 8.0f) {
+                        emitRect(jx + 21.0f, sy + 3.6f, 6.0f, 1.5f, { inlayAccent.r, inlayAccent.g, inlayAccent.b, 0.78f }, true);
+                    }
+                }
+            } else {
+                // Family D (Fluted Marble & Gilded Temple): ornate stepped cornice molding + rhythmic gilded dentils
+                const int dStart = (int)std::floor((e.a + 4.0f) / 28.0f);
+                const int dEnd   = (int)std::floor((e.b - 4.0f) / 28.0f);
+                for (int d = dStart; d <= dEnd; ++d) {
+                    const float dx = (float)d * 28.0f;
+                    if (dx <= e.a + 4.0f || dx >= e.b - 4.0f) continue;
+                    emitRect(dx, sy + 2.2f, 1.3f, capH - 1.0f, { 0.02f, 0.03f, 0.06f, isCyberDark ? 0.54f : 0.28f });
+                    if (slabH >= 20.0f && dx + 14.0f < e.b - 6.0f) {
+                        emitRect(dx + 11.5f, sy + capH + 0.8f, 5.0f, 2.5f, { inlayAccent.r, inlayAccent.g, inlayAccent.b, isCyberDark ? 0.56f : 0.44f });
+                    }
+                }
+                emitRect(e.a + 2.0f, sy + capH - 0.6f, w - 4.0f, 1.3f, { inlayAccent.r, inlayAccent.g, inlayAccent.b, isCyberDark ? 0.58f : 0.42f });
+            }
         }
 
         if (aoH > 1.0f) {
@@ -3679,10 +4116,12 @@ void InkEngineRenderer::DrawInkTrail(const TrailSample* pts, int count, float ca
 void InkEngineRenderer::DrawInkSlash(float heroCX, float heroCY, float angleRad, bool swingFlip,
                                      float progress, float camX, float camY) const {
     if (progress <= 0.0f || progress >= 1.0f) return;
-    const float headT = std::min(1.0f, progress * 2.4f);
-    const float tailT = std::max(0.0f, (progress - 0.16f) / 0.84f);
+    const float headT = std::min(1.0f, progress * 2.65f);
+    const float tailT = std::max(0.0f, (progress - 0.15f) / 0.85f);
     if (headT <= tailT + 0.01f) return;
-    const float fade = (progress < 0.60f) ? 1.0f : std::max(0.0f, (1.0f - progress) / 0.40f);
+    const float fade = (progress < 0.58f) ? 1.0f : std::max(0.0f, (1.0f - progress) / 0.42f);
+    // Punchy initial strike snap (first 35% flares crescent +18% with blazing ivory edge & crisp charred backing)
+    const float strikeSnap = (progress < 0.35f) ? (1.0f - progress / 0.35f) : 0.0f;
 
     const float sx = heroCX - camX;
     const float sy = heroCY - camY;
@@ -3692,10 +4131,10 @@ void InkEngineRenderer::DrawInkSlash(float heroCX, float heroCY, float angleRad,
     const float ry = fx;
     const float flipSign = swingFlip ? -1.0f : 1.0f;
 
-    const float arcCX = sx + fx * 7.0f;
-    const float arcCY = sy + fy * 7.0f;
-    constexpr float kRadFwd = 30.0f;
-    constexpr float kRadPerp = 23.0f;
+    const float arcCX = sx + fx * (7.0f + 2.0f * strikeSnap);
+    const float arcCY = sy + fy * (7.0f + 2.0f * strikeSnap);
+    const float radFwd  = 30.0f + 5.4f * strikeSnap;
+    const float radPerp = 23.0f + 4.2f * strikeSnap;
 
     constexpr int kSegs = 8;
     float px[kSegs + 1]{}, py[kSegs + 1]{};
@@ -3705,8 +4144,8 @@ void InkEngineRenderer::DrawInkSlash(float heroCX, float heroCY, float angleRad,
         const float u = (float)i / (float)kSegs;
         const float t = tailT + (headT - tailT) * u;
         const float ang = -1.36f + t * 2.72f;
-        const float localF = std::cos(ang) * kRadFwd;
-        const float localP = flipSign * std::sin(ang) * kRadPerp;
+        const float localF = std::cos(ang) * radFwd;
+        const float localP = flipSign * std::sin(ang) * radPerp;
         px[i] = arcCX + fx * localF + rx * localP;
         py[i] = arcCY + fy * localF + ry * localP;
         float dx = px[i] - arcCX;
@@ -3714,81 +4153,81 @@ void InkEngineRenderer::DrawInkSlash(float heroCX, float heroCY, float angleRad,
         float len = std::hypot(dx, dy);
         if (len < 0.001f) { ox[i] = fx; oy[i] = fy; }
         else { ox[i] = dx / len; oy[i] = dy / len; }
-        prof[i] = std::sin(u * kInkPi) * (0.65f + 0.35f * u);
+        prof[i] = std::sin(u * kInkPi) * (0.65f + 0.35f * u) * (1.0f + 0.18f * strikeSnap);
     }
 
     for (int i = 0; i < kSegs; ++i) {
-        // 1. Outer charred-ink calligraphic sweep (fading inward from cutting edge)
-        const float wi0 = 13.0f * prof[i];
-        const float wi1 = 13.0f * prof[i + 1];
-        const Color4 inkOut{ 0.06f, 0.07f, 0.08f, 0.88f * fade };
-        const Color4 inkIn { 0.06f, 0.07f, 0.08f, 0.10f * fade };
+        // 1. Outer charred-ink calligraphic sweep (tight high-contrast backing so swing snaps on bright skies!)
+        const float wi0 = (13.4f + 3.4f * strikeSnap) * prof[i];
+        const float wi1 = (13.4f + 3.4f * strikeSnap) * prof[i + 1];
+        const Color4 inkOut{ 0.04f, 0.05f, 0.07f, (0.90f + 0.08f * strikeSnap) * fade };
+        const Color4 inkIn { 0.05f, 0.06f, 0.08f, 0.12f * fade };
         WinPlatform::DrawPolyQuad(
             px[i]     - ox[i]     * wi0, py[i]     - oy[i]     * wi0, inkIn,
-            px[i]     + ox[i]     * 1.4f, py[i]     + oy[i]     * 1.4f, inkOut,
-            px[i + 1] + ox[i + 1] * 1.4f, py[i + 1] + oy[i + 1] * 1.4f, inkOut,
+            px[i]     + ox[i]     * (1.6f + 0.8f * strikeSnap), py[i]     + oy[i]     * (1.6f + 0.8f * strikeSnap), inkOut,
+            px[i + 1] + ox[i + 1] * (1.6f + 0.8f * strikeSnap), py[i + 1] + oy[i + 1] * (1.6f + 0.8f * strikeSnap), inkOut,
             px[i + 1] - ox[i + 1] * wi1, py[i + 1] - oy[i + 1] * wi1, inkIn);
 
         // 2. Alternating electric-cyan & hot-magenta cyber-ink combo ribbon (outer half of arc)
-        const float wr0 = 6.6f * prof[i];
-        const float wr1 = 6.6f * prof[i + 1];
-        const Color4 neonOut = swingFlip ? Color4{ 1.0f, 0.16f, 0.58f, 0.96f * fade }
-                                         : Color4{ 0.08f, 0.96f, 1.0f, 0.96f * fade };
-        const Color4 neonIn  = swingFlip ? Color4{ 1.0f, 0.16f, 0.58f, 0.34f * fade }
-                                         : Color4{ 0.08f, 0.96f, 1.0f, 0.34f * fade };
+        const float wr0 = (6.8f + 1.8f * strikeSnap) * prof[i];
+        const float wr1 = (6.8f + 1.8f * strikeSnap) * prof[i + 1];
+        const Color4 neonOut = swingFlip ? Color4{ 1.0f, 0.18f, 0.60f, 0.98f * fade }
+                                         : Color4{ 0.08f, 0.96f, 1.0f, 0.98f * fade };
+        const Color4 neonIn  = swingFlip ? Color4{ 1.0f, 0.16f, 0.58f, 0.36f * fade }
+                                         : Color4{ 0.08f, 0.96f, 1.0f, 0.36f * fade };
         WinPlatform::DrawPolyQuad(
             px[i]     - ox[i]     * wr0, py[i]     - oy[i]     * wr0, neonIn,
-            px[i]     + ox[i]     * 1.8f, py[i]     + oy[i]     * 1.8f, neonOut,
-            px[i + 1] + ox[i + 1] * 1.8f, py[i + 1] + oy[i + 1] * 1.8f, neonOut,
+            px[i]     + ox[i]     * 2.0f, py[i]     + oy[i]     * 2.0f, neonOut,
+            px[i + 1] + ox[i + 1] * 2.0f, py[i + 1] + oy[i + 1] * 2.0f, neonOut,
             px[i + 1] - ox[i + 1] * wr1, py[i + 1] - oy[i + 1] * wr1, neonIn);
 
-        // 3. Bright ivory-white razor core along outermost rim
-        const float wc0 = 2.5f * prof[i];
-        const float wc1 = 2.5f * prof[i + 1];
-        const Color4 coreCol{ 1.0f, 0.99f, 0.94f, 0.98f * fade };
-        const Color4 coreIn  = swingFlip ? Color4{ 1.0f, 0.42f, 0.72f, 0.28f * fade }
-                                         : Color4{ 0.42f, 0.98f, 1.0f, 0.28f * fade };
+        // 3. Blazing ivory-white razor core along outermost leading edge (extra bright on strike snap!)
+        const float wc0 = (2.6f + 1.2f * strikeSnap) * prof[i];
+        const float wc1 = (2.6f + 1.2f * strikeSnap) * prof[i + 1];
+        const Color4 coreCol{ 1.0f, 0.99f, 0.96f, 1.00f * fade };
+        const Color4 coreIn  = swingFlip ? Color4{ 1.0f, 0.46f, 0.76f, (0.30f + 0.18f * strikeSnap) * fade }
+                                         : Color4{ 0.46f, 0.99f, 1.0f, (0.30f + 0.18f * strikeSnap) * fade };
         WinPlatform::DrawPolyQuad(
-            px[i]     - ox[i]     * (wc0 - 1.1f), py[i]     - oy[i]     * (wc0 - 1.1f), coreIn,
-            px[i]     + ox[i]     * 2.2f,         py[i]     + oy[i]     * 2.2f,         coreCol,
-            px[i + 1] + ox[i + 1] * 2.2f,         py[i + 1] + oy[i + 1] * 2.2f,         coreCol,
-            px[i + 1] - ox[i + 1] * (wc1 - 1.1f), py[i + 1] - oy[i + 1] * (wc1 - 1.1f), coreIn);
+            px[i]     - ox[i]     * (wc0 - 1.2f), py[i]     - oy[i]     * (wc0 - 1.2f), coreIn,
+            px[i]     + ox[i]     * (2.4f + 0.7f * strikeSnap), py[i]     + oy[i]     * (2.4f + 0.7f * strikeSnap), coreCol,
+            px[i + 1] + ox[i + 1] * (2.4f + 0.7f * strikeSnap), py[i + 1] + oy[i + 1] * (2.4f + 0.7f * strikeSnap), coreCol,
+            px[i + 1] - ox[i + 1] * (wc1 - 1.2f), py[i + 1] - oy[i + 1] * (wc1 - 1.2f), coreIn);
     }
 
-    // 4. Wave R4 + Enhanced Sprite: HDR additive calligraphic brush sweep (writes >1.0 into g_hdrComposeRT -> 3-tier Bloom + GPU SSR!)
+    // 4. Wave R4 + Enhanced Sprite: HDR additive calligraphic brush sweep (writes >1.0 into g_hdrComposeRT -> 3-tier Bloom + Anamorphic streaks!)
     WinPlatform::SetAdditiveBlending(true);
     if (m_slashArcTex != 0) {
-        const float arcW = 86.0f + 12.0f * headT;
-        const float arcH = 74.0f + 10.0f * headT;
+        const float arcW = 90.0f + 14.0f * headT + 14.0f * strikeSnap;
+        const float arcH = 78.0f + 12.0f * headT + 12.0f * strikeSnap;
         const float sweepDeg = angleRad * kInkRadToDeg + flipSign * (-22.0f + progress * 44.0f);
         const float v0 = swingFlip ? 1.0f : 0.0f;
         const float v1 = swingFlip ? 0.0f : 1.0f;
-        const Color4 slashTint = swingFlip ? Color4{ 1.00f, 0.34f, 0.86f, 0.88f * fade }
-                                           : Color4{ 0.56f, 1.00f, 1.00f, 0.90f * fade };
+        const Color4 slashTint = swingFlip ? Color4{ 1.00f, 0.34f, 0.86f, (0.88f + 0.10f * strikeSnap) * fade }
+                                           : Color4{ 0.56f, 1.00f, 1.00f, (0.90f + 0.10f * strikeSnap) * fade };
         WinPlatform::DrawTexturedQuad(m_slashArcTex, arcCX - arcW * 0.5f, arcCY - arcH * 0.5f, arcW, arcH,
                                       0.0f, v0, 1.0f, v1, slashTint, sweepDeg);
         // Blazing white-hot inner sweep highlight aligned with brush stroke
         const float coreW = arcW * 0.86f;
         const float coreH = arcH * 0.86f;
         WinPlatform::DrawTexturedQuad(m_slashArcTex, arcCX - coreW * 0.5f, arcCY - coreH * 0.5f, coreW, coreH,
-                                      0.0f, v0, 1.0f, v1, { 0.96f, 0.99f, 1.00f, 0.38f * fade }, sweepDeg);
+                                      0.0f, v0, 1.0f, v1, { 0.98f, 0.99f, 1.00f, (0.42f + 0.24f * strikeSnap) * fade }, sweepDeg);
         if (m_lightHaloTex != 0) {
-            const float tipSz = 26.0f * (0.75f + 0.35f * headT);
+            const float tipSz = (28.0f + 10.0f * strikeSnap) * (0.78f + 0.34f * headT);
             WinPlatform::DrawTexturedQuad(m_lightHaloTex, px[kSegs] - tipSz * 0.5f, py[kSegs] - tipSz * 0.5f, tipSz, tipSz,
                                           0.0f, 0.0f, 1.0f, 1.0f,
-                                          { slashTint.r, slashTint.g, slashTint.b, 0.52f * fade });
+                                          { slashTint.r, slashTint.g, slashTint.b, (0.56f + 0.22f * strikeSnap) * fade });
         }
     } else {
         for (int i = 0; i < kSegs; ++i) {
-            const float wa0 = 5.4f * prof[i];
-            const float wa1 = 5.4f * prof[i + 1];
-            const Color4 hdrEdge = swingFlip ? Color4{ 1.0f, 0.24f, 0.64f, 0.56f * fade }
-                                             : Color4{ 0.14f, 0.98f, 1.0f, 0.56f * fade };
+            const float wa0 = (5.8f + 1.8f * strikeSnap) * prof[i];
+            const float wa1 = (5.8f + 1.8f * strikeSnap) * prof[i + 1];
+            const Color4 hdrEdge = swingFlip ? Color4{ 1.0f, 0.24f, 0.64f, (0.58f + 0.20f * strikeSnap) * fade }
+                                             : Color4{ 0.14f, 0.98f, 1.0f, (0.58f + 0.20f * strikeSnap) * fade };
             const Color4 hdrZero = { hdrEdge.r, hdrEdge.g, hdrEdge.b, 0.0f };
             WinPlatform::DrawPolyQuad(
                 px[i]     - ox[i]     * wa0,  py[i]     - oy[i]     * wa0,  hdrZero,
-                px[i]     + ox[i]     * 2.6f, py[i]     + oy[i]     * 2.6f, hdrEdge,
-                px[i + 1] + ox[i + 1] * 2.6f, py[i + 1] + oy[i + 1] * 2.6f, hdrEdge,
+                px[i]     + ox[i]     * 2.8f, py[i]     + oy[i]     * 2.8f, hdrEdge,
+                px[i + 1] + ox[i + 1] * 2.8f, py[i + 1] + oy[i + 1] * 2.8f, hdrEdge,
                 px[i + 1] - ox[i + 1] * wa1,  py[i + 1] - oy[i + 1] * wa1,  hdrZero);
         }
     }
@@ -3800,17 +4239,108 @@ void InkEngineRenderer::DrawInkSlash(float heroCX, float heroCY, float angleRad,
     float tLen = std::hypot(tx, ty);
     if (tLen > 0.001f) { tx /= tLen; ty /= tLen; }
     else { tx = fx; ty = fy; }
-    const Color4 dropInk{ 0.08f, 0.08f, 0.09f, 0.90f * fade };
-    const Color4 dropSpark = swingFlip ? Color4{ 0.10f, 0.96f, 1.0f, 0.96f * fade }
-                                       : Color4{ 1.0f, 0.18f, 0.62f, 0.96f * fade };
+    const Color4 dropInk{ 0.06f, 0.07f, 0.08f, 0.92f * fade };
+    const Color4 dropSpark = swingFlip ? Color4{ 0.10f, 0.96f, 1.0f, 0.98f * fade }
+                                       : Color4{ 1.0f, 0.18f, 0.62f, 0.98f * fade };
     const float tipX = px[kSegs];
     const float tipY = py[kSegs];
+    const float tipMul = 1.0f + 0.30f * strikeSnap;
     WinPlatform::DrawTriangle(tipX + tx * 3.0f, tipY + ty * 3.0f,
-                              tipX + tx * 11.0f + ox[kSegs] * 2.0f, tipY + ty * 11.0f + oy[kSegs] * 2.0f,
-                              tipX + tx * 8.5f  - ox[kSegs] * 2.0f, tipY + ty * 8.5f  - oy[kSegs] * 2.0f, dropInk);
+                              tipX + tx * 12.0f * tipMul + ox[kSegs] * 2.2f, tipY + ty * 12.0f * tipMul + oy[kSegs] * 2.2f,
+                              tipX + tx * 9.0f  * tipMul - ox[kSegs] * 2.2f, tipY + ty * 9.0f  * tipMul - oy[kSegs] * 2.2f, dropInk);
     WinPlatform::DrawTriangle(tipX + tx * 1.5f + ox[kSegs] * 3.2f, tipY + ty * 1.5f + oy[kSegs] * 3.2f,
-                              tipX + tx * 8.5f + ox[kSegs] * 6.4f, tipY + ty * 8.5f + oy[kSegs] * 6.4f,
-                              tipX + tx * 5.0f + ox[kSegs] * 2.2f, tipY + ty * 5.0f + oy[kSegs] * 2.2f, dropSpark);
+                              tipX + tx * 9.5f * tipMul + ox[kSegs] * 6.8f, tipY + ty * 9.5f * tipMul + oy[kSegs] * 6.8f,
+                              tipX + tx * 5.4f * tipMul + ox[kSegs] * 2.2f, tipY + ty * 5.4f * tipMul + oy[kSegs] * 2.2f, dropSpark);
+}
+
+void InkEngineRenderer::DrawInkImpactCleave(float wx, float wy, float angleRad, float progress,
+                                            bool heavy, float camX, float camY) const {
+    if (progress <= 0.0f || progress >= 1.0f) return;
+    const float cx = wx - camX;
+    const float cy = wy - camY;
+    const float fx = std::cos(angleRad);
+    const float fy = std::sin(angleRad);
+    const float rx = -fy;
+    const float ry = fx;
+
+    // Snappy flash expansion in first 25%, then razor-thin pinch dissolve over remaining 75%
+    float lenFrac = 1.0f;
+    float thickFrac = 1.0f;
+    float alpha = 1.0f;
+    if (progress < 0.25f) {
+        const float u = progress / 0.25f;
+        lenFrac = 0.45f + 0.55f * (1.0f - (1.0f - u) * (1.0f - u));
+        thickFrac = 1.0f - 0.14f * u;
+        alpha = 1.0f;
+    } else {
+        const float u = (progress - 0.25f) / 0.75f;
+        lenFrac = 1.0f + 0.14f * u;
+        thickFrac = std::pow(std::max(0.0f, 1.0f - u), 1.65f);
+        alpha = std::max(0.0f, 1.0f - u * u);
+    }
+
+    const float halfLen   = (heavy ? 61.0f : 37.0f) * lenFrac;
+    const float halfThick = (heavy ? 5.8f  : 3.8f)  * thickFrac;
+    const float crossHalf = (heavy ? 21.0f : 13.0f) * lenFrac;
+    const float crossW    = (heavy ? 2.6f  : 1.8f)  * thickFrac;
+
+    auto drawSpindle = [&](float dirX, float dirY, float perpX, float perpY, float hL, float hW,
+                           const Color4& midCol, const Color4& tipCol) {
+        if (hL <= 0.5f || hW <= 0.15f) return;
+        WinPlatform::DrawPolyQuad(
+            cx - dirX * hL, cy - dirY * hL, tipCol,
+            cx + perpX * hW, cy + perpY * hW, midCol,
+            cx + dirX * hL, cy + dirY * hL, tipCol,
+            cx - perpX * hW, cy - perpY * hW, midCol);
+    };
+
+    // 1. High-contrast charred sumi-e ink backing diamond so white-hot cleave pops on every mood
+    const Color4 inkMid{ 0.03f, 0.04f, 0.06f, 0.90f * alpha };
+    const Color4 inkTip{ 0.03f, 0.04f, 0.06f, 0.0f };
+    drawSpindle(fx, fy, rx, ry, halfLen * 1.05f, halfThick * 1.55f + 1.0f, inkMid, inkTip);
+    drawSpindle(rx, ry, -fx, -fy, crossHalf * 1.05f, crossW * 1.55f + 0.8f, { 0.03f, 0.04f, 0.06f, 0.76f * alpha }, inkTip);
+
+    // 2. HDR Additive blazing directional cleave + perpendicular cross-glint star (triggers Bloom & Anamorphic streaks!)
+    const Color4 neonMid = heavy ? Color4{ 1.00f, 0.76f, 0.24f, 0.96f * alpha }
+                                 : Color4{ 0.14f, 0.96f, 1.00f, 0.94f * alpha };
+    const Color4 neonRim = heavy ? Color4{ 1.00f, 0.24f, 0.42f, 0.0f }
+                                 : Color4{ 0.12f, 0.92f, 1.00f, 0.0f };
+    const Color4 coreMid{ 1.00f, 0.99f, 0.95f, 1.00f * alpha };
+    const Color4 coreTip{ 1.00f, 0.98f, 0.92f, 0.0f };
+
+    WinPlatform::SetAdditiveBlending(true);
+    drawSpindle(fx, fy, rx, ry, halfLen, halfThick * 1.15f, neonMid, neonRim);
+    drawSpindle(fx, fy, rx, ry, halfLen * 0.92f, halfThick * 0.56f, coreMid, coreTip);
+    // Perpendicular cross-glint star
+    drawSpindle(rx, ry, -fx, -fy, crossHalf, crossW * 1.15f, neonMid, neonRim);
+    drawSpindle(rx, ry, -fx, -fy, crossHalf * 0.88f, crossW * 0.52f, coreMid, coreTip);
+
+    if (heavy) {
+        const float dA = angleRad + 0.785398f;
+        const float d1x = std::cos(dA), d1y = std::sin(dA);
+        drawSpindle(d1x, d1y, -d1y, d1x, crossHalf * 0.72f, crossW * 0.75f,
+                    { 1.00f, 0.34f, 0.52f, 0.82f * alpha }, neonRim);
+        drawSpindle(-d1y, d1x, -d1x, -d1y, crossHalf * 0.72f, crossW * 0.75f,
+                    { 1.00f, 0.34f, 0.52f, 0.82f * alpha }, neonRim);
+    }
+
+    if (m_lightHaloTex != 0) {
+        const float hSz = (heavy ? 54.0f : 34.0f) * (0.65f + 0.55f * lenFrac);
+        WinPlatform::DrawTexturedQuad(m_lightHaloTex, cx - hSz * 0.5f, cy - hSz * 0.5f, hSz, hSz,
+                                      0.0f, 0.0f, 1.0f, 1.0f,
+                                      { neonMid.r, neonMid.g, neonMid.b, (heavy ? 0.82f : 0.64f) * alpha },
+                                      angleRad * kInkRadToDeg);
+    } else {
+        DrawInkSoftHalo(cx, cy, (heavy ? 24.0f : 15.0f) * lenFrac,
+                        { neonMid.r, neonMid.g, neonMid.b, 0.65f * alpha }, neonRim, 10);
+    }
+    if (heavy && m_shockRingTex != 0) {
+        const float rSz = (24.0f + 56.0f * progress);
+        WinPlatform::DrawTexturedQuad(m_shockRingTex, cx - rSz * 0.5f, cy - rSz * 0.5f, rSz, rSz,
+                                      0.0f, 0.0f, 1.0f, 1.0f,
+                                      { 1.00f, 0.90f, 0.56f, 0.68f * alpha }, progress * 48.0f);
+    }
+    WinPlatform::SetAdditiveBlending(false);
 }
 
 void InkEngineRenderer::DrawInkProjectile(float px, float py, float vx, float vy, float radius,

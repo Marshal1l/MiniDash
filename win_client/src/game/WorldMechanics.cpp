@@ -375,6 +375,101 @@ bool World::SegmentHitsBox(float x1, float y1, float x2, float y2,
     return tmin <= tmax && tmax >= 0.0f && tmin <= 1.0f;
 }
 
+void World::TriggerDirectionalPunch(float dirX, float dirY, float strength) {
+    const float len = std::hypot(dirX, dirY);
+    const float nx = (len > 1e-4f) ? (dirX / len) : (m_hero.facingRight ? 1.0f : -1.0f);
+    const float ny = (len > 1e-4f) ? (dirY / len) : 0.0f;
+    constexpr float kMaxOffset = 12.0f;
+    m_camPunchX = std::max(-kMaxOffset, std::min(kMaxOffset, m_camPunchX + nx * strength));
+    m_camPunchY = std::max(-kMaxOffset, std::min(kMaxOffset, m_camPunchY + ny * strength));
+    m_camPunchVx = std::max(-260.0f, std::min(260.0f, m_camPunchVx + nx * strength * 12.0f));
+    m_camPunchVy = std::max(-260.0f, std::min(260.0f, m_camPunchVy + ny * strength * 12.0f));
+}
+
+void World::UpdateCamPunchSpring(float dt) {
+    if (std::fabs(m_camPunchX) < 1e-4f && std::fabs(m_camPunchY) < 1e-4f &&
+        std::fabs(m_camPunchVx) < 1e-3f && std::fabs(m_camPunchVy) < 1e-3f) {
+        m_camPunchX = 0.0f;
+        m_camPunchY = 0.0f;
+        m_camPunchVx = 0.0f;
+        m_camPunchVy = 0.0f;
+        return;
+    }
+    constexpr float kStiff = 24.0f * 24.0f;
+    constexpr float kDamp = 2.0f * 0.82f * 24.0f;
+    float rem = std::min(dt, 0.05f);
+    while (rem > 1e-5f) {
+        const float h = std::min(rem, 0.008f);
+        rem -= h;
+        const float ax = -kStiff * m_camPunchX - kDamp * m_camPunchVx;
+        const float ay = -kStiff * m_camPunchY - kDamp * m_camPunchVy;
+        m_camPunchVx += ax * h;
+        m_camPunchVy += ay * h;
+        m_camPunchX += m_camPunchVx * h;
+        m_camPunchY += m_camPunchVy * h;
+    }
+    if (std::fabs(m_camPunchX) < 0.02f && std::fabs(m_camPunchVx) < 0.4f) {
+        m_camPunchX = 0.0f;
+        m_camPunchVx = 0.0f;
+    }
+    if (std::fabs(m_camPunchY) < 0.02f && std::fabs(m_camPunchVy) < 0.4f) {
+        m_camPunchY = 0.0f;
+        m_camPunchVy = 0.0f;
+    }
+}
+
+void World::SpawnInkCleave(float wx, float wy, float angleRad, bool heavy) {
+    if (!m_ink.active) return;
+    if (m_ink.cleaves.size() >= 16) {
+        m_ink.cleaves.erase(m_ink.cleaves.begin());
+    }
+    InkGameplayState::InkCleaveFx cl;
+    cl.x = wx;
+    cl.y = wy;
+    cl.angleRad = angleRad;
+    cl.maxLife = heavy ? 0.19f : 0.14f;
+    cl.life = cl.maxLife;
+    cl.heavy = heavy;
+    m_ink.cleaves.push_back(cl);
+}
+
+void World::SpawnDirectionalInkSparks(float wx, float wy, float dirX, float dirY, int count, bool golden) {
+    const float len = std::hypot(dirX, dirY);
+    const float fx = (len > 1e-4f) ? (dirX / len) : (m_hero.facingRight ? 1.0f : -1.0f);
+    const float fy = (len > 1e-4f) ? (dirY / len) : 0.0f;
+    const float baseAngle = std::atan2(fy, fx);
+    for (int k = 0; k < count; ++k) {
+        if (m_inkMarks.size() >= 160) m_inkMarks.erase(m_inkMarks.begin());
+        InkMark sp;
+        const bool isStreak = (k < (count * 2) / 3);
+        sp.kind = isStreak ? 2 : 4;
+        const bool forwardCone = ((k % 4) != 3);
+        const float spread = forwardCone ? RandRange(-0.58f, 0.58f) : RandRange(-1.25f, 1.25f);
+        const float ang = baseAngle + spread;
+        const float spd = isStreak ? RandRange(240.0f, 440.0f) : RandRange(175.0f, 340.0f);
+        sp.x = wx + std::cos(ang) * RandRange(2.0f, 7.0f);
+        sp.y = wy + std::sin(ang) * RandRange(2.0f, 7.0f);
+        sp.vx = std::cos(ang) * spd;
+        sp.vy = std::sin(ang) * spd - (isStreak ? 0.0f : RandRange(20.0f, 75.0f));
+        sp.w = isStreak ? RandRange(12.0f, 22.0f) : RandRange(4.2f, 8.2f);
+        sp.h = isStreak ? RandRange(2.0f, 3.6f) : RandRange(2.2f, 3.8f);
+        sp.angleDeg = ang * kRadToDeg;
+        sp.maxLife = isStreak ? RandRange(0.11f, 0.20f) : RandRange(0.22f, 0.38f);
+        sp.life = sp.maxLife;
+        sp.growT = 0.02f;
+        if (golden) {
+            const int mod = k % 3;
+            sp.color = (mod == 0) ? Color4{ 1.0f, 0.94f, 0.52f, 0.98f }
+                     : ((mod == 1) ? Color4{ 0.98f, 0.24f, 0.14f, 0.96f }
+                                   : Color4{ 0.22f, 0.96f, 1.0f, 0.96f });
+        } else {
+            sp.color = (k & 1) ? Color4{ 0.98f, 0.92f, 0.72f, 0.94f }
+                               : Color4{ 0.08f, 0.09f, 0.09f, 0.92f };
+        }
+        m_inkMarks.push_back(sp);
+    }
+}
+
 void World::Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bool jumpHeld,
                    bool specialPressed, bool attackPressed, float attackAngleRad, bool attackHasAngle) {
     // Latch jumpPressed, specialPressed & attackPressed BEFORE hitstop and fixed-step accumulator so inputs are never dropped!
@@ -384,17 +479,42 @@ void World::Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bo
         }
         if (specialPressed) {
             m_queuedSpecialPress = true;
+            if (m_ink.active) {
+                m_ink.dashBufferTimer = 0.115f;
+            }
         }
         if (attackPressed) {
             m_ink.queuedAttackPress = true;
             m_ink.queuedAttackAngle = attackAngleRad;
             m_ink.queuedAttackHasAngle = attackHasAngle;
+            if (m_ink.active) {
+                m_ink.slashBufferTimer = 0.115f;
+                m_ink.bufferedSlashAngle = attackAngleRad;
+                m_ink.bufferedSlashHasAngle = attackHasAngle;
+            }
         }
     }
 
     // Boss Kill Climax real-time countdown -> triggers Ultimate Gold Seal clear screen
     if (m_ink.active && m_ink.boss.active && m_ink.boss.state == InkBossState::Dying) {
         m_ink.boss.killFlashTimer = std::max(0.0f, m_ink.boss.killFlashTimer - dt);
+        UpdateCamPunchSpring(dt);
+        if (m_shakeTimer > 0.0f) {
+            m_shakeTimer = std::max(0.0f, m_shakeTimer - dt);
+            if (m_shakeTimer <= 0.0f) m_shakeMag = 0.0f;
+        }
+        if (m_ink.impactFrameTimer > 0.0f) {
+            m_ink.impactFrameTimer = std::max(0.0f, m_ink.impactFrameTimer - dt);
+        }
+        for (size_t i = 0; i < m_ink.cleaves.size();) {
+            m_ink.cleaves[i].life -= dt;
+            if (m_ink.cleaves[i].life <= 0.0f) {
+                m_ink.cleaves[i] = m_ink.cleaves.back();
+                m_ink.cleaves.pop_back();
+                continue;
+            }
+            ++i;
+        }
         UpdateInkCombatIntensity(dt);
         if (m_ink.boss.killFlashTimer <= 0.0f && !m_levelComplete) {
             m_ink.boss.active = false;
@@ -410,6 +530,7 @@ void World::Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bo
     // Tactile micro-hitstop on shield break & lethal impact (interactive mode only)
     if (m_hitstopTimer > 0.0f) {
         m_hitstopTimer = std::max(0.0f, m_hitstopTimer - dt);
+        UpdateCamPunchSpring(dt);
         if (m_shakeTimer > 0.0f) {
             m_shakeTimer = std::max(0.0f, m_shakeTimer - dt);
             if (m_shakeTimer <= 0.0f) m_shakeMag = 0.0f;
@@ -419,6 +540,18 @@ void World::Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bo
         }
         if (m_shockTimer > 0.0f) {
             m_shockTimer = std::max(0.0f, m_shockTimer - dt);
+        }
+        if (m_ink.impactFrameTimer > 0.0f) {
+            m_ink.impactFrameTimer = std::max(0.0f, m_ink.impactFrameTimer - dt);
+        }
+        for (size_t i = 0; i < m_ink.cleaves.size();) {
+            m_ink.cleaves[i].life -= dt * 0.45f;
+            if (m_ink.cleaves[i].life <= 0.0f) {
+                m_ink.cleaves[i] = m_ink.cleaves.back();
+                m_ink.cleaves.pop_back();
+                continue;
+            }
+            ++i;
         }
         const float curZoom = GetEffectiveZoom();
         if (m_prevEffectiveZoom > 0.01f && std::fabs(curZoom - m_prevEffectiveZoom) > 0.0001f) {
@@ -454,12 +587,16 @@ void World::Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bo
     if (m_secretToastTimer > 0.0f) {
         m_secretToastTimer = std::max(0.0f, m_secretToastTimer - dt);
     }
+    UpdateCamPunchSpring(dt);
     if (m_shakeTimer > 0.0f) {
         m_shakeTimer = std::max(0.0f, m_shakeTimer - dt);
         if (m_shakeTimer <= 0.0f) m_shakeMag = 0.0f;
     }
     if (m_hitFlashTimer > 0.0f) {
         m_hitFlashTimer = std::max(0.0f, m_hitFlashTimer - dt);
+    }
+    if (m_ink.impactFrameTimer > 0.0f) {
+        m_ink.impactFrameTimer = std::max(0.0f, m_ink.impactFrameTimer - dt);
     }
     if (m_ink.dashFlash > 0.0f) {
         m_ink.dashFlash = std::max(0.0f, m_ink.dashFlash - dt * 5.2f);
@@ -542,6 +679,15 @@ void World::Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bo
         if (m_ink.bursts[i].life <= 0.0f) {
             m_ink.bursts[i] = m_ink.bursts.back();
             m_ink.bursts.pop_back();
+            continue;
+        }
+        ++i;
+    }
+    for (size_t i = 0; i < m_ink.cleaves.size();) {
+        m_ink.cleaves[i].life -= simDt;
+        if (m_ink.cleaves[i].life <= 0.0f) {
+            m_ink.cleaves[i] = m_ink.cleaves.back();
+            m_ink.cleaves.pop_back();
             continue;
         }
         ++i;
@@ -652,17 +798,19 @@ void World::Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bo
         m_ink.queuedAttackAngle = 0.0f;
         m_ink.queuedAttackHasAngle = false;
         // Exact ProcessKeyboardControls (0x86a10..0x86bd6): runs ONCE per 60Hz frame before ProcessAllRects!
-        // Steps inputVx by +/-90 px/s per frame (reaches +/-350*speedMul in 4 frames), or syncs inputVx = base vx on release.
+        // Steps inputVx by +/-90 px/s per frame in Classic (100% untouched); in Cyber-Ink uses snappy 185 px/s + instant turnaround.
         const float maxRun = kMaxRunSpeed * cspec.speedMul * m_tuning.runSpeedMul;
-        const float dpadAccel = kDpadAccelPerFrame * std::max(1.0f, m_tuning.runSpeedMul);
+        const float dpadAccel = (m_ink.active ? 185.0f : kDpadAccelPerFrame) * std::max(1.0f, m_tuning.runSpeedMul);
         if (!m_isMiniGame && m_hero.inCannonRectIdx < 0) {
             if (moveLeft && !moveRight) {
                 m_hero.inputActive = true;
                 m_hero.facingRight = false;
+                if (m_ink.active && m_hero.inputVx > 0.0f) m_hero.inputVx = 0.0f;
                 m_hero.inputVx = std::max(-maxRun, m_hero.inputVx - dpadAccel);
             } else if (moveRight && !moveLeft) {
                 m_hero.inputActive = true;
                 m_hero.facingRight = true;
+                if (m_ink.active && m_hero.inputVx < 0.0f) m_hero.inputVx = 0.0f;
                 m_hero.inputVx = std::min(maxRun, m_hero.inputVx + dpadAccel);
             } else {
                 m_hero.inputActive = false;
@@ -729,6 +877,14 @@ void World::Update(float dt, bool moveLeft, bool moveRight, bool jumpPressed, bo
     }
     if (m_physAccum >= kFixedDt) {
         m_physAccum = 0.0f; // Prevent physics spiral-of-death after OS stalls
+    }
+    if (m_ink.active) {
+        if (m_ink.slashBufferTimer > 0.0f) {
+            m_ink.slashBufferTimer = std::max(0.0f, m_ink.slashBufferTimer - dt);
+        }
+        if (m_ink.dashBufferTimer > 0.0f) {
+            m_ink.dashBufferTimer = std::max(0.0f, m_ink.dashBufferTimer - dt);
+        }
     }
     if (!std::isfinite(m_hero.x1) || !std::isfinite(m_hero.y1) ||
         !std::isfinite(m_hero.vx) || !std::isfinite(m_hero.vy)) {

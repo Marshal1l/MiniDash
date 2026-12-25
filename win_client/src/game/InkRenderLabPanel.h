@@ -4,6 +4,8 @@
 #include <cstdint>
 
 struct RenderLabSettings {
+    static constexpr int kArtStyleCount = 5;
+
     bool shadows2D     = true; // 2D Raymarched Soft Shadows
     bool planarSSR     = true; // GPU Planar Reflections
     bool caustics      = true; // Voronoi Water & Wet-Stone Caustics
@@ -11,6 +13,9 @@ struct RenderLabSettings {
     bool godRays       = true; // 12-Step Occluded Volumetric God-Rays
     bool livingEcology = true; // Biome Wildlife / Egrets / Jellyfish / Astrolabes
     bool springWater   = true; // Interactive 1D Spring-Wave Water
+    int  artStyleMode  = 0;    // 0=Cyber-Ink, 1=Ukiyo-e, 2=Cel-Talisman, 3=Anamorphic, 4=Sumi-e Noir
+
+    static const char* ArtStyleName(int mode, bool zh);
 
     void ApplyPresetUltra();
     void ApplyPresetEco();
@@ -59,6 +64,9 @@ public:
     const RenderLabSettings& GetSettings() const { return m_settings; }
     void SetSettings(const RenderLabSettings& settings) { m_settings = settings; }
 
+    void SetArtStyleMode(int mode);
+    int  GetArtStyleMode() const { return m_settings.artStyleMode; }
+
     void ApplyPresetUltra() { m_settings.ApplyPresetUltra(); }
     void ApplyPresetEco()   { m_settings.ApplyPresetEco(); }
     void ApplyToPostFx(PostFxParams& fx) const { m_settings.ApplyToPostFx(fx); }
@@ -68,7 +76,7 @@ public:
     const RenderLabTelemetry& GetTelemetry() const { return m_telemetry; }
     float GetHistorySample(int indexFromOldest) const;
 
-    // Interactive click handler; returns true when any toggle or preset changed.
+    // Interactive click handler; returns true when any art style, toggle, or preset changed.
     bool Update(float panelX, float panelY, float panelW, float mx, float my, bool clicked);
 
     // Draws the Cyber-Ink Render Lab column at (panelX, panelY, panelW, kRecommendedHeight).

@@ -1103,6 +1103,81 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
                 app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
             }
         }
+        // Wave 3 visual & combat verification presets (independent block avoids MSVC C1061 nesting limit).
+        if (std::strcmp(screenName, "ink_arch_bamboo") == 0) {
+            app.StartInkEngineStage(44);
+            app.GetWorld().DebugTeleportHero(4985.0f, 5048.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            for (int i = 0; i < 24; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "ink_arch_forge") == 0) {
+            app.StartInkEngineStage(45);
+            app.GetWorld().DebugTeleportHero(5015.0f, 5048.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            for (int i = 0; i < 24; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "ink_arch_sunken") == 0) {
+            app.StartInkEngineStage(46);
+            app.GetWorld().DebugTeleportHero(5020.0f, 5048.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            for (int i = 0; i < 24; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "ink_arch_astral") == 0) {
+            app.StartInkEngineStage(47);
+            app.GetWorld().DebugTeleportHero(5060.0f, 5048.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            for (int i = 0; i < 24; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "ink_style_ukiyoe") == 0) {
+            app.StartInkEngineStage(44);
+            app.GetWorld().SetInkArtStyle(1);
+            app.GetWorld().DebugTeleportHero(4990.0f, 5048.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            for (int i = 0; i < 24; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "ink_style_cel") == 0) {
+            app.StartInkEngineStage(45);
+            app.GetWorld().SetInkArtStyle(2);
+            app.GetWorld().DebugTeleportHero(4990.0f, 5048.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            for (int i = 0; i < 16; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().Update(1.0f / 60.0f, false, false, false, false, false, true, -0.18f, true);
+            app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "ink_style_anamorphic") == 0) {
+            app.StartInkEngineStage(37);
+            app.GetWorld().SetInkArtStyle(3);
+            for (int i = 0; i < 18; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugTeleportHero(app.GetWorld().GetInkBossX() - 95.0f, app.GetWorld().GetHeroY());
+            app.GetWorld().DebugSnapCameraToHero();
+            app.GetWorld().Update(1.0f / 60.0f, false, false, false, false, false, true, -0.10f, true);
+            app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "ink_style_noir") == 0) {
+            app.StartInkEngineStage(27);
+            app.GetWorld().SetInkArtStyle(4);
+            for (int i = 0; i < 18; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugTeleportHero(app.GetWorld().GetInkBossX() - 88.0f, app.GetWorld().GetHeroY());
+            app.GetWorld().DebugSnapCameraToHero();
+            app.GetWorld().Update(1.0f / 60.0f, false, false, false, false, false, true, -0.15f, true);
+            app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        } else if (std::strcmp(screenName, "ink_f5_artstyle") == 0) {
+            app.StartInkEngineStage(45);
+            app.GetInkRenderLab().SetArtStyleMode(2);
+            app.GetWorld().SetInkRenderLab(app.GetInkRenderLab().GetSettings());
+            for (int i = 0; i < 36; ++i) {
+                app.GetWorld().Update(1.0f / 60.0f, false, (i >= 8 && i < 20), false, false, false);
+                WinPlatform::BeginFrame(0.06f, 0.08f, 0.12f);
+                app.Draw();
+                WinPlatform::EndFrame();
+                const float simMs = 5.2f + 1.8f * std::sin((float)i * 0.32f) + ((i % 12 == 0) ? 3.9f : 0.0f);
+                app.GetInkRenderLab().RecordFrameSample(simMs, WinPlatform::GetLastFrameStats());
+            }
+            app.GetWorld().DebugSnapCameraToHero();
+            app.SetTuningModalOpen(true, 0);
+        } else if (std::strcmp(screenName, "ink_combat_hit") == 0) {
+            app.StartInkEngineStage(9);
+            app.GetWorld().SetHitstopEnabled(true);
+            app.GetWorld().DebugSetInkBossHp(4);
+            for (int i = 0; i < 8; ++i) app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+            app.GetWorld().DebugTeleportHero(app.GetWorld().GetInkBossX() - 38.0f, app.GetWorld().GetInkBossY() + 4.0f);
+            app.GetWorld().DebugSnapCameraToHero();
+            app.GetWorld().Update(1.0f / 60.0f, false, false, false, false, false, true, -0.15f, true);
+            app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
+        }
         if (skinOverride >= 0) {
             app.SetUiSkin(skinOverride);
             app.SetLauncherUiSkin(skinOverride);

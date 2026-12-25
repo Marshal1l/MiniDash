@@ -12,6 +12,8 @@ void World::Draw(bool debugOverlay) {
         drawCamX += RandRange(-m_shakeMag, m_shakeMag);
         drawCamY += RandRange(-m_shakeMag, m_shakeMag);
     }
+    drawCamX += m_camPunchX;
+    drawCamY += m_camPunchY;
     const float camZoom = GetEffectiveZoom();
     const float worldViewW = baseW / camZoom;
     const float worldViewH = baseH / camZoom;
@@ -447,6 +449,7 @@ void World::Draw(bool debugOverlay) {
         fx.inkMood = m_ink.mood;
         fx.inkDashFlash = m_ink.dashFlash;
         fx.inkParryFlash = m_ink.parryFlash;
+        fx.inkImpactFrame = std::max(0.0f, std::min(1.0f, m_ink.impactFrameTimer / 0.065f));
         const int bgIdx = std::max(0, std::min(16, m_ink.bgIdx));
         fx.inkBgTexId = m_inkCyberBgs[bgIdx].id;
         fx.inkCyberAmount = 1.0f;
@@ -454,6 +457,8 @@ void World::Draw(bool debugOverlay) {
         fx.inkMood = 0;
         fx.inkDashFlash = 0.0f;
         fx.inkParryFlash = 0.0f;
+        fx.inkImpactFrame = 0.0f;
+        fx.inkArtStyle = 0;
         fx.inkBgTexId = 0;
         fx.inkCyberAmount = 0.0f;
     }
@@ -1217,6 +1222,10 @@ void World::Draw(bool debugOverlay) {
             const float shCY = shY1 + m_hero.Height() * 0.5f;
             const float prog = 1.0f - (m_ink.slashTimer / std::max(0.01f, m_ink.slashDuration));
             m_inkRenderer.DrawInkSlash(shCX, shCY, m_ink.slashAngle, m_ink.slashSwingFlip, prog, drawCamX, drawCamY);
+        }
+        for (const auto& cl : m_ink.cleaves) {
+            const float prog = std::max(0.0f, std::min(1.0f, 1.0f - (cl.life / std::max(0.01f, cl.maxLife))));
+            m_inkRenderer.DrawInkImpactCleave(cl.x, cl.y, cl.angleRad, prog, cl.heavy, drawCamX, drawCamY);
         }
         for (const auto& im : m_inkMarks) {
             if (im.kind != 2) continue;

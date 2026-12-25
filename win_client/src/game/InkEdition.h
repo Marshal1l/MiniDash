@@ -181,6 +181,10 @@ struct InkBossState {
     float stateTimer = 0.0f;
     float invulnTimer = 0.0f;
     float hitFlashTimer = 0.0f;
+    float hitRecoilX = 0.0f;
+    float hitRecoilY = 0.0f;
+    float twinHitRecoilX = 0.0f;
+    float twinHitRecoilY = 0.0f;
     int attackIndex = 0;
     int orbsRemaining = 0;
     float orbShotTimer = 0.0f;
@@ -249,6 +253,10 @@ struct InkBossState {
         stateTimer = 0.95f;
         invulnTimer = 0.0f;
         hitFlashTimer = 0.0f;
+        hitRecoilX = 0.0f;
+        hitRecoilY = 0.0f;
+        twinHitRecoilX = 0.0f;
+        twinHitRecoilY = 0.0f;
         attackIndex = 0;
         orbsRemaining = 0;
         orbShotTimer = 0.0f;
@@ -337,6 +345,15 @@ struct InkBossState {
 };
 
 struct InkGameplayState {
+    struct InkCleaveFx {
+        float x = 0.0f;
+        float y = 0.0f;
+        float angleRad = 0.0f;
+        float life = 0.0f;
+        float maxLife = 0.15f;
+        bool heavy = false;
+    };
+
     bool  active = false;
     int   mood = 0;            // 0=Dawn Celadon, 1=Dusk Vermilion, 2=Storm Night, 3=Blood-Moon Temple
     int   bgIdx = 0;           // 0..6 Nano Banana cyber-ink backdrop index
@@ -353,6 +370,12 @@ struct InkGameplayState {
     bool  queuedAttackPress = false;
     float queuedAttackAngle = 0.0f;
     bool  queuedAttackHasAngle = false;
+    float slashBufferTimer = 0.0f;
+    float bufferedSlashAngle = 0.0f;
+    bool  bufferedSlashHasAngle = false;
+    float dashBufferTimer = 0.0f;
+    float recoilVx = 0.0f;
+    float impactFrameTimer = 0.0f;
     float slashTimer = 0.0f;
     float slashDuration = 0.14f;
     float slashCooldown = 0.0f;
@@ -366,6 +389,7 @@ struct InkGameplayState {
     InkBossState boss;
     std::vector<int> slashHitUids;
     std::vector<InkBurstFx> bursts;
+    std::vector<InkCleaveFx> cleaves;
     bool stageCpActive = false;
     int stageCpUid = 0;
     float stageCpX = 0.0f;
@@ -400,6 +424,12 @@ struct InkGameplayState {
         queuedAttackPress = false;
         queuedAttackAngle = 0.0f;
         queuedAttackHasAngle = false;
+        slashBufferTimer = 0.0f;
+        bufferedSlashAngle = 0.0f;
+        bufferedSlashHasAngle = false;
+        dashBufferTimer = 0.0f;
+        recoilVx = 0.0f;
+        impactFrameTimer = 0.0f;
         slashTimer = 0.0f;
         slashCooldown = 0.0f;
         slashAngle = 0.0f;
@@ -410,6 +440,7 @@ struct InkGameplayState {
         if (boss.active) boss.ResetToSpawn();
         slashHitUids.clear();
         bursts.clear();
+        cleaves.clear();
         yinYangPhase = 0;
         for (int i = 0; i < 16; ++i) puzzleChannels[i] = false;
         gravityInverted = false;

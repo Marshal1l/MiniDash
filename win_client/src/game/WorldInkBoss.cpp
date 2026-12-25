@@ -737,24 +737,29 @@ bool World::DamageInkBoss(float hitX, float hitY, bool fromParry, int targetTwin
     m_ink.dashCharges = 1;
     m_ink.dashCooldown = 0.0f;
 
-    // Radiant vermilion-gold seal shatter burst
-    for (int k = 0; k < 10; ++k) {
-        if (m_inkMarks.size() >= 160) m_inkMarks.erase(m_inkMarks.begin());
-        InkMark sp;
-        sp.kind = 4;
-        sp.x = hitX + RandRange(-8.0f, 8.0f);
-        sp.y = hitY + RandRange(-8.0f, 8.0f);
-        sp.vx = RandRange(-165.0f, 165.0f);
-        sp.vy = RandRange(-155.0f, 55.0f);
-        sp.w = RandRange(4.5f, 8.5f);
-        sp.h = RandRange(2.8f, 4.4f);
-        sp.angleDeg = RandRange(0.0f, 360.0f);
-        sp.maxLife = RandRange(0.24f, 0.42f);
-        sp.life = sp.maxLife;
-        sp.growT = 0.03f;
-        sp.color = (k & 1) ? Color4{ 1.0f, 0.88f, 0.36f, 0.98f } : Color4{ 0.94f, 0.20f, 0.12f, 0.96f };
-        m_inkMarks.push_back(sp);
+    const float kdx = hitX - m_hero.CenterX();
+    const float kdy = hitY - m_hero.CenterY();
+    const float klen = std::hypot(kdx, kdy);
+    const float knockDirX = (klen > 4.0f) ? (kdx / klen) : std::cos(m_ink.slashAngle);
+    const float knockDirY = (klen > 4.0f) ? (kdy / klen) : std::sin(m_ink.slashAngle);
+    if (hitBodyB) {
+        b.twinHitRecoilX = knockDirX * 11.0f;
+        b.twinHitRecoilY = knockDirY * 5.0f;
+    } else {
+        b.hitRecoilX = knockDirX * 11.0f;
+        b.hitRecoilY = knockDirY * 5.0f;
     }
+    const bool isMeleeHit = (!fromParry) || (m_ink.slashTimer > 0.0f && klen < 78.0f);
+    if (isMeleeHit && std::fabs(knockDirX) > 0.25f) {
+        m_ink.recoilVx = -knockDirX * 155.0f;
+    }
+
+    const int phase2Threshold = b.maxHp / 2;
+    const bool crossedPhase2 = (b.hp > 0) && !m_ink.bossPhase2CrackPlayed &&
+                               (b.hp <= phase2Threshold || (b.bossType == 10 && (b.mainHp == 0 || b.twinHp == 0)));
+    const float cleaveAng = (m_ink.slashTimer > 0.0f) ? m_ink.slashAngle : std::atan2(knockDirY, knockDirX);
+    SpawnInkCleave(hitX, hitY, cleaveAng, fromParry || crossedPhase2 || b.hp <= 0);
+    SpawnDirectionalInkSparks(hitX, hitY, knockDirX, knockDirY, (b.hp <= 0) ? 18 : ((fromParry || crossedPhase2) ? 14 : 11), true);
     SpawnInkDeathBloom(hitX, hitY);
     SpawnInkBurstFx(hitX, hitY, fromParry ? 68.0f : 50.0f,
                     fromParry ? Color4{ 0.14f, 0.98f, 1.0f, 1.0f } : Color4{ 1.0f, 0.34f, 0.24f, 1.0f });
@@ -790,23 +795,36 @@ bool World::DamageInkBoss(float hitX, float hitY, bool fromParry, int targetTwin
             }
         }
         m_hitstopTimer = 0.0f;
+        m_ink.impactFrameTimer = 0.11f;
+        TriggerDirectionalPunch(knockDirX, knockDirY, 8.5f);
+        TriggerShake(6.0f, 0.28f);
+        WinPlatform::SetGamepadRumble(0.95f, 0.95f, 0.30f);
         float bx1 = 0.0f, by1 = 0.0f, bx2 = 0.0f, by2 = 0.0f, dieCY = b.y;
         GetInkBossHitbox(b, bx1, by1, bx2, by2, dieCY);
         SpawnInkDeathBloom(b.x, dieCY);
         SpawnInkBurstFx(b.x, dieCY, 96.0f, { 1.0f, 0.86f, 0.42f, 1.0f });
         m_ink.parryFlash = 1.0f;
+        m_audio.PlaySoundEffect("ink_hit_crit", 1.0f);
         m_audio.PlaySoundEffect("ink_parry_perfect", 1.0f);
         m_audio.PlaySoundEffect("ink_boss_wave", 0.95f);
     } else {
-        if (fromParry) {
-            m_ink.parryFlash = 1.0f;
+        if (fromParry || crossedPhase2) {
+            if (fromParry) m_ink.parryFlash = 1.0f;
+            if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.068f);
+            m_ink.impactFrameTimer = std::max(m_ink.impactFrameTimer, 0.065f);
+            m_ink.zoomTarget = std::max(m_ink.zoomTarget, 0.042f);
+            TriggerDirectionalPunch(knockDirX, knockDirY, 7.0f);
+            TriggerShake(4.6f, 0.15f);
+            WinPlatform::SetGamepadRumble(0.75f, 0.90f, 0.16f);
+            m_audio.PlaySoundEffect("ink_hit_crit", 0.92f);
+            m_audio.PlaySoundEffect("ink_hit_boss", 0.95f);
+        } else {
             if (m_hitstopEnabled) m_hitstopTimer = std::max(m_hitstopTimer, 0.048f);
-        } else if (m_hitstopEnabled) {
-            m_hitstopTimer = std::max(m_hitstopTimer, 0.026f);
+            TriggerDirectionalPunch(knockDirX, knockDirY, 5.2f);
+            TriggerShake(3.2f, 0.11f);
+            WinPlatform::SetGamepadRumble(0.52f, 0.72f, 0.11f);
+            m_audio.PlaySoundEffect("ink_hit_boss", 0.95f);
         }
-        const int phase2Threshold = b.maxHp / 2;
-        const bool crossedPhase2 = !m_ink.bossPhase2CrackPlayed &&
-                                   (b.hp <= phase2Threshold || (b.bossType == 10 && (b.mainHp == 0 || b.twinHp == 0)));
         if (crossedPhase2) {
             m_ink.bossPhase2CrackPlayed = true;
             m_audio.PlaySoundEffect("ink_boss_crack", 0.98f);
@@ -936,6 +954,15 @@ void World::UpdateInkBoss(float dt) {
     if (b.twinInvulnTimer > 0.0f) b.twinInvulnTimer = std::max(0.0f, b.twinInvulnTimer - dt);
     if (b.twinHitFlashTimer > 0.0f) b.twinHitFlashTimer = std::max(0.0f, b.twinHitFlashTimer - dt);
     if (b.contactGrace > 0.0f) b.contactGrace = std::max(0.0f, b.contactGrace - dt);
+    const float recoilDecay = std::exp(-20.0f * dt);
+    b.hitRecoilX *= recoilDecay;
+    b.hitRecoilY *= recoilDecay;
+    b.twinHitRecoilX *= recoilDecay;
+    b.twinHitRecoilY *= recoilDecay;
+    if (std::fabs(b.hitRecoilX) < 0.05f) b.hitRecoilX = 0.0f;
+    if (std::fabs(b.hitRecoilY) < 0.05f) b.hitRecoilY = 0.0f;
+    if (std::fabs(b.twinHitRecoilX) < 0.05f) b.twinHitRecoilX = 0.0f;
+    if (std::fabs(b.twinHitRecoilY) < 0.05f) b.twinHitRecoilY = 0.0f;
 
     // Advance ground ink shockwaves (Ink Dash provides clean i-frames to slice through!)
     for (int i = 0; i < 4; ++i) {

@@ -304,10 +304,18 @@ public:
     int GetInkBgIdx() const { return m_ink.bgIdx; }
     int GetInkDashCharges() const { return m_ink.dashCharges; }
     bool IsInkDashing() const { return m_ink.dashTimer > 0.0f; }
+    bool IsInkDashActive() const { return m_ink.dashTimer > 0.0f; }
     bool IsInkDashInvuln() const { return m_ink.active && (m_ink.dashTimer > 0.0f || m_ink.dashInvulnTimer > 0.0f); }
     bool IsInkSlashing() const { return m_ink.slashTimer > 0.0f; }
+    bool HasActiveInkSlash() const { return m_ink.slashTimer > 0.0f; }
     float GetInkSlashAngle() const { return m_ink.slashAngle; }
     float GetInkSlashCooldown() const { return m_ink.slashCooldown; }
+    float GetCamPunchMag() const { return std::hypot(m_camPunchX, m_camPunchY); }
+    const InkGameplayState& GetInkState() const { return m_ink; }
+    void SetInkArtStyle(int style) { m_inkRenderLabSettings.artStyleMode = std::max(0, std::min(4, style)); }
+    int GetInkArtStyle() const { return m_inkRenderLabSettings.artStyleMode; }
+    void TriggerDirectionalPunch(float dirX, float dirY, float strength);
+    void SpawnInkCleave(float wx, float wy, float angleRad, bool heavy);
     int GetInkYinYangPhase() const { return m_ink.yinYangPhase; }
     bool IsInkPuzzleChannelOn(int ch) const { return (ch >= 1 && ch < 16) ? m_ink.puzzleChannels[ch] : false; }
     bool IsInkGravityInverted() const { return m_ink.active && m_ink.gravityInverted; }
@@ -429,6 +437,8 @@ private:
     void SpawnAnimatedFx(float x, float y, const char* prefix, int count, float fps, float scale = 0.5f, float life = 0.35f, bool additive = false);
     void SpawnBrickDebris(const GameRect& r);
     void TriggerShake(float mag, float duration);
+    void UpdateCamPunchSpring(float dt);
+    void SpawnDirectionalInkSparks(float wx, float wy, float dirX, float dirY, int count, bool golden);
     void TriggerHitFlash(const Color4& col, float duration);
     void TriggerShockwave(float wx, float wy, float strength, float duration, const Color4& tint);
     void TriggerLightning();
@@ -480,6 +490,10 @@ private:
     float m_globalTime = 0.0f;
     float m_shakeTimer = 0.0f;
     float m_shakeMag = 0.0f;
+    float m_camPunchX = 0.0f;
+    float m_camPunchY = 0.0f;
+    float m_camPunchVx = 0.0f;
+    float m_camPunchVy = 0.0f;
     float m_hitFlashTimer = 0.0f;
     float m_hitFlashMax = 0.12f;
     Color4 m_hitFlashColor{ 1.0f, 0.18f, 0.12f, 0.28f };

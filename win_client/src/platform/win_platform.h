@@ -102,8 +102,10 @@ struct PostFxParams {
     float scrollX = 0.0f;             // world camera X for parallax shader backgrounds (e.g. Ink-Wash Shan-Shui)
     float scrollY = 0.0f;             // world camera Y for camera-locked shader brushwork
     int   inkMood = 0;                // 0..9 existing + 10=BambooMist, 11=SunkenShrine, 12=VolcanicForge, 13=AstralObservatory
+    int   inkArtStyle = 0;            // 0=Cyber-Ink, 1=Ukiyo-e Woodblock, 2=Cel-Talisman, 3=Anamorphic Cinema, 4=Sumi-e Noir
     float inkDashFlash = 0.0f;        // 0..1 brief horizontal dash contrast pulse
     float inkParryFlash = 0.0f;       // 0..1 brief radial chromatic + luminous focus pulse on perfect parry
+    float inkImpactFrame = 0.0f;      // 0..1 brief white-hot/high-contrast hit impact frame pulse
     uint32_t inkBgTexId = 0;          // 0 = procedural fallback (Classic InkWash)
     float inkCyberAmount = 0.0f;      // 0 = pure Song InkWash, 1 = Katana ZERO Cyber-Ink fusion
 
@@ -170,6 +172,7 @@ namespace WinPlatform {
     bool WasMousePressed(int button);
     float GetMouseWheelDelta();
     const GamepadState& GetGamepad();
+    void SetGamepadRumble(float leftLowFreq, float rightHighFreq, float durationSec);
 
     Texture LoadTexture(const std::string& path);
     Texture CreateTextureFromRGBA(const uint8_t* rgba, int w, int h, bool nearestFilter = false);

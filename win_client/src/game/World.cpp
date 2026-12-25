@@ -1913,6 +1913,10 @@ bool World::LoadLevelFromData(const LevelFileData& data, int worldThemeLevelInde
     m_queuedSpecialPress = false;
     m_shakeTimer = 0.0f;
     m_shakeMag = 0.0f;
+    m_camPunchX = 0.0f;
+    m_camPunchY = 0.0f;
+    m_camPunchVx = 0.0f;
+    m_camPunchVy = 0.0f;
     m_hitFlashTimer = 0.0f;
     m_ink.ClearStageCheckpoint();
     m_ink.ResetCombatState();
@@ -1995,6 +1999,10 @@ void World::SetInkStageBgIdx(int idx) {
 }
 
 void World::SetInkEngineStage(bool enabled) {
+    m_camPunchX = 0.0f;
+    m_camPunchY = 0.0f;
+    m_camPunchVx = 0.0f;
+    m_camPunchVy = 0.0f;
     if (enabled) {
         EnsureInkCyberTexturesLoaded();
         m_ink.active = true;
@@ -2278,6 +2286,10 @@ void World::RestartLevel(bool clearStageCheckpoint) {
     m_audio.SetMusicPitchScale(1.0f);
     m_shakeTimer = 0.0f;
     m_shakeMag = 0.0f;
+    m_camPunchX = 0.0f;
+    m_camPunchY = 0.0f;
+    m_camPunchVx = 0.0f;
+    m_camPunchVy = 0.0f;
     m_hitFlashTimer = 0.0f;
     m_ink.ResetCombatState();
     if (m_ink.active) {
@@ -2551,6 +2563,8 @@ void World::KillHero(const char* sfxName, int deathKind) {
         TriggerHitFlash({0.85f, 0.15f, 0.15f, 0.20f}, 0.10f);
         TriggerShockwave(m_hero.CenterX(), m_hero.CenterY(), 0.60f, 0.36f, {1.0f, 0.30f, 0.22f, 1.0f});
     }
+    const float deathVx = m_hero.vx;
+    const float deathVy = m_hero.vy;
     m_hero.vx = 0.0f;
     m_hero.vy = 0.0f;
     m_hero.inputVx = 0.0f;
@@ -2580,6 +2594,11 @@ void World::KillHero(const char* sfxName, int deathKind) {
 
     if (m_ink.active) {
         m_audio.PlaySoundEffect("ink_death", 0.85f);
+        const float dLen = std::hypot(deathVx, deathVy);
+        const float pDirX = (dLen > 25.0f) ? (-deathVx / dLen) : (m_hero.facingRight ? -1.0f : 1.0f);
+        const float pDirY = (dLen > 25.0f) ? (-deathVy / dLen) : -0.35f;
+        TriggerDirectionalPunch(pDirX, pDirY, 5.5f);
+        WinPlatform::SetGamepadRumble(0.75f, 0.45f, 0.20f);
     } else if (sfxName && std::strcmp(sfxName, "death1") == 0) {
         // Exact gameRect::Die (0x53f48..0x53f6e): Char 0 mixes death1..3 & death_light1..3; others use death_light1..3
         if (m_selectedCharacter == 0 && (std::rand() & 1)) {
@@ -2704,6 +2723,8 @@ void World::DebugTeleportHero(float cx, float cy) {
     m_hero.y2 = m_hero.y1 + hh;
     m_heroPrevX1 = m_hero.x1;
     m_heroPrevY1 = m_hero.y1;
+    const float deathVx = m_hero.vx;
+    const float deathVy = m_hero.vy;
     m_hero.vx = 0.0f;
     m_hero.vy = 0.0f;
     m_hero.inputVx = 0.0f;

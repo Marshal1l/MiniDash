@@ -5177,6 +5177,7 @@ void GameApp::UpdateInkTuningModal() {
         SyncShaderVfxFromSave();
         m_save.Save();
         m_inkRenderLab.ApplyPresetUltra();
+        m_inkRenderLab.SetArtStyleMode(0);
         m_world.SetInkRenderLab(m_inkRenderLab.GetSettings());
         m_world.GetAudio().PlaySoundEffect("mouseup");
         ShowActionToast(Loc::L("CYBER-INK PARAMETERS RESET", "已重置赛博水墨参数"), {0.20f, 0.96f, 1.0f, 1.0f});
@@ -5267,9 +5268,15 @@ void GameApp::UpdateInkTuningModal() {
         m_tuningModalOpen = false;
         return;
     }
+    const int prevArtStyle = m_inkRenderLab.GetArtStyleMode();
     if (m_inkRenderLab.Update(labX, labY, labW, mx, my, clicked)) {
         m_world.SetInkRenderLab(m_inkRenderLab.GetSettings());
         m_world.GetAudio().PlaySoundEffect("mouseover");
+        const int curArtStyle = m_inkRenderLab.GetArtStyleMode();
+        if (curArtStyle != prevArtStyle) {
+            const char* stName = RenderLabSettings::ArtStyleName(curArtStyle, Loc::IsZh());
+            ShowActionToast(std::string(Loc::L("ART STYLE: ", "画风模式: ")) + stName, {0.20f, 0.96f, 1.0f, 1.0f});
+        }
         return;
     }
     for (int t = 0; t < 3; ++t) {

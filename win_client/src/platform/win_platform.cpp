@@ -271,9 +271,21 @@ namespace {
         DWORD dwPacketNumber;
         MiniXInputGamepad Gamepad;
     };
+    struct MiniXInputVibration {
+        WORD wLeftMotorSpeed;
+        WORD wRightMotorSpeed;
+    };
     typedef DWORD(WINAPI* PFNXINPUTGETSTATE)(DWORD dwUserIndex, MiniXInputState* pState);
+    typedef DWORD(WINAPI* PFNXINPUTSETSTATE)(DWORD dwUserIndex, MiniXInputVibration* pVibration);
     HMODULE g_xinputDll = nullptr;
     PFNXINPUTGETSTATE g_xinputGetState = nullptr;
+    PFNXINPUTSETSTATE g_xinputSetState = nullptr;
+    DWORD g_xinputActiveIdx = 0;
+    float g_rumbleLeft = 0.0f;
+    float g_rumbleRight = 0.0f;
+    float g_rumbleTimer = 0.0f;
+    float g_rumbleMaxDur = 0.0f;
+    bool  g_rumbleActive = false;
     GamepadState g_gamepad{};
     GamepadState g_gamepadPrev{};
     bool g_gpPrevPause = false;
@@ -299,6 +311,27 @@ namespace {
         }
     }
 
+    void ApplyXInputVibration(float left, float right) {
+        if (!g_xinputSetState) return;
+        MiniXInputVibration vib{};
+        const float cl = std::max(0.0f, std::min(1.0f, left));
+        const float cr = std::max(0.0f, std::min(1.0f, right));
+        vib.wLeftMotorSpeed  = (WORD)(cl * 65535.0f + 0.5f);
+        vib.wRightMotorSpeed = (WORD)(cr * 65535.0f + 0.5f);
+        g_xinputSetState(g_xinputActiveIdx, &vib);
+    }
+
+    void StopGamepadRumble() {
+        if (g_rumbleActive || g_rumbleTimer > 0.0f) {
+            ApplyXInputVibration(0.0f, 0.0f);
+        }
+        g_rumbleLeft = 0.0f;
+        g_rumbleRight = 0.0f;
+        g_rumbleTimer = 0.0f;
+        g_rumbleMaxDur = 0.0f;
+        g_rumbleActive = false;
+    }
+
     void ResetInputState(HWND hwnd, bool markFocusLost, bool restoreCursor) {
         std::memset(g_keysDown, 0, sizeof(g_keysDown));
         std::memset(g_keysPrev, 0, sizeof(g_keysPrev));
@@ -314,6 +347,7 @@ namespace {
         }
         if (markFocusLost) {
             g_focusLostFlag = true;
+            StopGamepadRumble();
         }
         if (restoreCursor && !g_cursorVisible) {
             g_cursorVisible = true;
@@ -366,9 +400,11 @@ namespace {
             g_xinputDll = LoadLibraryA(name);
             if (g_xinputDll) {
                 g_xinputGetState = (PFNXINPUTGETSTATE)GetProcAddress(g_xinputDll, "XInputGetState");
+                g_xinputSetState = (PFNXINPUTSETSTATE)GetProcAddress(g_xinputDll, "XInputSetState");
                 if (g_xinputGetState) return;
                 FreeLibrary(g_xinputDll);
                 g_xinputDll = nullptr;
+                g_xinputSetState = nullptr;
             }
         }
     }
@@ -381,12 +417,14 @@ namespace {
         if (g_hwnd && GetForegroundWindow() != g_hwnd) {
             g_gpPrevPause = g_gpPrevRestart = g_gpPrevBack = g_gpPrevShield = g_gpPrevSlow = false;
             g_gpNeedResync = true;
+            StopGamepadRumble();
             return;
         }
         MiniXInputState st{};
         bool found = false;
         for (DWORD idx = 0; idx < 4; ++idx) {
             if (g_xinputGetState(idx, &st) == 0) {
+                g_xinputActiveIdx = idx;
                 found = true;
                 break;
             }
@@ -394,10 +432,22 @@ namespace {
         if (!found) {
             g_gpPrevPause = g_gpPrevRestart = g_gpPrevBack = g_gpPrevShield = g_gpPrevSlow = false;
             g_gpNeedResync = true;
+            StopGamepadRumble();
             return;
         }
 
         g_gamepad.connected = true;
+        if (g_rumbleTimer > 0.0f) {
+            g_rumbleTimer -= g_dt;
+            if (g_rumbleTimer <= 0.0f) {
+                StopGamepadRumble();
+            } else {
+                const float fadeWindow = std::max(0.001f, g_rumbleMaxDur * 0.30f);
+                const float env = (g_rumbleTimer < fadeWindow) ? (g_rumbleTimer / fadeWindow) : 1.0f;
+                ApplyXInputVibration(g_rumbleLeft * env, g_rumbleRight * env);
+                g_rumbleActive = true;
+            }
+        }
         const WORD b = st.Gamepad.wButtons;
         constexpr SHORT kDeadzone = 10000;
         g_gamepad.left  = ((b & 0x0004) != 0) || (st.Gamepad.sThumbLX < -kDeadzone);
@@ -642,7 +692,7 @@ cbuffer CbPost : register(b0) {
     float4 uP5; // x=lightningFlash, y=stormOvercast, z=globalHeatHaze, w=heatZoneCount
     float4 uP6; // x=audioBass, y=audioMid, z=audioHigh, w=audioReactiveStr
     float4 uP7; // x=scrollX, y=scrollY, z=inkMood, w=inkDashFlash
-    float4 uP8; // x=inkBgHasTex, y=inkCyberAmount, z=inkParryFlash
+    float4 uP8; // x=inkBgHasTex, y=inkCyberAmount, z=inkParryFlash, w=inkImpactFrame
     GpuLight uLights[16];
     float4 uHeatZones[8];
 };
@@ -654,7 +704,7 @@ struct GpuReflectPlane {
 
 cbuffer CbLighting : register(b1) {
     float4 uL0; // x=viewW, y=viewH, z=hasOccluder, w=enableShadows
-    float4 uL1; // x=enableGodRays, y=reflCount, z=isCyberInk, w=flags (b0=stone,b1=causticTex,b2=cloud,b3=SSR,b4=caustics,b5=AO)
+    float4 uL1; // x=enableGodRays, y=reflCount, z=isCyberInk, w=flags (b0..5 + artStyle<<8)
     GpuReflectPlane uReflPlanes[24];
 };
 
@@ -724,37 +774,140 @@ float ComputeShadow2D(float2 uv, float2 lightUv, float selfOcc) {
     return lerp(selfOcc > 0.45f ? 0.22f : 0.18f, 1.0f, sh * sh);
 }
 
-// Wave R2: World-space procedural 48x24px staggered ashlar brick-bevel normal + mortar mask
-float3 ComputeStoneNormal(float2 wPos, out float mortarMask, out float roughVar) {
-    float rowF = floor(wPos.y / 24.0f);
-    float rowOdd = abs(fmod(rowF, 2.0f));
-    float rowOff = (rowOdd > 0.5f) ? 24.0f : 0.0f;
-    float colF = floor((wPos.x - rowOff) / 48.0f);
-    float lx = (wPos.x - rowOff) - colF * 48.0f;
-    float ly = wPos.y - rowF * 24.0f;
-
-    float mx = smoothstep(0.0f, 1.8f, lx) * smoothstep(48.0f, 46.2f, lx);
-    float my = smoothstep(0.0f, 1.8f, ly) * smoothstep(24.0f, 22.2f, ly);
-    mortarMask = mx * my;
-
-    float bevL = 1.0f - smoothstep(1.2f, 5.2f, lx);
-    float bevR = smoothstep(42.8f, 46.8f, lx);
-    float bevT = 1.0f - smoothstep(1.2f, 4.6f, ly);
-    float bevB = smoothstep(19.4f, 22.8f, ly);
-
-    float bh = Hash21(float2(colF + 19.3f, rowF + 7.1f));
-    float bh2 = Hash21(float2(colF * 1.7f + 3.1f, rowF * 2.3f + 11.7f));
-    roughVar = 0.55f + 0.45f * bh;
-    float nA = ValueNoise2D(wPos * 0.16f);
-    float nB = ValueNoise2D(wPos * 0.16f + float2(0.8f, 0.0f));
-    float nC = ValueNoise2D(wPos * 0.16f + float2(0.0f, 0.8f));
-    float2 micro = float2(nA - nB, nA - nC) * 1.40f;
-
-    float nx = (bevR - bevL) * 0.62f + (bh - 0.5f) * 0.14f + micro.x * 0.24f;
-    float ny = (bevB - bevT) * 0.68f + (bh2 - 0.5f) * 0.12f + micro.y * 0.24f;
-    return normalize(float3(nx, ny, 0.76f));
+// Classify Cyber-Ink mood into 4 distinct architectural materiality families
+int GetBiomeArchFamily(float inkMood) {
+    int m = (int)(inkMood + 0.5f);
+    if (m == 0 || m == 5 || m == 10) return 0; // Timber & Shoji: Dawn, Sakura, BambooMist
+    if (m == 1 || m == 2 || m == 12) return 1; // Bolted Steel & Truss: Dusk, StormNight, VolcanicForge
+    if (m == 6 || m == 9 || m == 11) return 2; // Ax-Cut Rock & Faceted Crystal: JadeGorge, CrystalCavern, SunkenShrine
+    return 3;                                  // Fluted Marble & Gilded Pilasters: BloodMoon, SkyPalace, Aurora, GoldenCitadel, AstralObservatory
 }
 
+// Wave 3: 4 Biome-Specific Procedural Normal & Material Reliefs (Timber / Bolted Steel / Ax-Cut Crystal Rock / Fluted Marble)
+float3 ComputeStoneNormal(float2 wPos, float inkMood, out float mortarMask, out float roughVar) {
+    int fam = GetBiomeArchFamily(inkMood);
+    float3 outN = float3(0.0f, 0.0f, 1.0f);
+    mortarMask = 1.0f;
+    roughVar = 0.70f;
+
+    if (fam == 0) {
+        // Family 0 — Timber & Shoji: 18px horizontal planks, 64px vertical timber posts, elongated X wood-grain streaks
+        float rowF = floor(wPos.y / 18.0f);
+        float colF = floor(wPos.x / 64.0f);
+        float ly = wPos.y - rowF * 18.0f;
+        float lx = wPos.x - colF * 64.0f;
+        float my = smoothstep(0.0f, 1.5f, ly) * smoothstep(18.0f, 16.5f, ly);
+        float mx = smoothstep(0.0f, 2.2f, lx) * smoothstep(64.0f, 61.8f, lx);
+        mortarMask = my * lerp(0.55f, 1.0f, mx);
+
+        float bevT = 1.0f - smoothstep(0.8f, 3.6f, ly);
+        float bevB = smoothstep(14.4f, 17.2f, ly);
+        float bevL = 1.0f - smoothstep(1.2f, 5.2f, lx);
+        float bevR = smoothstep(58.8f, 62.8f, lx);
+
+        float bh = Hash21(float2(colF + 11.7f, rowF + 5.3f));
+        float2 gUv = wPos * float2(0.032f, 0.34f) + float2(rowF * 7.3f, colF * 2.1f);
+        float wg0 = ValueNoise2D(gUv);
+        float wgX = ValueNoise2D(gUv + float2(0.35f, 0.0f));
+        float wgY = ValueNoise2D(gUv + float2(0.0f, 0.45f));
+        roughVar = saturate(0.42f + 0.28f * bh + 0.16f * wg0);
+
+        float nx = (bevR - bevL) * 0.48f + (wg0 - wgX) * 0.24f + (bh - 0.5f) * 0.08f;
+        float ny = (bevB - bevT) * 0.58f + (wg0 - wgY) * 0.62f;
+        outN = normalize(float3(nx, ny, 0.80f));
+    } else if (fam == 1) {
+        // Family 1 — Industrial Bolted Steel & Truss: 48x48px armor plates, 4 corner rivets, brushed-steel anisotropic grain
+        float colF = floor(wPos.x / 48.0f);
+        float rowF = floor(wPos.y / 48.0f);
+        float lx = wPos.x - colF * 48.0f;
+        float ly = wPos.y - rowF * 48.0f;
+        float mx = smoothstep(0.0f, 1.7f, lx) * smoothstep(48.0f, 46.3f, lx);
+        float my = smoothstep(0.0f, 1.7f, ly) * smoothstep(48.0f, 46.3f, ly);
+        mortarMask = mx * my;
+
+        float bevL = 1.0f - smoothstep(1.2f, 4.4f, lx);
+        float bevR = smoothstep(43.6f, 46.8f, lx);
+        float bevT = 1.0f - smoothstep(1.2f, 4.4f, ly);
+        float bevB = smoothstep(43.6f, 46.8f, ly);
+
+        float sx = (lx < 24.0f) ? 1.0f : -1.0f;
+        float sy = (ly < 24.0f) ? 1.0f : -1.0f;
+        float rx = min(lx, 48.0f - lx) - 6.5f;
+        float ry = min(ly, 48.0f - ly) - 6.5f;
+        float rDist = length(float2(rx, ry));
+        float rivetMask = smoothstep(2.9f, 0.9f, rDist);
+        float2 rivetN = float2(rx * sx, ry * sy) * (rivetMask * 0.44f);
+
+        float diag = (wPos.x + wPos.y) * 0.22f;
+        float perp = (wPos.x - wPos.y) * 0.045f;
+        float br0 = ValueNoise2D(float2(diag, perp));
+        float br1 = ValueNoise2D(float2(diag + 0.65f, perp));
+        float2 brushN = float2(1.0f, 1.0f) * ((br0 - br1) * 0.32f);
+
+        float bh = Hash21(float2(colF + 23.1f, rowF + 13.7f));
+        roughVar = saturate(0.70f + 0.26f * bh + rivetMask * 0.30f);
+
+        float nx = (bevR - bevL) * 0.72f + rivetN.x + brushN.x + (bh - 0.5f) * 0.10f;
+        float ny = (bevB - bevT) * 0.72f + rivetN.y + brushN.y;
+        outN = normalize(float3(nx, ny, 0.72f));
+    } else if (fam == 2) {
+        // Family 2 — Organic Ax-Cut Rock & Faceted Crystal: ZERO horizontal brick lines, diagonal Song ax-cut cleavage facets!
+        float d1 = wPos.x * 0.72f + wPos.y * 0.69f;
+        float d2 = -wPos.x * 0.69f + wPos.y * 0.72f;
+        float w1 = ValueNoise2D(float2(d1 * 0.016f, d2 * 0.024f));
+        float w2 = ValueNoise2D(wPos * 0.036f + float2(7.1f, 3.4f));
+        float r1 = abs(frac(d1 * 0.030f + w1 * 0.68f) - 0.5f) * 2.0f;
+        float r2 = abs(frac(d2 * 0.022f - w2 * 0.55f) - 0.5f) * 2.0f;
+        float cr0 = ValueNoise2D(float2(d1 * 0.088f, d2 * 0.056f));
+        float h0 = r1 * 0.54f + r2 * 0.30f + cr0 * 0.16f;
+
+        float2 pX = wPos + float2(2.0f, 0.0f);
+        float d1X = pX.x * 0.72f + pX.y * 0.69f;
+        float d2X = -pX.x * 0.69f + pX.y * 0.72f;
+        float hX = abs(frac(d1X * 0.030f + ValueNoise2D(float2(d1X * 0.016f, d2X * 0.024f)) * 0.68f) - 0.5f) * 1.08f
+                 + abs(frac(d2X * 0.022f - ValueNoise2D(pX * 0.036f + float2(7.1f, 3.4f)) * 0.55f) - 0.5f) * 0.60f
+                 + ValueNoise2D(float2(d1X * 0.088f, d2X * 0.056f)) * 0.16f;
+
+        float2 pY = wPos + float2(0.0f, 2.0f);
+        float d1Y = pY.x * 0.72f + pY.y * 0.69f;
+        float d2Y = -pY.x * 0.69f + pY.y * 0.72f;
+        float hY = abs(frac(d1Y * 0.030f + ValueNoise2D(float2(d1Y * 0.016f, d2Y * 0.024f)) * 0.68f) - 0.5f) * 1.08f
+                 + abs(frac(d2Y * 0.022f - ValueNoise2D(pY * 0.036f + float2(7.1f, 3.4f)) * 0.55f) - 0.5f) * 0.60f
+                 + ValueNoise2D(float2(d1Y * 0.088f, d2Y * 0.056f)) * 0.16f;
+
+        mortarMask = smoothstep(0.05f, 0.24f, r1) * lerp(0.72f, 1.0f, smoothstep(0.05f, 0.22f, r2));
+        roughVar = saturate(0.46f + 0.54f * smoothstep(0.30f, 0.80f, cr0 * 0.65f + r1 * 0.35f));
+        outN = normalize(float3((h0 - hX) * 1.45f, (h0 - hY) * 1.45f, 0.68f));
+    } else {
+        // Family 3 — Monumental Fluted Marble & Gilded Pilasters: vertical fluted columns + 64px grand courses
+        float rowF = floor(wPos.y / 64.0f);
+        float colF = floor(wPos.x / 96.0f);
+        float ly = wPos.y - rowF * 64.0f;
+        float lx = wPos.x - colF * 96.0f;
+        float my = smoothstep(0.0f, 2.0f, ly) * smoothstep(64.0f, 62.0f, ly);
+        float mx = smoothstep(0.0f, 2.2f, lx) * smoothstep(96.0f, 93.8f, lx);
+        mortarMask = my * lerp(0.68f, 1.0f, mx);
+
+        float bevT = 1.0f - smoothstep(1.2f, 5.8f, ly);
+        float bevB = smoothstep(58.2f, 62.8f, ly);
+        float bevL = 1.0f - smoothstep(1.4f, 5.6f, lx);
+        float bevR = smoothstep(90.4f, 94.6f, lx);
+
+        float fluteDeriv = cos(wPos.x * 0.52f);
+        float mv0 = ValueNoise2D(wPos * float2(0.045f, 0.025f));
+        float mvX = ValueNoise2D((wPos + float2(1.5f, 0.0f)) * float2(0.045f, 0.025f));
+        float mvY = ValueNoise2D((wPos + float2(0.0f, 1.5f)) * float2(0.045f, 0.025f));
+        float bh = Hash21(float2(colF + 17.3f, rowF + 9.1f));
+        roughVar = saturate(0.68f + 0.24f * bh + saturate(bevT + bevB) * 0.24f);
+
+        float nx = fluteDeriv * 0.44f + (bevR - bevL) * 0.52f + (mv0 - mvX) * 0.24f;
+        float ny = (bevB - bevT) * 0.64f + (mv0 - mvY) * 0.24f;
+        outN = normalize(float3(nx, ny, 0.74f));
+    }
+    return outN;
+}
+)";
+    constexpr const char* kHlslPostSrcA2b = R"(
 // Wave R2: 12-step radial occluded volumetric god-rays streaming around solid cliffs & floating platforms
 float ComputeGodRays2D(float2 uv, float2 sunUv, float selfOcc, float timeSec, float scrollX) {
     if (uL0.z < 0.5f || uL1.x < 0.5f) return 0.0f;
@@ -2041,12 +2194,13 @@ float4 PS_LightingAndSSR(FSPosUV i) : SV_TARGET {
     float stoneMask = saturate(occSample.g);
     float2 wPos = float2(scrollX, uP7.y) + sampleUv * uL0.xy;
 
-    // World-space procedural 48x24px ashlar brick-bevel normal + real hand-painted stone micro-detail (gStoneTex on t6)
+    // World-space 4-family biome procedural normal + real hand-painted stone micro-detail (gStoneTex on t6)
+    int archFam = GetBiomeArchFamily(inkMood);
     float mortarMask = 1.0f;
     float roughVar = 0.75f;
     float3 stoneN = float3(0.0f, 0.0f, 1.0f);
     if (stoneMask > 0.08f) {
-        stoneN = ComputeStoneNormal(wPos, mortarMask, roughVar);
+        stoneN = ComputeStoneNormal(wPos, inkMood, mortarMask, roughVar);
         if (hasStoneTex) {
             float2 stUv1 = wPos * 0.0055f;
             float2 stUv2 = wPos * 0.013f + float2(0.37f, 0.19f);
@@ -2061,7 +2215,8 @@ float4 PS_LightingAndSSR(FSPosUV i) : SV_TARGET {
             float g2Y = dot(gStoneTex.SampleLevel(gWrap, stUv2 + float2(0.0f, du * 1.4f), 0).rgb, float3(0.299f, 0.587f, 0.114f));
             float2 chiselGrad = float2((g1 - g1X) * 1.65f + (g2 - g2X) * 0.65f,
                                        (g1 - g1Y) * 1.65f + (g2 - g2Y) * 0.65f);
-            stoneN = normalize(float3(stoneN.xy + chiselGrad * (0.42f * mortarMask), stoneN.z));
+            float chiselStr = (archFam == 0) ? 0.24f : ((archFam == 2) ? 0.46f : 0.38f);
+            stoneN = normalize(float3(stoneN.xy + chiselGrad * (chiselStr * mortarMask), stoneN.z));
             roughVar = saturate(roughVar * (0.78f + 0.44f * stoneGrain));
 
             float albedoMod = lerp(1.0f, lerp(0.84f, 1.18f, stoneGrain), smoothstep(0.08f, 0.42f, stoneMask));
@@ -2070,8 +2225,18 @@ float4 PS_LightingAndSSR(FSPosUV i) : SV_TARGET {
     }
     bool isWetMood = (isNight || isBloodMoon || isJadeGorge || isCrystalCavern || isAuroraPeak ||
                       isBambooMist || isSunkenShrine || isVolcanicForge || isAstralObservatory);
-    float wetSpecPow = isWetMood ? 26.0f : 15.0f;
-    float wetSpecGain = isWetMood ? 0.38f : 0.22f;
+    float wetSpecPow = (archFam == 0) ? 13.0f
+                     : ((archFam == 1) ? 34.0f
+                     : ((archFam == 2) ? 42.0f
+                                       : (isWetMood ? 28.0f : 22.0f)));
+    float wetSpecGain = (archFam == 0) ? 0.22f
+                      : ((archFam == 1) ? 0.46f
+                      : ((archFam == 2) ? 0.44f
+                                        : 0.40f));
+    float3 famSpecTint = (archFam == 0) ? float3(1.06f, 0.95f, 0.80f)
+                       : ((archFam == 1) ? (isVolcanicForge ? float3(1.18f, 0.78f, 0.50f) : float3(0.88f, 0.96f, 1.10f))
+                       : ((archFam == 2) ? (isCrystalCavern ? float3(1.00f, 0.76f, 1.16f) : float3(0.76f, 1.06f, 1.04f))
+                                         : ((isGoldenCitadel || isSkyPalace || isAstralObservatory) ? float3(1.10f, 1.00f, 0.82f) : float3(0.95f, 0.98f, 1.06f))));
 
     // Key atmospheric sun/moon origin per mood (drives BOTH directional masonry relief AND occluded volumetric god-rays!)
     float2 sunUv = isAstralObservatory ? float2(0.62f, -0.14f)
@@ -2114,8 +2279,8 @@ float4 PS_LightingAndSSR(FSPosUV i) : SV_TARGET {
         float sunSpec = pow(saturate(dot(stoneN, sunH)), isWetMood ? 20.0f : 14.0f) * mortarMask * roughVar;
         float reliefAmt = (isBrightAlt && !isMoodyNew && !isCrystalCavern) ? 0.16f : 0.22f;
         float bevelMod = lerp(1.0f, (0.86f + 0.34f * sunNdl) * lerp(0.88f, 1.0f, mortarMask), stoneMask * reliefAmt * 4.0f);
-        float3 sunSpecCol = isVolcanicForge ? float3(1.05f, 0.58f, 0.26f) : sunTint;
-        float3 litStone = col * bevelMod + sunSpecCol * (sunSpec * stoneMask * ((isBrightAlt && !isMoodyNew) ? 0.085f : 0.072f));
+        float3 sunSpecCol = sunTint * famSpecTint;
+        float3 litStone = col * bevelMod + sunSpecCol * (sunSpec * stoneMask * ((isBrightAlt && !isMoodyNew) ? 0.088f : 0.078f));
         if (isVolcanicForge) {
             // Upward molten lava bounce light kissing downward-facing basalt undersides & bevels
             float downFace = saturate(stoneN.y * 1.45f + 0.22f) * smoothstep(0.18f, 0.96f, uv.y) * mortarMask;
@@ -2150,7 +2315,7 @@ float4 PS_LightingAndSSR(FSPosUV i) : SV_TARGET {
                     diffFactor = lerp(1.0f, (0.50f + 0.88f * ndl) * lerp(0.75f, 1.0f, mortarMask), stoneMask);
                     float3 hvec = normalize(ldir + float3(0.0f, 0.0f, 1.0f));
                     float sp = pow(saturate(dot(stoneN, hvec)), wetSpecPow) * mortarMask * roughVar;
-                    specAcc += lcol * (sp * att * shad * wetSpecGain * stoneMask);
+                    specAcc += (lcol * famSpecTint) * (sp * att * shad * wetSpecGain * stoneMask);
                 }
                 lightAcc += lcol * (att * shad * diffFactor);
                 hazeAcc += lcol * (t * t * t * lint * (0.28f + 0.72f * shad));
@@ -2414,6 +2579,113 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
                   : (isAuroraPeak       ? float3(0.008f, 0.024f, 0.032f)
                                         : float3(0.016f, 0.018f, 0.013f)))))))));
     col = saturate(col + shTint * shMask * 0.68f + hiTint * hiMask * 0.54f);
+)";
+    constexpr const char* kHlslPostSrcH2 = R"(
+    // Wave 3: 5 Creative Visual Art-Style Shader Modes (0=Cyber-Ink, 1=Ukiyo-e, 2=Cel-Sols, 3=Anamorphic, 4=Sumi-Noir)
+    int artStyle = (((int)(uL1.w + 0.5f)) >> 8) & 7;
+    if (artStyle == 1) {
+        // 1. Ukiyo-e Woodblock: Sobel sumi outlines + 4-step Edo mineral pigment posterization + 45-deg shadow hatching + washi fiber
+        float lumU = dot(col, float3(0.299f, 0.587f, 0.114f));
+        float qBase = floor(lumU * 4.0f) * 0.25f;
+        float qSmooth = qBase + smoothstep(0.18f, 0.82f, frac(lumU * 4.0f)) * 0.25f;
+        float3 uki = saturate(col * lerp(1.0f, (qSmooth + 0.04f) / max(lumU, 0.04f), 0.72f));
+        float uSh  = saturate((0.38f - lumU) / 0.38f);
+        float uMid = saturate(1.0f - abs(lumU - 0.50f) * 3.0f);
+        float uHi  = saturate((lumU - 0.60f) / 0.40f);
+        uki = lerp(uki, uki * float3(0.76f, 0.86f, 1.18f) + float3(0.02f, 0.04f, 0.11f), uSh * 0.58f);
+        uki = lerp(uki, uki * float3(0.92f, 1.05f, 0.96f), uMid * 0.28f);
+        uki = lerp(uki, uki * float3(1.10f, 0.96f, 0.78f) + float3(0.04f, 0.02f, 0.00f), uHi * 0.48f);
+
+        float2 pxU = uv * uP4.xy;
+        float2 rotU = float2(pxU.x * 0.70710678f - pxU.y * 0.70710678f,
+                             pxU.x * 0.70710678f + pxU.y * 0.70710678f);
+        float hatchLine = 0.5f + 0.5f * sin(rotU.x * 1.45f);
+        float dotCell = length(frac(rotU * 0.22f) - 0.5f);
+        float hatchPat = lerp(smoothstep(0.22f, 0.46f, dotCell), hatchLine, 0.45f);
+        uki *= 1.0f - smoothstep(0.45f, 0.12f, lumU) * (1.0f - hatchPat) * 0.24f;
+
+        float washi = 0.955f + (ValueNoise2D(uv * float2(26.0f, 180.0f)) * 0.55f +
+                                ValueNoise2D(uv * float2(190.0f, 28.0f)) * 0.45f) * 0.090f;
+        uki = lerp(uki * washi, float3(0.95f, 0.90f, 0.79f) * washi, 0.06f);
+        float woodEdge = smoothstep(0.24f, 0.66f, ComputeSobelEdge(uv, uP4.zw * 1.15f));
+        col = lerp(uki, float3(0.06f, 0.05f, 0.08f), saturate(woodEdge * 0.78f));
+    } else if (artStyle == 2) {
+        // 2. Nine Sols Cel-Talisman: 3-band stylized cel luminance + glowing cyan/gold Sobel rim accents + saturation punch
+        float lumC = dot(col, float3(0.299f, 0.587f, 0.114f));
+        float b1 = smoothstep(0.22f, 0.29f, lumC);
+        float b2 = smoothstep(0.58f, 0.65f, lumC);
+        float celLum = lerp(lerp(0.11f + lumC * 0.45f, 0.44f + (lumC - 0.25f) * 0.68f, b1),
+                            0.82f + (lumC - 0.62f) * 0.52f, b2);
+        float3 celCol = saturate(col * (celLum / max(lumC, 0.03f)));
+        float cLum2 = dot(celCol, float3(0.299f, 0.587f, 0.114f));
+        celCol = saturate(lerp(cLum2.xxx, celCol, 1.24f));
+        celCol = lerp(celCol, celCol * float3(0.78f, 0.84f, 1.06f), (1.0f - b1) * 0.45f);
+        celCol += float3(0.045f, 0.032f, 0.008f) * b2;
+
+        float edgeC = ComputeSobelEdge(uv, uP4.zw * 1.05f);
+        float darkLine = smoothstep(0.28f, 0.65f, edgeC) * (1.0f - b2 * 0.55f);
+        float brightRim = smoothstep(0.32f, 0.78f, edgeC) * smoothstep(0.38f, 0.76f, lumC);
+        float3 talismanRim = lerp(float3(0.18f, 0.96f, 1.00f), float3(1.00f, 0.82f, 0.30f),
+                                  saturate(celCol.r - celCol.b + 0.5f));
+        col = saturate(lerp(celCol, float3(0.05f, 0.05f, 0.08f), darkLine * 0.62f) + talismanRim * (brightRim * 0.52f));
+    } else if (artStyle == 3) {
+        // 3. Anamorphic Cinema: wide horizontal optical lens streaks across HDR highlights + cinema LUT + 2.4% letterbox polish
+        float3 anam = float3(0.0f, 0.0f, 0.0f);
+        const float kAnamOff[5] = { 0.000f, 0.025f, 0.055f, 0.095f, 0.145f };
+        const float kAnamWt[5]  = { 0.28f,  0.26f,  0.22f,  0.17f,  0.12f  };
+        [unroll]
+        for (int ai = 0; ai < 5; ++ai) {
+            float du = kAnamOff[ai];
+            float3 sL = gBloomH.SampleLevel(gLinear, saturate(uv - float2(du, 0.0f)), 0).rgb * 0.55f
+                      + gBloomQ.SampleLevel(gLinear, saturate(uv - float2(du, 0.0f)), 0).rgb * 0.72f;
+            float pL = max(sL.r, max(sL.g, sL.b));
+            float3 aL = sL * smoothstep(0.24f, 0.72f, pL);
+            if (ai == 0) {
+                anam += aL * kAnamWt[ai];
+            } else {
+                float3 sR = gBloomH.SampleLevel(gLinear, saturate(uv + float2(du, 0.0f)), 0).rgb * 0.55f
+                          + gBloomQ.SampleLevel(gLinear, saturate(uv + float2(du, 0.0f)), 0).rgb * 0.72f;
+                float pR = max(sR.r, max(sR.g, sR.b));
+                float3 aR = sR * smoothstep(0.24f, 0.72f, pR);
+                anam += (aL + aR) * kAnamWt[ai];
+            }
+        }
+        // Wide continuous sapphire/amber optical bridge from 1/8 bloom (eliminates horizontal beading on long streaks)
+        float3 wBridge = (gBloomE.SampleLevel(gLinear, saturate(uv - float2(0.075f, 0.0f)), 0).rgb +
+                          gBloomE.SampleLevel(gLinear, saturate(uv + float2(0.075f, 0.0f)), 0).rgb) * 0.42f +
+                         (gBloomE.SampleLevel(gLinear, saturate(uv - float2(0.145f, 0.0f)), 0).rgb +
+                          gBloomE.SampleLevel(gLinear, saturate(uv + float2(0.145f, 0.0f)), 0).rgb) * 0.28f;
+        float wPeak = max(wBridge.r, max(wBridge.g, wBridge.b));
+        anam += wBridge * (smoothstep(0.16f, 0.54f, wPeak) * 0.55f);
+
+        float3 streakTint = lerp(float3(0.20f, 0.72f, 1.38f), float3(1.26f, 0.76f, 0.30f),
+                                 saturate((anam.r - anam.b) * 1.35f + 0.32f));
+        col += anam * streakTint * 0.92f;
+
+        float lumA = dot(col, float3(0.299f, 0.587f, 0.114f));
+        float3 cineSh = float3(0.015f, 0.068f, 0.094f) * saturate((0.42f - lumA) / 0.42f);
+        float3 cineHi = float3(0.078f, 0.038f, 0.010f) * saturate((lumA - 0.52f) / 0.48f);
+        col = saturate((col - 0.5f) * 1.09f + 0.5f + cineSh + cineHi);
+        // Subtle 2.4% widescreen cinematic letterbox edge polish (top & bottom)
+        float letterbox = saturate(smoothstep(0.027f, 0.021f, uv.y) + smoothstep(0.973f, 0.979f, uv.y));
+        col = lerp(col, col * 0.14f, letterbox);
+    } else if (artStyle == 4) {
+        // 4. Sumi-e Noir: Graphic monochrome charcoal/rice-paper contrast + selective Cinnabar Red / Cyan / Imperial Gold focal pop
+        float lumN = dot(col, float3(0.299f, 0.587f, 0.114f));
+        float sCurve = smoothstep(0.05f, 0.92f, lumN);
+        float noirL = saturate(lerp(lumN, sCurve * sCurve * (3.0f - 2.0f * sCurve), 0.72f) * 1.06f);
+        float paperG = 0.97f + 0.06f * ValueNoise2D(uv * float2(140.0f, 110.0f));
+        float3 mono = lerp(float3(0.035f, 0.038f, 0.045f), float3(0.95f, 0.93f, 0.88f), noirL) * paperG;
+        float edgeN = ComputeSobelEdge(uv, uP4.zw * 1.10f);
+        mono *= 1.0f - smoothstep(0.30f, 0.75f, edgeN) * 0.34f;
+
+        float cRed  = smoothstep(0.16f, 0.38f, col.r - max(col.g, col.b));
+        float cCyan = smoothstep(0.16f, 0.40f, min(col.g, col.b) - col.r);
+        float cGold = smoothstep(0.24f, 0.48f, min(col.r, col.g) - col.b) * smoothstep(0.45f, 0.75f, col.r) * (1.0f - cRed * 0.6f);
+        float focalKeep = saturate(max(cRed, max(cCyan, cGold)));
+        float3 vividFocal = saturate(lerp(lumN.xxx, col, 1.35f) * 1.08f);
+        col = lerp(mono, vividFocal, focalKeep * 0.92f);
+    }
 
     // Organic Xuan scroll ink-bleed border vignette
     float2 vcInk = uv * 2.0f - 1.0f;
@@ -2433,6 +2705,24 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
     if (vig > 0.001f) {
         float2 vc = uv * 2.0f - 1.0f;
         col *= saturate(1.0f - dot(vc, vc) * vig * 0.40f);
+    }
+
+    // Wave 3: Brief razor-sharp Hit-Impact Frame (Nine Sols / Katana ZERO graphic ink-cut flash on heavy crit/parry/kill)
+    float impactFrame = saturate(uP8.w);
+    if (impactFrame > 0.001f) {
+        float2 iVec = uv - 0.5f;
+        float iRad = length(iVec * float2(max(0.5f, uP0.y), 1.0f));
+        float iEdge = smoothstep(0.18f, 0.90f, iRad);
+        float2 iDir = normalize(iVec + float2(1e-5f, 0.0f)) * (impactFrame * iEdge * 0.0062f);
+        float iR = gScene.SampleLevel(gLinear, saturate(uv + iDir), 0).r;
+        float iB = gScene.SampleLevel(gLinear, saturate(uv - iDir), 0).b;
+        col.r = lerp(col.r, saturate(iR), iEdge * impactFrame * 0.65f);
+        col.b = lerp(col.b, saturate(iB), iEdge * impactFrame * 0.65f);
+        float peakCut = smoothstep(0.52f, 0.92f, impactFrame);
+        float iLum = dot(col, float3(0.299f, 0.587f, 0.114f));
+        float3 inkCut = lerp(float3(0.03f, 0.04f, 0.08f), float3(0.98f, 0.99f, 1.00f), smoothstep(0.16f, 0.72f, iLum));
+        col = lerp(col, inkCut, peakCut * lerp(0.28f, 0.62f, iEdge));
+        col += float3(0.78f, 0.92f, 1.00f) * (impactFrame * (0.06f + 0.24f * iEdge));
     }
     return float4(saturate(col), 1.0f);
 }
@@ -2676,7 +2966,7 @@ float4 PS_FinalTonemap(FSPosUV i) : SV_TARGET {
         };
         if (FAILED(g_device->CreateInputLayout(ied, 4, vsSpBlob->GetBufferPointer(), vsSpBlob->GetBufferSize(), &g_spriteLayout))) return false;
 
-        std::string postSrc = std::string(kHlslPostSrcA) + kHlslPostSrcA2 + kHlslPostSrcA3 + kHlslPostSrcB + kHlslPostSrcC + kHlslPostSrcD + kHlslPostSrcE + kHlslPostSrcF + kHlslPostSrcF2 + kHlslPostSrcG + kHlslPostSrcG2 + kHlslPostSrcH;
+        std::string postSrc = std::string(kHlslPostSrcA) + kHlslPostSrcA2 + kHlslPostSrcA2b + kHlslPostSrcA3 + kHlslPostSrcB + kHlslPostSrcC + kHlslPostSrcD + kHlslPostSrcE + kHlslPostSrcF + kHlslPostSrcF2 + kHlslPostSrcG + kHlslPostSrcG2 + kHlslPostSrcH + kHlslPostSrcH2;
         ComPtr<ID3DBlob> psInkResBlob, psLightBlob, psToneBlob;
         g_shadersReady =
             CompileHlsl(postSrc.c_str(), "VS_Fullscreen", "vs_4_0", vsFsBlob) &&
@@ -3592,10 +3882,12 @@ void Shutdown() {
         g_cursorVisible = true;
         ShowCursor(TRUE);
     }
+    StopGamepadRumble();
     if (g_xinputDll) {
         FreeLibrary(g_xinputDll);
         g_xinputDll = nullptr;
         g_xinputGetState = nullptr;
+        g_xinputSetState = nullptr;
     }
     if (g_imm32Dll) {
         FreeLibrary(g_imm32Dll);
@@ -3953,6 +4245,33 @@ bool IsMouseDown(int button) { return (button >= 0 && button < 3) ? g_mouseDown[
 bool WasMousePressed(int button) { return (button >= 0 && button < 3) ? (g_mousePressed[button] || (g_mouseDown[button] && !g_mousePrev[button])) : false; }
 float GetMouseWheelDelta() { return g_mouseWheelDelta; }
 const GamepadState& GetGamepad() { return g_gamepad; }
+
+void SetGamepadRumble(float leftLowFreq, float rightHighFreq, float durationSec) {
+    const float l = std::max(0.0f, std::min(1.0f, leftLowFreq));
+    const float r = std::max(0.0f, std::min(1.0f, rightHighFreq));
+    const float dur = std::max(0.0f, std::min(2.0f, durationSec));
+    if (dur <= 0.001f || (l <= 0.001f && r <= 0.001f)) {
+        StopGamepadRumble();
+        return;
+    }
+    if (g_rumbleTimer > 0.0f) {
+        g_rumbleLeft = std::max(g_rumbleLeft, l);
+        g_rumbleRight = std::max(g_rumbleRight, r);
+        if (dur > g_rumbleTimer) {
+            g_rumbleTimer = dur;
+            g_rumbleMaxDur = std::max(g_rumbleMaxDur, dur);
+        }
+    } else {
+        g_rumbleLeft = l;
+        g_rumbleRight = r;
+        g_rumbleTimer = dur;
+        g_rumbleMaxDur = dur;
+    }
+    if (g_gamepad.connected && g_windowFocused && (!g_hwnd || GetForegroundWindow() == g_hwnd)) {
+        ApplyXInputVibration(g_rumbleLeft, g_rumbleRight);
+        g_rumbleActive = true;
+    }
+}
 
 Texture LoadTexture(const std::string& path) {
     Texture tex{};
@@ -4621,7 +4940,7 @@ static void UploadPostAndLightCBs(int retroMode, int darkMode, float bloomStr, b
         cb->inkBgHasTex = hasInkTex ? 1.0f : 0.0f;
         cb->inkCyberAmount = std::max(0.0f, std::min(1.0f, g_postFx.inkCyberAmount));
         cb->padCyber1 = std::max(0.0f, std::min(1.0f, g_postFx.inkParryFlash));
-        cb->padCyber2 = 0.0f;
+        cb->padCyber2 = std::max(0.0f, std::min(1.0f, g_postFx.inkImpactFrame));
         for (int i = 0; i < 16; ++i) {
             cb->lights[i] = (i < lc) ? g_postFx.lights[i] : ShaderLight2D{};
         }
@@ -4644,12 +4963,14 @@ static void UploadPostAndLightCBs(int retroMode, int darkMode, float bloomStr, b
         ResolveMaterialTextureSRV(g_matStoneTexId, &hasStone);
         ResolveMaterialTextureSRV(g_matCausticTexId, &hasCaustic);
         ResolveMaterialTextureSRV(g_matCloudTexId, &hasCloud);
+        const int artStyle = std::max(0, std::min(4, g_postFx.inkArtStyle));
         const int matFlags = (hasStone ? 1 : 0) |
                              (hasCaustic ? 2 : 0) |
                              (hasCloud ? 4 : 0) |
                              (g_postFx.enableSSR ? 8 : 0) |
                              (g_postFx.enableCaustics ? 16 : 0) |
-                             (g_postFx.enableContactAO ? 32 : 0);
+                             (g_postFx.enableContactAO ? 32 : 0) |
+                             ((artStyle & 7) << 8);
         cl->pad0 = (float)matFlags;
         for (int i = 0; i < 24; ++i) {
             cl->reflPlanes[i] = (i < rc) ? g_postFx.reflectPlanes[i] : ShaderReflectPlane{};

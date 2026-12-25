@@ -2687,6 +2687,264 @@ void AudioSystem::GenerateProceduralInkAudio() {
         store("ink_boss_crack", std::move(buf));
     }
 
+    // 20g. "ink_hit_heavy" (~0.24s): standard sword hit on enemies, turrets & armored props
+    //      0..45ms punchy sub-bass thump (148->44Hz) + 0..22ms wet blade-cleave (2800->950Hz) + 12..140ms fibrous slash-crunch
+    {
+        const size_t n = (size_t)(kSr * 0.24f);
+        auto buf = makeBuf(n);
+        int16_t* dst = reinterpret_cast<int16_t*>(buf->pcm.data());
+        uint32_t rL = 0x9E3779B9u, rR = 0x7F4A7C15u;
+        Svf clvL, clvR, clkL, clkR, cr1L, cr1R, cr2L, cr2R;
+        const float fClk = svfFreq(4800.0f);
+        const float fCr1 = svfFreq(1420.0f), fCr2 = svfFreq(3150.0f);
+        float pSub = 0.0f, fSub = 148.0f;
+        const float fSubMul = std::pow(44.0f / 148.0f, 1.0f / (0.045f * kSr));
+        float pBite = 0.0f, fBite = 365.0f;
+        const float fBiteMul = std::pow(195.0f / 365.0f, 1.0f / (0.080f * kSr));
+        float eSub = 0.96f, eClk = 0.95f, eBite = 0.36f;
+        const float mSub = std::exp(-20.0f * kInvSr), mClk = std::exp(-260.0f * kInvSr), mBite = std::exp(-28.0f * kInvSr);
+        const size_t cleaveLen = (size_t)(0.022f * kSr);
+        const size_t crunchOff = (size_t)(0.012f * kSr);
+        const size_t crunchEnd = (size_t)(0.165f * kSr);
+        float fCleave = 2800.0f;
+        const float fCleaveMul = std::pow(950.0f / 2800.0f, 1.0f / (float)cleaveLen);
+        float eCleave = 1.08f, eCrunch = 0.88f;
+        const float mCleave = std::exp(-72.0f * kInvSr), mCrunch = std::exp(-22.0f * kInvSr);
+        for (size_t i = 0; i < n; ++i) {
+            float u = (float)i / (float)n;
+            float onset = (i < 24u) ? ((float)i * (1.0f / 24.0f)) : 1.0f; // 0.54ms click-free snap
+            float fade = applyTailFade(u);
+            float nL = nextNoise(rL), nR = nextNoise(rR);
+
+            // Warm saturated sub-bass punch
+            float rawSub = fastSin(pSub) * eSub;
+            float sub = (rawSub * 1.28f) / (1.0f + 0.38f * std::fabs(rawSub));
+            float bite = fastSin(pBite) * eBite;
+            pSub += fSub * kInvSr; if (fSub > 44.0f) fSub *= fSubMul;
+            pBite += fBite * kInvSr; if (fBite > 195.0f) fBite *= fBiteMul;
+            eSub *= mSub; eBite *= mBite;
+
+            // Razor-sharp wet blade-cleave transient (0..22ms core + tight decay)
+            float fClv = svfFreq(fCleave);
+            if (i < cleaveLen) fCleave *= fCleaveMul;
+            float cL = clvL.StepBp(nL, fClv, 0.44f) * eCleave * 0.72f + clkL.StepHp(nL, fClk, 0.55f) * eClk * 0.42f;
+            float cR = clvR.StepBp(nR, fClv * 1.04f, 0.44f) * eCleave * 0.72f + clkR.StepHp(nR, fClk * 1.04f, 0.55f) * eClk * 0.42f;
+            eCleave *= mCleave; eClk *= mClk;
+
+            // Crisp fibrous slash-crunch harmonic decay (12..165ms)
+            float fL = 0.0f, fR = 0.0f;
+            if (i >= crunchOff && i < crunchEnd) {
+                float cu = (float)(i - crunchOff) / (float)(crunchEnd - crunchOff);
+                float cAtk = std::min(1.0f, cu * 18.0f);
+                float grain = 0.74f + 0.16f * fastSin(cu * 7.0f) + 0.10f * fastSin(cu * 15.0f + 0.31f);
+                fL = (cr1L.StepBp(nL, fCr1, 0.48f) * 0.62f + cr2L.StepBp(nL, fCr2, 0.52f) * 0.46f) * eCrunch * cAtk * grain;
+                fR = (cr1R.StepBp(nR, fCr1 * 1.05f, 0.48f) * 0.62f + cr2R.StepBp(nR, fCr2 * 1.04f, 0.52f) * 0.46f) * eCrunch * cAtk * grain;
+                eCrunch *= mCrunch;
+            }
+
+            float sL = softClip((sub + bite + cL + fL) * 1.16f * onset * fade);
+            float sR = softClip((sub + bite * 0.95f + cR + fR) * 1.16f * onset * fade);
+            dst[i * 2 + 0] = clamp16(sL * 29200.0f);
+            dst[i * 2 + 1] = clamp16(sR * 29200.0f);
+        }
+        store("ink_hit_heavy", std::move(buf));
+    }
+
+    // 20h. "ink_hit_boss" (~0.34s): meaty Boss armor/body sword strike
+    //      Deep chest-thumping sub (132->36Hz) + dual steel-rending crunch (1180Hz & 2140Hz) + 180ms stereo metallic shimmer tail
+    {
+        const size_t n = (size_t)(kSr * 0.34f);
+        auto buf = makeBuf(n);
+        int16_t* dst = reinterpret_cast<int16_t*>(buf->pcm.data());
+        uint32_t rL = 0xA24BAED4u, rR = 0x5B2E91C7u;
+        Svf midL, midR, hiL, hiR, airL, airR;
+        const float fMid = svfFreq(1850.0f), fHi = svfFreq(4100.0f), fAir = svfFreq(5600.0f);
+        float pSub = 0.0f, fSub = 132.0f, pLow = 0.0f;
+        const float fSubMul = std::pow(36.0f / 132.0f, 1.0f / (0.065f * kSr));
+        float pPlate = 0.0f, pM1L = 0.0f, pM1R = 0.0f, pM2L = 0.0f, pM2R = 0.0f;
+        float pSh1L = 0.0f, pSh1R = 0.0f, pSh2 = 0.0f;
+        float eSub = 1.02f, eLow = 0.36f, eMid = 1.05f, eHi = 0.88f, ePlate = 0.38f;
+        float eM1 = 0.34f, eM2 = 0.25f, eSh1 = 0.19f, eSh2 = 0.12f, eAir = 0.42f;
+        const float mSub = std::exp(-12.5f * kInvSr), mLow = std::exp(-10.5f * kInvSr);
+        const float mMid = std::exp(-44.0f * kInvSr), mHi = std::exp(-92.0f * kInvSr), mPlate = std::exp(-22.0f * kInvSr);
+        const float mM1 = std::exp(-14.5f * kInvSr), mM2 = std::exp(-18.5f * kInvSr);
+        const float mSh1 = std::exp(-13.5f * kInvSr), mSh2 = std::exp(-18.0f * kInvSr), mAir = std::exp(-16.0f * kInvSr);
+        const size_t rend2Off = (size_t)(0.014f * kSr);
+        const size_t shimOff = (size_t)(0.016f * kSr);
+        for (size_t i = 0; i < n; ++i) {
+            float u = (float)i / (float)n;
+            float onset = (i < 24u) ? ((float)i * (1.0f / 24.0f)) : 1.0f;
+            float fade = applyTailFade(u);
+            float nL = nextNoise(rL), nR = nextNoise(rR);
+
+            // Deep chest-thumping saturated sub-impact
+            float rawSub = fastSin(pSub) * eSub + fastSin(pLow) * eLow;
+            float sub = (rawSub * 1.24f) / (1.0f + 0.35f * std::fabs(rawSub));
+            pSub += fSub * kInvSr; pLow += (fSub * 0.5f) * kInvSr;
+            if (fSub > 36.0f) fSub *= fSubMul;
+            eSub *= mSub; eLow *= mLow;
+
+            // Aggressive dual-layered steel-rending crunch
+            float rendBoost = (i >= rend2Off && i < rend2Off + 480u)
+                ? (0.58f * (1.0f - (float)(i - rend2Off) * (1.0f / 480.0f))) : 0.0f;
+            float biteL = midL.StepBp(nL, fMid, 0.42f) * (eMid + rendBoost) * 0.66f +
+                          hiL.StepBp(nL, fHi, 0.48f) * (eHi + rendBoost * 0.8f) * 0.46f;
+            float biteR = midR.StepBp(nR, fMid * 1.04f, 0.42f) * (eMid + rendBoost) * 0.66f +
+                          hiR.StepBp(nR, fHi * 1.05f, 0.48f) * (eHi + rendBoost * 0.8f) * 0.46f;
+            float plate = fastSin(pPlate) * ePlate;
+            float steelL = fastSin(pM1L) * eM1 + fastSin(pM2L) * eM2;
+            float steelR = fastSin(pM1R) * eM1 + fastSin(pM2R) * eM2;
+            pPlate += 412.0f * kInvSr;
+            pM1L += 1180.0f * kInvSr; pM1R += 1187.5f * kInvSr;
+            pM2L += 2140.0f * kInvSr; pM2R += 2129.0f * kInvSr;
+            eMid *= mMid; eHi *= mHi; ePlate *= mPlate; eM1 *= mM1; eM2 *= mM2;
+
+            // Stereo metallic shimmer tail (~180ms ringing overtones + fine spark)
+            float shL = 0.0f, shR = 0.0f;
+            if (i >= shimOff) {
+                float sAtk = std::min(1.0f, (float)(i - shimOff) * (1.0f / 260.0f));
+                shL = (fastSin(pSh1L) * eSh1 + fastSin(pSh2) * eSh2 + airL.StepHp(nL, fAir, 0.60f) * eAir * 0.34f) * sAtk;
+                shR = (fastSin(pSh1R) * eSh1 + fastSin(pSh2) * eSh2 + airR.StepHp(nR, fAir * 1.04f, 0.60f) * eAir * 0.34f) * sAtk;
+                pSh1L += 3240.0f * kInvSr; pSh1R += 3251.5f * kInvSr;
+                pSh2 += 4860.0f * kInvSr;
+                eSh1 *= mSh1; eSh2 *= mSh2; eAir *= mAir;
+            }
+
+            float sL = softClip((sub + plate + biteL + steelL + shL) * 1.15f * onset * fade);
+            float sR = softClip((sub + plate * 0.94f + biteR + steelR + shR) * 1.15f * onset * fade);
+            dst[i * 2 + 0] = clamp16(sL * 29400.0f);
+            dst[i * 2 + 1] = clamp16(sR * 29400.0f);
+        }
+        store("ink_hit_boss", std::move(buf));
+    }
+
+    // 20i. "ink_hit_crit" (~0.44s): critical counter-hit / parry-riposte / Phase-2 shatter / Boss finisher
+    //      0..14ms micro sub-drop & vacuum transient -> 14..440ms explosive low boom + katana chord (587/1175/2350/3520Hz) + wide stereo spark sizzle!
+    {
+        const size_t n = (size_t)(kSr * 0.44f);
+        auto buf = makeBuf(n);
+        int16_t* dst = reinterpret_cast<int16_t*>(buf->pcm.data());
+        uint32_t rL = 0xD1B54A32u, rR = 0x4F1BBCDCu;
+        Svf clkL, clkR, spkL, spkR;
+        const float fClk = svfFreq(4900.0f), fSpk = svfFreq(5400.0f);
+        // Phase 1 (0..14ms) micro sub-drop & vacuum snap
+        float pPre = 0.0f, fPre = 168.0f;
+        const float fPreMul = std::pow(38.0f / 168.0f, 1.0f / (0.014f * kSr));
+        float ePre = 0.84f, eClk = 1.05f;
+        const float mPre = std::exp(-55.0f * kInvSr), mClk = std::exp(-185.0f * kInvSr);
+        // Phase 2 (14..440ms) explosive boom + blazing katana overtone chord
+        float pBoom = 0.0f, fBoom = 122.0f;
+        const float fBoomMul = std::pow(34.0f / 122.0f, 1.0f / (0.075f * kSr));
+        float p1L = 0.0f, p1R = 0.0f, p2L = 0.0f, p2R = 0.0f, p3L = 0.0f, p3R = 0.0f, p4L = 0.0f, p4R = 0.0f, pShim = 0.0f;
+        float eBoom = 0.96f, e1 = 0.34f, e2 = 0.30f, e3 = 0.22f, e4 = 0.16f, eSpk = 0.72f;
+        const float mBoom = std::exp(-9.5f * kInvSr);
+        const float m1 = std::exp(-6.2f * kInvSr), m2 = std::exp(-7.6f * kInvSr);
+        const float m3 = std::exp(-10.5f * kInvSr), m4 = std::exp(-14.2f * kInvSr), mSpk = std::exp(-11.5f * kInvSr);
+        const size_t kExplodeAt = (size_t)(0.014f * kSr);
+        const size_t kVacStart = (size_t)(0.0095f * kSr);
+        const size_t skA = (size_t)(0.020f * kSr), skB = (size_t)(0.042f * kSr);
+        for (size_t i = 0; i < n; ++i) {
+            float u = (float)i / (float)n;
+            float onset = (i < 22u) ? ((float)i * (1.0f / 22.0f)) : 1.0f;
+            float fade = applyTailFade(u);
+            float nL = nextNoise(rL), nR = nextNoise(rR);
+
+            // Phase 1: sharp transient + micro sub-drop dipping cleanly into vacuum right before 14ms
+            float vacGain = 1.0f;
+            if (i >= kVacStart && i < kExplodeAt) {
+                float vu = (float)(i - kVacStart) / (float)(kExplodeAt - kVacStart);
+                vacGain = 1.0f - 0.72f * fastSin(vu * 0.5f);
+            }
+            float pre = fastSin(pPre) * ePre * vacGain;
+            float cL = clkL.StepBp(nL, fClk, 0.45f) * eClk * 0.58f * vacGain;
+            float cR = clkR.StepBp(nR, fClk * 1.05f, 0.45f) * eClk * 0.58f * vacGain;
+            pPre += fPre * kInvSr; if (fPre > 38.0f) fPre *= fPreMul;
+            ePre *= mPre; eClk *= mClk;
+
+            // Phase 2: explosive harmonic strike (14..440ms)
+            float exL = 0.0f, exR = 0.0f;
+            if (i >= kExplodeAt) {
+                float exAtk = std::min(1.0f, (float)(i - kExplodeAt) * (1.0f / 66.0f));
+                float rawBoom = fastSin(pBoom) * eBoom;
+                float boom = (rawBoom * 1.24f) / (1.0f + 0.36f * std::fabs(rawBoom));
+                float shim = 0.86f + 0.14f * fastSin(pShim);
+                pShim += 8.6f * kInvSr;
+                float spkEnv = eSpk;
+                if (i >= skA && i < skA + 280u) spkEnv += 0.35f * (1.0f - (float)(i - skA) * (1.0f / 280.0f));
+                if (i >= skB && i < skB + 260u) spkEnv += 0.25f * (1.0f - (float)(i - skB) * (1.0f / 260.0f));
+                float sL = spkL.StepHp(nL, fSpk, 0.56f) * spkEnv * 0.42f;
+                float sR = spkR.StepHp(nR, fSpk * 1.06f, 0.56f) * spkEnv * 0.42f;
+                float chL = (fastSin(p1L) * e1 + fastSin(p2L) * e2 + fastSin(p3L) * e3 + fastSin(p4L) * e4) * shim;
+                float chR = (fastSin(p1R) * e1 + fastSin(p2R) * e2 + fastSin(p3R) * e3 + fastSin(p4R) * e4) * shim;
+                exL = (boom + chL + sL) * exAtk;
+                exR = (boom + chR + sR) * exAtk;
+                pBoom += fBoom * kInvSr; if (fBoom > 34.0f) fBoom *= fBoomMul;
+                p1L += 587.33f * kInvSr;  p1R += 589.60f * kInvSr;
+                p2L += 1174.66f * kInvSr; p2R += 1170.80f * kInvSr;
+                p3L += 2349.32f * kInvSr; p3R += 2356.50f * kInvSr;
+                p4L += 3520.00f * kInvSr; p4R += 3509.00f * kInvSr;
+                eBoom *= mBoom; e1 *= m1; e2 *= m2; e3 *= m3; e4 *= m4; eSpk *= mSpk;
+            }
+
+            float outL = softClip((pre + cL + exL) * 1.18f * onset * fade);
+            float outR = softClip((pre + cR + exR) * 1.18f * onset * fade);
+            dst[i * 2 + 0] = clamp16(outL * 29500.0f);
+            dst[i * 2 + 1] = clamp16(outR * 29500.0f);
+        }
+        store("ink_hit_crit", std::move(buf));
+    }
+
+    // 20j. "ink_dash_snap" (~0.17s): crisp cyber-ink dash onset accent
+    //      4ms metallic sheath-click + tight pressurized air-whip sweep (3800->620Hz) + 190->85Hz whoosh thump
+    {
+        const size_t n = (size_t)(kSr * 0.17f);
+        auto buf = makeBuf(n);
+        int16_t* dst = reinterpret_cast<int16_t*>(buf->pcm.data());
+        uint32_t rL = 0x3C79AC49u, rR = 0x8F2D6E51u;
+        Svf whipL, whipR, tickL, tickR;
+        const float fTick = svfFreq(5500.0f);
+        float pSh1L = 0.0f, pSh1R = 0.0f, pSh2 = 0.0f;
+        float eSh = 0.56f, eTick = 1.10f;
+        const float mSh = std::exp(-240.0f * kInvSr), mTick = std::exp(-360.0f * kInvSr);
+        float fWhip = 3800.0f;
+        const float fWhipMul = std::pow(620.0f / 3800.0f, 1.0f / (0.135f * kSr));
+        float eWhip = 1.12f;
+        const float mWhip = std::exp(-22.5f * kInvSr);
+        float pThump = 0.0f, fThump = 190.0f;
+        const float fThumpMul = std::pow(85.0f / 190.0f, 1.0f / (0.055f * kSr));
+        float eThump = 0.62f;
+        const float mThump = std::exp(-30.0f * kInvSr);
+        for (size_t i = 0; i < n; ++i) {
+            float u = (float)i / (float)n;
+            float onset = (i < 16u) ? ((float)i * (1.0f / 16.0f)) : 1.0f; // ultra-snappy 0.36ms frame-1 bite
+            float fade = applyTailFade(u);
+            float nL = nextNoise(rL), nR = nextNoise(rR);
+
+            // Ultra-fast 4ms metallic sheath-click
+            float shL = (fastSin(pSh1L) * 0.62f + fastSin(pSh2) * 0.38f) * eSh +
+                        tickL.StepHp(nL, fTick, 0.45f) * eTick * 0.52f;
+            float shR = (fastSin(pSh1R) * 0.62f + fastSin(pSh2) * 0.38f) * eSh +
+                        tickR.StepHp(nR, fTick * 1.04f, 0.45f) * eTick * 0.52f;
+            pSh1L += 4200.0f * kInvSr; pSh1R += 4224.0f * kInvSr; pSh2 += 6420.0f * kInvSr;
+            eSh *= mSh; eTick *= mTick;
+
+            // Pressurized air-whip sweep (3800->620Hz) + subtle whoosh thump (190->85Hz)
+            float fW = svfFreq(fWhip);
+            if (fWhip > 620.0f) fWhip *= fWhipMul;
+            float wL = whipL.StepBp(nL, fW, 0.44f) * eWhip * 0.88f;
+            float wR = whipR.StepBp(nR, fW * 1.04f, 0.44f) * eWhip * 0.88f;
+            float thump = fastSin(pThump) * eThump;
+            pThump += fThump * kInvSr; if (fThump > 85.0f) fThump *= fThumpMul;
+            eWhip *= mWhip; eThump *= mThump;
+
+            float sL = softClip((shL + wL + thump) * 1.18f * onset * fade);
+            float sR = softClip((shR + wR + thump * 0.96f) * 1.18f * onset * fade);
+            dst[i * 2 + 0] = clamp16(sL * 29000.0f);
+            dst[i * 2 + 1] = clamp16(sR * 29000.0f);
+        }
+        store("ink_dash_snap", std::move(buf));
+    }
+
     // Join all parallel BGM workers and register buffers cleanly under a single lock
     thLegacyBgm.join();
     thZen.join();
@@ -3222,7 +3480,11 @@ const std::vector<AudioCatalogEntry>& AudioSystem::GetJukeboxSfxCatalog() {
         { "death_fire", "Fire Death", "烈焰死亡", 0 },
         { "death_electric", "Electric Death", "电击死亡", 0 },
         { "ink_dash", "Ink Dash", "水墨冲刺", 0 },
+        { "ink_dash_snap", "Dash Snap", "瞬闪鞘鸣", 0 },
         { "ink_slash", "Ink Slash", "水墨剑斩", 0 },
+        { "ink_hit_heavy", "Heavy Slash Hit", "重斩击中", 0 },
+        { "ink_hit_boss", "Boss Armor Hit", "首领斩击", 0 },
+        { "ink_hit_crit", "Critical Cleave", "会心断钢", 0 },
         { "ink_pogo_metal", "Steel Pogo", "精钢下劈", 0 },
         { "ink_parry_perfect", "Perfect Parry", "完美弹反", 0 },
         { "ink_step_wood_0", "Step Wood", "木桥脚步", 0 },

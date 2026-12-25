@@ -89,6 +89,20 @@ static void DrawBossPillarAnim(const InkBossPillar& pl, float camX, float camY, 
 void InkEngineRenderer::DrawInkBoss(const InkBossState& boss, float globalTime, float camX, float camY) const {
     if (!boss.active) return;
 
+    // Physical Hit-Recoil + high-frequency impact tremor (offset strictly on Boss bodies, never independent projectiles!)
+    const float mainTremorX = (boss.hitFlashTimer > 0.04f)
+        ? (std::sin(globalTime * 195.0f) * 1.8f * std::min(1.0f, boss.hitFlashTimer / 0.16f)) : 0.0f;
+    const float mainTremorY = (boss.hitFlashTimer > 0.04f)
+        ? (std::cos(globalTime * 165.0f) * 1.1f * std::min(1.0f, boss.hitFlashTimer / 0.16f)) : 0.0f;
+    const float recoilX = boss.hitRecoilX + mainTremorX;
+    const float recoilY = boss.hitRecoilY + mainTremorY;
+    const float twinTremorX = (boss.twinHitFlashTimer > 0.04f)
+        ? (std::sin(globalTime * 205.0f + 1.3f) * 1.8f * std::min(1.0f, boss.twinHitFlashTimer / 0.16f)) : 0.0f;
+    const float twinTremorY = (boss.twinHitFlashTimer > 0.04f)
+        ? (std::cos(globalTime * 175.0f + 0.7f) * 1.1f * std::min(1.0f, boss.twinHitFlashTimer / 0.16f)) : 0.0f;
+    const float twinRecX = boss.twinHitRecoilX + twinTremorX;
+    const float twinRecY = boss.twinHitRecoilY + twinTremorY;
+
     // 0. Ground Contact Shadows beneath Boss bodies (including aerial Bosses & Stage 28 Twins)
     if (boss.state != InkBossState::Dying) {
         auto drawBossContactShadow = [&](float bwx, float bFootY, float maxDist, float halfW, float maxAlpha) {
@@ -279,8 +293,8 @@ void InkEngineRenderer::DrawInkBoss(const InkBossState& boss, float globalTime, 
 
     if (boss.bossType == 1) {
         // Boss #2 REDESIGNED: Shrine Archon / 悬殿墨傀 — unified procedural Cyber-Ink silhouette (NO raster PNG!)
-        const float sx = boss.x - camX;
-        const float sy = boss.y - camY;
+        const float sx = boss.x + recoilX - camX;
+        const float sy = boss.y + recoilY - camY;
         const bool phase2 = (boss.hp <= 3);
         const bool hitFlash = (boss.hitFlashTimer > 0.0f);
         const bool stunFlick = (boss.state == InkBossState::DiveStun && (((int)(globalTime * 22.0f)) & 1) == 0);
@@ -355,7 +369,7 @@ void InkEngineRenderer::DrawInkBoss(const InkBossState& boss, float globalTime, 
 
     if (boss.bossType == 2) {
         // Boss #3: Gale Fan-Master / 绯扇墨客
-        const float sx = boss.x - camX, sy = boss.y - camY;
+        const float sx = boss.x + recoilX - camX, sy = boss.y + recoilY - camY;
         // Flowing horizontal sakura-cyan wind ribbons during active gust push
         if (std::fabs(boss.windPushVx) > 1.0f) {
             const float wDir = (boss.windPushVx > 0.0f) ? 1.0f : -1.0f;
@@ -437,7 +451,7 @@ void InkEngineRenderer::DrawInkBoss(const InkBossState& boss, float globalTime, 
 
     if (boss.bossType == 3) {
         // Boss #4: Ink Weaver / 织墨蛛姬
-        const float sx = boss.x - camX, sy = boss.y - camY;
+        const float sx = boss.x + recoilX - camX, sy = boss.y + recoilY - camY;
         const float bob = std::sin(globalTime * 3.6f) * 3.0f;
         const float by = sy + bob;
         const bool hitFlash = (boss.hitFlashTimer > 0.0f);
@@ -505,7 +519,7 @@ void InkEngineRenderer::DrawInkBoss(const InkBossState& boss, float globalTime, 
 
     if (boss.bossType == 4) {
         // Boss #5: Astral Shogun / 苍穹天尊
-        const float sx = boss.x - camX, sy = boss.y - camY;
+        const float sx = boss.x + recoilX - camX, sy = boss.y + recoilY - camY;
         const float dir = boss.facingRight ? 1.0f : -1.0f;
         const bool hitFlash = (boss.hitFlashTimer > 0.0f);
         const Color4 armorCol = hitFlash ? Color4{ 1.0f, 0.96f, 0.82f, 1.0f } : Color4{ 0.06f, 0.055f, 0.08f, 1.0f };
@@ -636,7 +650,7 @@ void InkEngineRenderer::DrawInkBoss(const InkBossState& boss, float globalTime, 
 
     if (boss.bossType == 5) {
         // Boss #6: Roulette Dice-Fiend / 骰机墨魔 (Cuphead King Dice inspired)
-        const float sx = boss.x - camX, sy = boss.y - camY;
+        const float sx = boss.x + recoilX - camX, sy = boss.y + recoilY - camY;
         const bool p2 = (boss.hp <= 5);
         const bool hitFlash = (boss.hitFlashTimer > 0.0f);
         const float bob = std::sin(globalTime * 4.2f) * 2.8f;
@@ -786,7 +800,7 @@ void InkEngineRenderer::DrawInkBoss(const InkBossState& boss, float globalTime, 
 
     if (boss.bossType == 6) {
         // Boss #7: Iron-Drake Express / 墨铁龙辇 (Cuphead Grim/Express 3-phase transformation!)
-        const float sx = boss.x - camX, sy = boss.y - camY;
+        const float sx = boss.x + recoilX - camX, sy = boss.y + recoilY - camY;
         const float dir = boss.facingRight ? 1.0f : -1.0f;
         const bool p2 = (boss.hp <= 8);
         const bool p3 = (boss.hp <= 5);
@@ -929,7 +943,7 @@ void InkEngineRenderer::DrawInkBoss(const InkBossState& boss, float globalTime, 
 
     if (boss.bossType == 7) {
         // Boss #8: Puppetmaster Opera / 梨园傀师 (Cuphead Sally Stageplay / Djimmi 3-Act theatre!)
-        const float sx = boss.x - camX, sy = boss.y - camY;
+        const float sx = boss.x + recoilX - camX, sy = boss.y + recoilY - camY;
         const bool act2 = (boss.hp <= 8 && boss.hp > 4);
         const bool act3 = (boss.hp <= 4);
         const bool hitFlash = (boss.hitFlashTimer > 0.0f);
@@ -1068,7 +1082,7 @@ void InkEngineRenderer::DrawInkBoss(const InkBossState& boss, float globalTime, 
 
     if (boss.bossType == 8) {
         // Boss #9: Bloom Lotus / 狂绽毒莲 (Cagney Carnation cyber-ink lotus!)
-        const float sx = boss.x - camX, sy = boss.y - camY;
+        const float sx = boss.x + recoilX - camX, sy = boss.y + recoilY - camY;
         const bool hitFlash = (boss.hitFlashTimer > 0.0f);
         const float bob = std::sin(globalTime * 3.0f) * 3.0f;
         const Color4 inkCol = hitFlash ? Color4{ 1.0f, 0.96f, 0.84f, 1.0f } : Color4{ 0.06f, 0.08f, 0.07f, 1.0f };
@@ -1368,7 +1382,7 @@ void InkEngineRenderer::DrawInkBoss(const InkBossState& boss, float globalTime, 
 
     if (boss.bossType == 9) {
         // Boss #10: Abyssal Galleon / 沧溟妖舰 (Captain Brineybeard ship + P3 Cala Maria Cyber-Medusa!)
-        const float sx = boss.x - camX, sy = boss.y - camY;
+        const float sx = boss.x + recoilX - camX, sy = boss.y + recoilY - camY;
         const bool p2 = (boss.hp <= 8 && boss.hp > 4);
         const bool p3 = (boss.hp <= 4);
         const bool hitFlash = (boss.hitFlashTimer > 0.0f);
@@ -1754,7 +1768,7 @@ void InkEngineRenderer::DrawInkBoss(const InkBossState& boss, float globalTime, 
             for (int k = 2; k >= 0; --k) {
                 if (boss.afterAlpha[k] > 0.04f) drawBodyA(boss.afterX[k] - camX, boss.afterY[k] - camY, boss.afterAlpha[k], true);
             }
-            drawBodyA(boss.x - camX, boss.y - camY, 1.0f, false);
+            drawBodyA(boss.x + recoilX - camX, boss.y + recoilY - camY, 1.0f, false);
         }
 
         // 5. Body B: 青鸢 (Aerial Diver — Winged Glacier-Cyan Hawk Assassin) + Afterimages
@@ -1804,7 +1818,7 @@ void InkEngineRenderer::DrawInkBoss(const InkBossState& boss, float globalTime, 
             for (int k = 2; k >= 0; --k) {
                 if (boss.twinAfterAlpha[k] > 0.04f) drawBodyB(boss.twinAfterX[k] - camX, boss.twinAfterY[k] - camY, boss.twinAfterAlpha[k], true);
             }
-            drawBodyB(boss.twinX - camX, boss.twinY - camY, 1.0f, false);
+            drawBodyB(boss.twinX + twinRecX - camX, boss.twinY + twinRecY - camY, 1.0f, false);
         }
 
         // 6. Active Blades: kind==3 Parryable Crescent Wave & kind==17 Hover-Aim Feather-Knives!
@@ -1845,7 +1859,7 @@ void InkEngineRenderer::DrawInkBoss(const InkBossState& boss, float globalTime, 
 
     if (boss.bossType == 11) {
         // Boss #12: Rhythm Drum-Fiend / 鼓魔 (120 BPM Cyber-Taiko Oni with beat-locked drum ring & drumsticks!)
-        const float sx = boss.x - camX, sy = boss.y - camY;
+        const float sx = boss.x + recoilX - camX, sy = boss.y + recoilY - camY;
         const bool p2 = (boss.hp <= 5);
         const bool hitFlash = (boss.hitFlashTimer > 0.0f);
         const float beatP = boss.beatPulse;
@@ -1952,7 +1966,7 @@ void InkEngineRenderer::DrawInkBoss(const InkBossState& boss, float globalTime, 
 
     if (boss.bossType == 12) {
         // Boss #13: Mirror-Blade Saint / 镜剑 (Ivory-Obsidian Cyber-Porcelain Sword Saint + 6-Shard Rotating Mirror Halo!)
-        const float sx = boss.x - camX, sy = boss.y - camY;
+        const float sx = boss.x + recoilX - camX, sy = boss.y + recoilY - camY;
         const bool p2 = (boss.hp <= 5);
         const bool hitFlash = (boss.hitFlashTimer > 0.0f);
         const float dir = boss.facingRight ? 1.0f : -1.0f;
@@ -2059,8 +2073,8 @@ void InkEngineRenderer::DrawInkBoss(const InkBossState& boss, float globalTime, 
         return;
     }
 
-    const float sx = boss.x - camX;
-    const float sy = boss.y - camY;
+    const float sx = boss.x + recoilX - camX;
+    const float sy = boss.y + recoilY - camY;
     const float dir = boss.facingRight ? 1.0f : -1.0f;
     const float bob = (boss.state == InkBossState::Idle || boss.state == InkBossState::Recover)
                     ? (std::sin(globalTime * 4.4f) * 2.2f) : 0.0f;
@@ -2161,8 +2175,21 @@ void InkEngineRenderer::DrawInkBoss(const InkBossState& boss, float globalTime, 
 
 void InkEngineRenderer::DrawInkBossPost(const InkBossState& boss, float globalTime, float camX, float camY) const {
     if (!boss.active || boss.state == InkBossState::Dying) return;
-    const float sx = boss.x - camX;
-    const float sy = boss.y - camY;
+    // Match exact physical recoil + high-frequency tremor from DrawInkBoss so Pass 2 masks, cracks & flashes stay locked!
+    const float mainTremorX = (boss.hitFlashTimer > 0.04f)
+        ? (std::sin(globalTime * 195.0f) * 1.8f * std::min(1.0f, boss.hitFlashTimer / 0.16f)) : 0.0f;
+    const float mainTremorY = (boss.hitFlashTimer > 0.04f)
+        ? (std::cos(globalTime * 165.0f) * 1.1f * std::min(1.0f, boss.hitFlashTimer / 0.16f)) : 0.0f;
+    const float recoilX = boss.hitRecoilX + mainTremorX;
+    const float recoilY = boss.hitRecoilY + mainTremorY;
+    const float twinTremorX = (boss.twinHitFlashTimer > 0.04f)
+        ? (std::sin(globalTime * 205.0f + 1.3f) * 1.8f * std::min(1.0f, boss.twinHitFlashTimer / 0.16f)) : 0.0f;
+    const float twinTremorY = (boss.twinHitFlashTimer > 0.04f)
+        ? (std::cos(globalTime * 175.0f + 0.7f) * 1.1f * std::min(1.0f, boss.twinHitFlashTimer / 0.16f)) : 0.0f;
+    const float twinRecX = boss.twinHitRecoilX + twinTremorX;
+    const float twinRecY = boss.twinHitRecoilY + twinTremorY;
+    const float sx = boss.x + recoilX - camX;
+    const float sy = boss.y + recoilY - camY;
 
     // A. Hand-Painted 4x-SSAA Boss Masks & Cores (mounted in Pass 2 HDR so full painted shading survives PS_InkResolve!)
     {
@@ -2219,8 +2246,8 @@ void InkEngineRenderer::DrawInkBossPost(const InkBossState& boss, float globalTi
                                               u0, 0.0f, u1, 1.0f, crimTint);
             }
             if (boss.twinActive && boss.twinHp > 0) {
-                const float tx = boss.twinX - camX;
-                const float ty = boss.twinY - camY - 13.0f;
+                const float tx = boss.twinX + twinRecX - camX;
+                const float ty = boss.twinY + twinRecY - camY - 13.0f;
                 const float sz = 30.0f;
                 const float tu0 = boss.twinFacingRight ? 0.0f : 1.0f;
                 const float tu1 = boss.twinFacingRight ? 1.0f : 0.0f;
@@ -2340,24 +2367,40 @@ void InkEngineRenderer::DrawInkBossPost(const InkBossState& boss, float globalTi
                 }
             }
 
-            // 2. Directional calligraphic impact cleave arc + HDR additive flash burst
-            if (u < 0.78f) {
-                const float cleaveFade = std::max(0.0f, 1.0f - u / 0.78f);
-                const float cleaveDeg = ((seed & 1) == 0) ? -32.0f : 32.0f;
-                const float cleaveLen = (48.0f + u * 34.0f);
+            // 2. Directional calligraphic impact cleave arc + crisp white-hot core hit-flash bloom!
+            {
+                const float flashPeak = std::pow(std::max(0.0f, std::min(1.0f, hitTimer / 0.22f)), 0.72f);
                 WinPlatform::SetAdditiveBlending(true);
-                WinPlatform::DrawRotatedQuad(bcx, bcy, cleaveLen, 8.0f * cleaveFade, cleaveDeg,
-                                             { accentCol.r, accentCol.g, accentCol.b, 0.72f * cleaveFade });
-                WinPlatform::DrawRotatedQuad(bcx, bcy, cleaveLen * 0.92f, 3.0f * cleaveFade, cleaveDeg,
-                                             { 1.00f, 0.98f, 0.92f, 0.96f * cleaveFade });
+                // Crisp brief white-gold core hit-flash right over struck Boss torso (unmistakable tactile confirmation!)
                 if (m_lightHaloTex != 0) {
-                    const float hSz = (38.0f + u * 36.0f);
-                    WinPlatform::DrawTexturedQuad(m_lightHaloTex, bcx - hSz * 0.5f, bcy - hSz * 0.5f, hSz, hSz,
+                    const float coreSz = std::max(brx, bry) * (2.25f + 0.55f * (1.0f - flashPeak));
+                    WinPlatform::DrawTexturedQuad(m_lightHaloTex, bcx - coreSz * 0.5f, bcy - coreSz * 0.5f, coreSz, coreSz,
                                                   0.0f, 0.0f, 1.0f, 1.0f,
-                                                  { accentCol.r, accentCol.g, accentCol.b, 0.68f * cleaveFade }, cleaveDeg);
+                                                  { 1.00f, 0.96f, 0.80f, 0.88f * flashPeak });
                 } else {
-                    DrawInkSoftHalo(bcx, bcy, 22.0f + u * 16.0f, { accentCol.r, accentCol.g, accentCol.b, 0.62f * cleaveFade },
-                                    { accentCol.r, accentCol.g, accentCol.b, 0.0f }, 10);
+                    DrawInkSoftHalo(bcx, bcy, std::max(brx, bry) * 1.25f,
+                                    { 1.00f, 0.96f, 0.82f, 0.76f * flashPeak },
+                                    { accentCol.r, accentCol.g, accentCol.b, 0.0f }, 12);
+                }
+                if (u < 0.38f) {
+                    const float hotA = (1.0f - u / 0.38f);
+                    DrawInkCircleApprox(bcx, bcy, std::min(brx, bry) * (1.15f + 0.30f * u),
+                                        { 1.00f, 0.99f, 0.92f, 0.62f * hotA });
+                }
+                if (u < 0.78f) {
+                    const float cleaveFade = std::max(0.0f, 1.0f - u / 0.78f);
+                    const float cleaveDeg = ((seed & 1) == 0) ? -32.0f : 32.0f;
+                    const float cleaveLen = (48.0f + u * 34.0f);
+                    WinPlatform::DrawRotatedQuad(bcx, bcy, cleaveLen, 8.0f * cleaveFade, cleaveDeg,
+                                                 { accentCol.r, accentCol.g, accentCol.b, 0.72f * cleaveFade });
+                    WinPlatform::DrawRotatedQuad(bcx, bcy, cleaveLen * 0.92f, 3.0f * cleaveFade, cleaveDeg,
+                                                 { 1.00f, 0.98f, 0.92f, 0.96f * cleaveFade });
+                    if (m_lightHaloTex != 0) {
+                        const float hSz = (38.0f + u * 36.0f);
+                        WinPlatform::DrawTexturedQuad(m_lightHaloTex, bcx - hSz * 0.5f, bcy - hSz * 0.5f, hSz, hSz,
+                                                      0.0f, 0.0f, 1.0f, 1.0f,
+                                                      { accentCol.r, accentCol.g, accentCol.b, 0.68f * cleaveFade }, cleaveDeg);
+                    }
                 }
                 WinPlatform::SetAdditiveBlending(false);
             }
@@ -2385,8 +2428,8 @@ void InkEngineRenderer::DrawInkBossPost(const InkBossState& boss, float globalTi
                 drawInkHitImpact(sx, cyA, 22.0f, 24.0f, boss.hitFlashTimer, { 1.00f, 0.24f, 0.38f, 1.0f }, boss.mainHp);
             }
             if (boss.twinActive && boss.twinHp > 0) {
-                const float tx = boss.twinX - camX;
-                const float ty = boss.twinY - camY;
+                const float tx = boss.twinX + twinRecX - camX;
+                const float ty = boss.twinY + twinRecY - camY;
                 if (twinsP2 || boss.twinHp <= std::max(1, boss.twinMaxHp / 2)) {
                     drawPhase2Damage(tx, ty, 18.0f, 18.0f, { 0.18f, 0.96f, 1.00f, 1.0f }, 102);
                 }
@@ -2586,11 +2629,11 @@ void InkEngineRenderer::DrawInkBossPost(const InkBossState& boss, float globalTi
             }
         };
         if (boss.mainHp > 0) {
-            drawMiniSeals(boss.x - camX, boss.y - camY - 56.0f, boss.mainHp, boss.mainMaxHp,
+            drawMiniSeals(boss.x + recoilX - camX, boss.y + recoilY - camY - 56.0f, boss.mainHp, boss.mainMaxHp,
                           { 1.0f, 0.84f, 0.32f, 0.98f }, { 1.0f, 0.22f, 0.36f, 1.0f });
         }
         if (boss.twinActive && boss.twinHp > 0) {
-            drawMiniSeals(boss.twinX - camX, boss.twinY - camY - 34.0f, boss.twinHp, boss.twinMaxHp,
+            drawMiniSeals(boss.twinX + twinRecX - camX, boss.twinY + twinRecY - camY - 34.0f, boss.twinHp, boss.twinMaxHp,
                           { 1.0f, 0.84f, 0.32f, 0.98f }, { 0.18f, 0.96f, 1.0f, 1.0f });
         }
         if (boss.state == InkBossState::TwinAbsorb) {
@@ -2823,10 +2866,10 @@ void InkEngineRenderer::DrawDynamicRimHighlights(float camX, float camY, float g
                             : (aerialA ? bs.y : (bs.y - 26.0f));
             const float rxA = (bs.bossType == 8 || bs.bossType == 9) ? 38.0f : 22.0f;
             const float ryA = (bs.bossType == 8 || bs.bossType == 9) ? 44.0f : 28.0f;
-            drawBossRimArc(bs.x, cyA, rxA, ryA);
+            drawBossRimArc(bs.x + bs.hitRecoilX, cyA + bs.hitRecoilY, rxA, ryA);
         }
         if (bs.bossType == 10 && bs.twinActive && bs.twinHp > 0) {
-            drawBossRimArc(bs.twinX, bs.twinY, 21.0f, 19.0f);
+            drawBossRimArc(bs.twinX + bs.twinHitRecoilX, bs.twinY + bs.twinHitRecoilY, 21.0f, 19.0f);
         }
     }
 

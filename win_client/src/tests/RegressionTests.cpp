@@ -2244,14 +2244,14 @@ int RunTestP0P1(GameApp& app) {
             {
                 app.StartInkEngineStage(0);
                 w.SetHitstopEnabled(true);
-                // A. Horizontal forward slash (0.0 rad) shatters Peak 2 BreakBrick with zero shake
+                // A. Horizontal forward slash (0.0 rad) shatters Peak 2 BreakBrick with calibrated Wave 3 impact punch & micro-shake
                 int sb0 = w.CountActiveBreakBricks();
                 w.DebugTeleportHero(5432.0f, 4968.0f);
                 for (int i = 0; i < 6; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
                 w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
-                bool sbOk = w.IsInkSlashing() && (w.CountActiveBreakBricks() < sb0) && (w.GetShakeTimer() <= 0.0001f);
+                bool sbOk = w.IsInkSlashing() && (w.CountActiveBreakBricks() < sb0) && (w.GetShakeTimer() > 0.0f) && (w.GetCamPunchMag() > 0.5f);
 
-                // B. Diagonal up-right slash (-0.46 rad) slays Peak 3 Ink Shadow Wisp (tid=173) with zero shake
+                // B. Diagonal up-right slash (-0.46 rad) slays Peak 3 Ink Shadow Wisp (tid=173) with calibrated impact feel
                 for (int i = 0; i < 18; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
                 w.DebugTeleportHero(6074.0f, 4898.0f);
                 for (int i = 0; i < 4; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
@@ -2259,7 +2259,7 @@ int RunTestP0P1(GameApp& app) {
                 w.Update(1.0f / 60.0f, false, false, false, false, false, true, -0.46f, true);
                 bool diagOk = (std::fabs(w.GetInkSlashAngle() - (-0.46f)) < 0.01f);
                 for (int i = 0; i < 3; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
-                bool wispOk = diagOk && (we0 >= 1) && (w.CountActiveInkEnemies() < we0) && !w.IsHeroDead() && (w.GetShakeTimer() <= 0.0001f);
+                bool wispOk = diagOk && (we0 >= 1) && (w.CountActiveInkEnemies() < we0) && !w.IsHeroDead() && (w.GetShakeTimer() > 0.0f);
 
                 // C. Straight upward slash (-1.5708 rad) pops Stage 0 Lantern (5700, 4972) from below
                 for (int i = 0; i < 18; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
@@ -2303,14 +2303,14 @@ int RunTestP0P1(GameApp& app) {
                 w.DebugTeleportHero(oniX1 - 22.0f, oniY1);
                 w.Update(1.0f / 60.0f, false, false, false, false);
                 w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
-                bool oniSlayOk = (w.CountInkEnemiesByType(901) < oniCnt0) && (w.GetInkDashCharges() == 1) && (w.GetShakeTimer() <= 0.0001f);
+                bool oniSlayOk = (w.CountInkEnemiesByType(901) < oniCnt0) && (w.GetInkDashCharges() == 1) && (w.GetShakeTimer() > 0.0f) && (w.GetCamPunchMag() > 0.5f);
 
                 // 2. Downward aerial pogo slash over stationary Wisp (6098, 4886)
                 for (int i = 0; i < 18; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
                 w.DebugTeleportHero(6098.0f, 4858.0f);
                 w.Update(1.0f / 60.0f, false, false, false, false);
                 w.Update(1.0f / 60.0f, false, false, false, false, false, true, 1.5708f, true);
-                bool pogoOk = (w.GetHeroVy() < -150.0f) && (w.GetInkDashCharges() == 1) && (w.GetShakeTimer() <= 0.0001f);
+                bool pogoOk = (w.GetHeroVy() < -150.0f) && (w.GetInkDashCharges() == 1) && (w.GetShakeTimer() > 0.0f) && (w.GetCamPunchMag() > 0.5f);
 
                 // 3. Awakening Ink Crow (tid=195) on Stage 0 wakes and chases hero within 200px
                 float crowX0 = 0.0f, crowY0 = 0.0f, crowX1 = 0.0f, crowY1 = 0.0f;
@@ -2339,7 +2339,7 @@ int RunTestP0P1(GameApp& app) {
                     float ang = std::atan2(spY - oy, spX - ox);
                     w.DebugTeleportHero(ox - std::cos(ang) * 20.0f, oy - std::sin(ang) * 20.0f);
                     w.Update(1.0f / 60.0f, false, false, false, false, false, true, ang, true);
-                    bool reflectedOk = (w.CountReflectedProjectiles() >= 1) && (w.GetInkDashCharges() == 1) && (w.GetShakeTimer() <= 0.0001f);
+                    bool reflectedOk = (w.CountReflectedProjectiles() >= 1) && (w.GetInkDashCharges() == 1) && (w.GetShakeTimer() > 0.0f) && (w.GetCamPunchMag() > 0.5f);
                     bool slewSpirit = false;
                     for (int i = 0; i < 120; ++i) {
                         w.Update(1.0f / 60.0f, false, false, false, false);
@@ -2367,10 +2367,10 @@ int RunTestP0P1(GameApp& app) {
                 for (int i = 0; i < 25; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
                 const bool combatIntOk = (w.GetInkCombatIntensity() > 0.50f);
 
-                // Direct slash drops HP 5 -> 4 with zero shake
+                // Direct slash drops HP 5 -> 4 with calibrated Wave 3 Boss impact feel
                 w.DebugTeleportHero(w.GetInkBossX() - 26.0f, w.GetInkBossY() - 18.0f);
                 w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
-                const bool meleeHitOk = (w.GetInkBossHp() == 4) && (w.GetShakeTimer() <= 0.0001f);
+                const bool meleeHitOk = (w.GetInkBossHp() == 4) && (w.GetShakeTimer() > 0.0f) && (w.GetCamPunchMag() > 0.5f);
 
                 // Force Orb Barrage & Parry orb back into Boss (HP 4 -> 3)
                 w.DebugTeleportHero(5060.0f, 5058.0f);
@@ -2571,7 +2571,7 @@ int RunTestP0P1(GameApp& app) {
                     w.DebugTeleportHero(4930.0f, 4956.0f);
                     for (int i = 0; i < 100; ++i) {
                         w.Update(1.0f / 60.0f, false, false, false, false);
-                        if (w.GetInkBossHp() <= 5 && w.GetShakeTimer() <= 0.0001f) { b2ParryOk = true; break; }
+                        if (w.GetInkBossHp() <= 5 && w.GetCamPunchMag() > 0.5f) { b2ParryOk = true; break; }
                     }
                 }
                 // Parry-execute Boss #2 from HP=1
@@ -3408,6 +3408,14 @@ int RunTestP0P1(GameApp& app) {
                                dashShatterOk && dashConsumed && dashRefreshed && dashCamStableOk &&
                                inkAudioOk && slashOk && mobTerrainOk && bossStageOk && newStagesOk && parkourMechOk && hardStagesOk && inkSaveOk && isoOk &&
                                tuningSplitOk && cyberTexOk && w.IsInkEngineStage() && w.IsInkWashMode();
+            if (!engActiveOk && rf) {
+                std::fprintf(rf, "FAIL engActive: lnch=%d hub=%d stg=%d nl=%d dSh=%d dCn=%d dRf=%d dCam=%d aud=%d sl=%d mob=%d bss=%d new=%d pkr=%d hrd=%d sv=%d iso=%d tun=%d tex=%d\n",
+                             launcherOk?1:0, hubOk?1:0, stagesOk?1:0, nightLightsOk?1:0,
+                             dashShatterOk?1:0, dashConsumed?1:0, dashRefreshed?1:0, dashCamStableOk?1:0,
+                             inkAudioOk?1:0, slashOk?1:0, mobTerrainOk?1:0, bossStageOk?1:0,
+                             newStagesOk?1:0, parkourMechOk?1:0, hardStagesOk?1:0, inkSaveOk?1:0,
+                             isoOk?1:0, tuningSplitOk?1:0, cyberTexOk?1:0);
+            }
             for (int i = 0; i < 22; ++i) w.Update(1.0f / 60.0f, false, false, false, false);
             for (int i = 0; i < 14; ++i) w.Update(1.0f / 60.0f, false, true, (i == 2), (i >= 2 && i < 12));
             bool engFxOk = (w.GetInkMarkCount() > 0) && (w.GetWeatherParticleCount() > 0);
@@ -3958,10 +3966,190 @@ int RunTestP0P1(GameApp& app) {
                 }
             }
 
+            // 17. Wave 3 Systems Check: 4 combat impact SFX, 115ms slash & dash input buffering,
+            //     directional camera punch + Boss physical recoil + cleave + impactFrame,
+            //     Celeste upward ceiling corner correction, and 5-mode Art Style shader/panel sync.
+            bool wave3Ok = true;
+            {
+                static const char* kWave3AudioIds[] = {
+                    "ink_hit_heavy", "ink_hit_boss", "ink_hit_crit", "ink_dash_snap"
+                };
+                bool w3AudioOk = (w.GetAudio().GetJukeboxSfxCatalog().size() >= 123);
+                for (const char* aid : kWave3AudioIds) {
+                    if (w.GetAudio().TestDecodeOggBytes(aid) == 0) {
+                        w3AudioOk = false;
+                        if (rf) std::fprintf(rf, "FAIL wave3Audio missing=%s\n", aid);
+                    }
+                }
+
+                // 17b. 115ms Slash & Dash Input Buffering on flat Cyber-Ink floor
+                LevelFileData bufLvl{};
+                bufLvl.valid = true;
+                bufLvl.footerSize = sizeof(bufLvl.footer);
+                LevelEditor::WriteFooterInt(bufLvl.footer, 36, 10);
+                LevelEditor::WriteFooterInt(bufLvl.footer, 56, 5000);
+                LevelEditor::WriteFooterInt(bufLvl.footer, 60, 5048);
+                {
+                    RawGameRectData fl{};
+                    fl.magic = 2096; fl.uid = 1; fl.typeId = 7; fl.layer = 5;
+                    fl.x1 = 4600.0f; fl.y1 = 5080.0f; fl.x2 = 5600.0f; fl.y2 = 5140.0f;
+                    fl.isPassable = 0; fl.scale = 1.0f; fl.moveDirX = 1; fl.moveDirY = 1;
+                    fl.colorR = fl.colorG = fl.colorB = fl.colorA = 255;
+                    bufLvl.rects.push_back(fl);
+                }
+                w.LoadLevelFromData(bufLvl, 1, true);
+                w.SetInkEngineStage(true);
+                for (int f = 0; f < 20; ++f) w.Update(1.0f / 60.0f, false, false, false, false);
+
+                // Slash buffer: fire slash #1, wait until slash finishes while cooldown is still 0.02..0.075s,
+                // tap attack once at custom angle 0.42 rad, then step with NO input -> must auto-fire!
+                w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+                bool slash1Ok = w.HasActiveInkSlash();
+                bool slashBufQueued = false;
+                for (int f = 0; f < 16; ++f) {
+                    w.Update(1.0f / 60.0f, false, false, false, false);
+                    if (!w.HasActiveInkSlash() && w.GetInkSlashCooldown() > 0.015f && w.GetInkSlashCooldown() < 0.080f) {
+                        w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.42f, true);
+                        slashBufQueued = !w.HasActiveInkSlash() && (w.GetInkState().slashBufferTimer > 0.05f);
+                        break;
+                    }
+                }
+                bool slashBufFired = false;
+                if (slashBufQueued) {
+                    for (int f = 0; f < 10; ++f) {
+                        w.Update(1.0f / 60.0f, false, false, false, false);
+                        if (w.HasActiveInkSlash() && std::fabs(w.GetInkSlashAngle() - 0.42f) < 0.05f) {
+                            slashBufFired = true;
+                            break;
+                        }
+                    }
+                }
+                const bool w3SlashBufOk = slash1Ok && slashBufQueued && slashBufFired;
+
+                // Dash buffer: wait until clean cooldown, fire dash #1, wait until dash ends with cooldown 0.015..0.08s,
+                // tap dash once, then step with NO input -> must auto-dash!
+                for (int f = 0; f < 24; ++f) w.Update(1.0f / 60.0f, false, false, false, false);
+                w.Update(1.0f / 60.0f, false, true, false, false, true, false);
+                bool dash1Ok = w.IsInkDashActive();
+                bool dashBufQueued = false;
+                for (int f = 0; f < 16; ++f) {
+                    w.Update(1.0f / 60.0f, false, false, false, false);
+                    if (!w.IsInkDashActive() && w.GetInkState().dashCooldown > 0.015f && w.GetInkState().dashCooldown < 0.080f) {
+                        w.Update(1.0f / 60.0f, false, true, false, false, true, false);
+                        dashBufQueued = !w.IsInkDashActive() && (w.GetInkState().dashBufferTimer > 0.05f);
+                        break;
+                    }
+                }
+                bool dashBufFired = false;
+                if (dashBufQueued) {
+                    for (int f = 0; f < 10; ++f) {
+                        w.Update(1.0f / 60.0f, false, false, false, false);
+                        if (w.IsInkDashActive()) {
+                            dashBufFired = true;
+                            break;
+                        }
+                    }
+                }
+                const bool w3DashBufOk = dash1Ok && dashBufQueued && dashBufFired;
+
+                // 17c. Directional camera punch + Boss physical hit-recoil + Cleave + ImpactFrame
+                app.StartInkEngineStage(9); // Stage 10 Shrine Archon (maxHp=7, phase2Threshold=3)
+                w.SetHitstopEnabled(true);
+                w.DebugSetInkBossHp(4);
+                for (int f = 0; f < 6; ++f) w.Update(1.0f / 60.0f, false, false, false, false);
+                w.DebugTeleportHero(w.GetInkBossX() - 38.0f, w.GetInkBossY() + 4.0f);
+                w.Update(1.0f / 60.0f, false, false, false, false, false, true, 0.0f, true);
+                const float punchMag = w.GetCamPunchMag();
+                const float bossRecoilMag = std::hypot(w.GetInkState().boss.hitRecoilX, w.GetInkState().boss.hitRecoilY);
+                const bool cleaveSpawned = !w.GetInkState().cleaves.empty();
+                const bool impactTriggered = (w.GetInkState().impactFrameTimer > 0.03f);
+                const bool bossHitLanded = (w.GetInkBossHp() == 3);
+                for (int f = 0; f < 18; ++f) w.Update(1.0f / 60.0f, false, false, false, false);
+                const float bossRecoilAfter = std::hypot(w.GetInkState().boss.hitRecoilX, w.GetInkState().boss.hitRecoilY);
+                const bool w3ImpactOk = bossHitLanded && (punchMag > 0.5f) && (bossRecoilMag > 5.0f) &&
+                                        (bossRecoilAfter < bossRecoilMag) && cleaveSpawned && impactTriggered;
+
+                // 17d. Cyber-Ink Celeste upward ceiling corner correction (<= 5.5px horizontal overlap)
+                w.LoadLevelFromData(bufLvl, 1, true);
+                w.SetInkEngineStage(true);
+                for (int f = 0; f < 15; ++f) w.Update(1.0f / 60.0f, false, false, false, false);
+                const float baseHeroX = w.GetHeroX();
+                const float baseHeroHalfW = w.GetHeroWidth() * 0.5f;
+                {
+                    RawGameRectData ceilBlock{};
+                    ceilBlock.magic = 2096; ceilBlock.uid = 2; ceilBlock.typeId = 7; ceilBlock.layer = 5;
+                    ceilBlock.x1 = baseHeroX + baseHeroHalfW - 3.0f; // exact 3.0px shoulder overlap (<= 5.5px!)
+                    ceilBlock.y1 = 4980.0f;
+                    ceilBlock.x2 = ceilBlock.x1 + 90.0f;
+                    ceilBlock.y2 = 5028.0f;
+                    ceilBlock.isPassable = 0; ceilBlock.scale = 1.0f; ceilBlock.moveDirX = 1; ceilBlock.moveDirY = 1;
+                    ceilBlock.colorR = ceilBlock.colorG = ceilBlock.colorB = ceilBlock.colorA = 255;
+                    bufLvl.rects.push_back(ceilBlock);
+                }
+                w.LoadLevelFromData(bufLvl, 1, true);
+                w.SetInkEngineStage(true);
+                for (int f = 0; f < 15; ++f) w.Update(1.0f / 60.0f, false, false, false, false);
+                const float ccStartX = w.GetHeroX();
+                float ccMinY = w.GetHeroY();
+                for (int f = 0; f < 26; ++f) {
+                    w.Update(1.0f / 60.0f, false, false, (f == 0), (f < 16));
+                    if (w.GetHeroY() < ccMinY) ccMinY = w.GetHeroY();
+                }
+                const bool w3CornerOk = !w.IsHeroDead() && (ccMinY < 5015.0f) && (w.GetHeroX() < ccStartX - 2.0f);
+
+                // 17e. All 5 Art Style modes (0..4) + RenderLabPanel Ultra/Eco preservation + D3D11 frame render
+                bool w3StylesOk = true;
+                {
+                    InkRenderLabPanel styleLab;
+                    PostFxParams styleFx{};
+                    for (int m = 0; m < RenderLabSettings::kArtStyleCount; ++m) {
+                        styleLab.SetArtStyleMode(m);
+                        styleLab.ApplyToPostFx(styleFx);
+                        const char* en = RenderLabSettings::ArtStyleName(m, false);
+                        const char* zh = RenderLabSettings::ArtStyleName(m, true);
+                        if (styleLab.GetArtStyleMode() != m || styleFx.inkArtStyle != m ||
+                            !en || !en[0] || !zh || !zh[0]) {
+                            w3StylesOk = false;
+                        }
+                    }
+                    styleLab.SetArtStyleMode(3);
+                    styleLab.ApplyPresetEco();
+                    if (styleLab.GetArtStyleMode() != 3) w3StylesOk = false;
+                    styleLab.ApplyPresetUltra();
+                    if (styleLab.GetArtStyleMode() != 3) w3StylesOk = false;
+
+                    app.StartInkEngineStage(44);
+                    for (int m = 0; m < RenderLabSettings::kArtStyleCount; ++m) {
+                        w.SetInkArtStyle(m);
+                        if (w.GetInkArtStyle() != m) w3StylesOk = false;
+                        WinPlatform::BeginFrame(0.06f, 0.08f, 0.12f);
+                        app.Draw();
+                        WinPlatform::EndFrame();
+                    }
+                    w.SetInkArtStyle(0);
+                    app.GetInkRenderLab().SetArtStyleMode(0);
+                }
+
+                wave3Ok = w3AudioOk && w3SlashBufOk && w3DashBufOk && w3ImpactOk && w3CornerOk && w3StylesOk;
+                if (!wave3Ok && rf) {
+                    std::fprintf(rf, "FAIL wave3: audio=%d(sz=%zu) sBuf=%d(%d/%d/%d) dBuf=%d(%d/%d/%d) imp=%d(hp=%d,p=%.2f,r0=%.2f,r1=%.2f,cl=%d,if=%d) cc=%d(minY=%.1f,dx=%.1f) sty=%d\n",
+                                 w3AudioOk ? 1 : 0, w.GetAudio().GetJukeboxSfxCatalog().size(),
+                                 w3SlashBufOk ? 1 : 0, slash1Ok ? 1 : 0, slashBufQueued ? 1 : 0, slashBufFired ? 1 : 0,
+                                 w3DashBufOk ? 1 : 0, dash1Ok ? 1 : 0, dashBufQueued ? 1 : 0, dashBufFired ? 1 : 0,
+                                 w3ImpactOk ? 1 : 0, w.GetInkBossHp(), punchMag, bossRecoilMag, bossRecoilAfter,
+                                 cleaveSpawned ? 1 : 0, impactTriggered ? 1 : 0,
+                                 w3CornerOk ? 1 : 0, ccMinY, w.GetHeroX() - ccStartX,
+                                 w3StylesOk ? 1 : 0);
+                }
+            }
+
             pzl33Ok = st33Ok && st37Ok && st41BoostOk;
+            if (!pzl33Ok && rf) {
+                std::fprintf(rf, "FAIL pzl33: st33=%d st37=%d st41Boost=%d\n", st33Ok?1:0, st37Ok?1:0, st41BoostOk?1:0);
+            }
             pzl34Ok = st34Ok && st38Ok && st42BellOk;
             pzl35Ok = st35Ok && st39Ok && st43SplitOk;
-            pzl36Ok = st36Ok && st40Ok && st44Ok && stRushOk && st45to48Ok && wave2Ok;
+            pzl36Ok = st36Ok && st40Ok && st44Ok && stRushOk && st45to48Ok && wave2Ok && wave3Ok;
             inkPuzzleOk = pzlHubOk && pzlPrismOk && pzlBlkOk && pzlYyOk && pzlVltOk &&
                           pzl33Ok && pzl34Ok && pzl35Ok && pzl36Ok;
             app.SetScreen(AppScreen::MainMenu);
