@@ -1075,6 +1075,13 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR lpCmdLine, int) {
                 for (int i = 0; i < 36; ++i) {
                     app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
                 }
+                if (app.GetWorld().IsInkBossActive()) {
+                    const float bx = app.GetWorld().GetInkBossX();
+                    const float hx = app.GetWorld().GetHeroX();
+                    const float hy = app.GetWorld().GetHeroY();
+                    const float midX = (std::max)(hx, bx - 165.0f);
+                    app.GetWorld().DebugTeleportHero(midX, hy);
+                }
                 app.GetWorld().DebugSnapCameraToHero();
                 app.GetWorld().Update(1.0f / 60.0f, false, false, false, false);
             }

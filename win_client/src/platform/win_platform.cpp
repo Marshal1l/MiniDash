@@ -557,12 +557,17 @@ cbuffer CbBlur : register(b0) {
 };
 
 float4 PS_BloomExtract(FSPosUV i) : SV_TARGET {
+    // 4-tap Karis-weighted anti-firefly downsample for flicker-free velvety bloom
     float2 tx = uBlur.xy;
     float3 c0 = gScene.Sample(gLinear, i.uv + float2(-tx.x, -tx.y)).rgb;
     float3 c1 = gScene.Sample(gLinear, i.uv + float2( tx.x, -tx.y)).rgb;
     float3 c2 = gScene.Sample(gLinear, i.uv + float2(-tx.x,  tx.y)).rgb;
     float3 c3 = gScene.Sample(gLinear, i.uv + float2( tx.x,  tx.y)).rgb;
-    float3 col = (c0 + c1 + c2 + c3) * 0.25f;
+    float w0 = 1.0f / (1.0f + max(c0.r, max(c0.g, c0.b)));
+    float w1 = 1.0f / (1.0f + max(c1.r, max(c1.g, c1.b)));
+    float w2 = 1.0f / (1.0f + max(c2.r, max(c2.g, c2.b)));
+    float w3 = 1.0f / (1.0f + max(c3.r, max(c3.g, c3.b)));
+    float3 col = (c0 * w0 + c1 * w1 + c2 * w2 + c3 * w3) / max(1e-4f, w0 + w1 + w2 + w3);
     float br = max(col.r, max(col.g, col.b));
     float thr = uBlur.z;
     float knee = max(0.001f, uBlur.w);
@@ -573,12 +578,15 @@ float4 PS_BloomExtract(FSPosUV i) : SV_TARGET {
 }
 
 float4 PS_BloomBlur(FSPosUV i) : SV_TARGET {
+    // 7-tap bilinear-optimized wide Gaussian for silky velvet glow with zero banding
     float2 off = uBlur.xy;
-    float3 col = gScene.Sample(gLinear, i.uv).rgb * 0.2270270f;
-    col += gScene.Sample(gLinear, i.uv + off * 1.3846154f).rgb * 0.3162162f;
-    col += gScene.Sample(gLinear, i.uv - off * 1.3846154f).rgb * 0.3162162f;
-    col += gScene.Sample(gLinear, i.uv + off * 3.2307692f).rgb * 0.0702703f;
-    col += gScene.Sample(gLinear, i.uv - off * 3.2307692f).rgb * 0.0702703f;
+    float3 col = gScene.Sample(gLinear, i.uv).rgb * 0.1964825f;
+    col += gScene.Sample(gLinear, i.uv + off * 1.4117647f).rgb * 0.2969069f;
+    col += gScene.Sample(gLinear, i.uv - off * 1.4117647f).rgb * 0.2969069f;
+    col += gScene.Sample(gLinear, i.uv + off * 3.2941176f).rgb * 0.0944704f;
+    col += gScene.Sample(gLinear, i.uv - off * 3.2941176f).rgb * 0.0944704f;
+    col += gScene.Sample(gLinear, i.uv + off * 5.1764706f).rgb * 0.0103814f;
+    col += gScene.Sample(gLinear, i.uv - off * 5.1764706f).rgb * 0.0103814f;
     return float4(col, 1.0f);
 }
 
@@ -1232,6 +1240,29 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
         float silHalo = (1.0f - fgAlpha) * smoothstep(0.24f, 0.82f, edgeBleed) * 0.22f;
         composed = lerp(composed, (isNight ? float3(0.03f, 0.05f, 0.08f) : float3(0.14f, 0.15f, 0.14f)) * paperFiber, silHalo);
 
+        // Subtle atmospheric volumetric light shafts (open-sky outdoor moods) & cool abyssal under-mist (dark moods)
+        if (hasInkBg > 0.5f) {
+            float skyOpen = (1.0f - fgAlpha * 0.72f);
+            if (isBrightAlt && !isCrystalCavern) {
+                float rayCoord = (uv.x * 1.15f - uv.y * 0.62f) * 6.5f + scrollX * 0.00018f;
+                float rayWave = 0.55f * sin(rayCoord + timeSec * 0.22f) + 0.45f * sin(rayCoord * 2.13f - timeSec * 0.15f + 1.4f);
+                float rayBeam = smoothstep(0.35f, 0.92f, rayWave) * smoothstep(0.88f, 0.06f, uv.y) * skyOpen;
+                float3 rayTint = isGoldenCitadel ? float3(1.00f, 0.88f, 0.56f)
+                               : (isSakuraDay    ? float3(1.00f, 0.86f, 0.90f)
+                               : (isAuroraPeak   ? float3(0.54f, 0.96f, 1.00f)
+                               : (isJadeGorge    ? float3(0.76f, 1.00f, 0.90f)
+                                                 : float3(1.00f, 0.96f, 0.86f))));
+                composed += rayTint * (rayBeam * 0.058f);
+            } else if (isNight || isBloodMoon || isCrystalCavern) {
+                float lowFog = smoothstep(0.72f, 1.00f, uv.y) * skyOpen;
+                float fogN = ValueNoise2D(float2(uv.x * 5.2f + timeSec * 0.06f + scrollX * 0.00022f, uv.y * 8.0f));
+                float3 fogCol = isBloodMoon ? float3(0.46f, 0.08f, 0.14f)
+                              : (isCrystalCavern ? float3(0.32f, 0.16f, 0.52f)
+                                                 : float3(0.06f, 0.24f, 0.34f));
+                composed += fogCol * (lowFog * (0.045f + 0.040f * fogN));
+            }
+        }
+
         // Katana ZERO Chronos-Dash chromatic cyan/magenta exterior silhouette fringe (zero interior cliff flash)
         if (cyberAmt > 0.5f && dashFlash > 0.001f) {
             float dashSplit = dashFlash * 0.0028f;
@@ -1294,6 +1325,8 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
         }
 
         // Restrained ACES Filmic tone mapping + per-mood shadow/highlight split-toning for indie-AAA depth
+)";
+    constexpr const char* kHlslPostSrcE = R"(
         {
             float3 x = max(composed, 0.0f) * 1.06f;
             float3 aces = saturate((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f));
@@ -1568,7 +1601,7 @@ float4 PS_PostComposite(FSPosUV i) : SV_TARGET {
         };
         if (FAILED(g_device->CreateInputLayout(ied, 4, vsSpBlob->GetBufferPointer(), vsSpBlob->GetBufferSize(), &g_spriteLayout))) return false;
 
-        std::string postSrc = std::string(kHlslPostSrcA) + kHlslPostSrcB + kHlslPostSrcC + kHlslPostSrcD;
+        std::string postSrc = std::string(kHlslPostSrcA) + kHlslPostSrcB + kHlslPostSrcC + kHlslPostSrcD + kHlslPostSrcE;
         g_shadersReady =
             CompileHlsl(postSrc.c_str(), "VS_Fullscreen", "vs_4_0", vsFsBlob) &&
             CompileHlsl(postSrc.c_str(), "PS_BloomExtract", "ps_4_0", psExBlob) &&

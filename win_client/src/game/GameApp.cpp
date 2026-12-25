@@ -2938,8 +2938,16 @@ void GameApp::DrawLauncher() {
         DrawTextCenteredInBox(font, cx + 10.0f, cy - lift + 96.0f, 196.0f, 22.0f,
                               Loc::L("CLASSIC", "经典原版"), 0.36f,
                               sel ? Color4{1.0f, 0.96f, 0.52f, 1.0f} : Color4{0.94f, 0.98f, 1.0f, 1.0f}, 2.0f, 1.5f);
+        int classicLvlTotal = 0;
+        for (const auto& pk : m_packs) {
+            classicLvlTotal += (int)pk.casualLevels.size() + (int)pk.hardcoreLevels.size();
+        }
+        char cFeat[64];
+        std::snprintf(cFeat, sizeof(cFeat),
+                      Loc::L("%d LVL · SHOP · EDITOR", "%d 关 · 商店 · 编辑器"),
+                      classicLvlTotal);
         DrawTextCenteredInBox(font, cx + 10.0f, cy - lift + 118.0f, 196.0f, 14.0f,
-                              Loc::L("180 LVL · SHOP · EDITOR", "180 关 · 商店 · 编辑器"), 0.21f,
+                              cFeat, 0.21f,
                               {0.78f, 0.92f, 1.0f, 0.96f}, 2.0f, 1.0f);
         char cSub[64];
         std::snprintf(cSub, sizeof(cSub), Loc::L("%d/%d*  ·  %d GOLD", "%d/%d*  ·  %d 金牌"),
@@ -3006,7 +3014,11 @@ void GameApp::DrawLauncher() {
         }
         font.Render(cx + (cw - font.GetStringWidth(iTitle, itSc)) * 0.5f, cy - lift + 98.0f, iTitle, itSc, cTxt);
 
-        const char* iSub = Loc::L("28 CHAPTERS · BOSS DUELS", "二十八关 · 剑舞首领");
+        char iSubBuf[64];
+        std::snprintf(iSubBuf, sizeof(iSubBuf),
+                      Loc::L("%d CHAPTERS · PARKOUR & BOSS", "%d 关 · 跑酷解谜首领"),
+                      inkTotal);
+        const char* iSub = iSubBuf;
         float isSc = FitFontScale(font, iSub, 0.195f, 196.0f, 13.0f);
         font.Render(cx + (cw - font.GetStringWidth(iSub, isSc)) * 0.5f, cy - lift + 120.5f, iSub, isSc, cSub);
 

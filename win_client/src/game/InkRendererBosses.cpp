@@ -1115,16 +1115,76 @@ void InkEngineRenderer::DrawInkBoss(const InkBossState& boss, float globalTime, 
             }
         }
 
-        // Giant mechanical lotus base stem & calyx leaves anchored on right
-        WinPlatform::DrawPolyQuad(sx - 12.0f, sy - 68.0f + bob, inkCol, sx + 12.0f, sy - 68.0f + bob, inkCol,
-                                  sx + 18.0f, sy, inkCol, sx - 18.0f, sy, inkCol);
-        WinPlatform::DrawQuad(sx - 4.0f, sy - 68.0f + bob, 8.0f, 68.0f - bob, emCol);
-        WinPlatform::DrawTriangle(sx - 48.0f, sy - 4.0f, sx, sy - 22.0f, sx - 6.0f, sy, inkCol);
-        WinPlatform::DrawTriangle(sx - 42.0f, sy - 6.0f, sx, sy - 18.0f, sx - 8.0f, sy - 2.0f, emCol);
-        WinPlatform::DrawTriangle(sx + 48.0f, sy - 4.0f, sx, sy - 22.0f, sx + 6.0f, sy, inkCol);
-        WinPlatform::DrawTriangle(sx + 42.0f, sy - 6.0f, sx, sy - 18.0f, sx + 8.0f, sy - 2.0f, emCol);
+        // Giant sculpted biomechanical lotus stalk & veined dark-ink calyx leaves anchored on right
+        auto drawSculptedPetal = [&](float ox, float oy, float angDeg, float len, float halfW,
+                                     const Color4& baseCol, const Color4& tipCol, const Color4& veinCol) {
+            const float rad = angDeg * kInkDegToRad;
+            const float fx = std::cos(rad), fy = std::sin(rad);
+            const float rx = -fy, ry = fx;
+            const float midD = len * 0.44f;
+            // Crisp charred-ink silhouette shell
+            const float oW = halfW + 2.4f;
+            const float oL = len + 3.4f;
+            WinPlatform::DrawPolyQuad(
+                ox - fx * 2.0f, oy - fy * 2.0f, inkCol,
+                ox + fx * midD - rx * oW, oy + fy * midD - ry * oW, inkCol,
+                ox + fx * oL, oy + fy * oL, inkCol,
+                ox + fx * midD + rx * oW, oy + fy * midD + ry * oW, inkCol);
+            // Gradient inner petal body (deep shaded base -> glowing pointed tip)
+            WinPlatform::DrawPolyQuad(
+                ox + fx * 1.5f, oy + fy * 1.5f, baseCol,
+                ox + fx * midD - rx * halfW, oy + fy * midD - ry * halfW, baseCol,
+                ox + fx * len, oy + fy * len, tipCol,
+                ox + fx * midD + rx * halfW, oy + fy * midD + ry * halfW, baseCol);
+            // Luminous central cyber-vein rib running toward tip
+            WinPlatform::DrawPolyQuad(
+                ox + fx * 4.0f - rx * 1.3f, oy + fy * 4.0f - ry * 1.3f, veinCol,
+                ox + fx * (len * 0.78f), oy + fy * (len * 0.78f), tipCol,
+                ox + fx * 4.0f + rx * 1.3f, oy + fy * 4.0f + ry * 1.3f, veinCol,
+                ox + fx * 3.0f, oy + fy * 3.0f, veinCol);
+        };
 
-        // LotusLunge lane telegraph OR stretched thorny vine neck & snarling head
+        // Sinuous 5-segment armored vine stalk with swaying curve & crimson thorns
+        const float hx = sx - 4.0f + std::sin(globalTime * 2.4f) * 4.0f;
+        const float hy = sy - 74.0f + bob;
+        const Color4 stalkDark{ 0.05f, 0.14f, 0.11f, 0.99f };
+        const Color4 stalkMid{ 0.10f, 0.44f, 0.30f, 0.98f };
+        const Color4 stalkNeon{ 0.18f, 0.86f, 0.56f, 0.96f };
+        float prevSx = sx, prevSy = sy;
+        for (int seg = 1; seg <= 5; ++seg) {
+            const float u0 = (float)(seg - 1) / 5.0f;
+            const float u1 = (float)seg / 5.0f;
+            const float sway1 = std::sin(globalTime * 2.6f + u1 * 2.2f) * (5.5f * std::sin(u1 * kInkPi));
+            const float curSx = sx + (hx - sx) * u1 + sway1;
+            const float curSy = sy + (hy - sy) * u1;
+            const float w0 = 13.5f - u0 * 4.5f;
+            const float w1 = 13.5f - u1 * 4.5f;
+            WinPlatform::DrawPolyQuad(prevSx - w0, prevSy, inkCol, prevSx + w0, prevSy, inkCol,
+                                      curSx + w1, curSy, inkCol, curSx - w1, curSy, inkCol);
+            WinPlatform::DrawPolyQuad(prevSx - w0 * 0.70f, prevSy, stalkDark, prevSx + w0 * 0.70f, prevSy, stalkMid,
+                                      curSx + w1 * 0.70f, curSy, stalkMid, curSx - w1 * 0.70f, curSy, stalkDark);
+            // Central cyber-sap vein + armored rib collar
+            WinPlatform::DrawPolyQuad(prevSx - 2.0f, prevSy, stalkNeon, prevSx + 2.0f, prevSy, stalkNeon,
+                                      curSx + 1.8f, curSy, stalkNeon, curSx - 1.8f, curSy, stalkNeon);
+            WinPlatform::DrawQuad(curSx - w1 * 0.85f, curSy - 1.5f, w1 * 1.7f, 3.0f, { 0.04f, 0.07f, 0.06f, 0.92f });
+            // Alternating sharp crimson thorns along stalk
+            if (seg <= 4) {
+                const float side = (seg & 1) ? -1.0f : 1.0f;
+                const float mx = (prevSx + curSx) * 0.5f + side * (w1 * 0.85f);
+                const float my = (prevSy + curSy) * 0.5f;
+                WinPlatform::DrawTriangle(mx, my - 5.5f, mx, my + 5.5f, mx + side * 14.0f, my - 3.5f, inkCol);
+                WinPlatform::DrawTriangle(mx, my - 3.2f, mx, my + 3.2f, mx + side * 11.0f, my - 2.8f, magCol);
+            }
+            prevSx = curSx;
+            prevSy = curSy;
+        }
+        // Sculpted curled lotus calyx leaves framing the root base
+        drawSculptedPetal(sx - 6.0f, sy - 3.0f, 198.0f + std::sin(globalTime * 2.2f) * 3.0f, 44.0f, 10.5f, stalkDark, stalkNeon, goldCol);
+        drawSculptedPetal(sx + 6.0f, sy - 3.0f, -18.0f - std::sin(globalTime * 2.2f) * 3.0f, 44.0f, 10.5f, stalkDark, stalkNeon, goldCol);
+        drawSculptedPetal(sx - 4.0f, sy - 9.0f, 162.0f, 30.0f, 7.5f, stalkMid, emCol, goldCol);
+        drawSculptedPetal(sx + 4.0f, sy - 9.0f, 18.0f,  30.0f, 7.5f, stalkMid, emCol, goldCol);
+
+        // LotusLunge lane telegraph OR stretched thorny vine neck & snarling pointed-petal head
         if (boss.state == InkBossState::LotusLunge) {
             const float ly = boss.targetY - camY;
             const float xStart = boss.arenaLeft + 46.0f - camX;
@@ -1138,50 +1198,101 @@ void InkEngineRenderer::DrawInkBoss(const InkBossState& boss, float globalTime, 
                 const float span = std::max(0.0f, (sx - 16.0f) - headX);
                 const float hOriginY = sy - 70.0f + bob;
                 WinPlatform::DrawQuad(headX, ly - 10.0f, span, 20.0f, inkCol);
-                WinPlatform::DrawQuad(headX, ly - 6.0f, span, 12.0f, emCol);
-                for (float vx = headX + 18.0f; vx < sx - 18.0f; vx += 28.0f) {
-                    WinPlatform::DrawTriangle(vx - 6.0f, ly - 10.0f, vx + 6.0f, ly - 10.0f, vx, ly - 20.0f, magCol);
-                    WinPlatform::DrawTriangle(vx - 6.0f, ly + 10.0f, vx + 6.0f, ly + 10.0f, vx, ly + 20.0f, magCol);
+                WinPlatform::DrawQuad(headX, ly - 6.0f, span, 12.0f, stalkMid);
+                WinPlatform::DrawQuad(headX, ly - 2.0f, span, 4.0f, stalkNeon);
+                for (float vx = headX + 18.0f; vx < sx - 18.0f; vx += 26.0f) {
+                    WinPlatform::DrawTriangle(vx - 6.0f, ly - 9.0f, vx + 6.0f, ly - 9.0f, vx - 3.0f, ly - 21.0f, inkCol);
+                    WinPlatform::DrawTriangle(vx - 3.5f, ly - 9.0f, vx + 3.5f, ly - 9.0f, vx - 2.0f, ly - 18.0f, magCol);
+                    WinPlatform::DrawTriangle(vx - 6.0f, ly + 9.0f, vx + 6.0f, ly + 9.0f, vx - 3.0f, ly + 21.0f, inkCol);
+                    WinPlatform::DrawTriangle(vx - 3.5f, ly + 9.0f, vx + 3.5f, ly + 9.0f, vx - 2.0f, ly + 18.0f, magCol);
                 }
-                // Connect base neck to main stalk visually
                 WinPlatform::DrawRotatedQuad((sx - 16.0f + headX + span) * 0.5f, (ly + hOriginY) * 0.5f, 18.0f, std::fabs(ly - hOriginY) + 18.0f, 0.0f, inkCol);
-                // Snarling lunge head petals
-                DrawInkSoftHalo(headX, ly, 32.0f, { magCol.r, magCol.g, magCol.b, 0.36f }, { magCol.r, magCol.g, magCol.b, 0.0f }, 12);
-                DrawInkCircleApprox(headX, ly, 24.0f, inkCol);
-                WinPlatform::DrawTriangle(headX - 28.0f, ly - 20.0f, headX + 8.0f, ly - 12.0f, headX - 6.0f, ly - 2.0f, magCol);
-                WinPlatform::DrawTriangle(headX - 28.0f, ly + 20.0f, headX + 8.0f, ly + 12.0f, headX - 6.0f, ly + 2.0f, magCol);
-                DrawInkCircleApprox(headX + 2.0f, ly, 9.0f, goldCol);
+                // Snarling sculpted lunge blossom jaws
+                DrawInkSoftHalo(headX, ly, 36.0f, { magCol.r, magCol.g, magCol.b, 0.36f }, { magCol.r, magCol.g, magCol.b, 0.0f }, 14);
+                drawSculptedPetal(headX + 4.0f, ly - 4.0f, -150.0f, 34.0f, 10.0f, { 0.52f, 0.06f, 0.16f, 1.0f }, magCol, goldCol);
+                drawSculptedPetal(headX + 4.0f, ly + 4.0f,  150.0f, 34.0f, 10.0f, { 0.52f, 0.06f, 0.16f, 1.0f }, magCol, goldCol);
+                drawSculptedPetal(headX + 6.0f, ly - 10.0f, -118.0f, 24.0f, 7.0f, stalkDark, emCol, goldCol);
+                drawSculptedPetal(headX + 6.0f, ly + 10.0f,  118.0f, 24.0f, 7.0f, stalkDark, emCol, goldCol);
+                DrawInkCircleApprox(headX + 4.0f, ly, 20.0f, inkCol);
+                DrawInkCircleApprox(headX + 2.0f, ly, 11.0f, goldCol);
             }
         }
 
-        // Layered blooming cyber-lotus crown (with crisp dark ink outlines & grounded saturation on bright Jade Gorge sky)
-        const float hx = sx - 4.0f, hy = sy - 74.0f + bob;
-        const Color4 petalEm{ 0.10f, 0.72f, 0.50f, 0.98f };
-        const Color4 petalCr{ 0.86f, 0.16f, 0.32f, 0.98f };
-        const Color4 petalGd{ 0.92f, 0.74f, 0.22f, 0.98f };
-        DrawInkSoftHalo(hx, hy, 48.0f, { petalEm.r, petalEm.g, petalEm.b, 0.16f }, { petalCr.r, petalCr.g, petalCr.b, 0.0f }, 14);
+        // 3-Tier Sculpted Biomechanical Cyber-Lotus Crown (Pointed Tapered Petals + Ornate Noh Mask!)
+        const float breathe = 1.0f + 0.055f * std::sin(globalTime * 3.4f) + (boss.state == InkBossState::ThornAwaken ? 0.12f : 0.0f);
+        const Color4 deepCr{ 0.42f, 0.06f, 0.14f, 0.99f };
+        const Color4 tipCr { 0.94f, 0.22f, 0.38f, 0.99f };
+        const Color4 deepEm{ 0.05f, 0.28f, 0.24f, 0.99f };
+        const Color4 tipEm { 0.16f, 0.84f, 0.62f, 0.99f };
+        const Color4 deepGd{ 0.58f, 0.34f, 0.08f, 0.99f };
+        const Color4 tipGd { 0.98f, 0.84f, 0.32f, 0.99f };
+        const Color4 veinHi{ 0.98f, 0.92f, 0.68f, 0.72f };
+
+        DrawInkSoftHalo(hx, hy, 56.0f * breathe, { tipEm.r, tipEm.g, tipEm.b, 0.16f }, { tipCr.r, tipCr.g, tipCr.b, 0.0f }, 16);
+
+        // Tier 1 (Rear): 8 sculpted pointed outer sepals/petals alternating deep emerald-jade & crimson-rose
         for (int p = 0; p < 8; ++p) {
-            const float ang = globalTime * 16.0f + (float)p * 45.0f;
+            const float ang = globalTime * 11.0f + (float)p * 45.0f;
             const float radA = ang * kInkDegToRad;
-            const float px = hx + std::cos(radA) * 31.0f;
-            const float py = hy + std::sin(radA) * 31.0f;
-            WinPlatform::DrawRotatedQuad(px, py, 27.5f, 16.5f, ang, inkCol);
-            WinPlatform::DrawRotatedQuad(px, py, 23.0f, 12.2f, ang, (p & 1) ? petalEm : petalCr);
+            const float bx = hx + std::cos(radA) * 14.0f;
+            const float by = hy + std::sin(radA) * 14.0f;
+            const bool jade = ((p & 1) != 0);
+            drawSculptedPetal(bx, by, ang, 39.0f * breathe, 11.2f * breathe,
+                              jade ? deepEm : deepCr, jade ? tipEm : tipCr,
+                              jade ? Color4{ 0.56f, 1.0f, 0.84f, 0.78f } : Color4{ 1.0f, 0.66f, 0.52f, 0.78f });
         }
-        DrawInkCircleApprox(hx, hy, 36.0f, inkCol);
-        for (int p = 0; p < 6; ++p) {
-            const float ang = -globalTime * 24.0f + (float)p * 60.0f;
+
+        // Tier 2 (Middle): 8 counter-rotating luminous gilded/crimson pointed inner petals
+        DrawInkCircleApprox(hx, hy, 38.0f, inkCol);
+        for (int p = 0; p < 8; ++p) {
+            const float ang = -globalTime * 16.0f + (float)p * 45.0f + 22.5f;
             const float radA = ang * kInkDegToRad;
-            const float px = hx + std::cos(radA) * 20.0f;
-            const float py = hy + std::sin(radA) * 20.0f;
-            WinPlatform::DrawRotatedQuad(px, py, 21.0f, 12.0f, ang, inkCol);
-            WinPlatform::DrawRotatedQuad(px, py, 17.0f, 8.2f, ang, (p & 1) ? petalGd : petalCr);
+            const float bx = hx + std::cos(radA) * 9.0f;
+            const float by = hy + std::sin(radA) * 9.0f;
+            const bool goldP = ((p & 1) != 0);
+            drawSculptedPetal(bx, by, ang, 27.5f * breathe, 7.8f * breathe,
+                              goldP ? deepGd : deepCr, goldP ? tipGd : Color4{ 0.98f, 0.36f, 0.44f, 0.99f }, veinHi);
         }
-        DrawInkCircleApprox(hx, hy, 22.0f, inkCol);
-        DrawInkCircleApprox(hx, hy, 17.5f, petalGd);
-        WinPlatform::DrawQuad(hx - 10.0f, hy - 4.0f, 7.0f, 4.0f, inkCol);
-        WinPlatform::DrawQuad(hx + 3.0f, hy - 4.0f, 7.0f, 4.0f, inkCol);
-        WinPlatform::DrawQuad(hx - 8.0f, hy + 5.0f, 16.0f, 3.0f, inkCol);
+
+        // Orbiting glowing golden pollen stamens around the lotus heart
+        for (int st = 0; st < 6; ++st) {
+            const float a = globalTime * 1.8f + (float)st * (kInkPi / 3.0f);
+            const float sx0 = hx + std::cos(a) * 14.0f;
+            const float sy0 = hy + std::sin(a) * 14.0f;
+            const float sx1 = hx + std::cos(a) * 23.5f;
+            const float sy1 = hy + std::sin(a) * 23.5f;
+            WinPlatform::DrawRotatedQuad((sx0 + sx1) * 0.5f, (sy0 + sy1) * 0.5f, 10.0f, 1.8f, a * kInkRadToDeg, inkCol);
+            DrawInkCircleApprox(sx1, sy1, 5.4f, inkCol);
+            DrawInkCircleApprox(sx1, sy1, 3.2f, tipGd);
+        }
+
+        // Tier 3 (Core): Ornate Octagonal Cyber-Noh Porcelain Lotus Mask (NO blocky squares!)
+        const Color4 maskBase = hitFlash ? Color4{ 1.0f, 0.98f, 0.88f, 1.0f } : Color4{ 0.94f, 0.88f, 0.72f, 1.0f };
+        const Color4 maskShade{ 0.74f, 0.62f, 0.46f, 1.0f };
+        // Shield-shaped sculpted porcelain face with dark ink rim
+        WinPlatform::DrawPolyQuad(hx - 15.0f, hy - 12.0f, inkCol, hx + 15.0f, hy - 12.0f, inkCol,
+                                  hx + 12.0f, hy + 12.0f, inkCol, hx - 12.0f, hy + 12.0f, inkCol);
+        WinPlatform::DrawTriangle(hx - 12.0f, hy + 10.0f, hx + 12.0f, hy + 10.0f, hx, hy + 19.0f, inkCol);
+        WinPlatform::DrawTriangle(hx - 14.5f, hy - 10.0f, hx + 14.5f, hy - 10.0f, hx, hy - 18.0f, inkCol);
+        WinPlatform::DrawPolyQuad(hx - 12.5f, hy - 9.5f, maskBase, hx + 12.5f, hy - 9.5f, maskBase,
+                                  hx + 10.0f, hy + 9.5f, maskShade, hx - 10.0f, hy + 9.5f, maskShade);
+        WinPlatform::DrawTriangle(hx - 10.0f, hy + 8.0f, hx + 10.0f, hy + 8.0f, hx, hy + 15.5f, maskShade);
+        WinPlatform::DrawTriangle(hx - 12.0f, hy - 8.5f, hx + 12.0f, hy - 8.5f, hx, hy - 14.5f, maskBase);
+        // Crimson forehead lotus crest & delicate cheek markings
+        WinPlatform::DrawRotatedQuad(hx, hy - 9.5f, 5.0f, 5.0f, 45.0f, tipCr);
+        WinPlatform::DrawRotatedQuad(hx - 9.5f, hy + 2.5f, 4.5f, 1.6f, 26.0f, { tipCr.r, tipCr.g, tipCr.b, 0.75f });
+        WinPlatform::DrawRotatedQuad(hx + 9.5f, hy + 2.5f, 4.5f, 1.6f, -26.0f, { tipCr.r, tipCr.g, tipCr.b, 0.75f });
+        // Fierce slanted fox/Noh slit eyes (sharp angled triangles with glowing emerald-gold irises)
+        WinPlatform::DrawTriangle(hx - 11.0f, hy - 5.2f, hx - 2.4f, hy - 1.4f, hx - 4.5f, hy + 1.4f, inkCol);
+        WinPlatform::DrawTriangle(hx + 11.0f, hy - 5.2f, hx + 2.4f, hy - 1.4f, hx + 4.5f, hy + 1.4f, inkCol);
+        WinPlatform::DrawTriangle(hx - 8.6f, hy - 3.6f, hx - 3.6f, hy - 1.5f, hx - 5.2f, hy + 0.1f, boss.bossPhase >= 1 ? magCol : cyanTr);
+        WinPlatform::DrawTriangle(hx + 8.6f, hy - 3.6f, hx + 3.6f, hy - 1.5f, hx + 5.2f, hy + 0.1f, boss.bossPhase >= 1 ? magCol : cyanTr);
+        // Sharp grinning crimson Noh mouth with gleaming fangs
+        const float roar = (boss.state == InkBossState::ThornAwaken || boss.state == InkBossState::LotusLunge) ? 3.2f : 0.0f;
+        WinPlatform::DrawTriangle(hx - 8.2f, hy + 5.2f, hx + 8.2f, hy + 5.2f, hx, hy + 10.6f + roar, inkCol);
+        WinPlatform::DrawTriangle(hx - 5.8f, hy + 5.8f, hx + 5.8f, hy + 5.8f, hx, hy + 9.2f + roar * 0.8f, tipCr);
+        WinPlatform::DrawTriangle(hx - 4.2f, hy + 5.2f, hx - 1.8f, hy + 5.2f, hx - 3.0f, hy + 7.6f, maskBase);
+        WinPlatform::DrawTriangle(hx + 1.8f, hy + 5.2f, hx + 4.2f, hy + 5.2f, hx + 3.0f, hy + 7.6f, maskBase);
 
         // Boss #9 projectiles (kind 10=Seed, 11=PetalBoomerang, 12=PollenOrb — all with crisp dark ink outlines!)
         for (int i = 0; i < 10; ++i) {
@@ -1292,36 +1403,105 @@ void InkEngineRenderer::DrawInkBoss(const InkBossState& boss, float globalTime, 
         }
 
         if (!p3) {
-            // P1/P2 Living Cyber-Ink Wooden Galleon
+            // P1/P2 Living Cyber-Ink Dragon-Prow Ghost Junk Warship (sculpted eastern junk + battened sail!)
             const float bob = std::sin(globalTime * 2.8f) * 3.5f;
             const float by = sy + bob;
-            DrawInkSoftHalo(sx, by - 56.0f, 68.0f, { seaCyan.r, seaCyan.g, seaCyan.b, 0.22f }, { violet.r, violet.g, violet.b, 0.0f }, 16);
-            // Mast & tattered neon-violet sail (with dark-ink outline)
-            WinPlatform::DrawTriangle(sx + 0.5f, by - 119.0f, sx + 47.0f, by - 78.0f + bob, sx + 0.5f, by - 45.5f, kProjInkRim);
-            WinPlatform::DrawQuad(sx - 3.0f, by - 122.0f, 6.0f, 88.0f, hullInk);
-            WinPlatform::DrawQuad(sx - 1.0f, by - 120.0f, 2.0f, 82.0f, goldCol);
-            WinPlatform::DrawTriangle(sx + 2.0f, by - 116.0f, sx + 44.0f, by - 78.0f + bob, sx + 2.0f, by - 48.0f, violet);
-            WinPlatform::DrawTriangle(sx + 2.0f, by - 108.0f, sx + 26.0f, by - 82.0f + bob, sx + 2.0f, by - 62.0f, { 0.14f, 0.08f, 0.20f, 0.85f });
-            // Hull body & glowing planking ribs
-            WinPlatform::DrawPolyQuad(sx - 58.0f, by - 56.0f, kProjInkRim, sx + 48.0f, by - 56.0f, kProjInkRim,
-                                      sx + 40.0f, by - 4.0f, kProjInkRim, sx - 46.0f, by - 4.0f, kProjInkRim);
-            WinPlatform::DrawPolyQuad(sx - 56.0f, by - 54.0f, hullInk, sx + 46.0f, by - 54.0f, hullInk,
-                                      sx + 38.0f, by - 6.0f, hullInk, sx - 44.0f, by - 6.0f, hullInk);
-            WinPlatform::DrawQuad(sx - 56.0f, by - 54.0f, 102.0f, 4.0f, seaCyan);
-            for (int ri = -1; ri <= 1; ++ri) {
-                WinPlatform::DrawQuad(sx + (float)ri * 22.0f - 1.5f, by - 46.0f, 3.0f, 32.0f, { seaCyan.r, seaCyan.g, seaCyan.b, 0.55f });
+            const Color4 deckDark{ 0.08f, 0.09f, 0.14f, 0.99f };
+            const Color4 plankMid{ 0.16f, 0.14f, 0.22f, 0.99f };
+            const Color4 sailDeep{ 0.28f, 0.10f, 0.48f, 0.96f };
+            const Color4 sailEdge{ 0.68f, 0.26f, 0.96f, 0.98f };
+            DrawInkSoftHalo(sx, by - 56.0f, 76.0f, { seaCyan.r, seaCyan.g, seaCyan.b, 0.20f }, { violet.r, violet.g, violet.b, 0.0f }, 16);
+
+            // Storm-whipped top mast pennant ribbon
+            const float flagWave = std::sin(globalTime * 8.5f) * 5.0f;
+            WinPlatform::DrawPolyQuad(sx - 2.0f, by - 126.0f, crimCol, sx + 28.0f, by - 122.0f + flagWave, crimCol,
+                                      sx + 24.0f, by - 116.0f + flagWave, { 0.56f, 0.08f, 0.18f, 0.92f }, sx - 2.0f, by - 118.0f, crimCol);
+
+            // Tall tapered lacquered mast + curved ribbed Eastern junk sail with bamboo battens
+            WinPlatform::DrawPolyQuad(sx - 4.0f, by - 126.0f, kProjInkRim, sx + 3.0f, by - 126.0f, kProjInkRim,
+                                      sx + 4.5f, by - 46.0f, kProjInkRim, sx - 5.0f, by - 46.0f, kProjInkRim);
+            WinPlatform::DrawQuad(sx - 1.5f, by - 124.0f, 3.0f, 78.0f, goldCol);
+            const float sailBillow = 5.0f + std::sin(globalTime * 4.2f) * 3.5f;
+            // Outer ink silhouette of curved fan-shaped junk sail
+            WinPlatform::DrawPolyQuad(sx - 2.0f, by - 118.0f, kProjInkRim, sx + 38.0f + sailBillow * 0.4f, by - 104.0f, kProjInkRim,
+                                      sx + 46.0f + sailBillow, by - 64.0f, kProjInkRim, sx - 2.0f, by - 56.0f, kProjInkRim);
+            // Shaded violet-indigo sail cloth
+            WinPlatform::DrawPolyQuad(sx + 1.0f, by - 115.0f, sailEdge, sx + 35.0f + sailBillow * 0.4f, by - 102.0f, sailDeep,
+                                      sx + 43.0f + sailBillow, by - 66.0f, sailDeep, sx + 1.0f, by - 59.0f, sailEdge);
+            // 4 horizontal bamboo battens + glowing cyan sail rune stripe
+            for (int bi = 0; bi < 4; ++bi) {
+                const float u = (float)(bi + 1) / 5.0f;
+                const float by0 = (by - 115.0f) + u * 56.0f;
+                const float bx1 = sx + (33.0f + u * 11.0f + sailBillow * u);
+                WinPlatform::DrawRotatedQuad((sx + 1.0f + bx1) * 0.5f, by0 + 2.0f, bx1 - sx, 2.8f, 9.0f - u * 4.0f, kProjInkRim);
+                WinPlatform::DrawRotatedQuad((sx + 1.0f + bx1) * 0.5f, by0 + 2.0f, bx1 - sx - 2.0f, 1.2f, 9.0f - u * 4.0f, goldCol);
             }
-            // Deck cannon pointing left
-            WinPlatform::DrawQuad(sx - 64.0f, by - 74.0f, 30.0f, 14.0f, hullInk);
-            WinPlatform::DrawQuad(sx - 66.0f, by - 76.0f, 6.0f, 18.0f, goldCol);
-            // P2 glowing dragon jaw bow opening!
+            WinPlatform::DrawRotatedQuad(sx + 19.0f + sailBillow * 0.5f, by - 84.0f, 11.0f, 11.0f, 45.0f, { seaCyan.r, seaCyan.g, seaCyan.b, 0.72f });
+
+            // Stern pagoda poop-deck cabin + curved eaves + hanging glowing brass lantern
+            WinPlatform::DrawQuad(sx + 16.0f, by - 72.0f, 34.0f, 22.0f, kProjInkRim);
+            WinPlatform::DrawQuad(sx + 18.0f, by - 70.0f, 30.0f, 18.0f, deckDark);
+            WinPlatform::DrawQuad(sx + 23.0f, by - 65.0f, 8.0f, 8.0f, { goldCol.r, goldCol.g, goldCol.b, 0.85f });
+            WinPlatform::DrawQuad(sx + 35.0f, by - 65.0f, 8.0f, 8.0f, { seaCyan.r, seaCyan.g, seaCyan.b, 0.78f });
+            // Upturned pagoda eave roof above stern cabin
+            WinPlatform::DrawPolyQuad(sx + 10.0f, by - 70.0f, kProjInkRim, sx + 56.0f, by - 72.0f, kProjInkRim,
+                                      sx + 48.0f, by - 82.0f, kProjInkRim, sx + 18.0f, by - 82.0f, kProjInkRim);
+            WinPlatform::DrawPolyQuad(sx + 12.0f, by - 71.0f, crimCol, sx + 54.0f, by - 73.0f, crimCol,
+                                      sx + 47.0f, by - 79.0f, { 0.44f, 0.08f, 0.14f, 1.0f }, sx + 19.0f, by - 79.0f, { 0.44f, 0.08f, 0.14f, 1.0f });
+            // Hanging swaying lantern off stern eave
+            const float lanSway = std::sin(globalTime * 5.2f) * 2.5f;
+            WinPlatform::DrawQuad(sx + 53.0f, by - 72.0f, 1.5f, 12.0f, goldCol);
+            DrawInkSoftHalo(sx + 53.5f + lanSway, by - 58.0f, 12.0f, { goldCol.r, goldCol.g, goldCol.b, 0.36f }, { goldCol.r, goldCol.g, goldCol.b, 0.0f }, 8);
+            DrawInkCircleApprox(sx + 53.5f + lanSway, by - 58.0f, 8.0f, kProjInkRim);
+            DrawInkCircleApprox(sx + 53.5f + lanSway, by - 58.0f, 5.2f, goldCol);
+
+            // Curved armored warship hull with layered dark timber strakes & upturned bow prow
+            WinPlatform::DrawPolyQuad(sx - 64.0f, by - 54.0f, kProjInkRim, sx + 52.0f, by - 52.0f, kProjInkRim,
+                                      sx + 42.0f, by - 3.0f, kProjInkRim, sx - 48.0f, by - 3.0f, kProjInkRim);
+            WinPlatform::DrawPolyQuad(sx - 60.0f, by - 51.0f, plankMid, sx + 49.0f, by - 49.0f, deckDark,
+                                      sx + 39.0f, by - 6.0f, hullInk, sx - 46.0f, by - 6.0f, hullInk);
+            // Horizontal hull strake lines + neon cyan trim rail + brass portholes
+            WinPlatform::DrawPolyQuad(sx - 62.0f, by - 52.0f, seaCyan, sx + 50.0f, by - 50.0f, seaCyan,
+                                      sx + 49.0f, by - 46.5f, { 0.04f, 0.46f, 0.60f, 0.96f }, sx - 60.0f, by - 48.0f, { 0.04f, 0.46f, 0.60f, 0.96f });
+            WinPlatform::DrawQuad(sx - 51.0f, by - 33.0f, 95.0f, 2.0f, { 0.04f, 0.05f, 0.08f, 0.86f });
+            WinPlatform::DrawQuad(sx - 48.0f, by - 19.0f, 89.0f, 2.0f, { 0.04f, 0.05f, 0.08f, 0.86f });
+            for (int pi = 0; pi < 3; ++pi) {
+                const float px = sx - 26.0f + (float)pi * 24.0f;
+                DrawInkCircleApprox(px, by - 26.0f, 11.0f, kProjInkRim);
+                DrawInkCircleApprox(px, by - 26.0f, 8.2f, goldCol);
+                DrawInkCircleApprox(px, by - 26.0f, 4.8f, p2 ? crimCol : seaCyan);
+            }
+
+            // Sculpted upturned Dragon-Head Figurehead Prow on left bow!
+            const float jawOpen = (p2 && boss.state == InkBossState::JawLaser) ? 13.0f : (p2 ? 5.5f : 1.5f);
+            // Upper snout & horns curving forward-up
+            WinPlatform::DrawPolyQuad(sx - 56.0f, by - 54.0f, kProjInkRim, sx - 80.0f, by - 62.0f - jawOpen * 0.5f, kProjInkRim,
+                                      sx - 76.0f, by - 44.0f - jawOpen * 0.5f, kProjInkRim, sx - 52.0f, by - 36.0f, kProjInkRim);
+            WinPlatform::DrawPolyQuad(sx - 55.0f, by - 51.0f, crimCol, sx - 76.0f, by - 58.0f - jawOpen * 0.5f, crimCol,
+                                      sx - 73.0f, by - 47.0f - jawOpen * 0.5f, { 0.54f, 0.08f, 0.16f, 1.0f }, sx - 53.0f, by - 40.0f, { 0.54f, 0.08f, 0.16f, 1.0f });
+            // Golden dragon horn swept back + glowing dragon eye
+            WinPlatform::DrawTriangle(sx - 64.0f, by - 55.0f, sx - 56.0f, by - 54.0f, sx - 50.0f, by - 71.0f, goldCol);
+            WinPlatform::DrawTriangle(sx - 68.0f, by - 53.0f - jawOpen * 0.3f, sx - 60.0f, by - 50.0f - jawOpen * 0.3f, sx - 63.0f, by - 47.0f - jawOpen * 0.3f, seaCyan);
+            // Lower dragon jaw (opens wide in P2 JawLaser!)
+            WinPlatform::DrawPolyQuad(sx - 52.0f, by - 34.0f, kProjInkRim, sx - 74.0f, by - 38.0f + jawOpen, kProjInkRim,
+                                      sx - 70.0f, by - 26.0f + jawOpen, kProjInkRim, sx - 48.0f, by - 22.0f, kProjInkRim);
+            WinPlatform::DrawPolyQuad(sx - 51.0f, by - 32.0f, { 0.48f, 0.08f, 0.14f, 1.0f }, sx - 71.0f, by - 35.0f + jawOpen, crimCol,
+                                      sx - 68.0f, by - 28.0f + jawOpen, { 0.34f, 0.05f, 0.10f, 1.0f }, sx - 49.0f, by - 24.0f, { 0.34f, 0.05f, 0.10f, 1.0f });
             if (p2) {
-                const float jawOpen = (boss.state == InkBossState::JawLaser) ? 14.0f : 5.0f;
-                WinPlatform::DrawTriangle(sx - 54.0f, by - 46.0f - jawOpen, sx - 28.0f, by - 36.0f, sx - 58.0f, by - 26.0f - jawOpen, crimCol);
-                WinPlatform::DrawTriangle(sx - 54.0f, by - 16.0f + jawOpen, sx - 28.0f, by - 26.0f, sx - 58.0f, by - 32.0f + jawOpen, crimCol);
-                DrawInkCircleApprox(sx - 44.0f, by - 34.0f, 8.0f, seaCyan);
+                DrawInkSoftHalo(sx - 60.0f, by - 40.0f, 16.0f + jawOpen * 0.7f, { seaCyan.r, seaCyan.g, seaCyan.b, 0.55f }, { seaCyan.r, seaCyan.g, seaCyan.b, 0.0f }, 10);
+                DrawInkCircleApprox(sx - 60.0f, by - 40.0f, 9.0f, { 0.92f, 1.0f, 1.0f, 1.0f });
             }
-            WinPlatform::DrawQuad(sx + 32.0f, by - 82.0f, 12.0f, 16.0f, goldCol);
+
+            // Sculpted Bronze Forecastle Deck Cannon mounted on timber carriage (anchored solidly to deck!)
+            WinPlatform::DrawPolyQuad(sx - 44.0f, by - 56.0f, kProjInkRim, sx - 16.0f, by - 56.0f, kProjInkRim,
+                                      sx - 12.0f, by - 48.0f, kProjInkRim, sx - 46.0f, by - 48.0f, kProjInkRim);
+            WinPlatform::DrawPolyQuad(sx - 58.0f, by - 67.0f, kProjInkRim, sx - 20.0f, by - 69.0f, kProjInkRim,
+                                      sx - 20.0f, by - 53.0f, kProjInkRim, sx - 58.0f, by - 55.0f, kProjInkRim);
+            WinPlatform::DrawPolyQuad(sx - 55.0f, by - 64.5f, plankMid, sx - 23.0f, by - 66.0f, hullInk,
+                                      sx - 23.0f, by - 56.0f, hullInk, sx - 55.0f, by - 57.5f, plankMid);
+            WinPlatform::DrawQuad(sx - 60.0f, by - 69.0f, 6.5f, 16.0f, kProjInkRim);
+            WinPlatform::DrawQuad(sx - 58.5f, by - 67.5f, 3.8f, 13.0f, goldCol);
+            WinPlatform::DrawQuad(sx - 38.0f, by - 66.5f, 3.0f, 11.5f, goldCol);
         } else {
             // P3 Floating Cyber-Medusa Siren Head
             const float bob = std::sin(globalTime * 3.4f) * 4.0f;
@@ -1343,11 +1523,19 @@ void InkEngineRenderer::DrawInkBoss(const InkBossState& boss, float globalTime, 
                 const float pulse = 0.55f + 0.45f * std::sin(globalTime * 38.0f);
                 DrawInkSoftHalo(sx, by, 44.0f + 16.0f * pulse, { 1.0f, 0.96f, 0.82f, 0.45f * pulse }, { violet.r, violet.g, violet.b, 0.0f }, 14);
             }
-            DrawInkCircleApprox(sx, by, 28.0f, hullInk);
-            DrawInkCircleApprox(sx, by, 22.0f, { 0.14f, 0.24f, 0.28f, 1.0f });
-            WinPlatform::DrawQuad(sx - 12.0f, by - 6.0f, 8.0f, 4.0f, seaCyan);
-            WinPlatform::DrawQuad(sx + 4.0f, by - 6.0f, 8.0f, 4.0f, seaCyan);
-            WinPlatform::DrawQuad(sx - 8.0f, by + 8.0f, 16.0f, 3.0f, violet);
+            // Sculpted cyber-Medusa siren visage (pointed crown, slanted glowing siren eyes, viper fangs)
+            WinPlatform::DrawPolyQuad(sx - 15.0f, by - 14.0f, hullInk, sx + 15.0f, by - 14.0f, hullInk,
+                                      sx + 11.0f, by + 13.0f, hullInk, sx - 11.0f, by + 13.0f, hullInk);
+            WinPlatform::DrawTriangle(sx - 11.0f, by + 11.0f, sx + 11.0f, by + 11.0f, sx, by + 20.0f, hullInk);
+            WinPlatform::DrawTriangle(sx - 16.0f, by - 12.0f, sx - 5.0f, by - 14.0f, sx - 14.0f, by - 26.0f, goldCol);
+            WinPlatform::DrawTriangle(sx + 5.0f,  by - 14.0f, sx + 16.0f, by - 12.0f, sx + 14.0f, by - 26.0f, goldCol);
+            WinPlatform::DrawPolyQuad(sx - 12.0f, by - 11.0f, { 0.16f, 0.28f, 0.34f, 1.0f }, sx + 12.0f, by - 11.0f, { 0.16f, 0.28f, 0.34f, 1.0f },
+                                      sx + 9.0f, by + 10.0f, { 0.10f, 0.16f, 0.22f, 1.0f }, sx - 9.0f, by + 10.0f, { 0.10f, 0.16f, 0.22f, 1.0f });
+            WinPlatform::DrawTriangle(sx - 9.0f, by + 8.5f, sx + 9.0f, by + 8.5f, sx, by + 16.5f, { 0.10f, 0.16f, 0.22f, 1.0f });
+            WinPlatform::DrawRotatedQuad(sx, by - 9.0f, 4.5f, 4.5f, 45.0f, violet);
+            WinPlatform::DrawTriangle(sx - 11.0f, by - 5.5f, sx - 2.0f, by - 1.5f, sx - 5.0f, by + 1.0f, seaCyan);
+            WinPlatform::DrawTriangle(sx + 11.0f, by - 5.5f, sx + 2.0f, by - 1.5f, sx + 5.0f, by + 1.0f, seaCyan);
+            WinPlatform::DrawTriangle(sx - 6.5f, by + 6.5f, sx + 6.5f, by + 6.5f, sx, by + 11.5f, violet);
         }
 
         // Boss #10 projectiles (13=Cannonball, 14=Fish/Shark, 15=Medusa Ring, 16=Electric Eel)
@@ -1675,46 +1863,67 @@ void InkEngineRenderer::DrawInkBoss(const InkBossState& boss, float globalTime, 
                 DrawInkCircleApprox(ax, ay, 24.0f, { crimCol.r, crimCol.g, crimCol.b, boss.afterAlpha[k] * 0.42f });
             }
         }
-        // 4. Massive spinning Taiko War Drum Halo with 4 cardinal beat lamps (1-2-3-4!)
-        const float drumR = 31.0f + beatP * 4.5f;
+        // 4. Grand Spinning Taiko War Drum Halo (fixed true diameter 68px!) with 8 rim studs & 4 cardinal beat lamps
+        const float drumR = 34.0f + beatP * 4.5f;
         if (beatP > 0.05f) {
-            DrawInkSoftHalo(sx, by, 42.0f + (1.0f - beatP) * 26.0f,
-                            { goldCol.r, goldCol.g, goldCol.b, 0.30f * beatP }, { goldCol.r, goldCol.g, goldCol.b, 0.0f }, 14);
+            DrawInkSoftHalo(sx, by, 48.0f + (1.0f - beatP) * 28.0f,
+                            { goldCol.r, goldCol.g, goldCol.b, 0.34f * beatP }, { goldCol.r, goldCol.g, goldCol.b, 0.0f }, 16);
         }
-        DrawInkCircleApprox(sx, by, drumR + 3.0f, kProjInkRim);
-        DrawInkCircleApprox(sx, by, drumR, p2 ? crimCol : Color4{ 0.56f, 0.12f, 0.18f, 0.98f });
-        DrawInkCircleApprox(sx, by, drumR - 4.5f, { 0.16f, 0.13f, 0.18f, 0.98f });
-        // 4 beat lamps around the drum rim lighting sequentially on Beats 1, 2, 3, 4
+        DrawInkCircleApprox(sx, by, drumR * 2.0f + 5.0f, kProjInkRim);
+        DrawInkCircleApprox(sx, by, drumR * 2.0f, p2 ? crimCol : Color4{ 0.62f, 0.14f, 0.18f, 0.98f });
+        DrawInkCircleApprox(sx, by, (drumR - 5.5f) * 2.0f, kProjInkRim);
+        DrawInkCircleApprox(sx, by, (drumR - 7.5f) * 2.0f, { 0.88f, 0.78f, 0.56f, 0.95f });
+        DrawInkCircleApprox(sx, by, (drumR - 11.0f) * 2.0f, { 0.18f, 0.13f, 0.20f, 0.96f });
+        // Spinning golden Mitsudomoe-style triad crescents on the Taiko drumhead
+        for (int ti = 0; ti < 3; ++ti) {
+            const float ta = globalTime * 48.0f + (float)ti * 120.0f;
+            const float tr = ta * kInkDegToRad;
+            WinPlatform::DrawRotatedQuad(sx + std::cos(tr) * 16.0f, by + std::sin(tr) * 16.0f, 12.0f, 4.5f, ta + 45.0f,
+                                         { goldCol.r, goldCol.g, goldCol.b, 0.62f });
+        }
+        // 4 cardinal beat lamps around the outer drum rim lighting sequentially on Beats 1, 2, 3, 4
         for (int bi = 0; bi < 4; ++bi) {
             const float aRad = (-90.0f + (float)bi * 90.0f) * kInkDegToRad;
             const float lx = sx + std::cos(aRad) * (drumR - 2.0f);
             const float ly = by + std::sin(aRad) * (drumR - 2.0f);
             const bool lit = (bi == beatInBar);
-            WinPlatform::DrawRotatedQuad(lx, ly, lit ? 10.5f : 7.5f, lit ? 10.5f : 7.5f, 45.0f, kProjInkRim);
-            WinPlatform::DrawRotatedQuad(lx, ly, lit ? 7.2f : 4.6f, lit ? 7.2f : 4.6f, 45.0f, lit ? goldCol : Color4{ 0.36f, 0.28f, 0.24f, 0.90f });
+            WinPlatform::DrawRotatedQuad(lx, ly, lit ? 12.5f : 8.5f, lit ? 12.5f : 8.5f, 45.0f, kProjInkRim);
+            WinPlatform::DrawRotatedQuad(lx, ly, lit ? 8.8f : 5.4f, lit ? 8.8f : 5.4f, 45.0f, lit ? goldCol : Color4{ 0.36f, 0.28f, 0.24f, 0.92f });
         }
         // 5. Twin floating cyber drumsticks striking the drum rim on every beat!
         const float strikeAng = 24.0f - beatP * 32.0f;
         for (int side = -1; side <= 1; side += 2) {
-            const float stX = sx + (float)side * (26.0f - beatP * 5.0f);
+            const float stX = sx + (float)side * (31.0f - beatP * 5.0f);
             const float stY = by + 6.0f - beatP * 4.0f;
-            const float ang = (float)side * (strikeAng + 25.0f);
-            WinPlatform::DrawRotatedQuad(stX, stY, 7.0f, 34.0f, ang, kProjInkRim);
-            WinPlatform::DrawRotatedQuad(stX, stY, 3.8f, 30.0f, ang, goldCol);
-            DrawInkCircleApprox(stX - (float)side * 6.0f, stY - 12.0f, 5.2f, cyanCol);
+            const float ang = (float)side * (strikeAng + 24.0f);
+            WinPlatform::DrawRotatedQuad(stX, stY, 7.2f, 36.0f, ang, kProjInkRim);
+            WinPlatform::DrawRotatedQuad(stX, stY, 4.0f, 32.0f, ang, goldCol);
+            DrawInkCircleApprox(stX - (float)side * 6.5f, stY - 13.0f, 6.2f, cyanCol);
         }
-        // 6. Dark-ink outlined Oni Body, Horned Crown & Glowing Rhythm Visor
-        WinPlatform::DrawPolyQuad(sx - 18.0f, by - 14.0f, kProjInkRim, sx + 18.0f, by - 14.0f, kProjInkRim,
+        // 6. Sculpted Oni-Drummer Armored Silhouette, Flared Pauldrons, Curved Horns & Fierce Slanted Eyes
+        WinPlatform::DrawPolyQuad(sx - 22.0f, by - 11.0f, kProjInkRim, sx + 22.0f, by - 11.0f, kProjInkRim,
                                   sx + 15.0f, by + 20.0f, kProjInkRim, sx - 15.0f, by + 20.0f, kProjInkRim);
-        WinPlatform::DrawPolyQuad(sx - 15.5f, by - 12.0f, armorCol, sx + 15.5f, by - 12.0f, armorCol,
+        WinPlatform::DrawPolyQuad(sx - 18.5f, by - 9.0f, armorCol, sx + 18.5f, by - 9.0f, armorCol,
                                   sx + 13.0f, by + 18.0f, armorCol, sx - 13.0f, by + 18.0f, armorCol);
-        WinPlatform::DrawQuad(sx - 13.0f, by + 4.0f, 26.0f, 3.0f, goldCol);
-        WinPlatform::DrawTriangle(sx - 11.0f, by - 14.0f, sx - 3.0f, by - 14.0f, sx - 14.0f, by - 30.0f, kProjInkRim);
-        WinPlatform::DrawTriangle(sx + 3.0f,  by - 14.0f, sx + 11.0f, by - 14.0f, sx + 14.0f, by - 30.0f, kProjInkRim);
-        WinPlatform::DrawTriangle(sx - 9.0f,  by - 15.0f, sx - 4.0f, by - 15.0f, sx - 12.0f, by - 27.0f, goldCol);
-        WinPlatform::DrawTriangle(sx + 4.0f,  by - 15.0f, sx + 9.0f, by - 15.0f, sx + 12.0f, by - 27.0f, goldCol);
-        WinPlatform::DrawQuad(sx - 9.0f, by - 7.0f, 18.0f, 4.2f, p2 ? crimCol : cyanCol);
-        WinPlatform::DrawQuad(sx - 6.0f, by - 6.0f, 12.0f, 1.8f, { 0.98f, 0.98f, 1.0f, 1.0f });
+        // Sculpted crimson shoulder pauldrons & gilded waist sash
+        WinPlatform::DrawTriangle(sx - 26.0f, by - 6.0f, sx - 13.0f, by - 14.0f, sx - 15.0f, by + 1.0f, kProjInkRim);
+        WinPlatform::DrawTriangle(sx - 23.0f, by - 6.5f, sx - 14.0f, by - 12.0f, sx - 15.5f, by - 1.0f, crimCol);
+        WinPlatform::DrawTriangle(sx + 26.0f, by - 6.0f, sx + 13.0f, by - 14.0f, sx + 15.0f, by + 1.0f, kProjInkRim);
+        WinPlatform::DrawTriangle(sx + 23.0f, by - 6.5f, sx + 14.0f, by - 12.0f, sx + 15.5f, by - 1.0f, crimCol);
+        WinPlatform::DrawQuad(sx - 13.5f, by + 5.0f, 27.0f, 3.2f, goldCol);
+        WinPlatform::DrawQuad(sx - 11.5f, by + 10.5f, 23.0f, 2.2f, crimCol);
+        // Curved Raijin Oni horns & brow crest
+        WinPlatform::DrawTriangle(sx - 13.0f, by - 12.0f, sx - 4.0f, by - 12.0f, sx - 17.0f, by - 31.0f, kProjInkRim);
+        WinPlatform::DrawTriangle(sx + 4.0f,  by - 12.0f, sx + 13.0f, by - 12.0f, sx + 17.0f, by - 31.0f, kProjInkRim);
+        WinPlatform::DrawTriangle(sx - 10.5f, by - 13.0f, sx - 5.5f, by - 13.0f, sx - 14.5f, by - 27.5f, goldCol);
+        WinPlatform::DrawTriangle(sx + 5.5f,  by - 13.0f, sx + 10.5f, by - 13.0f, sx + 14.5f, by - 27.5f, goldCol);
+        WinPlatform::DrawRotatedQuad(sx, by - 12.5f, 6.5f, 6.5f, 45.0f, goldCol);
+        // Fierce slanted cyber-Oni eyes & fanged visor
+        const Color4 eyeCol = p2 ? crimCol : cyanCol;
+        WinPlatform::DrawTriangle(sx - 11.5f, by - 7.5f, sx - 2.0f, by - 3.5f, sx - 4.5f, by - 0.5f, eyeCol);
+        WinPlatform::DrawTriangle(sx + 11.5f, by - 7.5f, sx + 2.0f, by - 3.5f, sx + 4.5f, by - 0.5f, eyeCol);
+        WinPlatform::DrawTriangle(sx - 9.0f, by - 6.0f, sx - 3.5f, by - 3.8f, sx - 5.0f, by - 2.2f, { 0.98f, 0.99f, 1.0f, 1.0f });
+        WinPlatform::DrawTriangle(sx + 9.0f, by - 6.0f, sx + 3.5f, by - 3.8f, sx + 5.0f, by - 2.2f, { 0.98f, 0.99f, 1.0f, 1.0f });
 
         // 7. BeatVolley Drum-Orbs (kind == 12, universal Blue Parry / Red Lethal / Gold Reflected with crisp dark ink rim!)
         for (int bi = 0; bi < 10; ++bi) {
