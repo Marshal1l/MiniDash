@@ -81,7 +81,7 @@ namespace {
         if (p.id == "world2")   return "工业禁区 (18+18)";
         if (p.id == "world3")   return "粘土小镇 (18+18)";
         if (p.id == "extra")    return "11 个隐藏关卡";
-        if (p.id == "hybrid")   return "3 个全机制混合关";
+        if (p.id == "hybrid")   return "6 个全机制混合关";
         if (p.id == "bonus1")   return "复古都市";
         if (p.id == "bonus2")   return "迷你男孩";
         if (p.id == "bonus3")   return "8位像素";
@@ -552,11 +552,11 @@ void GameApp::BuildWorldPacks() {
     WorldPack hybrid;
     hybrid.id = "hybrid";
     hybrid.title = "HYBRID WORLD";
-    hybrid.subtitle = "3 MIXED GAUNTLETS";
+    hybrid.subtitle = "6 MIXED GAUNTLETS";
     hybrid.iconSprite = "2x_global_map_world_2";
     hybrid.bgCasual = "images/2x_global_map_background.jpg";
     hybrid.bgmTrack = "music_gameplay_02";
-    hybrid.casualLevels = { 251, 252, 253 };
+    hybrid.casualLevels = { 251, 252, 253, 254, 255, 256 };
     m_packs.push_back(hybrid);
 
     const char* bonusSub[6] = {

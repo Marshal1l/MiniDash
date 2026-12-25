@@ -3952,10 +3952,10 @@ int RunTestPlay(GameApp& app) {
         WinPlatform::EndFrame();
 
         bool hybridOk = true;
-        int hybridIds[3] = { 251, 252, 253 };
-        int hybridWantMush[3] = { 3, 1, 1 };
+        int hybridIds[6] = { 251, 252, 253, 254, 255, 256 };
+        int hybridWantMush[6] = { 3, 1, 1, 2, 1, 3 };
         int hybridFailCount = 0;
-        for (int hi = 0; hi < 3; ++hi) {
+        for (int hi = 0; hi < 6; ++hi) {
             const int hid = hybridIds[hi];
             if (!w.LoadLevel(hid)) { hybridOk = false; hybridFailCount++; continue; }
             if (w.GetTotalCollectibles() != hybridWantMush[hi] || !w.HasExitDoor()) {

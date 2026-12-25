@@ -571,12 +571,181 @@ namespace {
         w.Deathball(8890.0f, 4825.0f);
         w.ExitDoor(9010.0f, 4870.0f);
     }
+
+    // Level 254: MICRO LABYRINTH (Shrink/Grow micro-ducts + Dual Warp Portal fold + ToggleBlock gallery)
+    void BuildMicroLabyrinth(LevelFileData& out) {
+        HybridWriter w(out, 254, 10, 4960, 5012, 22.0f, 32.0f, 46.0f, 68.0f);
+
+        // Starting meadow deck -> ShrinkPortal into Micro-Duct A (x=4860..6160)
+        w.SolidTiledV(7, 4860.0f, 4660.0f, 40.0f, 420.0f, 40.0f);
+        w.Solid(3, 4900.0f, 5040.0f, 200.0f, 40.0f);
+        w.Decor(43, 4915.0f, 4980.0f, 50.0f, 60.0f);
+        w.Decor(522, 5010.0f, 4994.0f, 26.0f, 26.0f);
+        w.Bird(4990.0f, 5040.0f);
+        w.ShrinkPortal(5065.0f, 5014.0f);
+
+        // 50px Micro-Corridor A: precision mini-hops over tiny spikes + Conveyor boost -> Portal Pair A!
+        w.SolidTiledH(106, 5100.0f, 5040.0f, 540.0f, 180.0f, 40.0f);
+        w.SolidTiledH(105, 5110.0f, 4970.0f, 480.0f, 120.0f, 20.0f);
+        w.Spike(174, 5205.0f, 5020.0f, 20.0f, 20.0f);
+        w.Spike(174, 5335.0f, 5020.0f, 20.0f, 20.0f);
+        w.Conveyor(5410.0f, 5020.0f, 140.0f, 115.0f, false);
+        w.Decor(70, 5160.0f, 4994.0f, 20.0f, 20.0f, 8.0f);
+        w.Decor(70, 5480.0f, 4994.0f, 20.0f, 20.0f, 8.0f);
+        w.SolidTiledV(107, 5640.0f, 4760.0f, 40.0f, 320.0f, 40.0f);
+        w.PortalPair(5600.0f, 5014.0f, 5020.0f, 4834.0f);
+
+        // Upper Micro-Gallery (x=4900..5640, y=4860): Alternating ToggleBlocks + Off-Path Mushroom #1 + GrowPortal!
+        w.Solid(105, 4940.0f, 4860.0f, 140.0f, 30.0f);
+        w.SolidTiledH(105, 4940.0f, 4760.0f, 540.0f, 180.0f, 20.0f);
+        w.ToggleBlock(5110.0f, 4860.0f, true, 0.74f);
+        w.ToggleBlock(5165.0f, 4860.0f, false, 0.74f);
+        w.ToggleBlock(5220.0f, 4860.0f, true, 0.74f);
+        w.ToggleBlock(5275.0f, 4860.0f, false, 0.74f);
+        w.Mushroom(5235.0f, 4815.0f);
+        w.Fireflies(5235.0f, 4815.0f);
+        w.Solid(105, 5335.0f, 4860.0f, 260.0f, 30.0f);
+        w.Spike(174, 5425.0f, 4840.0f, 20.0f, 20.0f);
+        w.GrowPortal(5530.0f, 4834.0f);
+        w.PortalPair(5595.0f, 4834.0f, 5785.0f, 4954.0f);
+
+        // East Wing Finale (x=5720..6560): Balloons past OrbitSaw (off-path Mushroom #2) -> SwitchButton + Deathball -> Exit Door!
+        w.Solid(3, 5720.0f, 4980.0f, 160.0f, 40.0f);
+        w.Decor(9, 5760.0f, 4970.0f, 50.0f, 10.0f);
+        w.Balloon(5960.0f, 4955.0f);
+        w.OrbitSaw(26, 6035.0f, 4950.0f, 40.0f, 58.0f, 1.5f, 0.0f);
+        w.Balloon(6115.0f, 4915.0f);
+        w.Solid(1, 6065.0f, 4790.0f, 100.0f, 30.0f);
+        w.Mushroom(6115.0f, 4762.0f);
+
+        w.SolidTiledH(106, 6190.0f, 4960.0f, 360.0f, 180.0f, 40.0f);
+        w.SolidTiledV(107, 6550.0f, 4760.0f, 40.0f, 240.0f, 40.0f);
+        w.Decor(74, 6310.0f, 4840.0f, 40.0f, 40.0f, 8.0f);
+        w.SwitchButton(6250.0f, 4960.0f);
+        w.Deathball(6380.0f, 4915.0f);
+        w.ExitDoor(6495.0f, 4960.0f);
+    }
+
+    // Level 255: LASER FOUNDRY (Compact 16s 3-Tier Vertical Zigzag Industrial Box-Garden!)
+    void BuildLaserFoundry(LevelFileData& out) {
+        HybridWriter w(out, 255, 12, 4760, 5052, 16.0f, 24.0f, 36.0f, 54.0f);
+
+        // Tight 1000px-wide Industrial Foundry Box (x=4680..5680, y=4420..5120)
+        w.SolidTiledV(107, 4640.0f, 4420.0f, 40.0f, 700.0f, 40.0f);
+        w.SolidTiledV(107, 5680.0f, 4420.0f, 40.0f, 700.0f, 40.0f);
+        w.SolidTiledH(106, 4680.0f, 4420.0f, 1000.0f, 200.0f, 40.0f);
+        w.SolidTiledH(106, 4680.0f, 5080.0f, 1000.0f, 200.0f, 40.0f);
+
+        w.Decor(251, 4720.0f, 4940.0f, 100.0f, 100.0f);
+        w.Decor(47, 5140.0f, 4950.0f, 32.0f, 32.0f, 10.0f);
+        w.Decor(587, 5260.0f, 4720.0f, 80.0f, 52.0f);
+        w.Decor(74, 4880.0f, 4490.0f, 40.0f, 40.0f, 8.0f);
+        w.Decor(682, 5490.0f, 4460.0f, 18.0f, 86.0f);
+
+        // Floor 1 (L -> R, y=5080): Conveyor sprint beneath CrusherRoller + BreakBricks over spikes -> East Bubble Shaft!
+        w.Conveyor(4880.0f, 5060.0f, 160.0f, 125.0f, false);
+        w.CrusherRoller(4960.0f, 4950.0f, 48.0f, 44.0f, 0.35f);
+        w.BreakBrick(440, 5100.0f, 5040.0f, 26.0f, 26.0f);
+        w.BreakBrick(440, 5136.0f, 5040.0f, 26.0f, 26.0f);
+        w.BreakBrick(440, 5172.0f, 5040.0f, 26.0f, 26.0f);
+        w.Spike(115, 5110.0f, 5060.0f, 40.0f, 20.0f);
+        w.Conveyor(5260.0f, 5060.0f, 160.0f, 125.0f, false);
+        w.BearTrap(5470.0f, 5080.0f);
+        w.Bubble(5600.0f, 5015.0f);
+
+        // Floor 2 (R -> L, y=4850): Sweeping Foundry Laser + Parented Spiked Mover + high-risk Mushroom -> West Balloon Lift!
+        w.Solid(106, 5350.0f, 4850.0f, 180.0f, 40.0f);
+        w.Laser(5210.0f, 4695.0f, kPiHalf, 185.0f, 3.6f);
+        auto& fMover = w.Add(412, 5170.0f, 4840.0f, 5250.0f, 4860.0f, 0, 1);
+        fMover.moveDirY = 1;
+        fMover.moveVelY = 46.0f;
+        fMover.moveDurationY = 64.0f / 46.0f;
+        fMover.movePauseY = 0.25f;
+        w.Spike(174, 5200.0f, 4860.0f, 20.0f, 20.0f, true, fMover.uid);
+        w.Mushroom(5210.0f, 4765.0f);
+        w.Fireflies(5210.0f, 4765.0f);
+        w.SolidTiledH(106, 4840.0f, 4850.0f, 280.0f, 140.0f, 40.0f);
+        w.Conveyor(4860.0f, 4830.0f, 150.0f, 120.0f, true);
+        w.Balloon(4755.0f, 4780.0f);
+        w.Balloon(4785.0f, 4665.0f);
+
+        // Floor 3 (L -> R, y=4620): Alternating ToggleBlocks + OrbitSaw -> Foundry Exit Door!
+        w.Solid(106, 4840.0f, 4620.0f, 160.0f, 40.0f);
+        w.ToggleBlock(5035.0f, 4620.0f, true, 0.72f);
+        w.ToggleBlock(5095.0f, 4620.0f, false, 0.72f);
+        w.ToggleBlock(5155.0f, 4620.0f, true, 0.72f);
+        w.OrbitSaw(111, 5295.0f, 4595.0f, 40.0f, 50.0f, 1.6f, 0.0f);
+        w.SolidTiledH(106, 5360.0f, 4620.0f, 320.0f, 160.0f, 40.0f);
+        w.SwitchButton(5420.0f, 4620.0f);
+        w.Deathball(5525.0f, 4575.0f);
+        w.ExitDoor(5620.0f, 4620.0f);
+    }
+
+    // Level 256: ULTIMATE ENCORE (Grand 4-Act Vehicle, Element & Precision Finale — 3 Mushrooms!)
+    void BuildUltimateEncore(LevelFileData& out) {
+        HybridWriter w(out, 256, 29, 4960, 5012, 36.0f, 48.0f, 68.0f, 98.0f);
+
+        // Act I: Clay Ice Ramp -> Quicksand -> Water Pool with Saw & Bubble Lift + Mushroom #1
+        w.SolidTiledV(717, 4860.0f, 4760.0f, 30.0f, 320.0f, 30.0f);
+        w.Solid(721, 4890.0f, 5040.0f, 160.0f, 40.0f);
+        w.Decor(756, 4905.0f, 4900.0f, 90.0f, 140.0f);
+        w.Decor(522, 5005.0f, 4994.0f, 26.0f, 26.0f);
+        w.Solid(681, 5050.0f, 5040.0f, 152.0f, 40.0f);
+        w.SandGrid(5215.0f, 5040.0f, 2, 2);
+        w.SolidTiledH(717, 5205.0f, 5120.0f, 90.0f, 30.0f, 30.0f);
+        w.SolidTiledV(717, 5295.0f, 5040.0f, 30.0f, 120.0f, 30.0f);
+        w.WaterGrid(5325.0f, 5020.0f, 5, 3);
+        w.SolidTiledH(721, 5325.0f, 5140.0f, 200.0f, 100.0f, 40.0f);
+        w.SolidTiledV(717, 5525.0f, 5040.0f, 30.0f, 140.0f, 30.0f);
+        w.Saw(633, 5425.0f, 4970.0f, 40.0f);
+        w.Mushroom(5425.0f, 4905.0f);
+        w.Bubble(5485.0f, 5030.0f);
+
+        // Act II: Twin HeroCannon Sky-Slingshot -> Industrial Conveyor + Crusher Deck
+        w.Solid(721, 5555.0f, 4940.0f, 140.0f, 40.0f);
+        w.HeroCannon(5635.0f, 4895.0f, 0.85f, 24.0f, 35.0f, true);
+        w.OrbitSaw(633, 5785.0f, 4765.0f, 40.0f, 84.0f, 1.5f, 0.0f);
+        w.HeroCannon(5925.0f, 4660.0f, kPiHalf, 24.0f, 35.0f, true);
+        w.Solid(106, 6220.0f, 4700.0f, 180.0f, 40.0f);
+        w.Conveyor(6400.0f, 4700.0f, 160.0f, 120.0f, false);
+        w.CrusherRoller(6480.0f, 4590.0f, 46.0f, 40.0f, 0.35f);
+        w.Solid(106, 6560.0f, 4700.0f, 160.0f, 40.0f);
+
+        // Act III: UFO Precision Slalom with Sweeping Laser, OrbitSaws & Aerial Mushroom #2 -> Warp Portal!
+        w.Ufo(6645.0f, 4666.0f);
+        w.Solid(423, 6820.0f, 4520.0f, 60.0f, 20.0f);
+        w.Solid(423, 6820.0f, 4790.0f, 60.0f, 20.0f);
+        w.OrbitSaw(459, 6960.0f, 4660.0f, 60.0f, 68.0f, 1.4f, 0.0f);
+        w.Laser(7120.0f, 4500.0f, kPiHalf, 190.0f, 3.6f);
+        w.Mushroom(7120.0f, 4575.0f);
+        w.Fireflies(7120.0f, 4575.0f);
+        w.OrbitSaw(459, 7280.0f, 4675.0f, 60.0f, 62.0f, -1.5f, kPiHalf);
+        w.Solid(721, 7380.0f, 4720.0f, 180.0f, 40.0f);
+        w.PortalPair(7500.0f, 4694.0f, 7640.0f, 4874.0f);
+
+        // Act IV: ToggleBlock Stairs (off-path Mushroom #3) + Crumble -> SwitchButton clears Deathball & SwitchRocket -> Grand Exit!
+        w.Solid(106, 7580.0f, 4900.0f, 140.0f, 40.0f);
+        w.ToggleBlock(7755.0f, 4880.0f, true, 0.72f);
+        w.ToggleBlock(7810.0f, 4850.0f, false, 0.72f);
+        w.ToggleBlock(7865.0f, 4820.0f, true, 0.72f);
+        w.Mushroom(7880.0f, 4745.0f);
+        w.Crumble(68, 7935.0f, 4820.0f, 80.0f, 40.0f);
+
+        w.SolidTiledH(106, 8040.0f, 4820.0f, 400.0f, 200.0f, 40.0f);
+        w.SolidTiledV(107, 8440.0f, 4620.0f, 40.0f, 240.0f, 40.0f);
+        w.Decor(74, 8165.0f, 4700.0f, 40.0f, 40.0f, 8.0f);
+        w.Decor(682, 8320.0f, 4620.0f, 18.0f, 86.0f);
+        w.SwitchButton(8105.0f, 4820.0f);
+        w.Deathball(8245.0f, 4775.0f);
+        w.SwitchRocket(8335.0f, 4705.0f, kPi);
+        w.ExitDoor(8385.0f, 4820.0f);
+    }
 }
 
 namespace ClassicHybridBuilder {
 
 bool IsHybridLevel(int levelIndex) {
-    return levelIndex >= 251 && levelIndex <= 253;
+    return levelIndex >= 251 && levelIndex <= 256;
 }
 
 const char* GetLevelTitleEn(int levelIndex) {
@@ -584,6 +753,9 @@ const char* GetLevelTitleEn(int levelIndex) {
     case 251: return "GRAND MEDLEY";
     case 252: return "CLOCKWORK SPIRE";
     case 253: return "SKYLINE RELAY";
+    case 254: return "MICRO LABYRINTH";
+    case 255: return "LASER FOUNDRY";
+    case 256: return "ULTIMATE ENCORE";
     default:  return "HYBRID";
     }
 }
@@ -593,6 +765,9 @@ const char* GetLevelTitleZh(int levelIndex) {
     case 251: return "全机制巡礼";
     case 252: return "齿轮钟塔";
     case 253: return "云端接力";
+    case 254: return "缩微迷宫";
+    case 255: return "激光工厂";
+    case 256: return "终极混响";
     default:  return "混合关";
     }
 }
@@ -602,6 +777,9 @@ bool BuildLevel(int levelIndex, LevelFileData& out) {
     case 251: BuildGrandMedley(out); return true;
     case 252: BuildClockworkSpire(out); return true;
     case 253: BuildSkylineRelay(out); return true;
+    case 254: BuildMicroLabyrinth(out); return true;
+    case 255: BuildLaserFoundry(out); return true;
+    case 256: BuildUltimateEncore(out); return true;
     default:  return false;
     }
 }
